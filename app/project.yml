@@ -1,6 +1,6 @@
 name: Scrunch
 options:
-  bundleIdPrefix: com.pedrosousa13
+  bundleIdPrefix: me.pedrosousa
   deploymentTarget:
     macOS: "26.0"
 packages:
@@ -31,7 +31,7 @@ targets:
         com.apple.security.app-sandbox: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.pedrosousa13.scrunch
+        PRODUCT_BUNDLE_IDENTIFIER: me.pedrosousa.scrunch
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"
         ENABLE_HARDENED_RUNTIME: YES

@@ -1,0 +1,177 @@
+import ScrunchCore
+import Testing
+
+@MainActor
+final class FakePollTimer: PollTimer {
+    private var tick: (@MainActor () -> Void)?
+    var isStarted: Bool { tick != nil }
+
+    func start(_ tick: @escaping @MainActor () -> Void) { self.tick = tick }
+    func stop() { tick = nil }
+    func fire() { tick?() }
+}
+
+/// An optimizer run the test finishes by hand.
+@MainActor
+final class ControlledRun {
+    private(set) var sourceApps: [String?] = []
+    private(set) var sawCancellation = false
+    private var pending: [CheckedContinuation<Void, Never>] = []
+
+    func callAsFunction(_ sourceApp: String?) async -> ClipboardOutcome {
+        sourceApps.append(sourceApp)
+        await withCheckedContinuation { pending.append($0) }
+        if Task.isCancelled {
+            sawCancellation = true
+            return .cancelled
+        }
+        return .notSmaller(size: 1)
+    }
+
+    func finish() {
+        pending.forEach { $0.resume() }
+        pending.removeAll()
+    }
+}
+
+@MainActor
+final class WatcherHarness {
+    let timer = FakePollTimer()
+    let run = ControlledRun()
+    let gate = RunGate()
+    var changeCount = 10
+    var frontmostApp: String? = "com.apple.Preview"
+    private(set) var frontmostAppReads = 0
+    private(set) var outcomes: [ClipboardOutcome] = []
+    lazy var watcher = ClipboardWatcher(
+        timer: timer,
+        gate: gate,
+        changeCount: { [unowned self] in changeCount },
+        frontmostApp: { [unowned self] in
+            frontmostAppReads += 1
+            return frontmostApp
+        },
+        run: { [unowned self] in await run($0) },
+        onOutcome: { [unowned self] in outcomes.append($0) }
+    )
+
+    /// Lets tasks the watcher started make progress.
+    func settle() async {
+        for _ in 0..<20 { await Task.yield() }
+    }
+}
+
+@MainActor
+@Suite struct ClipboardWatcherTests {
+    @Test func pollingAnUnchangedClipboardDoesNothing() async {
+        let h = WatcherHarness()
+        h.watcher.start()
+
+        h.timer.fire()
+        h.timer.fire()
+        await h.settle()
+
+        #expect(h.run.sourceApps.isEmpty)
+        #expect(h.frontmostAppReads == 0)
+    }
+
+    @Test func whatWasOnTheClipboardBeforeStartIsLeftAlone() async {
+        let h = WatcherHarness()
+        h.changeCount = 42
+        h.watcher.start()
+
+        h.timer.fire()
+        await h.settle()
+
+        #expect(h.run.sourceApps.isEmpty)
+    }
+
+    @Test func aNewCopyRunsOnceWithTheFrontmostApp() async {
+        let h = WatcherHarness()
+        h.watcher.start()
+
+        h.changeCount += 1
+        h.timer.fire()
+        await h.settle()
+        h.run.finish()
+        await h.settle()
+        h.timer.fire()
+        await h.settle()
+
+        #expect(h.run.sourceApps == ["com.apple.Preview"])
+        #expect(h.outcomes == [.notSmaller(size: 1)])
+    }
+
+    @Test func aCopyDuringARunWaitsForItInsteadOfStartingASecond() async {
+        let h = WatcherHarness()
+        h.watcher.start()
+        h.changeCount += 1
+        h.timer.fire()
+        await h.settle()
+
+        h.changeCount += 1
+        h.frontmostApp = "com.example.Other"
+        h.timer.fire()
+        await h.settle()
+        #expect(h.run.sourceApps.count == 1)
+
+        h.run.finish()
+        await h.settle()
+        h.timer.fire()
+        await h.settle()
+        #expect(h.run.sourceApps == ["com.apple.Preview", "com.example.Other"])
+    }
+
+    @Test func stoppingCancelsTheRunAndStopsPolling() async {
+        let h = WatcherHarness()
+        h.watcher.start()
+        h.changeCount += 1
+        h.timer.fire()
+        await h.settle()
+
+        h.watcher.stop()
+        #expect(h.gate.isRunning)
+        h.run.finish()
+        await h.settle()
+
+        #expect(!h.gate.isRunning)
+        #expect(h.run.sawCancellation)
+        #expect(h.outcomes.isEmpty)
+        #expect(!h.timer.isStarted)
+        #expect(!h.watcher.isRunning)
+    }
+
+    @Test func anAutomaticRunHoldsTheSharedGate() async {
+        let h = WatcherHarness()
+        h.watcher.start()
+        h.changeCount += 1
+        h.timer.fire()
+        await h.settle()
+
+        #expect(h.gate.isRunning)
+        #expect(h.gate.start {} == nil)
+
+        h.run.finish()
+        await h.settle()
+        #expect(!h.gate.isRunning)
+    }
+
+    @Test func aCopyDuringAHotkeyRunWaitsForIt() async {
+        let h = WatcherHarness()
+        h.watcher.start()
+        let hotkeyRun = ControlledRun()
+        h.gate.start { _ = await hotkeyRun(nil) }
+        await h.settle()
+
+        h.changeCount += 1
+        h.timer.fire()
+        await h.settle()
+        #expect(h.run.sourceApps.isEmpty)
+
+        hotkeyRun.finish()
+        await h.settle()
+        h.timer.fire()
+        await h.settle()
+        #expect(h.run.sourceApps == ["com.apple.Preview"])
+    }
+}

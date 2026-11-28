@@ -1,0 +1,142 @@
+import AppKit
+import ScrunchCore
+import Testing
+
+/// Supplies its type lazily, and copies something else while doing so: what a source app's
+/// data provider might do while Scrunch reads the items.
+final class CopyWhileProviding: NSObject, NSPasteboardItemDataProvider {
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        item.setData(Data([9]), forType: type)
+        pasteboard?.clearContents()
+        pasteboard?.setString("copied meanwhile", forType: .string)
+    }
+}
+
+/// Runs against private named pasteboards, never the general one.
+@MainActor
+@Suite(.serialized) struct SystemPasteboardTests {
+    static let appType = NSPasteboard.PasteboardType("com.example.app-specific")
+
+    private func withPrivatePasteboard(_ body: (NSPasteboard) async throws -> Void) async rethrows {
+        let pasteboard = NSPasteboard(name: .init("scrunch-test-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        try await body(pasteboard)
+    }
+
+    private func imageWithText() -> NSPasteboardItem {
+        let item = NSPasteboardItem()
+        item.setData(Fixture.compressible, forType: .png)
+        item.setData(Data("stale tiff".utf8), forType: .tiff)
+        item.setString("caption", forType: .string)
+        item.setString("<b>caption</b>", forType: .html)
+        item.setData(Data([1, 2, 3]), forType: Self.appType)
+        return item
+    }
+
+    private func copy(_ items: [NSPasteboardItem], to pasteboard: NSPasteboard) {
+        pasteboard.clearContents()
+        pasteboard.writeObjects(items)
+    }
+
+    @Test func listsTheTypesOfEachItem() async {
+        await withPrivatePasteboard { nsPasteboard in
+            let first = NSPasteboardItem()
+            first.setString("a", forType: .string)
+            let second = NSPasteboardItem()
+            second.setData(Fixture.minimal, forType: .png)
+            copy([first, second], to: nsPasteboard)
+
+            let read = await SystemPasteboard(name: nsPasteboard.name).itemTypes()
+
+            #expect(read.changeCount == nsPasteboard.changeCount)
+            #expect(read.types.count == 2)
+            #expect(read.types[0].contains(NSPasteboard.PasteboardType.string.rawValue))
+            #expect(read.types[1].contains(NSPasteboard.PasteboardType.png.rawValue))
+        }
+    }
+
+    @Test func readsThePNG() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            copy([imageWithText()], to: nsPasteboard)
+
+            let read = try #require(await SystemPasteboard(name: nsPasteboard.name).readPNG())
+
+            #expect(read.png == Fixture.compressible)
+            #expect(read.changeCount == nsPasteboard.changeCount)
+        }
+    }
+
+    @Test func replacingThePNGKeepsOtherTypesDropsStaleImagesAndAddsTheMarker() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            copy([imageWithText()], to: nsPasteboard)
+            let pasteboard = SystemPasteboard(name: nsPasteboard.name)
+
+            let written = await pasteboard.replacePNG(Fixture.minimal, ifChangeCountIs: nsPasteboard.changeCount)
+
+            #expect(written)
+            let items = try #require(nsPasteboard.pasteboardItems)
+            #expect(items.count == 1)
+            let item = items[0]
+            #expect(item.data(forType: .png) == Fixture.minimal)
+            #expect(item.data(forType: .tiff) == nil)
+            #expect(item.string(forType: .string) == "caption")
+            #expect(item.string(forType: .html) == "<b>caption</b>")
+            #expect(item.data(forType: Self.appType) == Data([1, 2, 3]))
+            #expect(item.types.contains(.init(ClipboardPolicy.markerType)))
+        }
+    }
+
+    @Test func aClipboardThatChangedIsNotOverwritten() async {
+        await withPrivatePasteboard { nsPasteboard in
+            copy([imageWithText()], to: nsPasteboard)
+            let seen = nsPasteboard.changeCount
+            nsPasteboard.clearContents()
+            nsPasteboard.setString("copied meanwhile", forType: .string)
+
+            let written = await SystemPasteboard(name: nsPasteboard.name)
+                .replacePNG(Fixture.minimal, ifChangeCountIs: seen)
+
+            #expect(!written)
+            #expect(nsPasteboard.string(forType: .string) == "copied meanwhile")
+            #expect(nsPasteboard.data(forType: .png) == nil)
+        }
+    }
+
+    @Test func aClipboardThatChangesWhileItsItemsAreReadIsNotOverwritten() async {
+        await withPrivatePasteboard { nsPasteboard in
+            let provider = CopyWhileProviding()
+            let item = imageWithText()
+            item.setDataProvider(provider, forTypes: [Self.appType.rawValue + ".lazy"].map { .init($0) })
+            copy([item], to: nsPasteboard)
+            let seen = nsPasteboard.changeCount
+
+            let written = await SystemPasteboard(name: nsPasteboard.name)
+                .replacePNG(Fixture.minimal, ifChangeCountIs: seen)
+
+            #expect(!written)
+            #expect(nsPasteboard.string(forType: .string) == "copied meanwhile")
+            #expect(nsPasteboard.data(forType: .png) == nil)
+            withExtendedLifetime(provider) {}
+        }
+    }
+
+    @Test func theHotkeyOptimizesAPNGThatIsNotTheFirstItem() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            let text = NSPasteboardItem()
+            text.setString("first item", forType: .string)
+            copy([text, imageWithText()], to: nsPasteboard)
+
+            let outcome = await ClipboardOptimizer(pasteboard: SystemPasteboard(name: nsPasteboard.name)).run()
+
+            let items = try #require(nsPasteboard.pasteboardItems)
+            #expect(items.count == 2)
+            #expect(items[0].string(forType: .string) == "first item")
+            #expect(items[0].data(forType: .png) == nil)
+            let png = try #require(items[1].data(forType: .png))
+            #expect(png.count < Fixture.compressible.count)
+            #expect(items[1].string(forType: .string) == "caption")
+            #expect(items[1].types.contains(.init(ClipboardPolicy.markerType)))
+            #expect(outcome == .replaced(before: Fixture.compressible.count, after: png.count))
+        }
+    }
+}
