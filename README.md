@@ -1,0 +1,15 @@
+# Scrunch
+
+A macOS image optimizer.
+
+## Benchmarks
+
+[2026-11-28: Scrunch, Competitor A and Competitor B](docs/benchmarks/2026-11-28.md) on the three engine fixtures, scored with one SSIMULACRA2 implementation. Rerun with `scripts/bench.sh` (see `bench/README.md`).
+
+Headline: Scrunch does not beat Competitor A or Competitor B on size where the quality is comparable, and it is not faster than them without its time budget.
+
+- At default settings Scrunch makes much bigger files, because its Balanced preset keeps quality at SSIMULACRA2 90 or more. On these fixtures that meant lossless PNGs (52 to 94% of the input) and an unchanged JPEG, while Competitor A and Competitor B wrote lossy files at 15 to 75% of the input, scoring 64 to 82. That view is not apples-to-apples.
+- At about the same quality, Scrunch Smallest ties Competitor A's default on the photo PNG, is 9% bigger than Competitor B's default there, and loses to Competitor A on the synthetic screenshot (22% bigger at a lower score, with the app's 1 s budget).
+- At the most aggressive settings, Competitor A and Competitor B make smaller files at much lower scores. The exception is the JPEG, where Competitor B ignored `-q` and its file is bigger than Scrunch Smallest.
+- Losslessly, Scrunch and Competitor B are within 0.5% on PNG; Scrunch does not shrink JPEGs losslessly, and Competitor B saves 6%.
+- Speed: with the app's 1 s budget Scrunch takes 0.05 to 1.07 s; Smallest on the PNGs hits the budget, which cuts the search short. With no budget it is slower than both competitors' defaults (1.6 to 3.2 s), except Balanced on the photo PNG.

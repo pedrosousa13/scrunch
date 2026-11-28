@@ -1,0 +1,1138 @@
+{
+  "apps": {
+    "competitor-a": {
+      "build": "3.7.9",
+      "image_compression_setting": "custom:30",
+      "version": "3.7.9"
+    },
+    "scrunch": {
+      "commit": "8e51d03",
+      "engine_uncommitted_changes": false
+    },
+    "competitor-b": {
+      "source_commit": "4ada06d",
+      "version": "competitor-b 1.0.0 (oxipng 10 · libimagequant 4 · mozjpeg 4 · libwebp · rav1e (ravif) · OXVG · fast_image_resize)"
+    }
+  },
+  "date": "2026-11-28",
+  "fixtures": [
+    {
+      "format": "PNG",
+      "height": 1800,
+      "icc_profile": false,
+      "input_size": 2432972,
+      "name": "screenshot.png",
+      "results": [
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch balanced 1000 $RUN/in.png $RUN/out.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 854.7,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 1441226,
+          "percent_of_input": 59.2,
+          "score": 100.0,
+          "setting": "Balanced, 1 s budget (app default)",
+          "sizes": [
+            1441226,
+            1441226,
+            1441226,
+            1441226,
+            1441226
+          ],
+          "times_ms": [
+            845.8,
+            854.7,
+            869.0,
+            853.5,
+            871.1
+          ],
+          "view": "default",
+          "width": 2880
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch balanced none $RUN/in.png $RUN/out.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 2936.2,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 1267057,
+          "percent_of_input": 52.1,
+          "score": 100.0,
+          "setting": "Balanced, no budget",
+          "sizes": [
+            1267057,
+            1267057,
+            1267057,
+            1267057,
+            1267057
+          ],
+          "times_ms": [
+            2954.7,
+            2936.2,
+            2917.8,
+            2961.6,
+            2934.8
+          ],
+          "view": "default",
+          "width": 2880
+        },
+        {
+          "app": "Competitor A",
+          "command": "competitor-a optimise image -n -f --json --output $RUN/out.png $RUN/in.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 2074.3,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 446727,
+          "percent_of_input": 18.4,
+          "score": 81.95,
+          "setting": "default (no flags)",
+          "sizes": [
+            446727,
+            446727,
+            446727,
+            446727,
+            446727
+          ],
+          "times_ms": [
+            2161.7,
+            2069.1,
+            2051.4,
+            2074.3,
+            2074.8
+          ],
+          "view": "default",
+          "width": 2880
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -o $RUN/out $RUN/in.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 1535.2,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 363489,
+          "percent_of_input": 14.9,
+          "score": 64.2,
+          "setting": "default (no flags: -q 80, balanced effort)",
+          "sizes": [
+            363489,
+            363489,
+            363489,
+            363489,
+            363489
+          ],
+          "times_ms": [
+            1539.3,
+            1532.8,
+            1570.7,
+            1535.2,
+            1524.0
+          ],
+          "view": "default",
+          "width": 2880
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch smallest 1000 $RUN/in.png $RUN/out.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 1016.0,
+          "notes": [
+            "size varies between runs: 545252 to 615017 bytes"
+          ],
+          "output_format": "PNG",
+          "output_size": 545252,
+          "percent_of_input": 22.4,
+          "score": 74.02,
+          "setting": "Smallest, 1 s budget",
+          "sizes": [
+            615017,
+            615017,
+            545252,
+            545252,
+            545252
+          ],
+          "times_ms": [
+            939.6,
+            937.8,
+            1016.0,
+            1030.1,
+            1051.9
+          ],
+          "view": "most-aggressive",
+          "width": 2880
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch smallest none $RUN/in.png $RUN/out.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 3197.0,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 445003,
+          "percent_of_input": 18.3,
+          "score": 74.02,
+          "setting": "Smallest, no budget",
+          "sizes": [
+            445003,
+            445003,
+            445003,
+            445003,
+            445003
+          ],
+          "times_ms": [
+            3030.5,
+            3138.2,
+            3257.7,
+            3431.1,
+            3197.0
+          ],
+          "view": "most-aggressive",
+          "width": 2880
+        },
+        {
+          "app": "Competitor A",
+          "command": "competitor-a optimise image -n -f --json --compression 100 --output $RUN/out.png $RUN/in.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 3622.0,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 345905,
+          "percent_of_input": 14.2,
+          "score": 44.24,
+          "setting": "--compression 100",
+          "sizes": [
+            345905,
+            345905,
+            345905,
+            345905,
+            345905
+          ],
+          "times_ms": [
+            2898.7,
+            4125.9,
+            6158.2,
+            3540.8,
+            3622.0
+          ],
+          "view": "most-aggressive",
+          "width": 2880
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -q 65 -e max -o $RUN/out $RUN/in.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 35393.6,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 354395,
+          "percent_of_input": 14.6,
+          "score": 57.44,
+          "setting": "app Smallest preset (-q 65 -e max)",
+          "sizes": [
+            354395,
+            354395,
+            354395,
+            354395,
+            354395
+          ],
+          "times_ms": [
+            35589.1,
+            35393.6,
+            37162.7,
+            31019.4,
+            29743.4
+          ],
+          "view": "most-aggressive",
+          "width": 2880
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -q 1 -e max -o $RUN/out $RUN/in.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 17187.0,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 235693,
+          "percent_of_input": 9.7,
+          "score": -4.92,
+          "setting": "-q 1 -e max (CLI minimum)",
+          "sizes": [
+            235693,
+            235693,
+            235693,
+            235693,
+            235693
+          ],
+          "times_ms": [
+            17106.8,
+            16358.8,
+            17187.0,
+            21469.9,
+            23300.5
+          ],
+          "view": "most-aggressive",
+          "width": 2880
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch lossless 1000 $RUN/in.png $RUN/out.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 397.4,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 1574536,
+          "percent_of_input": 64.7,
+          "score": 100.0,
+          "setting": "Lossless, 1 s budget",
+          "sizes": [
+            1574536,
+            1574536,
+            1574536,
+            1574536,
+            1574536
+          ],
+          "times_ms": [
+            421.6,
+            387.0,
+            410.5,
+            342.4,
+            397.4
+          ],
+          "view": "lossless",
+          "width": 2880
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch lossless none $RUN/in.png $RUN/out.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 3754.7,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 1267057,
+          "percent_of_input": 52.1,
+          "score": 100.0,
+          "setting": "Lossless, no budget",
+          "sizes": [
+            1267057,
+            1267057,
+            1267057,
+            1267057,
+            1267057
+          ],
+          "times_ms": [
+            3754.7,
+            3530.1,
+            3612.8,
+            5354.3,
+            4634.6
+          ],
+          "view": "lossless",
+          "width": 2880
+        },
+        {
+          "app": "Competitor A",
+          "measured": false,
+          "reason": "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change Competitor A's settings",
+          "setting": "lossless",
+          "view": "lossless"
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -l -o $RUN/out $RUN/in.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 5231.4,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 1273641,
+          "percent_of_input": 52.3,
+          "score": 100.0,
+          "setting": "-l",
+          "sizes": [
+            1273641,
+            1273641,
+            1273641,
+            1273641,
+            1273641
+          ],
+          "times_ms": [
+            5382.4,
+            5358.5,
+            5231.4,
+            4430.7,
+            3918.7
+          ],
+          "view": "lossless",
+          "width": 2880
+        }
+      ],
+      "width": 2880
+    },
+    {
+      "format": "PNG",
+      "height": 1440,
+      "icc_profile": false,
+      "input_size": 5134393,
+      "name": "photo.png",
+      "results": [
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch balanced 1000 $RUN/in.png $RUN/out.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 726.6,
+          "notes": [
+            "size varies between runs: 4839184 to 4844393 bytes"
+          ],
+          "output_format": "PNG",
+          "output_size": 4839184,
+          "percent_of_input": 94.3,
+          "score": 100.0,
+          "setting": "Balanced, 1 s budget (app default)",
+          "sizes": [
+            4839184,
+            4844393,
+            4839184,
+            4839184,
+            4839184
+          ],
+          "times_ms": [
+            706.8,
+            341.9,
+            770.5,
+            741.7,
+            726.6
+          ],
+          "view": "default",
+          "width": 1920
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch balanced none $RUN/in.png $RUN/out.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 809.1,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 4729713,
+          "percent_of_input": 92.1,
+          "score": 100.0,
+          "setting": "Balanced, no budget",
+          "sizes": [
+            4729713,
+            4729713,
+            4729713,
+            4729713,
+            4729713
+          ],
+          "times_ms": [
+            760.2,
+            747.0,
+            906.6,
+            809.1,
+            882.2
+          ],
+          "view": "default",
+          "width": 1920
+        },
+        {
+          "app": "Competitor A",
+          "command": "competitor-a optimise image -n -f --json --output $RUN/out.png $RUN/in.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 1611.0,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 1573113,
+          "percent_of_input": 30.6,
+          "score": 78.24,
+          "setting": "default (no flags)",
+          "sizes": [
+            1573113,
+            1573113,
+            1573113,
+            1573113,
+            1573113
+          ],
+          "times_ms": [
+            1611.0,
+            1514.5,
+            1613.4,
+            1619.9,
+            1525.2
+          ],
+          "view": "default",
+          "width": 1920
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -o $RUN/out $RUN/in.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 947.5,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 1460106,
+          "percent_of_input": 28.4,
+          "score": 76.46,
+          "setting": "default (no flags: -q 80, balanced effort)",
+          "sizes": [
+            1460106,
+            1460106,
+            1460106,
+            1460106,
+            1460106
+          ],
+          "times_ms": [
+            909.8,
+            926.0,
+            963.7,
+            947.5,
+            1114.6
+          ],
+          "view": "default",
+          "width": 1920
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch smallest 1000 $RUN/in.png $RUN/out.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 1041.5,
+          "notes": [
+            "size varies between runs: 1396506 to 1688279 bytes"
+          ],
+          "output_format": "PNG",
+          "output_size": 1594187,
+          "percent_of_input": 31.0,
+          "score": 78.03,
+          "setting": "Smallest, 1 s budget",
+          "sizes": [
+            1688279,
+            1396506,
+            1396506,
+            1594187,
+            1594187
+          ],
+          "times_ms": [
+            818.5,
+            1041.5,
+            1024.5,
+            1067.7,
+            1062.2
+          ],
+          "view": "most-aggressive",
+          "width": 1920
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch smallest none $RUN/in.png $RUN/out.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 1616.3,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 1208879,
+          "percent_of_input": 23.5,
+          "score": 73.7,
+          "setting": "Smallest, no budget",
+          "sizes": [
+            1208879,
+            1208879,
+            1208879,
+            1208879,
+            1208879
+          ],
+          "times_ms": [
+            1397.8,
+            1676.3,
+            1567.1,
+            2822.7,
+            1616.3
+          ],
+          "view": "most-aggressive",
+          "width": 1920
+        },
+        {
+          "app": "Competitor A",
+          "command": "competitor-a optimise image -n -f --json --compression 100 --output $RUN/out.png $RUN/in.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 2586.1,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 803856,
+          "percent_of_input": 15.7,
+          "score": 50.85,
+          "setting": "--compression 100",
+          "sizes": [
+            803856,
+            803856,
+            803856,
+            803856,
+            803856
+          ],
+          "times_ms": [
+            2591.3,
+            2586.1,
+            2458.1,
+            2586.1,
+            2482.0
+          ],
+          "view": "most-aggressive",
+          "width": 1920
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -q 65 -e max -o $RUN/out $RUN/in.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 19699.3,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 1116473,
+          "percent_of_input": 21.7,
+          "score": 69.87,
+          "setting": "app Smallest preset (-q 65 -e max)",
+          "sizes": [
+            1116473,
+            1116473,
+            1116473,
+            1116473,
+            1116473
+          ],
+          "times_ms": [
+            19699.3,
+            20590.7,
+            19355.8,
+            21642.4,
+            16836.8
+          ],
+          "view": "most-aggressive",
+          "width": 1920
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -q 1 -e max -o $RUN/out $RUN/in.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 7796.7,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 484371,
+          "percent_of_input": 9.4,
+          "score": 7.28,
+          "setting": "-q 1 -e max (CLI minimum)",
+          "sizes": [
+            484371,
+            484371,
+            484371,
+            484371,
+            484371
+          ],
+          "times_ms": [
+            7796.7,
+            7924.2,
+            7397.1,
+            7117.2,
+            7862.8
+          ],
+          "view": "most-aggressive",
+          "width": 1920
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch lossless 1000 $RUN/in.png $RUN/out.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 636.1,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 4839184,
+          "percent_of_input": 94.3,
+          "score": 100.0,
+          "setting": "Lossless, 1 s budget",
+          "sizes": [
+            4839184,
+            4839184,
+            4839184,
+            4839184,
+            4839184
+          ],
+          "times_ms": [
+            619.6,
+            652.8,
+            610.4,
+            636.1,
+            641.4
+          ],
+          "view": "lossless",
+          "width": 1920
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch lossless none $RUN/in.png $RUN/out.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 700.4,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 4729713,
+          "percent_of_input": 92.1,
+          "score": 100.0,
+          "setting": "Lossless, no budget",
+          "sizes": [
+            4729713,
+            4729713,
+            4729713,
+            4729713,
+            4729713
+          ],
+          "times_ms": [
+            700.4,
+            687.5,
+            701.6,
+            705.0,
+            689.1
+          ],
+          "view": "lossless",
+          "width": 1920
+        },
+        {
+          "app": "Competitor A",
+          "measured": false,
+          "reason": "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change Competitor A's settings",
+          "setting": "lossless",
+          "view": "lossless"
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -l -o $RUN/out $RUN/in.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 1234.7,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 4722395,
+          "percent_of_input": 92.0,
+          "score": 100.0,
+          "setting": "-l",
+          "sizes": [
+            4722395,
+            4722395,
+            4722395,
+            4722395,
+            4722395
+          ],
+          "times_ms": [
+            1234.7,
+            1228.7,
+            1255.5,
+            1240.3,
+            1218.3
+          ],
+          "view": "lossless",
+          "width": 1920
+        }
+      ],
+      "width": 1920
+    },
+    {
+      "format": "JPEG",
+      "height": 3024,
+      "icc_profile": true,
+      "input_size": 2519375,
+      "name": "photo-12mp.jpg",
+      "results": [
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch balanced 1000 $RUN/in.jpg $RUN/out.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 759.0,
+          "notes": [
+            "output is the original, byte for byte"
+          ],
+          "output_format": "JPEG",
+          "output_size": 2519375,
+          "percent_of_input": 100.0,
+          "score": 100.0,
+          "setting": "Balanced, 1 s budget (app default)",
+          "sizes": [
+            2519375,
+            2519375,
+            2519375,
+            2519375,
+            2519375
+          ],
+          "times_ms": [
+            957.4,
+            759.0,
+            759.8,
+            656.0,
+            647.3
+          ],
+          "view": "default",
+          "width": 4032
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch balanced none $RUN/in.jpg $RUN/out.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 2705.8,
+          "notes": [
+            "output is the original, byte for byte"
+          ],
+          "output_format": "JPEG",
+          "output_size": 2519375,
+          "percent_of_input": 100.0,
+          "score": 100.0,
+          "setting": "Balanced, no budget",
+          "sizes": [
+            2519375,
+            2519375,
+            2519375,
+            2519375,
+            2519375
+          ],
+          "times_ms": [
+            2679.2,
+            2813.6,
+            2705.8,
+            2769.8,
+            2620.7
+          ],
+          "view": "default",
+          "width": 4032
+        },
+        {
+          "app": "Competitor A",
+          "command": "competitor-a optimise image -n -f --json --output $RUN/out.jpg $RUN/in.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 933.3,
+          "notes": [],
+          "output_format": "JPEG",
+          "output_size": 1898420,
+          "percent_of_input": 75.4,
+          "score": 79.46,
+          "setting": "default (no flags)",
+          "sizes": [
+            1898420,
+            1898420,
+            1898420,
+            1898420,
+            1898420
+          ],
+          "times_ms": [
+            1007.9,
+            993.7,
+            896.8,
+            932.6,
+            933.3
+          ],
+          "view": "default",
+          "width": 4032
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -o $RUN/out $RUN/in.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 1178.6,
+          "notes": [],
+          "output_format": "JPEG",
+          "output_size": 1678298,
+          "percent_of_input": 66.6,
+          "score": 77.41,
+          "setting": "default (no flags: -q 80, balanced effort)",
+          "sizes": [
+            1678298,
+            1678298,
+            1678298,
+            1678298,
+            1678298
+          ],
+          "times_ms": [
+            1184.6,
+            1162.7,
+            1162.6,
+            1178.6,
+            1263.6
+          ],
+          "view": "default",
+          "width": 4032
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch smallest 1000 $RUN/in.jpg $RUN/out.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 635.1,
+          "notes": [],
+          "output_format": "JPEG",
+          "output_size": 1399709,
+          "percent_of_input": 55.6,
+          "score": 72.33,
+          "setting": "Smallest, 1 s budget",
+          "sizes": [
+            1399709,
+            1399709,
+            1399709,
+            1399709,
+            1399709
+          ],
+          "times_ms": [
+            680.5,
+            643.3,
+            610.8,
+            610.1,
+            635.1
+          ],
+          "view": "most-aggressive",
+          "width": 4032
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch smallest none $RUN/in.jpg $RUN/out.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 2826.7,
+          "notes": [],
+          "output_format": "JPEG",
+          "output_size": 1284018,
+          "percent_of_input": 51.0,
+          "score": 70.06,
+          "setting": "Smallest, no budget",
+          "sizes": [
+            1284018,
+            1284018,
+            1284018,
+            1284018,
+            1284018
+          ],
+          "times_ms": [
+            2826.7,
+            2904.3,
+            2986.1,
+            2595.9,
+            2797.8
+          ],
+          "view": "most-aggressive",
+          "width": 4032
+        },
+        {
+          "app": "Competitor A",
+          "command": "competitor-a optimise image -n -f --json --compression 100 --output $RUN/out.jpg $RUN/in.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 915.3,
+          "notes": [],
+          "output_format": "JPEG",
+          "output_size": 601006,
+          "percent_of_input": 23.9,
+          "score": 42.59,
+          "setting": "--compression 100",
+          "sizes": [
+            601006,
+            601006,
+            601006,
+            601006,
+            601006
+          ],
+          "times_ms": [
+            1014.0,
+            923.4,
+            904.8,
+            915.3,
+            909.7
+          ],
+          "view": "most-aggressive",
+          "width": 4032
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -q 65 -e max -o $RUN/out $RUN/in.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 1585.7,
+          "notes": [],
+          "output_format": "JPEG",
+          "output_size": 1678298,
+          "percent_of_input": 66.6,
+          "score": 77.41,
+          "setting": "app Smallest preset (-q 65 -e max)",
+          "sizes": [
+            1678298,
+            1678298,
+            1678298,
+            1678298,
+            1678298
+          ],
+          "times_ms": [
+            2428.4,
+            1772.3,
+            1362.8,
+            1451.8,
+            1585.7
+          ],
+          "view": "most-aggressive",
+          "width": 4032
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -q 1 -e max -o $RUN/out $RUN/in.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 1207.1,
+          "notes": [],
+          "output_format": "JPEG",
+          "output_size": 1678298,
+          "percent_of_input": 66.6,
+          "score": 77.41,
+          "setting": "-q 1 -e max (CLI minimum)",
+          "sizes": [
+            1678298,
+            1678298,
+            1678298,
+            1678298,
+            1678298
+          ],
+          "times_ms": [
+            1207.1,
+            1206.1,
+            1205.7,
+            1272.7,
+            1217.9
+          ],
+          "view": "most-aggressive",
+          "width": 4032
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch lossless 1000 $RUN/in.jpg $RUN/out.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 53.7,
+          "notes": [
+            "output is the original, byte for byte"
+          ],
+          "output_format": "JPEG",
+          "output_size": 2519375,
+          "percent_of_input": 100.0,
+          "score": 100.0,
+          "setting": "Lossless, 1 s budget",
+          "sizes": [
+            2519375,
+            2519375,
+            2519375,
+            2519375,
+            2519375
+          ],
+          "times_ms": [
+            51.1,
+            48.3,
+            61.1,
+            53.7,
+            56.9
+          ],
+          "view": "lossless",
+          "width": 4032
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch lossless none $RUN/in.jpg $RUN/out.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 59.3,
+          "notes": [
+            "output is the original, byte for byte"
+          ],
+          "output_format": "JPEG",
+          "output_size": 2519375,
+          "percent_of_input": 100.0,
+          "score": 100.0,
+          "setting": "Lossless, no budget",
+          "sizes": [
+            2519375,
+            2519375,
+            2519375,
+            2519375,
+            2519375
+          ],
+          "times_ms": [
+            59.3,
+            62.1,
+            59.9,
+            52.5,
+            50.0
+          ],
+          "view": "lossless",
+          "width": 4032
+        },
+        {
+          "app": "Competitor A",
+          "measured": false,
+          "reason": "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change Competitor A's settings",
+          "setting": "lossless",
+          "view": "lossless"
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -l -o $RUN/out $RUN/in.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 466.0,
+          "notes": [],
+          "output_format": "JPEG",
+          "output_size": 2367016,
+          "percent_of_input": 94.0,
+          "score": 100.0,
+          "setting": "-l",
+          "sizes": [
+            2367016,
+            2367016,
+            2367016,
+            2367016,
+            2367016
+          ],
+          "times_ms": [
+            499.6,
+            491.7,
+            466.0,
+            425.7,
+            439.6
+          ],
+          "view": "lossless",
+          "width": 4032
+        }
+      ],
+      "width": 4032
+    }
+  ],
+  "machine": {
+    "chip": "Apple M3 Pro",
+    "macos": "27.2.1",
+    "macos_build": "26B131",
+    "ram_gb": 36
+  },
+  "metric": "SSIMULACRA2, rust-av ssimulacra2 crate 0.5.1, every output against the original fixture",
+  "runs": 5,
+  "scrunch_app_budget_ms": 1000
+}
