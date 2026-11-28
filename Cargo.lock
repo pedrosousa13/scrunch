@@ -962,6 +962,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "scrunch-bench"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "scrunch-engine",
+ "serde_json",
+ "ssimulacra2",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "scrunch-engine"
 version = "0.1.0"
 dependencies = [
