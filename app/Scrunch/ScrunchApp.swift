@@ -28,13 +28,13 @@ final class AppModel {
     var automaticMode: Bool {
         didSet {
             settings.automaticMode = automaticMode
-            if automaticMode {
-                watcher?.start()
-            } else {
-                watcher?.stop()
-            }
+            updateWatcher()
         }
     }
+    /// The macOS paste permission. Checked when the menu or Settings opens, when the app
+    /// becomes active, before each hotkey run, when the clipboard changes, and every few seconds
+    /// while denied (`PasteAccessMonitor`); never on a poll that finds no change.
+    private(set) var pasteAccess: PasteAccessState = .asks
     /// The preset every optimization uses, from Settings > Quality. Read at the start of each run.
     var quality: QualityPreset {
         didSet { settings.quality = quality }
@@ -50,6 +50,7 @@ final class AppModel {
     @ObservationIgnored private let engine = XPCEngine()
     @ObservationIgnored private var hotkey: GlobalHotkey?
     @ObservationIgnored private var watcher: ClipboardWatcher?
+    @ObservationIgnored private var accessMonitor: PasteAccessMonitor?
 
     init() {
         automaticMode = settings.automaticMode
@@ -65,6 +66,10 @@ final class AppModel {
             timer: DispatchPollTimer(),
             gate: gate,
             changeCount: { [pasteboard] in pasteboard.changeCount },
+            canRead: { [weak self] in
+                self?.refreshPasteAccess()
+                return self?.pasteAccess.canRead ?? false
+            },
             frontmostApp: { NSWorkspace.shared.frontmostApplication?.bundleIdentifier },
             run: { [pasteboard, engine, settings] sourceApp in
                 await Self.optimizer(pasteboard, engine, settings)
@@ -82,7 +87,44 @@ final class AppModel {
         ) { [pasteboard] _ in
             pasteboard.resolvePromises()
         }
-        if automaticMode { watcher.start() }
+        let accessMonitor = PasteAccessMonitor(
+            accessBehavior: { [pasteboard] in pasteboard.accessBehavior },
+            onChange: { [weak self] access in
+                guard let self else { return }
+                pasteAccess = access
+                lastOutcome = access.outcomeToShow(lastOutcome)
+                updateWatcher()
+            }
+        )
+        self.accessMonitor = accessMonitor
+        pasteAccess = accessMonitor.state
+        // The app becoming active, and any of its windows becoming key: the menu's window
+        // becomes key each time it opens, which `onAppear` does not promise. These observers
+        // live as long as the app, so their tokens are not kept.
+        for name in [NSApplication.didBecomeActiveNotification, NSWindow.didBecomeKeyNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshPasteAccess() }
+            }
+        }
+        updateWatcher()
+    }
+
+    /// Reads the paste permission again. With Always Deny, automatic mode stops polling
+    /// instead of failing on every copy; it starts again when access comes back.
+    func refreshPasteAccess() {
+        accessMonitor?.refresh()
+    }
+
+    func openPrivacySettings() {
+        NSWorkspace.shared.open(PasteAccessState.privacySettingsURL)
+    }
+
+    private func updateWatcher() {
+        if automaticMode && pasteAccess.canRead {
+            watcher?.start()
+        } else {
+            watcher?.stop()
+        }
     }
 
     /// Made for each run, so a change in Settings applies from the next copy.
@@ -95,6 +137,11 @@ final class AppModel {
     }
 
     func optimizeClipboard() {
+        refreshPasteAccess()
+        guard pasteAccess.canRead else {
+            lastOutcome = .accessDenied
+            return
+        }
         let optimizer = Self.optimizer(pasteboard, engine, settings)
         let quality = quality
         gate.start { [weak self] in
@@ -121,6 +168,10 @@ struct MenuView: View {
                 if !model.hotkeyRegistered {
                     status("Hotkey \(GlobalHotkey.optimizeClipboard.label) unavailable: another app may be using it")
                 }
+                if let notice = model.pasteAccess.notice {
+                    warning(notice)
+                    row("Open Privacy Settings…", shortcut: "") { model.openPrivacySettings() }
+                }
                 Toggle(isOn: Binding(get: { !model.automaticMode }, set: { model.automaticMode = !$0 })) {
                     Text("Pause Automatic Mode")
                 }
@@ -130,7 +181,8 @@ struct MenuView: View {
                 .padding(.vertical, 4)
                 if model.isOptimizing {
                     status("Optimizing…")
-                } else if let outcome = model.lastOutcome {
+                } else if let outcome = model.lastOutcome,
+                          !(outcome == .accessDenied && model.pasteAccess.notice != nil) {
                     status(outcome.summary)
                 }
                 Divider()
@@ -146,6 +198,21 @@ struct MenuView: View {
             .padding(10)
         }
         .frame(width: 260)
+        .onAppear { model.refreshPasteAccess() }
+    }
+
+    /// The warning row form from docs/design: a title, and one line on how to fix it.
+    private func warning(_ notice: PasteAccessNotice) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(notice.title).font(.callout.weight(.semibold))
+                Text(notice.detail).font(.caption).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 10)
+        .accessibilityElement(children: .combine)
     }
 
     private func status(_ text: String) -> some View {

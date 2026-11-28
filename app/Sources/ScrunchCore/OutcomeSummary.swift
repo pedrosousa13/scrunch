@@ -15,6 +15,7 @@ extension ClipboardOutcome {
         case .cancelled: return "Paused; clipboard left as is"
         case .clipboardChanged: return "Clipboard changed while optimizing; left as is"
         case let .failed(reason): return "Could not optimize: \(reason)"
+        case .accessDenied: return "Scrunch can't read the clipboard"
         }
     }
 }

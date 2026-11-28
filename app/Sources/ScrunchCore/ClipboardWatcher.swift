@@ -45,6 +45,7 @@ public final class ClipboardWatcher {
     private let timer: PollTimer
     private let gate: RunGate
     private let changeCount: @MainActor () -> Int
+    private let canRead: @MainActor () -> Bool
     private let frontmostApp: @MainActor () -> String?
     private let run: Run
     private let onOutcome: @MainActor (ClipboardOutcome) -> Void
@@ -55,6 +56,8 @@ public final class ClipboardWatcher {
 
     /// - Parameters:
     ///   - changeCount: the pasteboard's change count.
+    ///   - canRead: whether macOS lets Scrunch read the clipboard; checked only after the
+    ///     change count changed, before anything is read.
     ///   - frontmostApp: bundle ID of the frontmost app, taken as the app that copied.
     ///   - run: optimizes the clipboard; it must write nothing when its task is cancelled.
     ///   - onOutcome: gets the outcome of each run that was not cancelled.
@@ -62,6 +65,7 @@ public final class ClipboardWatcher {
         timer: PollTimer,
         gate: RunGate,
         changeCount: @escaping @MainActor () -> Int,
+        canRead: @escaping @MainActor () -> Bool = { true },
         frontmostApp: @escaping @MainActor () -> String?,
         run: @escaping Run,
         onOutcome: @escaping @MainActor (ClipboardOutcome) -> Void
@@ -69,6 +73,7 @@ public final class ClipboardWatcher {
         self.timer = timer
         self.gate = gate
         self.changeCount = changeCount
+        self.canRead = canRead
         self.frontmostApp = frontmostApp
         self.run = run
         self.onOutcome = onOutcome
@@ -96,6 +101,7 @@ public final class ClipboardWatcher {
         let current = changeCount()
         guard current != lastSeen else { return }
         lastSeen = current
+        guard canRead() else { return }
         let sourceApp = frontmostApp()
         let run = self.run
         inFlight = gate.start { [weak self] in
