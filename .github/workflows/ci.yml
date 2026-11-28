@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  pull_request:
+
+jobs:
+  test:
+    # macos-26 is the arm64 image that ships Xcode 26, the first Xcode with the macOS 26 SDK.
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -vi beta | sort -V | tail -1)"
+          rustup update stable
+          rustup default stable
+          brew install xcodegen
+          xcodebuild -version
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - uses: Swatinem/rust-cache@v2
+      - name: Test (includes the license check)
+        run: scripts/test.sh
+
