@@ -11,7 +11,7 @@ helper="$app/Contents/XPCServices/ScrunchDecoder.xpc/Contents/MacOS/ScrunchDecod
 # into grep -q, so an early exit cannot turn a match into a pipefail false pass.
 symbols=""
 while IFS= read -r -d '' file; do
-  if file -b "$file" | grep -q "Mach-O"; then
+  if [[ "$(file -b "$file")" == *Mach-O* ]]; then
     symbols+="$(nm -a "$file" 2>/dev/null || true)"$'\n'
   fi
 done < <(find "$app" -path "$app/Contents/XPCServices" -prune -o -type f -print0)

@@ -16,10 +16,10 @@ final class InProcessHelper: NSObject, NSXPCListenerDelegate, @unchecked Sendabl
         listener.resume()
     }
 
-    func engine(timeout: Duration = XPCEngine.defaultTimeout) -> XPCEngine {
+    /// An in-process helper never exits, so by default do not wait for it after a timeout.
+    func engine(timeout: Duration = XPCEngine.defaultTimeout, helperWatchdog: Duration = .zero) -> XPCEngine {
         // The engine keeps the helper alive: the listener holds its delegate weakly.
-        // An in-process helper never exits, so do not wait long for it after a timeout.
-        XPCEngine(timeout: timeout, helperWatchdog: .zero) {
+        XPCEngine(timeout: timeout, helperWatchdog: helperWatchdog) {
             NSXPCConnection(listenerEndpoint: self.listener.endpoint)
         }
     }
@@ -63,40 +63,54 @@ final class InProcessHelper: NSObject, NSXPCListenerDelegate, @unchecked Sendabl
     }
 }
 
-/// Never answers its first request; answers later ones like the real helper.
+/// Never answers its first request, or answers it only after `answerAfter`; answers later ones
+/// like the real helper.
 final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
     private let lock = NSLock()
     private var stalled: [Any] = []
     private let real = DecoderService()
+    private let answerAfter: Duration?
 
-    private func stallFirst(_ reply: Any) -> Bool {
-        lock.withLock {
+    init(answerAfter: Duration? = nil) {
+        self.answerAfter = answerAfter
+    }
+
+    /// Runs `answer` now, unless this is the first request.
+    private func answer(_ reply: Any, _ answer: @escaping @Sendable () -> Void) {
+        let first = lock.withLock {
             guard stalled.isEmpty else { return false }
             stalled.append(reply)  // Kept, so XPC does not complain that the reply was dropped.
             return true
         }
+        guard first else { return answer() }
+        if let answerAfter {
+            let (seconds, attoseconds) = answerAfter.components
+            let delay = Double(seconds) + Double(attoseconds) / 1e18
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: answer)
+        }
     }
 
     func optimize(_ image: Data, quality: String, reply: @escaping @Sendable (Data?, String?, String?) -> Void) {
-        if !stallFirst(reply) { real.optimize(image, quality: quality, reply: reply) }
+        answer(reply) { self.real.optimize(image, quality: quality, reply: reply) }
     }
 
     func convert(_ image: Data, format: String, quality: String, reply: @escaping @Sendable (Data?, String?) -> Void) {
-        if !stallFirst(reply) { real.convert(image, format: format, quality: quality, reply: reply) }
+        answer(reply) { self.real.convert(image, format: format, quality: quality, reply: reply) }
     }
 
     func isOpaque(_ image: Data, reply: @escaping @Sendable (Bool, String?) -> Void) {
-        if !stallFirst(reply) { real.isOpaque(image, reply: reply) }
+        answer(reply) { self.real.isOpaque(image, reply: reply) }
     }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
-        if !stallFirst(reply) { real.decode(image, reply: reply) }
+        answer(reply) { self.real.decode(image, reply: reply) }
     }
 
     #if DEBUG
     func crashForTesting(reply: @escaping @Sendable () -> Void) {}
     func stallForTesting(seconds: Double, reply: @escaping @Sendable () -> Void) {}
     func processIDForTesting(reply: @escaping @Sendable (Int32) -> Void) {}
+    func stallsInProgressForTesting(reply: @escaping @Sendable (Int) -> Void) {}
     #endif
 }
 
@@ -158,5 +172,116 @@ extension XPCEngineTests {
 
         await #expect(throws: EngineFailure.cancelled) { try await task.value }
         #expect(ContinuousClock.now - start < .seconds(2))
+    }
+
+    @Test func aRequestWaitingForAStuckHelperReturnsAtOnceWhenCancelled() async {
+        // The helper never exits, so the next request would wait the whole watchdog.
+        let engine = InProcessHelper(StallsOnce()).engine(timeout: .milliseconds(200), helperWatchdog: .seconds(30))
+        await #expect(throws: EngineFailure.timedOut) { try await engine.decode(Fixture.minimal) }
+
+        let start = ContinuousClock.now
+        let task = Task { try await engine.decode(Fixture.minimal) }
+        try? await Task.sleep(for: .milliseconds(50))
+        task.cancel()
+
+        await #expect(throws: EngineFailure.cancelled) { try await task.value }
+        #expect(ContinuousClock.now - start < .seconds(2))
+    }
+
+    @Test func aCancelledRequestThatTheHelperFinishesDoesNotHoldUpTheNext() async throws {
+        // The helper never exits, so waiting for it would take the whole watchdog.
+        let engine = InProcessHelper(StallsOnce(answerAfter: .milliseconds(300))).engine(helperWatchdog: .seconds(30))
+        let task = Task { try await engine.decode(Fixture.minimal) }
+        try? await Task.sleep(for: .milliseconds(50))
+        task.cancel()
+        await #expect(throws: EngineFailure.cancelled) { try await task.value }
+
+        let start = ContinuousClock.now
+        let image = try await engine.decode(Fixture.minimal)
+        #expect(image.width == 1)
+        #expect(ContinuousClock.now - start < .seconds(2))
+    }
+}
+
+/// Stands in for the helper process, which serves every connection: a conversion stalls for
+/// `stall`, anything else answers at once. Records each request that reaches it on another
+/// connection while a stalled conversion is still running, which in the real helper would queue
+/// behind that work or die by its watchdog.
+final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
+    private let lock = NSLock()
+    private let stall: Duration
+    private var stalling: [ObjectIdentifier: Int] = [:]
+    private var collided = 0
+    var collisions: Int { lock.withLock { collided } }
+
+    init(stall: Duration) {
+        self.stall = stall
+    }
+
+    private func arrive() -> ObjectIdentifier {
+        let connection = ObjectIdentifier(NSXPCConnection.current()!)
+        lock.withLock {
+            if stalling.contains(where: { $0.key != connection && $0.value > 0 }) { collided += 1 }
+        }
+        return connection
+    }
+
+    func convert(_ image: Data, format: String, quality: String, reply: @escaping @Sendable (Data?, String?) -> Void) {
+        let connection = arrive()
+        lock.withLock { stalling[connection, default: 0] += 1 }
+        let (seconds, attoseconds) = stall.components
+        DispatchQueue.global().asyncAfter(deadline: .now() + Double(seconds) + Double(attoseconds) / 1e18) {
+            self.lock.withLock { self.stalling[connection, default: 1] -= 1 }
+            reply(image, nil)
+        }
+    }
+
+    func optimize(_ image: Data, quality: String, reply: @escaping @Sendable (Data?, String?, String?) -> Void) {
+        _ = arrive()
+        reply(nil, UnchangedReason.alreadyOptimal.rawValue, nil)
+    }
+
+    func isOpaque(_ image: Data, reply: @escaping @Sendable (Bool, String?) -> Void) {
+        _ = arrive()
+        reply(true, nil)
+    }
+
+    func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
+        _ = arrive()
+        reply(nil, 0, 0, "unused")
+    }
+
+    #if DEBUG
+    func crashForTesting(reply: @escaping @Sendable () -> Void) {}
+    func stallForTesting(seconds: Double, reply: @escaping @Sendable () -> Void) {}
+    func processIDForTesting(reply: @escaping @Sendable (Int32) -> Void) {}
+    func stallsInProgressForTesting(reply: @escaping @Sendable (Int) -> Void) {}
+    #endif
+}
+
+extension XPCEngineTests {
+    /// Conversions and optimizations run at once in the app (#7). Conversions here outlast the
+    /// timeout, so their connections keep being retired while other requests start. With many
+    /// requests waiting for the same stuck helper, some resume only after the first to resume has
+    /// opened a new connection and got stuck again; they must wait again, not open another.
+    @Test func noRequestReachesTheHelperWhileARetiredRequestStillRunsThere() async {
+        let helper = BusyHelper(stall: .milliseconds(20))
+        let engine = InProcessHelper(helper).engine(timeout: .milliseconds(1), helperWatchdog: .seconds(30))
+
+        await withTaskGroup(of: Void.self) { group in
+            for worker in 0..<400 {
+                group.addTask {
+                    for round in 0..<4 {
+                        if (worker + round) % 3 == 0 {
+                            _ = try? await engine.convert(Fixture.minimal, to: .png, quality: .balanced)
+                        } else {
+                            _ = try? await engine.optimize(Fixture.minimal, quality: .balanced)
+                        }
+                    }
+                }
+            }
+        }
+
+        #expect(helper.collisions == 0)
     }
 }

@@ -1,6 +1,7 @@
 import Foundation
 import ScrunchDecoderProtocol
 import ScrunchEngine
+import Synchronization
 
 /// Runs in the decoder helper: the only place the engine parses untrusted image bytes.
 /// The helper has the App Sandbox and no file or network entitlements.
@@ -100,11 +101,20 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         fatalError("crash requested for testing")
     }
 
+    /// Stalls in progress across every connection in this process.
+    private static let stalls = Mutex(0)
+
     public func stallForTesting(seconds: Double, reply: @escaping @Sendable () -> Void) {
         watched {
+            Self.stalls.withLock { $0 += 1 }
             Thread.sleep(forTimeInterval: seconds)
+            Self.stalls.withLock { $0 -= 1 }
             reply()
         }
+    }
+
+    public func stallsInProgressForTesting(reply: @escaping @Sendable (Int) -> Void) {
+        reply(Self.stalls.withLock { $0 })
     }
 
     public func processIDForTesting(reply: @escaping @Sendable (Int32) -> Void) {
