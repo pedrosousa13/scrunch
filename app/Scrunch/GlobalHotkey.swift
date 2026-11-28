@@ -11,11 +11,11 @@ final class GlobalHotkey {
         let label: String
     }
 
-    /// ⌃⌥⌘C: "compress" the clipboard.
+    /// ⌃⇧C: "compress" the clipboard.
     static let optimizeClipboard = Shortcut(
         keyCode: UInt32(kVK_ANSI_C),
-        modifiers: UInt32(controlKey | optionKey | cmdKey),
-        label: "⌃⌥⌘C"
+        modifiers: UInt32(controlKey | shiftKey),
+        label: "⌃⇧C"
     )
 
     /// False when the system refused the hotkey, for example because another app owns it.
