@@ -18,7 +18,7 @@ use crate::{Candidate, EngineError, MAX_DIMENSION, Search, check_size};
 /// The quality settings the search covers (libjpeg scale). Above 95 the files grow fast for
 /// little gain.
 const QUALITY_MIN: u8 = 30;
-const QUALITY_MAX: u8 = 95;
+pub(crate) const QUALITY_MAX: u8 = 95;
 /// Targets from this score up are tried at the top of the range first, since on photos jpegli
 /// needs a quality near 95 to reach a SSIMULACRA2 of 90. Lower targets start mid-range, which
 /// usually passes and saves a trial.
@@ -95,30 +95,56 @@ pub(crate) fn optimize(
         ColorSpace::YCbCr | ColorSpace::RGB => false,
         _ => return Ok(Search::default()),
     };
+    let markers = metadata_segments(input);
+    Ok(search(
+        &jpeg.rgb,
+        jpeg.width,
+        jpeg.height,
+        gray,
+        &markers,
+        target,
+        input.len(),
+        deadline,
+    ))
+}
+
+/// Searches jpegli quality settings for the smallest encoding of these RGB8 pixels that meets
+/// `target`. `gray` encodes one channel only. A failing output of `size_limit` bytes or more ends
+/// the search: lower quality fails the target, and higher quality is no smaller.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn search(
+    rgb: &[u8],
+    width: u32,
+    height: u32,
+    gray: bool,
+    markers: &[(u8, Vec<u8>)],
+    target: f64,
+    size_limit: usize,
+    deadline: &Deadline,
+) -> Search {
     let luma: Vec<u8>;
     let image = Image {
         pixels: if gray {
-            luma = jpeg.rgb.iter().step_by(3).copied().collect();
+            luma = rgb.iter().step_by(3).copied().collect();
             &luma
         } else {
-            &jpeg.rgb
+            rgb
         },
-        width: jpeg.width,
-        height: jpeg.height,
+        width,
+        height,
         gray,
     };
-    let pixels: &[Srgb<u8>] = from_component_slice(&jpeg.rgb);
-    let markers = metadata_segments(input);
+    let pixels: &[Srgb<u8>] = from_component_slice(rgb);
     if !deadline.allows(Duration::ZERO) {
-        return Ok(Search::default());
+        return Search::default();
     }
     // The first two trials' encodes run alongside the metric's reference side, which takes
     // about as long: three single-threaded jobs at once.
     let first_mid = (QUALITY_MIN + QUALITY_MAX).div_ceil(2);
     let (scorer, encode_time, mut prepared) = std::thread::scope(|scope| {
-        let mid = scope.spawn(|| encode(&image, first_mid, &markers));
-        let top = scope.spawn(|| timed(|| encode(&image, QUALITY_MAX, &markers)));
-        let scorer = Scorer::new(pixels, jpeg.width, jpeg.height, deadline);
+        let mid = scope.spawn(|| encode(&image, first_mid, markers));
+        let top = scope.spawn(|| timed(|| encode(&image, QUALITY_MAX, markers)));
+        let scorer = Scorer::new(pixels, width, height, deadline);
         let (top, encode_time) = top.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
         let mid = mid.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
         (
@@ -128,7 +154,7 @@ pub(crate) fn optimize(
         )
     });
     let Some(scorer) = scorer else {
-        return Ok(Search::default());
+        return Search::default();
     };
 
     // A trial is an encode, unless it was prepared above, then a decode and a score.
@@ -146,7 +172,7 @@ pub(crate) fn optimize(
         }
         let encoded = match ready {
             Some(i) => prepared.swap_remove(i).1,
-            None => encode(&image, quality, &markers),
+            None => encode(&image, quality, markers),
         };
         let Ok(bytes) = encoded else {
             return Trial::EncodeFailed;
@@ -195,7 +221,7 @@ pub(crate) fn optimize(
             lo = quality;
             // Higher quality only makes the file bigger, and lower quality fails the target:
             // when this failing output is already no smaller than the input, nothing can be.
-            if candidate.bytes.len() >= input.len() {
+            if candidate.bytes.len() >= size_limit {
                 break;
             }
         }
@@ -208,7 +234,7 @@ pub(crate) fn optimize(
         };
     }
     search.candidates.extend(best);
-    Ok(search)
+    search
 }
 
 /// How one trial ended.
@@ -222,7 +248,7 @@ enum Trial {
 /// the orientation, ICC profile, XMP, IPTC) and comments. Leaves out APP0 (JFIF), which jpegli
 /// writes itself, and APP14 (Adobe), whose color transform flag would not match the new data.
 /// Only called on input zune-jpeg decoded; every length is still checked.
-fn metadata_segments(input: &[u8]) -> Vec<(u8, Vec<u8>)> {
+pub(crate) fn metadata_segments(input: &[u8]) -> Vec<(u8, Vec<u8>)> {
     let mut segments = Vec::new();
     let mut rest = input.get(2..).unwrap_or_default();
     // Each marker is one or more 0xFF fill bytes, then the marker code.

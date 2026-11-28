@@ -7,6 +7,11 @@ import Foundation
     /// raw value and no error when the image stays as it is; or with an error alone.
     /// `quality` is a `QualityPreset` raw value.
     func optimize(_ image: Data, quality: String, reply: @escaping @Sendable (Data?, String?, String?) -> Void)
+    /// Replies with the smallest image in `format` (an `ImageType` raw value) that meets
+    /// `quality`, converting when the input is in the other format; or with an error alone.
+    func convert(_ image: Data, format: String, quality: String, reply: @escaping @Sendable (Data?, String?) -> Void)
+    /// Replies whether every pixel is opaque (JPEGs always are), or with an error.
+    func isOpaque(_ image: Data, reply: @escaping @Sendable (Bool, String?) -> Void)
     /// Replies with RGBA8 pixels and the image width and height.
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void)
     #if DEBUG
@@ -34,6 +39,12 @@ public enum DecoderHelper {
     /// 0.2 s (Lossless) to 0.9 s (Smallest), and a 12 MP JPEG 0.65 s (#5). The 150 ms target in
     /// #17 is not reachable at this size: one SSIMULACRA2 score alone takes about 0.2 s.
     public static let optimizerBudget: Duration = .seconds(1)
+}
+
+/// The image formats Scrunch works with, by pasteboard type identifier.
+public enum ImageType: String, CaseIterable, Sendable {
+    case png = "public.png"
+    case jpeg = "public.jpeg"
 }
 
 /// Why the helper left an image as it was.

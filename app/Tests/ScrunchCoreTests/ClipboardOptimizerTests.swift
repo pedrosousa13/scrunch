@@ -7,6 +7,7 @@ actor FakePasteboard: Pasteboard {
     private(set) var imageType: ImageType
     private(set) var types: [[String]]
     private(set) var writeCount = 0
+    private(set) var promise: PromisedFormats?
     private var changeCount = 0
     /// Simulates another app copying this PNG right after the optimizer reads the item types.
     private var copiedByAnotherAppAfterTypes: Data?
@@ -43,8 +44,9 @@ actor FakePasteboard: Pasteboard {
         return result
     }
 
-    func replaceImage(_ data: Data, type: ImageType, ifChangeCountIs expected: Int) -> Bool {
+    func replaceImage(_ data: Data, type: ImageType, promising: PromisedFormats?, ifChangeCountIs expected: Int) -> Bool {
         guard changeCount == expected else { return false }
+        self.promise = promising
         image = data
         imageType = type
         types = [[type.rawValue, ClipboardPolicy.markerType]]
@@ -68,6 +70,14 @@ struct Unchanged: Engine {
         .unchanged(reason)
     }
 
+    func convert(_ image: Data, to format: ImageType, quality: QualityPreset) async throws(EngineFailure) -> Data {
+        fatalError("not used")
+    }
+
+    func isOpaque(_ image: Data) async throws(EngineFailure) -> Bool {
+        fatalError("not used")
+    }
+
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
         fatalError("not used")
     }
@@ -80,6 +90,14 @@ actor QualitySpy: Engine {
     func optimize(_ image: Data, quality: QualityPreset) async throws(EngineFailure) -> OptimizeOutcome {
         qualities.append(quality)
         return try await LocalEngine().optimize(image, quality: quality)
+    }
+
+    nonisolated func convert(_ image: Data, to format: ImageType, quality: QualityPreset) async throws(EngineFailure) -> Data {
+        fatalError("not used")
+    }
+
+    nonisolated func isOpaque(_ image: Data) async throws(EngineFailure) -> Bool {
+        fatalError("not used")
     }
 
     nonisolated func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
@@ -97,6 +115,29 @@ actor QualitySpy: Engine {
         #expect(written.count < Fixture.compressible.count)
         #expect(await pasteboard.writeCount == 1)
         #expect(outcome == .replaced(before: Fixture.compressible.count, after: written.count))
+    }
+
+    @Test func everyFormatIsPromisedFromTheOriginalWhenAPasteContextIsGiven() async throws {
+        let pasteboard = FakePasteboard(png: Fixture.compressible)
+        let context = PasteContext { nil }
+
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), pasteContext: context).run(quality: .balanced)
+
+        let promise = try #require(await pasteboard.promise)
+        #expect(promise.copied == .png)
+        #expect(promise.promisedTypes == [.png, .jpeg])
+        #expect(promise.data(for: .png) == (await pasteboard.png))
+        #expect(promise.original == Fixture.compressible)
+        #expect(promise.data(for: .jpeg)?.starts(with: [0xFF, 0xD8, 0xFF]) == true)
+    }
+
+    @Test func nothingIsPromisedWithoutAPasteContext() async {
+        let pasteboard = FakePasteboard(png: Fixture.compressible)
+
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine()).run(quality: .balanced)
+
+        #expect(await pasteboard.writeCount == 1)
+        #expect(await pasteboard.promise == nil)
     }
 
     @Test func pngIsLeftUntouchedWhenItDoesNotGetSmaller() async {

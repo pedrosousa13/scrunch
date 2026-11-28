@@ -1,0 +1,302 @@
+import AppKit
+import ScrunchCore
+import Synchronization
+import Testing
+
+let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+let jpegSignature: [UInt8] = [0xFF, 0xD8, 0xFF]
+
+/// Converts after `delay` into a stand-in image: the format's signature, then the preset.
+/// Records each request.
+final class FakeConverter: Engine, Sendable {
+    let delay: Duration
+    let fails: Bool
+    private let requests = Mutex<[String]>([])
+
+    init(delay: Duration = .zero, fails: Bool = false) {
+        self.delay = delay
+        self.fails = fails
+    }
+
+    /// Each request as "<type> <preset>".
+    var recorded: [String] { requests.withLock { $0 } }
+
+    static func image(_ format: ImageType, _ quality: QualityPreset) -> Data {
+        Data(format == .png ? pngSignature : jpegSignature) + Data(quality.rawValue.utf8)
+    }
+
+    func convert(_ image: Data, to format: ImageType, quality: QualityPreset) async throws(EngineFailure) -> Data {
+        requests.withLock { $0.append("\(format.rawValue) \(quality.rawValue)") }
+        try? await Task.sleep(for: delay)
+        if fails || Task.isCancelled { throw .rejected("cannot convert") }
+        return Self.image(format, quality)
+    }
+
+    func optimize(_ image: Data, quality: QualityPreset) async throws(EngineFailure) -> OptimizeOutcome {
+        fatalError("not used")
+    }
+
+    func isOpaque(_ image: Data) async throws(EngineFailure) -> Bool { true }
+
+    func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
+        fatalError("not used")
+    }
+}
+
+final class Frontmost: Sendable {
+    let app = Mutex<String?>(nil)
+    func set(_ bundleID: String?) { app.withLock { $0 = bundleID } }
+    func callAsFunction() -> String? { app.withLock { $0 } }
+}
+
+/// Runs against private named pasteboards, never the general one. On the main actor, as AppKit
+/// asks for promised data at paste time.
+@MainActor
+@Suite(.serialized) struct PromisedFormatsTests {
+    static let figma = "com.figma.Desktop"
+    let frontmost = Frontmost()
+
+    private func withPrivatePasteboard(_ body: (NSPasteboard) async throws -> Void) async rethrows {
+        let pasteboard = NSPasteboard(name: .init("scrunch-test-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        try await body(pasteboard)
+    }
+
+    /// Copies `original` with a caption, then writes it the way the optimizer does: every image
+    /// type promised, `optimized` as the copied type at the preset.
+    @discardableResult
+    private func copyAndWrite(
+        _ original: Data, type: ImageType, optimized: Data? = nil, opaque: Bool = true, engine: any Engine,
+        waitBudget: Duration = PasteContext.defaultWaitBudget, to nsPasteboard: NSPasteboard
+    ) async -> (PromisedFormats, SystemPasteboard) {
+        let item = NSPasteboardItem()
+        item.setData(original, forType: .init(type.rawValue))
+        item.setString("caption", forType: .string)
+        nsPasteboard.clearContents()
+        nsPasteboard.writeObjects([item])
+        let frontmost = self.frontmost
+        let context = PasteContext(waitBudget: waitBudget) { frontmost() }
+        let promise = PromisedFormats(
+            original: original, copied: type, optimized: optimized ?? FakeConverter.image(type, .balanced),
+            opaque: opaque, quality: .balanced, engine: engine, context: context
+        )
+        let pasteboard = SystemPasteboard(name: nsPasteboard.name)
+        let written = await pasteboard.replaceImage(
+            optimized ?? FakeConverter.image(type, .balanced), type: type, promising: promise,
+            ifChangeCountIs: nsPasteboard.changeCount
+        )
+        #expect(written)
+        return (promise, pasteboard)
+    }
+
+    private func item(_ nsPasteboard: NSPasteboard) throws -> NSPasteboardItem {
+        try #require(nsPasteboard.pasteboardItems?.first)
+    }
+
+    private func timed<T>(_ body: () -> T) -> (T, Duration) {
+        let start = ContinuousClock.now
+        let result = body()
+        return (result, ContinuousClock.now - start)
+    }
+
+    // MARK: What is on the clipboard
+
+    @Test func bothFormatsArePromisedWithTheCaptionAndTheMarker() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            await copyAndWrite(Fixture.compressible, type: .png, engine: FakeConverter(), to: nsPasteboard)
+
+            let item = try item(nsPasteboard)
+
+            #expect(item.types.contains(.png))
+            #expect(item.types.contains(.init("public.jpeg")))
+            #expect(item.string(forType: .string) == "caption")
+            #expect(item.types.contains(.init(ClipboardPolicy.markerType)))
+        }
+    }
+
+    @Test func aTransparentPNGIsNeverPromisedAsAJPEG() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            await copyAndWrite(Fixture.compressible, type: .png, opaque: false, engine: FakeConverter(), to: nsPasteboard)
+
+            let item = try item(nsPasteboard)
+
+            #expect(item.types.contains(.png))
+            #expect(!item.types.contains(.init("public.jpeg")))
+        }
+    }
+
+    // MARK: Which bytes a paste gets
+
+    @Test func anUnknownAppGetsTheCopiedFormatAsOptimized() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            let optimized = Data(pngSignature) + Data("optimized".utf8)
+            await copyAndWrite(Fixture.compressible, type: .png, optimized: optimized, engine: FakeConverter(), to: nsPasteboard)
+
+            let item = try item(nsPasteboard)
+
+            #expect(item.data(forType: .png) == optimized)
+        }
+    }
+
+    @Test func theFirstPasteTargetChoosesAndLaterPastesGetTheSameBytes() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.figma)
+            await copyAndWrite(Fixture.compressible, type: .png, engine: FakeConverter(), to: nsPasteboard)
+            let item = try item(nsPasteboard)
+
+            let first = item.data(forType: .png)
+            frontmost.set(nil)
+            let second = item.data(forType: .png)
+
+            #expect(first == Fixture.compressible)
+            #expect(second == first)
+        }
+    }
+
+    @Test func aLosslessPNGOfAPNGCopyIsTheOriginalAtOnce() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.figma)
+            let engine = FakeConverter(delay: .seconds(3))
+            await copyAndWrite(Fixture.compressible, type: .png, engine: engine, to: nsPasteboard)
+
+            let item = try item(nsPasteboard)
+            let (png, elapsed) = timed { item.data(forType: .png) }
+
+            #expect(png == Fixture.compressible)
+            #expect(elapsed < .milliseconds(50))
+        }
+    }
+
+    @Test func anotherTypeThatIsNotReadyInTimeGetsNothing() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            await copyAndWrite(
+                Fixture.compressible, type: .png, engine: FakeConverter(delay: .seconds(3)),
+                waitBudget: .milliseconds(100), to: nsPasteboard
+            )
+
+            let item = try item(nsPasteboard)
+            let (jpeg, elapsed) = timed { item.data(forType: .init("public.jpeg")) }
+
+            #expect(jpeg == nil)
+            #expect(elapsed < .seconds(1))
+        }
+    }
+
+    @Test func anotherTypeThatFailsGetsNothing() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            await copyAndWrite(Fixture.photoJPEG, type: .jpeg, engine: FakeConverter(fails: true), to: nsPasteboard)
+
+            let item = try item(nsPasteboard)
+
+            #expect(item.data(forType: .png) == nil)
+        }
+    }
+
+    // MARK: The real path, through the decoder helper
+
+    @Test(arguments: [ImageType.png, .jpeg])
+    func everyTypeGetsBytesOfThatTypeOrNothing(copied: ImageType) async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            let original = copied == .png ? Fixture.compressible : Fixture.photoJPEG
+            for target in [nil, Self.figma, "com.tinyspeck.slackmacgap"] {
+                frontmost.set(target)
+                await copyAndWrite(original, type: copied, optimized: original, engine: InProcessHelper().engine(), to: nsPasteboard)
+                let item = try item(nsPasteboard)
+
+                for type in ImageType.allCases {
+                    guard let data = item.data(forType: .init(type.rawValue)) else { continue }
+                    #expect(data.starts(with: type == .png ? pngSignature : jpegSignature), "\(type) for \(target ?? "unknown")")
+                }
+            }
+        }
+    }
+
+    /// Also shows the main thread waiting on the helper does not deadlock.
+    @Test func aLosslessPNGOfAJPEGIsWarmedForFigmaAndServedWithinTheDefaultBudget() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.figma)
+            let engine = InProcessHelper().engine()
+            await copyAndWrite(Fixture.photoJPEG, type: .jpeg, optimized: Fixture.photoJPEG, engine: engine, to: nsPasteboard)
+
+            let item = try item(nsPasteboard)
+            let (png, elapsed) = timed { item.data(forType: .png) }
+
+            let pasted = try #require(png)
+            #expect(pasted.starts(with: pngSignature))
+            #expect(try await engine.decode(pasted) == engine.decode(Fixture.photoJPEG))
+            #expect(elapsed < PasteContext.defaultWaitBudget)
+            print("Figma-style lossless PNG paste of the JPEG fixture, right after the copy: \(elapsed)")
+        }
+    }
+
+    // MARK: Scrunch's own reads, quitting and moving on
+
+    @Test func scrunchReadsItsOwnClipboardFromMemoryWithoutWaiting() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.figma)
+            let engine = FakeConverter(delay: .seconds(3))
+            let (_, pasteboard) = await copyAndWrite(Fixture.compressible, type: .png, engine: engine, to: nsPasteboard)
+
+            let start = ContinuousClock.now
+            let read = try #require(await pasteboard.readImage())
+
+            #expect(ContinuousClock.now - start < .milliseconds(100))
+            #expect(read.data == Fixture.compressible)
+            #expect(read.type == .png)
+        }
+    }
+
+    @Test func quittingResolvesPromisesWithWhatIsReadyWithoutWaiting() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            let optimized = Data(pngSignature) + Data("optimized".utf8)
+            let (_, pasteboard) = await copyAndWrite(
+                Fixture.compressible, type: .png, optimized: optimized, engine: FakeConverter(delay: .seconds(3)), to: nsPasteboard
+            )
+
+            let ((), elapsed) = timed { pasteboard.resolvePromises() }
+
+            #expect(elapsed < .milliseconds(100))
+            let item = try item(nsPasteboard)
+            #expect(item.data(forType: .png) == optimized)
+            #expect(item.data(forType: .init("public.jpeg")) == nil)
+        }
+    }
+
+    @Test func aCopyThatRacesInBetweenClearingAndWritingIsNotTakenForScrunchs() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            let item = NSPasteboardItem()
+            item.setData(Fixture.compressible, forType: .png)
+            nsPasteboard.clearContents()
+            nsPasteboard.writeObjects([item])
+            let pasteboard = SystemPasteboard(name: nsPasteboard.name)
+            let name = nsPasteboard.name
+            await pasteboard.afterClearingForTesting {
+                let racer = NSPasteboard(name: name)
+                racer.clearContents()
+                racer.setString("copied meanwhile", forType: .string)
+            }
+            let context = PasteContext { nil }
+            let promise = PromisedFormats(
+                original: Fixture.compressible, copied: .png, optimized: FakeConverter.image(.png, .balanced),
+                opaque: true, quality: .balanced, engine: FakeConverter(), context: context
+            )
+
+            _ = await pasteboard.replaceImage(Data(), type: .png, promising: promise, ifChangeCountIs: nsPasteboard.changeCount)
+
+            // Scrunch's own write would be read from memory, as the original.
+            let read = try #require(await pasteboard.readImage())
+            #expect(read.data != Fixture.compressible)
+        }
+    }
+
+    @Test func aNewCopyFreesTheOriginal() async {
+        await withPrivatePasteboard { nsPasteboard in
+            let (promise, _) = await copyAndWrite(Fixture.compressible, type: .png, engine: FakeConverter(), to: nsPasteboard)
+
+            nsPasteboard.clearContents()
+            nsPasteboard.setString("copied meanwhile", forType: .string)
+
+            #expect(promise.isFinished)
+        }
+    }
+}

@@ -19,6 +19,23 @@ struct LocalEngine: Engine {
         }
     }
 
+    func convert(_ image: Data, to format: ImageType, quality: QualityPreset) async throws(EngineFailure) -> Data {
+        let target: ImageFormat = format == .png ? .png : .jpeg
+        do {
+            return try ScrunchEngine.convert(input: image, format: target, options: OptimizeOptions(quality: quality.engineQuality, timeBudgetMs: nil))
+        } catch {
+            throw .rejected("\(error)")
+        }
+    }
+
+    func isOpaque(_ image: Data) async throws(EngineFailure) -> Bool {
+        do {
+            return try ScrunchEngine.isOpaque(input: image)
+        } catch {
+            throw .rejected("\(error)")
+        }
+    }
+
     func decode(_ image: Data) async throws(EngineFailure) -> ScrunchCore.DecodedImage {
         fatalError("not used")
     }

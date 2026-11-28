@@ -5,6 +5,7 @@ import Foundation
 public struct Settings: @unchecked Sendable {
     private static let automaticModeKey = "automaticMode"
     private static let qualityKey = "quality"
+    private static let pasteTargetFormatsKey = "pasteTargetFormats"
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
@@ -21,5 +22,12 @@ public struct Settings: @unchecked Sendable {
     public var quality: QualityPreset {
         get { defaults.string(forKey: Self.qualityKey).flatMap(QualityPreset.init) ?? .balanced }
         nonmutating set { defaults.set(newValue.rawValue, forKey: Self.qualityKey) }
+    }
+
+    /// "Give each app the best format it accepts": promise every format, made for the app
+    /// that pastes. On unless the user turned it off.
+    public var pasteTargetFormats: Bool {
+        get { defaults.object(forKey: Self.pasteTargetFormatsKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.pasteTargetFormatsKey) }
     }
 }

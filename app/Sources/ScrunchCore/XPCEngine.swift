@@ -65,6 +65,26 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         }
     }
 
+    public func convert(_ image: Data, to format: ImageType, quality: QualityPreset) async throws(EngineFailure) -> Data {
+        try await call { helper, finish in
+            helper.convert(image, format: format.rawValue, quality: quality.rawValue) { data, error in
+                if let data, error == nil {
+                    finish(.success(data))
+                } else {
+                    finish(.failure(.rejected(error ?? "the decoder sent no image")))
+                }
+            }
+        }
+    }
+
+    public func isOpaque(_ image: Data) async throws(EngineFailure) -> Bool {
+        try await call { helper, finish in
+            helper.isOpaque(image) { opaque, error in
+                finish(error.map { .failure(.rejected($0)) } ?? .success(opaque))
+            }
+        }
+    }
+
     public func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
         try await call { helper, finish in
             helper.decode(image) { rgba, width, height, error in

@@ -20,12 +20,17 @@ public enum ClipboardOutcome: Equatable, Sendable {
 public struct ClipboardOptimizer: Sendable {
     private let pasteboard: any Pasteboard
     private let engine: any Engine
+    private let pasteContext: PasteContext?
 
-    /// - Parameter engine: in the app, an `XPCEngine`, so clipboard bytes are parsed only in
-    ///   the sandboxed decoder helper.
-    public init(pasteboard: any Pasteboard, engine: any Engine) {
+    /// - Parameters:
+    ///   - engine: in the app, an `XPCEngine`, so clipboard bytes are parsed only in the
+    ///     sandboxed decoder helper.
+    ///   - pasteContext: when set, every format is promised instead of written, made for
+    ///     the app that pastes them (`PromisedFormats`).
+    public init(pasteboard: any Pasteboard, engine: any Engine, pasteContext: PasteContext? = nil) {
         self.pasteboard = pasteboard
         self.engine = engine
+        self.pasteContext = pasteContext
     }
 
     /// Automatic mode: optimizes only when `ClipboardPolicy` allows it.
@@ -62,10 +67,22 @@ public struct ClipboardOptimizer: Sendable {
         case let .success(.unchanged(reason)):
             return .unchanged(size: input.count, reason: reason)
         case let .success(.smaller(optimized)):
-            guard await pasteboard.replaceImage(optimized, type: image.type, ifChangeCountIs: changeCount) else {
+            let promise = await promisedFormats(original: image, optimized: optimized, quality: quality)
+            guard await pasteboard.replaceImage(optimized, type: image.type, promising: promise, ifChangeCountIs: changeCount) else {
                 return .clipboardChanged
             }
             return .replaced(before: input.count, after: optimized.count)
         }
+    }
+
+    /// Every format the image can be pasted as, when there is a paste context. A PNG whose
+    /// transparency is unknown is not promised as a JPEG.
+    private func promisedFormats(original: ClipboardImage, optimized: Data, quality: QualityPreset) async -> PromisedFormats? {
+        guard let pasteContext else { return nil }
+        let opaque = original.type == .jpeg ? true : ((try? await engine.isOpaque(original.data)) ?? false)
+        return PromisedFormats(
+            original: original.data, copied: original.type, optimized: optimized, opaque: opaque,
+            quality: quality, engine: engine, context: pasteContext
+        )
     }
 }

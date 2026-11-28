@@ -38,6 +38,20 @@ import Testing
         }
     }
 
+    @Test func pasteTargetFormatsAreOnByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).pasteTargetFormats)
+        }
+    }
+
+    @Test func turningPasteTargetFormatsOffIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).pasteTargetFormats = false
+
+            #expect(!Settings(defaults: defaults).pasteTargetFormats)
+        }
+    }
+
     @Test func pausingAutomaticModeIsRemembered() {
         withPrivateDefaults { defaults in
             Settings(defaults: defaults).automaticMode = false

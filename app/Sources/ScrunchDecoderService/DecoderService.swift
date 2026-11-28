@@ -50,6 +50,40 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         }
     }
 
+    public func convert(_ image: Data, format: String, quality: String, reply: @escaping @Sendable (Data?, String?) -> Void) {
+        watched {
+            guard let preset = QualityPreset(rawValue: quality) else {
+                reply(nil, "unknown quality preset \(quality)")
+                return
+            }
+            let target: ImageFormat
+            switch ImageType(rawValue: format) {
+            case .png: target = .png
+            case .jpeg: target = .jpeg
+            case nil:
+                reply(nil, "unknown image format \(format)")
+                return
+            }
+            do {
+                let budget = UInt64(DecoderHelper.optimizerBudget / .milliseconds(1))
+                let options = OptimizeOptions(quality: preset.engineQuality, timeBudgetMs: budget)
+                reply(try ScrunchEngine.convert(input: image, format: target, options: options), nil)
+            } catch {
+                reply(nil, Self.message(error))
+            }
+        }
+    }
+
+    public func isOpaque(_ image: Data, reply: @escaping @Sendable (Bool, String?) -> Void) {
+        watched {
+            do {
+                reply(try ScrunchEngine.isOpaque(input: image), nil)
+            } catch {
+                reply(false, Self.message(error))
+            }
+        }
+    }
+
     public func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
         watched {
             do {
@@ -94,6 +128,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         case let EngineError.InvalidJpeg(reason): return "not a valid JPEG: \(reason)"
         case EngineError.UnsupportedFormat: return "not an image format Scrunch decodes"
         case let EngineError.ImageTooLarge(width, height): return "image is \(width)×\(height), too large"
+        case let EngineError.CannotConvert(reason): return "cannot convert: \(reason)"
         default: return "engine error: \(error.localizedDescription)"
         }
     }

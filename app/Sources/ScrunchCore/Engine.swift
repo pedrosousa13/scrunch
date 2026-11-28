@@ -46,6 +46,11 @@ public enum EngineFailure: Error, Equatable, Sendable {
 public protocol Engine: Sendable {
     /// Shrinks a PNG or JPEG as far as `quality` allows, keeping its format.
     func optimize(_ image: Data, quality: QualityPreset) async throws(EngineFailure) -> OptimizeOutcome
+    /// The smallest image in `format` that meets `quality`, converted from the other format when
+    /// needed. Unlike `optimize`, the result may be larger than the input.
+    func convert(_ image: Data, to format: ImageType, quality: QualityPreset) async throws(EngineFailure) -> Data
+    /// Whether every pixel is opaque, so the image can become a JPEG without losing anything.
+    func isOpaque(_ image: Data) async throws(EngineFailure) -> Bool
     /// Decodes the first frame of an image to RGBA8.
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage
 }

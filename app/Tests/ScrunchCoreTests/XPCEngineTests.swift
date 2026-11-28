@@ -38,6 +38,29 @@ final class InProcessHelper: NSObject, NSXPCListenerDelegate, @unchecked Sendabl
         #expect(image.height == 64)
         #expect(image.rgba.count == 64 * 64 * 4)
     }
+
+    @Test func convertsAJPEGToAPNGWithTheSamePixels() async throws {
+        let engine = InProcessHelper().engine()
+
+        let png = try await engine.convert(Fixture.photoJPEG, to: .png, quality: .lossless)
+
+        #expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+        #expect(try await engine.decode(png) == engine.decode(Fixture.photoJPEG))
+    }
+
+    @Test func reportsWhetherAnImageIsOpaque() async throws {
+        let engine = InProcessHelper().engine()
+
+        #expect(try await engine.isOpaque(Fixture.compressible))
+        #expect(try await engine.isOpaque(Fixture.photoJPEG))
+        await #expect(throws: EngineFailure.self) { try await engine.isOpaque(Data("x".utf8)) }
+    }
+
+    @Test func aConversionTheEngineRefusesFails() async {
+        await #expect(throws: EngineFailure.self) {
+            try await InProcessHelper().engine().convert(Data("not an image".utf8), to: .jpeg, quality: .balanced)
+        }
+    }
 }
 
 /// Never answers its first request; answers later ones like the real helper.
@@ -56,6 +79,14 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimize(_ image: Data, quality: String, reply: @escaping @Sendable (Data?, String?, String?) -> Void) {
         if !stallFirst(reply) { real.optimize(image, quality: quality, reply: reply) }
+    }
+
+    func convert(_ image: Data, format: String, quality: String, reply: @escaping @Sendable (Data?, String?) -> Void) {
+        if !stallFirst(reply) { real.convert(image, format: format, quality: quality, reply: reply) }
+    }
+
+    func isOpaque(_ image: Data, reply: @escaping @Sendable (Bool, String?) -> Void) {
+        if !stallFirst(reply) { real.isOpaque(image, reply: reply) }
     }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
