@@ -1,0 +1,1312 @@
+<title>Scrunch Mockups</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&family=Hanken+Grotesk:wght@400;500;600&display=swap');
+
+:root {
+  --paper: #EEF1F4;
+  --card: #FFFFFF;
+  --card2: #F6F8FA;
+  --ink: #1A1D23;
+  --muted: #5E6673;
+  --line: #D5DBE2;
+  --mark: #B37400;
+  --focus: #0A64D8;
+  --display: "Bricolage Grotesque", "Avenir Next Condensed", "Arial Narrow", system-ui, sans-serif;
+  --body: "Hanken Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #15181D;
+    --card: #1D2128;
+    --card2: #232831;
+    --ink: #ECEFF3;
+    --muted: #9BA4B1;
+    --line: #2F353F;
+    --mark: #FFC23D;
+    --focus: #6AA8FF;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #15181D;
+  --card: #1D2128;
+  --card2: #232831;
+  --ink: #ECEFF3;
+  --muted: #9BA4B1;
+  --line: #2F353F;
+  --mark: #FFC23D;
+  --focus: #6AA8FF;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--body);
+  font-size: 15px;
+  line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 1440px; margin: 0 auto; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+
+/* ---------- page header ---------- */
+.masthead { display: grid; gap: 18px; margin-bottom: 40px; }
+h1 {
+  font-family: var(--display);
+  font-variation-settings: "wdth" 75;
+  font-stretch: 75%;
+  font-weight: 800;
+  font-size: clamp(56px, 13vw, 148px);
+  line-height: .82;
+  letter-spacing: -0.035em;
+  margin: 0;
+}
+h1 small {
+  display: block;
+  font-size: .3em;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  font-variation-settings: "wdth" 100;
+  font-stretch: 100%;
+  margin-top: .5em;
+  color: var(--muted);
+}
+.lede { font-size: 19px; max-width: 52ch; margin: 0; }
+.legend {
+  display: flex; flex-wrap: wrap; gap: 8px 10px;
+  margin: 0; padding: 0; list-style: none;
+  font-size: 13px; color: var(--muted);
+}
+.legend li {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 12px;
+  background: var(--card);
+}
+.legend b { color: var(--ink); font-weight: 600; }
+.toc { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; padding: 0; list-style: none; font-size: 14px; }
+.toc a { color: var(--ink); text-underline-offset: 3px; text-decoration-color: var(--line); }
+.toc a:hover { text-decoration-color: var(--ink); }
+
+/* ---------- sections ---------- */
+h2 {
+  font-family: var(--display);
+  font-variation-settings: "wdth" 85;
+  font-stretch: 85%;
+  font-weight: 700;
+  font-size: clamp(30px, 5vw, 44px);
+  line-height: 1;
+  letter-spacing: -0.02em;
+  margin: 0 0 6px;
+}
+h2 .n { color: var(--mark); margin-right: .25em; }
+.sec-intro { color: var(--muted); margin: 0 0 28px; max-width: 66ch; }
+section { scroll-margin-top: 24px; }
+section + section { margin-top: 80px; }
+
+.opt {
+  border-top: 2px solid var(--ink);
+  padding-top: 16px;
+  margin-bottom: 44px;
+}
+h3 {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 22px;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+.states { margin: 4px 0 16px; color: var(--muted); max-width: 72ch; font-size: 14px; }
+.states b { color: var(--ink); font-weight: 600; }
+
+.pair {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+}
+.pair.mid  { grid-template-columns: repeat(auto-fit, minmax(min(100%, 470px), 1fr)); }
+.pair.wide { grid-template-columns: repeat(auto-fit, minmax(min(100%, 668px), 1fr)); }
+.col { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.col-cap { font-size: 13px; color: var(--muted); margin: 0; }
+.xs { overflow-x: auto; border-radius: 14px; }
+
+/* ---------- mock scenes ---------- */
+.scene {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--fg);
+  isolation: isolate;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.scene.menu-scene { display: flex; justify-content: flex-end; align-items: flex-start; padding: 31px 10px 26px; min-width: 330px; }
+.scene.cap-scene  { display: flex; justify-content: flex-end; align-items: flex-start; padding: 36px 10px 26px; min-width: 330px; }
+.scene.win-scene  { display: flex; justify-content: center; align-items: center; padding: 28px 14px; }
+.scene.dock-scene { display: flex; justify-content: center; align-items: flex-end; padding: 60px 14px 10px; min-width: 340px; }
+
+.t-light {
+  --fg: #1D1D1F; --fg2: rgba(60,60,67,.66); --fg3: rgba(60,60,67,.36);
+  --glass: rgba(255,255,255,.44); --brd: rgba(255,255,255,.62);
+  --spec: rgba(255,255,255,.95); --edge: rgba(0,0,0,.10);
+  --mb: rgba(255,255,255,.26); --sep: rgba(0,0,0,.10);
+  --sw: rgba(120,120,128,.26); --ichl: rgba(255,255,255,.45);
+  --sheen: .55; --chip: rgba(255,255,255,.5);
+  --acc: #007AFF; --on-acc: #FFFFFF; --acc-soft: rgba(0,122,255,.12);
+  --warn: #FF9500;
+  --win: rgba(242,242,246,.84); --group: rgba(255,255,255,.78); --grpbrd: rgba(0,0,0,.07);
+  --ctl: rgba(255,255,255,.95); --ctlbrd: rgba(0,0,0,.12); --field: rgba(255,255,255,.92);
+  --sel: rgba(0,0,0,.075);
+  background:
+    linear-gradient(112deg, transparent 54%, rgba(255,255,255,.55) 54% 59%, transparent 59%),
+    radial-gradient(circle at 80% 34%, #FFD36E 0 17%, transparent 17.4%),
+    radial-gradient(circle at 18% 88%, #FF7FA8 0 14%, transparent 14.4%),
+    radial-gradient(60% 90% at 6% 0%, #7FD1FF, transparent 62%),
+    radial-gradient(70% 90% at 96% 100%, #FF9EC2, transparent 62%),
+    radial-gradient(50% 70% at 46% 76%, #8CF0C8, transparent 70%),
+    linear-gradient(135deg, #9DB8FF, #FFC9A8);
+}
+.t-dark {
+  --fg: #F5F5F7; --fg2: rgba(235,235,245,.62); --fg3: rgba(235,235,245,.32);
+  --glass: rgba(30,30,38,.42); --brd: rgba(255,255,255,.16);
+  --spec: rgba(255,255,255,.38); --edge: rgba(0,0,0,.45);
+  --mb: rgba(0,0,0,.22); --sep: rgba(255,255,255,.12);
+  --sw: rgba(120,120,128,.4); --ichl: rgba(255,255,255,.2);
+  --sheen: .22; --chip: rgba(255,255,255,.12);
+  --acc: #0A84FF; --on-acc: #FFFFFF; --acc-soft: rgba(10,132,255,.2);
+  --warn: #FF9F0A;
+  --win: rgba(32,32,36,.84); --group: rgba(255,255,255,.055); --grpbrd: rgba(255,255,255,.08);
+  --ctl: rgba(255,255,255,.14); --ctlbrd: rgba(255,255,255,.1); --field: rgba(0,0,0,.26);
+  --sel: rgba(255,255,255,.1);
+  background:
+    linear-gradient(112deg, transparent 54%, rgba(255,255,255,.14) 54% 59%, transparent 59%),
+    radial-gradient(circle at 80% 34%, #FF6A3D 0 17%, transparent 17.4%),
+    radial-gradient(circle at 18% 88%, #C2287A 0 14%, transparent 14.4%),
+    radial-gradient(60% 90% at 6% 0%, #2D5BFF, transparent 62%),
+    radial-gradient(70% 90% at 96% 100%, #8A1E6A, transparent 62%),
+    radial-gradient(50% 70% at 46% 76%, #0FA3A3, transparent 70%),
+    linear-gradient(135deg, #0B1230, #1A0F2E);
+}
+
+.glass {
+  position: relative;
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(22px) saturate(190%);
+  backdrop-filter: blur(22px) saturate(190%);
+  border: 1px solid var(--brd);
+  box-shadow:
+    inset 0 1px 0 var(--spec),
+    inset 0 0 0 1px rgba(255,255,255,.06),
+    0 0 0 .5px var(--edge),
+    0 14px 34px rgba(0,0,0,.24);
+}
+.glass::before {
+  content: "";
+  position: absolute; inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(180deg, rgba(255,255,255,var(--sheen)) 0, rgba(255,255,255,0) 42%);
+  opacity: .55;
+  pointer-events: none;
+}
+.glass > * { position: relative; }
+
+.ic { width: 16px; height: 16px; flex: none; display: block; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* menu bar */
+.mb {
+  position: absolute; top: 0; left: 0; right: 0;
+  height: 26px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 0 10px 0 14px;
+  background: var(--mb);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
+  font-size: 12.5px;
+  z-index: 2;
+}
+.mb-l { display: flex; gap: 14px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.mb-l b { font-weight: 700; }
+.mb-r { display: flex; align-items: center; gap: 11px; flex: none; white-space: nowrap; }
+.mb-r svg { display: block; }
+.mb-ic { display: grid; place-items: center; width: 28px; height: 20px; border-radius: 6px; }
+.mb-ic.on { background: var(--ichl); }
+.mb-ic svg { width: 18px; height: 18px; color: var(--fg); }
+.mb-ic.paused svg { opacity: .38; }
+
+/* menu */
+.menu {
+  width: 292px;
+  padding: 5px;
+  border-radius: 13px;
+  z-index: 3;
+}
+.mi {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  min-height: 24px;
+  padding: 2px 10px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+.mi kbd { font: inherit; color: var(--fg2); letter-spacing: .04em; }
+.mi.hl { background: var(--acc); color: var(--on-acc); }
+.mi.hl kbd { color: inherit; opacity: .8; }
+.mi.dis { color: var(--fg3); }
+.mi.st { color: var(--fg2); font-size: 12.5px; padding-block: 5px; }
+.mi.st .num { color: var(--fg); font-weight: 500; font-size: 13.5px; }
+.mi.st .num b { font-weight: 700; font-size: 14.5px; }
+.mi.st.paused { display: grid; justify-content: start; gap: 1px; white-space: normal; }
+.mi.st.paused b { color: var(--fg); font-weight: 600; font-size: 13px; }
+.mi.err { justify-content: flex-start; align-items: flex-start; padding-block: 6px; white-space: normal; }
+.mi.err .two { display: grid; gap: 1px; }
+.mi.err b { font-weight: 600; }
+.mi.err .two span { color: var(--fg2); font-size: 12px; }
+.mh { padding: 4px 10px 2px; font-size: 11.5px; font-weight: 600; color: var(--fg2); }
+.sep { height: 1px; margin: 4px 10px; background: var(--sep); }
+.sw {
+  width: 28px; height: 16px; border-radius: 999px;
+  background: var(--sw); position: relative; flex: none;
+}
+.sw::after {
+  content: ""; position: absolute; top: 2px; left: 2px;
+  width: 12px; height: 12px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3);
+}
+.sw.on { background: var(--acc); }
+.sw.on::after { left: 14px; }
+
+/* recent rows */
+.rr { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 10px; padding: 4px 6px 4px 10px; border-radius: 7px; }
+.th { width: 34px; height: 25px; border-radius: 5px; overflow: hidden; box-shadow: 0 0 0 .5px var(--edge); }
+.th svg { width: 100%; height: 100%; display: block; }
+.rr-t { display: grid; min-width: 0; }
+.rr-n { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rr-n .from { color: var(--fg2); }
+.rr-n b { font-weight: 650; }
+.rr-s { font-size: 11.5px; color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rbtn {
+  font-size: 12px; font-weight: 500;
+  height: 22px; padding: 0 9px; display: inline-flex; align-items: center;
+  border-radius: 999px; background: var(--chip);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.3), 0 0 0 .5px var(--edge);
+}
+
+/* capsule */
+.cap {
+  display: flex; align-items: center; gap: 6px;
+  height: 38px;
+  padding: 0 5px 0 14px;
+  border-radius: 999px;
+  white-space: nowrap;
+  z-index: 3;
+  font-variant-numeric: tabular-nums;
+}
+.cap-n { margin-right: 4px; }
+.cap-n .from { color: var(--fg2); font-size: 12.5px; }
+.cap-n b { font-size: 15px; font-weight: 700; }
+.cbtn {
+  display: inline-flex; align-items: center;
+  height: 28px; padding: 0 11px;
+  border-radius: 999px;
+  background: var(--chip);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.35), inset 0 0 0 .5px rgba(255,255,255,.25);
+  font-size: 12.5px; font-weight: 500;
+}
+.cap.solo { padding-right: 16px; gap: 8px; }
+.cap.solo .ic { color: var(--fg2); }
+.cap.solo b { font-weight: 650; }
+.cap.solo .from { color: var(--fg2); font-size: 12.5px; }
+.cap.subtle {
+  height: 28px; padding: 0 12px 0 10px; gap: 6px;
+  font-size: 12px; color: var(--fg2);
+  box-shadow: inset 0 1px 0 var(--spec), 0 0 0 .5px var(--edge), 0 6px 16px rgba(0,0,0,.14);
+}
+.cap.subtle .ic { width: 14px; height: 14px; }
+
+/* ---------- windows ---------- */
+.win {
+  position: relative;
+  border-radius: 16px;
+  background: var(--win);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+  backdrop-filter: blur(30px) saturate(180%);
+  box-shadow: inset 0 1px 0 var(--spec), 0 0 0 .5px var(--edge), 0 24px 60px rgba(0,0,0,.32);
+}
+.lights { display: flex; gap: 8px; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 .5px rgba(0,0,0,.18); }
+.lights i:nth-child(1) { background: #FF5F57; }
+.lights i:nth-child(2) { background: #FEBC2E; }
+.lights i:nth-child(3) { background: #28C840; }
+.lights.off i:nth-child(n+2) { background: var(--sw); }
+
+/* controls */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 24px; padding: 0 12px;
+  border-radius: 999px;
+  background: var(--ctl);
+  box-shadow: 0 0 0 .5px var(--ctlbrd), 0 1px 1.5px rgba(0,0,0,.08);
+  font-size: 13px; white-space: nowrap;
+}
+.btn.pri { background: var(--acc); color: var(--on-acc); box-shadow: inset 0 1px 0 rgba(255,255,255,.28), 0 1px 2px rgba(0,0,0,.18); }
+.btn.lg { height: 30px; padding: 0 18px; font-weight: 500; }
+.btn.plain { background: transparent; box-shadow: none; color: var(--acc); padding: 0 4px; }
+.pop {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 22px; padding: 0 5px 0 10px;
+  border-radius: 999px;
+  background: var(--ctl);
+  box-shadow: 0 0 0 .5px var(--ctlbrd), 0 1px 1.5px rgba(0,0,0,.08);
+  font-size: 12.5px; white-space: nowrap;
+}
+.pop .ic { width: 13px; height: 13px; color: var(--fg2); }
+.field {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 22px; padding: 0 8px;
+  border-radius: 6px;
+  background: var(--field);
+  box-shadow: inset 0 0 0 .5px var(--ctlbrd);
+  font-size: 12.5px; font-variant-numeric: tabular-nums;
+}
+.stepper { display: inline-grid; grid-template-rows: 1fr 1fr; width: 14px; height: 22px; border-radius: 5px; background: var(--ctl); box-shadow: 0 0 0 .5px var(--ctlbrd); font-size: 7px; line-height: 1; place-items: center; color: var(--fg2); }
+.rec {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 26px; padding: 0 6px 0 12px;
+  border-radius: 999px;
+  background: var(--field);
+  box-shadow: inset 0 0 0 .5px var(--ctlbrd);
+  font-size: 13.5px; font-weight: 600; letter-spacing: .08em;
+}
+.rec .ic { width: 14px; height: 14px; color: var(--fg3); }
+.cb { width: 14px; height: 14px; border-radius: 4px; background: var(--acc); display: grid; place-items: center; flex: none; }
+.cb svg { width: 10px; height: 10px; color: #fff; }
+.radio { width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--ctlbrd); background: var(--ctl); flex: none; }
+.radio.on { background: var(--acc); box-shadow: inset 0 0 0 4px var(--acc), inset 0 0 0 8px #fff; }
+
+/* settings window */
+.settings { width: 640px; display: grid; grid-template-columns: 178px 1fr; min-height: 420px; }
+.side { margin: 8px 0 8px 8px; border-radius: 12px; padding: 12px 8px; align-self: stretch; }
+.side .lights { padding: 2px 4px 18px; }
+.si { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 8px; }
+.si .ic { color: var(--fg2); }
+.si.sel { background: var(--sel); font-weight: 500; }
+.si.sel .ic { color: var(--acc); }
+.content { min-width: 0; display: grid; grid-template-rows: auto 1fr; }
+.tb { display: flex; align-items: center; gap: 10px; height: 50px; padding: 0 22px; }
+.tb .t { font-size: 15px; font-weight: 700; }
+.tb .navs { display: flex; gap: 2px; color: var(--fg3); }
+.tb .navs .ic { width: 14px; height: 14px; }
+.pane { padding: 0 22px 22px; }
+.grp { background: var(--group); border-radius: 10px; box-shadow: 0 0 0 .5px var(--grpbrd); }
+.grp + .grp, .note + .grp, .grp + .note, .gh + .grp { margin-top: 12px; }
+.gh + .grp { margin-top: 6px; }
+.gh { margin: 16px 4px 0; font-size: 12px; font-weight: 600; color: var(--fg2); }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 9px 12px; min-height: 22px; }
+.row + .row { box-shadow: inset 0 .5px 0 var(--sep); }
+.row .two { display: grid; gap: 2px; min-width: 0; }
+.row .sub { font-size: 11.5px; color: var(--fg2); }
+.row .end { display: flex; align-items: center; gap: 8px; flex: none; }
+.row .val { color: var(--fg2); }
+.note { margin: 10px 4px 0; font-size: 11.5px; color: var(--fg2); }
+.stat { display: flex; gap: 22px; }
+.stat > span { display: grid; }
+.stat b { font-size: 20px; font-weight: 700; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.stat > span > span { font-size: 11.5px; color: var(--fg2); }
+
+/* quality presets */
+.presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.pc {
+  display: grid; gap: 6px; align-content: start;
+  padding: 11px 11px 12px;
+  border-radius: 12px;
+  background: var(--group);
+  box-shadow: 0 0 0 .5px var(--grpbrd);
+}
+.pc.sel { box-shadow: 0 0 0 2px var(--acc); background: var(--acc-soft); }
+.pc-h { display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
+.pc-n { font-variant-numeric: tabular-nums; }
+.pc-n b { font-size: 19px; font-weight: 700; letter-spacing: -.015em; }
+.pc-n span { display: block; font-size: 11px; color: var(--fg2); }
+.pc p { margin: 0; font-size: 11.5px; color: var(--fg2); }
+.scale { padding: 12px 12px 14px; }
+.scale p { margin: 0 0 12px; font-size: 12.5px; }
+.track { position: relative; height: 6px; border-radius: 999px; background: linear-gradient(90deg, var(--sw), var(--sw)); margin: 0 6px; }
+.track .mk { position: absolute; top: 50%; width: 10px; height: 10px; border-radius: 50%; background: var(--ctl); box-shadow: 0 0 0 1px var(--ctlbrd); transform: translate(-50%, -50%); }
+.track .mk.on { width: 14px; height: 14px; background: var(--acc); box-shadow: 0 0 0 2px #fff, 0 1px 3px rgba(0,0,0,.3); }
+.ticks { position: relative; height: 30px; margin: 6px 6px 0; font-size: 11px; color: var(--fg2); }
+.ticks span { position: absolute; transform: translateX(-50%); text-align: center; white-space: nowrap; }
+.ticks span:first-child { transform: none; text-align: left; }
+.ticks span:last-child { transform: translateX(-100%); text-align: right; }
+.ticks b { display: block; color: var(--fg); font-weight: 600; }
+
+/* app list */
+.appi { width: 20px; height: 20px; border-radius: 5px; flex: none; display: grid; place-items: center; color: #fff; font-size: 10px; font-weight: 700; box-shadow: inset 0 0 0 .5px rgba(0,0,0,.15); }
+.row .who { display: flex; align-items: center; gap: 9px; }
+.th-row { font-size: 11.5px; color: var(--fg2); font-weight: 600; padding-block: 7px; }
+.pm { display: flex; gap: 0; padding: 6px 8px; box-shadow: inset 0 .5px 0 var(--sep); }
+.pm span { width: 24px; height: 20px; display: grid; place-items: center; color: var(--fg2); border-radius: 5px; }
+.pm .ic { width: 12px; height: 12px; }
+
+/* about */
+.about { display: grid; justify-items: center; text-align: center; gap: 4px; padding-top: 6px; }
+.about .nm { font-size: 20px; font-weight: 700; margin-top: 4px; }
+.about .vr { color: var(--fg2); font-size: 12px; }
+.promise { text-align: left; margin-top: 16px; width: 100%; }
+.promise .row { justify-content: flex-start; align-items: flex-start; }
+.promise .ic { color: var(--fg2); margin-top: 1px; }
+.btns { display: flex; gap: 8px; justify-content: center; margin-top: 14px; }
+
+/* compare window */
+.cmp { width: 580px; overflow: hidden; }
+.cmp-tb { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; height: 42px; padding: 0 14px; }
+.cmp-tb .t { font-weight: 600; }
+.cmp-tb .z { justify-self: end; }
+.cmp-stage { position: relative; margin: 0 12px; height: 300px; border-radius: 10px; overflow: hidden; --pos: 50%; box-shadow: 0 0 0 .5px var(--edge); }
+.cmp-stage svg.img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.cmp-stage .after { position: absolute; inset: 0; clip-path: inset(0 0 0 var(--pos)); }
+.cmp-line { position: absolute; top: 0; bottom: 0; left: var(--pos); width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 .5px rgba(0,0,0,.25); pointer-events: none; }
+.cmp-knob {
+  position: absolute; top: 50%; left: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px;
+  border-radius: 50%; display: grid; place-items: center;
+  background: rgba(255,255,255,.55); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  box-shadow: inset 0 1px 0 #fff, 0 0 0 .5px rgba(0,0,0,.2), 0 4px 12px rgba(0,0,0,.25);
+  color: #1D1D1F;
+}
+.cmp-knob svg { width: 16px; height: 16px; }
+.cmp-stage input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
+.cmp-stage:has(input:focus-visible) .cmp-knob { outline: 2px solid var(--acc); outline-offset: 2px; }
+.tag {
+  position: absolute; top: 10px; z-index: 1;
+  display: grid; padding: 4px 10px 5px; border-radius: 10px;
+  background: rgba(20,20,24,.5); color: #fff;
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  font-size: 11px; line-height: 1.25; pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+.tag b { font-size: 14px; font-weight: 700; }
+.tag.l { left: 10px; }
+.tag.r { right: 10px; text-align: right; }
+.cmp-ft { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px 14px; }
+.cmp-ft .two { display: grid; }
+.cmp-ft .two span { font-size: 11.5px; color: var(--fg2); }
+.cmp-ft .end { display: flex; gap: 8px; }
+
+/* onboarding */
+.onb { width: 420px; min-height: 430px; border-radius: 24px; padding: 16px 26px 22px; display: grid; grid-template-rows: auto 1fr auto; }
+.onb .top { display: flex; justify-content: space-between; align-items: center; }
+.dots { display: flex; gap: 6px; }
+.dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--sw); }
+.dots i.on { background: var(--fg); }
+.onb-b { display: grid; align-content: center; justify-items: center; text-align: center; gap: 10px; padding: 18px 0 10px; }
+.onb-b .t { color: var(--fg); font-size: 21px; font-weight: 700; letter-spacing: -.01em; margin: 0; max-width: 18em; line-height: 1.2; }
+.onb-b p { margin: 0; color: var(--fg2); max-width: 30em; font-size: 13px; }
+.onb-ft { display: flex; justify-content: space-between; align-items: center; }
+.onb-ft .l { color: var(--fg2); font-size: 12px; }
+.bigsz { font-variant-numeric: tabular-nums; font-size: 15px; color: var(--fg2); margin-top: 8px; }
+.bigsz b { color: var(--fg); font-size: 30px; font-weight: 700; letter-spacing: -.02em; }
+.hero-ic { width: 92px; height: 92px; display: block; }
+.big-glyph { width: 52px; height: 52px; display: grid; place-items: center; border-radius: 16px; background: var(--chip); box-shadow: inset 0 1px 0 var(--spec), 0 0 0 .5px var(--edge); }
+.big-glyph svg { width: 30px; height: 30px; }
+.plist { text-align: left; width: 100%; display: grid; gap: 12px; margin-top: 6px; }
+.plist div { display: grid; grid-template-columns: 20px 1fr; gap: 10px; }
+.plist .ic { width: 18px; height: 18px; color: var(--acc); margin-top: 1px; }
+.plist b { font-weight: 600; }
+.plist span { color: var(--fg2); }
+.olist { width: 100%; text-align: left; }
+.olist .row { padding: 8px 12px; }
+.olist .row.sel { background: var(--acc-soft); }
+.olist .row:first-child { border-radius: 10px 10px 0 0; }
+.olist .row:last-child { border-radius: 0 0 10px 10px; }
+.olbl { display: flex; align-items: center; gap: 10px; }
+.mini-mb { width: 100%; height: 24px; border-radius: 8px; background: var(--mb); display: flex; justify-content: flex-end; align-items: center; gap: 10px; padding: 0 10px; font-size: 12px; box-shadow: 0 0 0 .5px var(--edge); }
+.mini-mb .mb-ic { width: 26px; height: 18px; }
+.mini-mb .mb-ic svg { width: 16px; height: 16px; }
+.mini-demo { width: 100%; display: grid; justify-items: end; gap: 6px; margin-top: 4px; }
+.mini-demo .cap { margin-right: 54px; height: 34px; }
+
+/* ---------- icon section ---------- */
+.ic-panels { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); }
+.ic-panel { border-radius: 14px; padding: 22px; display: grid; gap: 18px; box-shadow: 0 0 0 1px var(--line); }
+.ic-panel.lp { background: #F5F5F7; color: #1D1D1F; }
+.ic-panel.dp { background: #1C1C1E; color: #F5F5F7; }
+.ic-panel .cap-t { margin: 0; font-size: 13px; opacity: .7; }
+.ic-hero { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 18px 22px; }
+.ic-hero figure { margin: 0; display: grid; justify-items: center; gap: 6px; font-size: 12px; }
+.ic-hero figcaption { opacity: .65; font-variant-numeric: tabular-nums; }
+.ic-hero svg { display: block; }
+.ic-hero .big svg { width: min(256px, 60vw); height: auto; aspect-ratio: 1; }
+.dock {
+  display: flex; align-items: flex-end; gap: 6px;
+  padding: 6px 8px; border-radius: 22px;
+}
+.dock .app { position: relative; display: grid; justify-items: center; }
+.dock .app svg { width: 52px; height: 52px; display: block; }
+.dock .app.run::after { content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--fg); opacity: .8; margin-top: 2px; }
+.dock .app:not(.run)::after { content: ""; height: 6px; }
+.dock .tip { position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); padding: 3px 10px; border-radius: 8px; font-size: 12px; white-space: nowrap; }
+.dock .dsep { width: 1px; align-self: stretch; margin: 6px 2px 12px; background: var(--sep); }
+.strips { display: grid; gap: 8px; }
+.strip {
+  display: flex; align-items: center; justify-content: flex-end; gap: 12px;
+  height: 26px; padding: 0 12px;
+  border-radius: 8px;
+  font: 12.5px -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+}
+.strip .sz { margin-right: auto; font-size: 11.5px; opacity: .65; font-variant-numeric: tabular-nums; }
+.strip svg { display: block; }
+.strip .hlbox { display: grid; place-items: center; height: 22px; padding: 0 5px; border-radius: 6px; }
+.strip.l { background: linear-gradient(90deg, #BFD3FF, #FFD9C4); color: #1D1D1F; }
+.strip.l .hlbox.on { background: rgba(255,255,255,.5); }
+.strip.d { background: linear-gradient(90deg, #1B2550, #3A1838); color: #F5F5F7; }
+.strip.d .hlbox.on { background: rgba(255,255,255,.2); }
+.strip .dim { opacity: .38; }
+.glyph-states { display: flex; gap: 8px; align-items: center; }
+
+footer { margin-top: 64px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-top: 16px; display: grid; gap: 6px; }
+footer p { margin: 0; max-width: 80ch; }
+</style>
+
+<svg width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true" focusable="false">
+  <defs>
+    <clipPath id="sqclip"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    <linearGradient id="ispec" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".5"/>
+      <stop offset=".35" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="paneGlass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".62"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".22"/>
+    </linearGradient>
+    <filter id="ishadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="16" stdDeviation="16" flood-color="#000" flood-opacity=".28"/>
+    </filter>
+    <filter id="fshadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#000" flood-opacity=".22"/>
+    </filter>
+    <linearGradient id="bg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFC531"/><stop offset="1" stop-color="#FF7A1A"/></linearGradient>
+    <!-- placeholder Dock tiles -->
+    <linearGradient id="dk1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8FA3B8"/><stop offset="1" stop-color="#4E6276"/></linearGradient>
+    <linearGradient id="dk2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7EC8A8"/><stop offset="1" stop-color="#2F8A68"/></linearGradient>
+    <linearGradient id="dk3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F2F2F4"/><stop offset="1" stop-color="#C9CBD2"/></linearGradient>
+    <linearGradient id="dk4" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#A99BE0"/><stop offset="1" stop-color="#5D4FA8"/></linearGradient>
+    <linearGradient id="dk5" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5A5F6B"/><stop offset="1" stop-color="#25282F"/></linearGradient>
+    <!-- compare image -->
+    <linearGradient id="cmpSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF9A62"/><stop offset=".6" stop-color="#FFD08A"/><stop offset="1" stop-color="#FFE9C2"/></linearGradient>
+    <linearGradient id="thSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4F7BD9"/><stop offset="1" stop-color="#F3B27A"/></linearGradient>
+  </defs>
+
+  <!-- B1 pinched glass pane (unchanged from the options page) -->
+  <symbol id="icon-b1" viewBox="0 0 1024 1024">
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg1)" filter="url(#ishadow)"/>
+    <g clip-path="url(#sqclip)">
+      <rect x="262" y="262" width="500" height="500" rx="70" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="6" stroke-dasharray="22 18"/>
+      <path filter="url(#fshadow)" fill="url(#paneGlass)" stroke="#fff" stroke-opacity=".95" stroke-width="8"
+        d="M332 262 H692 Q762 262 762 332 C762 424 640 452 640 512 C640 572 762 600 762 692 Q762 762 692 762 H332 Q262 762 262 692 C262 600 384 572 384 512 C384 452 262 424 262 332 Q262 262 332 262 Z"/>
+      <path d="M300 300 Q310 282 340 282 H684 Q714 282 724 300" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round" stroke-opacity=".9"/>
+    </g>
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#ispec)"/>
+    <rect x="103" y="103" width="818" height="818" rx="182" fill="none" stroke="#fff" stroke-opacity=".4" stroke-width="5"/>
+  </symbol>
+
+  <!-- B1 menu bar template glyph (36 unit grid) -->
+  <symbol id="glyph-b1" viewBox="0 0 36 36">
+    <path d="M10 6 H26 Q30 6 30 10 C30 14 24.5 15 24.5 18 C24.5 21 30 22 30 26 Q30 30 26 30 H10 Q6 30 6 26 C6 22 11.5 21 11.5 18 C11.5 15 6 14 6 10 Q6 6 10 6 Z" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round"/>
+  </symbol>
+
+  <symbol id="wifi" viewBox="0 0 18 14">
+    <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+      <path d="M1.5 5 Q9 -1.5 16.5 5"/><path d="M4.2 7.8 Q9 3.6 13.8 7.8"/>
+    </g>
+    <circle cx="9" cy="11" r="1.7" fill="currentColor"/>
+  </symbol>
+  <symbol id="batt" viewBox="0 0 26 13">
+    <rect x=".75" y=".75" width="21.5" height="11.5" rx="3.2" fill="none" stroke="currentColor" stroke-opacity=".5" stroke-width="1.3"/>
+    <rect x="2.5" y="2.5" width="15" height="8" rx="1.8" fill="currentColor"/>
+    <path d="M24 4.5 V8.5" stroke="currentColor" stroke-opacity=".5" stroke-width="1.6" stroke-linecap="round"/>
+  </symbol>
+
+  <!-- UI icons, 20 unit grid, template style -->
+  <symbol id="i-gear" viewBox="0 0 20 20">
+    <g fill="none" stroke="currentColor">
+      <circle cx="10" cy="10" r="7.1" stroke-width="2.6" stroke-dasharray="2.75 2.83"/>
+      <circle cx="10" cy="10" r="5.4" stroke-width="1.5"/>
+      <circle cx="10" cy="10" r="2" stroke-width="1.5"/>
+    </g>
+  </symbol>
+  <symbol id="i-dial" viewBox="0 0 20 20">
+    <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+      <path d="M3.3 14.5 A7.5 7.5 0 1 1 16.7 14.5"/>
+      <path d="M10 12 L13.6 7.2"/>
+    </g>
+    <circle cx="10" cy="12" r="1.6" fill="currentColor"/>
+  </symbol>
+  <symbol id="i-docs" viewBox="0 0 20 20">
+    <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+      <rect x="4" y="2.5" width="9.5" height="12" rx="2"/>
+      <path d="M7 17.5 H14.5 A2 2 0 0 0 16.5 15.5 V6.5"/>
+    </g>
+  </symbol>
+  <symbol id="i-apps" viewBox="0 0 20 20">
+    <g fill="none" stroke="currentColor" stroke-width="1.6">
+      <rect x="3" y="3" width="5.8" height="5.8" rx="1.6"/><rect x="11.2" y="3" width="5.8" height="5.8" rx="1.6"/>
+      <rect x="3" y="11.2" width="5.8" height="5.8" rx="1.6"/><rect x="11.2" y="11.2" width="5.8" height="5.8" rx="1.6"/>
+    </g>
+  </symbol>
+  <symbol id="i-sliders" viewBox="0 0 20 20">
+    <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+      <path d="M3 5.5 H17 M3 10 H17 M3 14.5 H17"/>
+    </g>
+    <g fill="currentColor"><circle cx="7" cy="5.5" r="2.2"/><circle cx="13" cy="10" r="2.2"/><circle cx="9" cy="14.5" r="2.2"/></g>
+  </symbol>
+  <symbol id="i-info" viewBox="0 0 20 20">
+    <circle cx="10" cy="10" r="7.6" fill="none" stroke="currentColor" stroke-width="1.6"/>
+    <path d="M10 9 V14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="10" cy="6.2" r="1.1" fill="currentColor"/>
+  </symbol>
+  <symbol id="i-warn" viewBox="0 0 20 20">
+    <path d="M10 2.5 L18.2 16.6 Q18.6 17.5 17.6 17.5 H2.4 Q1.4 17.5 1.8 16.6 Z" fill="currentColor"/>
+    <path d="M10 7.5 V11.6" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/>
+    <circle cx="10" cy="14.4" r="1.1" fill="#fff"/>
+  </symbol>
+  <symbol id="i-check" viewBox="0 0 20 20">
+    <circle cx="10" cy="10" r="7.6" fill="none" stroke="currentColor" stroke-width="1.6"/>
+    <path d="M6.6 10.2 L9 12.6 L13.6 7.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-tick" viewBox="0 0 20 20">
+    <path d="M4.5 10.5 L8.3 14 L15.5 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-skip" viewBox="0 0 20 20">
+    <circle cx="10" cy="10" r="7.2" fill="none" stroke="currentColor" stroke-width="1.6"/>
+    <path d="M5 15 L15 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="i-updown" viewBox="0 0 20 20">
+    <path d="M6.5 8 L10 4.5 L13.5 8 M6.5 12 L10 15.5 L13.5 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-xc" viewBox="0 0 20 20">
+    <circle cx="10" cy="10" r="8" fill="currentColor"/>
+    <path d="M7 7 L13 13 M13 7 L7 13" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 3 V17 M3 10 H17" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 20 20"><path d="M3 10 H17" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-back" viewBox="0 0 20 20"><path d="M12.5 4 L6.5 10 L12.5 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-fwd" viewBox="0 0 20 20"><path d="M7.5 4 L13.5 10 L7.5 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-lr" viewBox="0 0 20 20"><path d="M7.5 5.5 L3 10 L7.5 14.5 M12.5 5.5 L17 10 L12.5 14.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-box" viewBox="0 0 20 20">
+    <path d="M10 2.5 L17 6 V14 L10 17.5 L3 14 V6 Z M3 6 L10 9.5 L17 6 M10 9.5 V17.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-nonet" viewBox="0 0 20 20">
+    <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+      <path d="M2.5 8 Q10 1.5 17.5 8"/><path d="M5.4 11 Q10 7 14.6 11"/><path d="M3 3 L17 17"/>
+    </g>
+    <circle cx="10" cy="14.5" r="1.5" fill="currentColor"/>
+  </symbol>
+  <symbol id="i-noeye" viewBox="0 0 20 20">
+    <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+      <path d="M2 10 Q10 2.5 18 10 Q10 17.5 2 10 Z"/><circle cx="10" cy="10" r="2.6"/><path d="M3.5 3.5 L16.5 16.5"/>
+    </g>
+  </symbol>
+  <symbol id="i-shield" viewBox="0 0 20 20">
+    <path d="M10 2 L16.5 4.5 V9.5 Q16.5 15 10 18 Q3.5 15 3.5 9.5 V4.5 Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M7 10 L9.2 12.2 L13.2 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-clock" viewBox="0 0 20 20">
+    <circle cx="10" cy="10" r="7.6" fill="none" stroke="currentColor" stroke-width="1.6"/>
+    <path d="M10 5.8 V10 L13 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+  </symbol>
+
+  <!-- Recent thumbnails, 32 x 24 -->
+  <symbol id="th-shot" viewBox="0 0 32 24">
+    <rect width="32" height="24" fill="#EDEFF3"/>
+    <rect width="9" height="24" fill="#D9DDE4"/>
+    <rect x="2" y="5" width="5" height="1.6" rx=".8" fill="#A9B0BC"/><rect x="2" y="8.5" width="4" height="1.6" rx=".8" fill="#A9B0BC"/><rect x="2" y="12" width="5" height="1.6" rx=".8" fill="#A9B0BC"/>
+    <circle cx="12.5" cy="6" r="1.8" fill="#F4A261"/><rect x="15.5" y="5" width="12" height="1.6" rx=".8" fill="#8D95A3"/>
+    <circle cx="12.5" cy="12" r="1.8" fill="#4C9AFF"/><rect x="15.5" y="11" width="9" height="1.6" rx=".8" fill="#8D95A3"/>
+    <rect x="15.5" y="14.5" width="12" height="6" rx="1.2" fill="#FFB27A"/>
+  </symbol>
+  <symbol id="th-photo" viewBox="0 0 32 24">
+    <rect width="32" height="24" fill="url(#thSky)"/>
+    <circle cx="23" cy="9" r="3" fill="#FFE3A3"/>
+    <path d="M0 24 L0 17 L8 10 L14 15 L20 9 L32 18 L32 24 Z" fill="#2B3A55"/>
+    <path d="M0 24 L0 20 L10 15 L18 19 L26 14 L32 17 L32 24 Z" fill="#1B2438"/>
+  </symbol>
+  <symbol id="th-ui" viewBox="0 0 32 24">
+    <rect width="32" height="24" fill="#FFFFFF"/>
+    <rect x="3" y="3" width="13" height="2" rx="1" fill="#1D1D1F"/>
+    <rect x="3" y="7" width="8" height="1.4" rx=".7" fill="#9AA1AC"/>
+    <rect x="4" y="16" width="3" height="5" rx=".6" fill="#7AA7FF"/><rect x="9" y="12" width="3" height="9" rx=".6" fill="#7AA7FF"/><rect x="14" y="14" width="3" height="7" rx=".6" fill="#7AA7FF"/><rect x="19" y="10" width="3" height="11" rx=".6" fill="#3D7BFF"/><rect x="24" y="13" width="3" height="8" rx=".6" fill="#7AA7FF"/>
+  </symbol>
+
+  <!-- Compare sample: a chat app screenshot, 520 x 300 -->
+  <symbol id="cmp-img" viewBox="0 0 520 300" preserveAspectRatio="xMidYMid slice">
+    <rect width="520" height="300" fill="#F4F5F7"/>
+    <rect width="132" height="300" fill="#E4E7EC"/>
+    <circle cx="16" cy="16" r="5" fill="#FF5F57"/><circle cx="32" cy="16" r="5" fill="#FEBC2E"/><circle cx="48" cy="16" r="5" fill="#28C840"/>
+    <rect x="8" y="62" width="116" height="22" rx="7" fill="#CDD2DA"/>
+    <g fill="#AEB4BF">
+      <rect x="16" y="44" width="78" height="8" rx="4"/><rect x="16" y="69" width="64" height="8" rx="4" fill="#5B6270"/>
+      <rect x="16" y="96" width="86" height="8" rx="4"/><rect x="16" y="120" width="56" height="8" rx="4"/>
+      <rect x="16" y="144" width="74" height="8" rx="4"/><rect x="16" y="168" width="62" height="8" rx="4"/>
+    </g>
+    <rect x="152" y="16" width="118" height="10" rx="5" fill="#5B6270"/>
+    <rect x="132" y="40" width="388" height="1" fill="#DCE0E6"/>
+    <circle cx="168" cy="66" r="12" fill="#F4A261"/>
+    <rect x="190" y="56" width="74" height="8" rx="4" fill="#4A515E"/>
+    <rect x="190" y="70" width="250" height="7" rx="3.5" fill="#A3A9B3"/><rect x="190" y="82" width="182" height="7" rx="3.5" fill="#A3A9B3"/>
+    <circle cx="168" cy="118" r="12" fill="#4C9AFF"/>
+    <rect x="190" y="108" width="60" height="8" rx="4" fill="#4A515E"/>
+    <rect x="190" y="122" width="210" height="112" rx="9" fill="url(#cmpSky)"/>
+    <circle cx="352" cy="156" r="15" fill="#FFF4D6"/>
+    <path d="M190 234 L190 196 L238 160 L276 190 L314 150 L400 212 L400 225 Q400 234 391 234 Z" fill="#33415F"/>
+    <path d="M190 234 L190 214 L246 190 L300 210 L350 186 L400 206 L400 225 Q400 234 391 234 L199 234 Z" fill="#1F2A40"/>
+    <circle cx="168" cy="262" r="12" fill="#34C38F"/>
+    <rect x="190" y="248" width="300" height="38" rx="7" fill="#1F2430"/>
+    <rect x="202" y="258" width="60" height="6" rx="3" fill="#C792EA"/><rect x="268" y="258" width="90" height="6" rx="3" fill="#82AAFF"/>
+    <rect x="202" y="270" width="40" height="6" rx="3" fill="#89DDFF"/><rect x="248" y="270" width="120" height="6" rx="3" fill="#C3E88D"/>
+  </symbol>
+
+  <!-- Placeholder Dock apps (not real apps) -->
+  <symbol id="dock-a" viewBox="0 0 1024 1024"><rect x="100" y="100" width="824" height="824" rx="185" fill="url(#dk1)"/><rect x="260" y="300" width="504" height="420" rx="50" fill="#fff" fill-opacity=".9"/><rect x="260" y="300" width="504" height="90" rx="40" fill="#fff"/></symbol>
+  <symbol id="dock-b" viewBox="0 0 1024 1024"><rect x="100" y="100" width="824" height="824" rx="185" fill="url(#dk2)"/><circle cx="512" cy="512" r="230" fill="none" stroke="#fff" stroke-width="56"/><path d="M512 330 V512 L630 590" stroke="#fff" stroke-width="56" fill="none" stroke-linecap="round"/></symbol>
+  <symbol id="dock-c" viewBox="0 0 1024 1024"><rect x="100" y="100" width="824" height="824" rx="185" fill="url(#dk3)"/><path d="M300 340 H724 M300 470 H724 M300 600 H600" stroke="#8A8F99" stroke-width="56" stroke-linecap="round"/></symbol>
+  <symbol id="dock-d" viewBox="0 0 1024 1024"><rect x="100" y="100" width="824" height="824" rx="185" fill="url(#dk4)"/><path d="M512 270 L740 700 H284 Z" fill="#fff" fill-opacity=".92"/></symbol>
+  <symbol id="dock-e" viewBox="0 0 1024 1024"><rect x="100" y="100" width="824" height="824" rx="185" fill="url(#dk5)"/><path d="M320 400 L430 510 L320 620 M500 640 H700" stroke="#fff" stroke-width="56" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<!-- ======================= shared includes ======================= -->
+<template id="inc-mb-open">
+  <div class="mb"><span class="mb-l"><b>Finder</b><span>File</span><span>Edit</span><span>View</span><span>Go</span></span>
+    <span class="mb-r"><span class="mb-ic on"><svg viewBox="0 0 36 36"><use href="#glyph-b1"/></svg></span>
+      <svg width="16" height="13" viewBox="0 0 18 14"><use href="#wifi"/></svg><svg width="24" height="12" viewBox="0 0 26 13"><use href="#batt"/></svg><span>Sat 28 Nov 9:41</span></span></div>
+</template>
+<template id="inc-mb-paused">
+  <div class="mb"><span class="mb-l"><b>Finder</b><span>File</span><span>Edit</span><span>View</span><span>Go</span></span>
+    <span class="mb-r"><span class="mb-ic on paused"><svg viewBox="0 0 36 36"><use href="#glyph-b1"/></svg></span>
+      <svg width="16" height="13" viewBox="0 0 18 14"><use href="#wifi"/></svg><svg width="24" height="12" viewBox="0 0 26 13"><use href="#batt"/></svg><span>Sat 28 Nov 9:41</span></span></div>
+</template>
+<template id="inc-mb-closed">
+  <div class="mb"><span class="mb-l"><b>Slack</b><span>File</span><span>Edit</span><span>View</span><span>Window</span></span>
+    <span class="mb-r"><span class="mb-ic"><svg viewBox="0 0 36 36"><use href="#glyph-b1"/></svg></span>
+      <svg width="16" height="13" viewBox="0 0 18 14"><use href="#wifi"/></svg><svg width="24" height="12" viewBox="0 0 26 13"><use href="#batt"/></svg><span>Sat 28 Nov 9:41</span></span></div>
+</template>
+<template id="inc-recent">
+  <div class="mh">Recent</div>
+  <div class="rr"><span class="th"><svg viewBox="0 0 32 24"><use href="#th-shot"/></svg></span>
+    <span class="rr-t"><span class="rr-n"><span class="from">2.4 MB →</span> <b>380 KB</b></span><span class="rr-s">−84%, just now</span></span><span class="rbtn">Restore</span></div>
+  <div class="rr"><span class="th"><svg viewBox="0 0 32 24"><use href="#th-photo"/></svg></span>
+    <span class="rr-t"><span class="rr-n"><span class="from">5.1 MB →</span> <b>610 KB</b></span><span class="rr-s">−88%, 12 min ago</span></span><span class="rbtn">Restore</span></div>
+  <div class="rr"><span class="th"><svg viewBox="0 0 32 24"><use href="#th-ui"/></svg></span>
+    <span class="rr-t"><span class="rr-n"><span class="from">820 KB →</span> <b>214 KB</b></span><span class="rr-s">−74%, 1 hr ago</span></span><span class="rbtn">Restore</span></div>
+</template>
+<template id="inc-menu-foot">
+  <div class="sep"></div>
+  <div class="mi"><span>Settings…</span><kbd>⌘,</kbd></div>
+  <div class="mi"><span>Quit Scrunch</span><kbd>⌘Q</kbd></div>
+</template>
+
+<!-- ======================= 1. menu ======================= -->
+<template id="tpl-menu-open">
+  <i data-inc="mb-open"></i>
+  <div class="menu glass">
+    <div class="mi hl"><span>Optimize Clipboard</span><kbd>⌃⇧C</kbd></div>
+    <div class="sep"></div>
+    <div class="mi st"><span>Shrunk <span class="num">2.4 MB → <b>380 KB</b></span> (−84%)</span></div>
+    <div class="sep"></div>
+    <div class="mi"><span>Pause Automatic Mode</span><span class="sw"></span></div>
+    <div class="sep"></div>
+    <i data-inc="recent"></i>
+    <i data-inc="menu-foot"></i>
+  </div>
+</template>
+<template id="tpl-menu-paused">
+  <i data-inc="mb-paused"></i>
+  <div class="menu glass">
+    <div class="mi"><span>Optimize Clipboard</span><kbd>⌃⇧C</kbd></div>
+    <div class="sep"></div>
+    <div class="mi st paused"><b>Automatic mode paused</b><span>Copied images stay as they are. Press ⌃⇧C to shrink one.</span></div>
+    <div class="sep"></div>
+    <div class="mi"><span>Pause Automatic Mode</span><span class="sw on"></span></div>
+    <div class="sep"></div>
+    <i data-inc="recent"></i>
+    <i data-inc="menu-foot"></i>
+  </div>
+</template>
+<template id="tpl-menu-error">
+  <i data-inc="mb-open"></i>
+  <div class="menu glass">
+    <div class="mi"><span>Optimize Clipboard</span></div>
+    <div class="sep"></div>
+    <div class="mi err"><svg class="ic" style="color:var(--warn)"><use href="#i-warn"/></svg><span class="two"><b>Hotkey ⌃⇧C unavailable</b><span>Another app uses this shortcut.</span></span></div>
+    <div class="mi"><span>Choose Another Hotkey…</span></div>
+    <div class="sep"></div>
+    <div class="mi"><span>Pause Automatic Mode</span><span class="sw"></span></div>
+    <div class="sep"></div>
+    <i data-inc="recent"></i>
+    <i data-inc="menu-foot"></i>
+  </div>
+</template>
+
+<!-- ======================= 2. capsule + compare ======================= -->
+<template id="tpl-cap-ok">
+  <i data-inc="mb-closed"></i>
+  <div class="cap glass"><span class="cap-n"><span class="from">2.4 MB →</span> <b>380 KB</b></span><span class="cbtn">Undo</span><span class="cbtn">Compare</span></div>
+</template>
+<template id="tpl-cap-optimal">
+  <i data-inc="mb-closed"></i>
+  <div class="cap glass solo"><svg class="ic"><use href="#i-check"/></svg><b>Already optimal</b><span class="from num">512 KB, no change</span></div>
+</template>
+<template id="tpl-cap-skip">
+  <i data-inc="mb-closed"></i>
+  <div class="cap glass subtle"><svg class="ic"><use href="#i-skip"/></svg><span>Skipped: password manager</span></div>
+</template>
+<template id="tpl-compare">
+  <div class="win cmp">
+    <div class="cmp-tb"><span class="lights"><i></i><i></i><i></i></span><span class="t">Compare</span><span class="pop z">Actual Size<svg class="ic"><use href="#i-updown"/></svg></span></div>
+    <div class="cmp-stage">
+      <svg class="img" viewBox="0 0 520 300" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><use href="#cmp-img"/></svg>
+      <div class="after"><svg class="img" viewBox="0 0 520 300" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><use href="#cmp-img"/></svg></div>
+      <span class="tag l">Original<b>2.4 MB</b></span>
+      <span class="tag r">Optimized<b>380 KB</b></span>
+      <span class="cmp-line"><span class="cmp-knob"><svg><use href="#i-lr"/></svg></span></span>
+      <input type="range" min="0" max="100" value="50" aria-label="Move the divider between original and optimized">
+    </div>
+    <div class="cmp-ft">
+      <span class="two"><b>Looks the same</b><span>Balanced preset, PNG, 2560 × 1600</span></span>
+      <span class="end"><span class="btn">Restore Original</span><span class="btn pri">Done</span></span>
+    </div>
+  </div>
+</template>
+
+<!-- ======================= 3. settings panes ======================= -->
+<template id="pane-general">
+  <div class="grp">
+    <div class="row"><span>Launch at login</span><span class="sw on"></span></div>
+    <div class="row"><span class="two"><span>Automatic mode</span><span class="sub">Shrink images as soon as you copy them.</span></span><span class="sw on"></span></div>
+  </div>
+  <div class="grp">
+    <div class="row"><span class="two"><span>Optimize Clipboard hotkey</span><span class="sub">Works in any app, also while automatic mode is paused.</span></span>
+      <span class="end"><span class="rec">⌃⇧C<svg class="ic"><use href="#i-xc"/></svg></span><span class="btn">Restore Default</span></span></div>
+  </div>
+  <div class="grp">
+    <div class="row"><span class="two"><span>Show result capsule</span><span class="sub">Turn off if your screenshot app shows its own overlay.</span></span><span class="sw on"></span></div>
+  </div>
+  <div class="gh">Since you installed Scrunch</div>
+  <div class="grp">
+    <div class="row"><span class="stat"><span><b>1,284</b><span>images optimized</span></span><span><b>2.7 GB</b><span>saved</span></span></span><span class="btn">Reset</span></div>
+  </div>
+</template>
+<template id="pane-quality">
+  <div class="presets">
+    <div class="pc"><span class="pc-h">Lossless<span class="radio"></span></span><span class="pc-n"><b>1.6 MB</b><span>from 2.4 MB</span></span><p>Every pixel stays exactly the same. Smaller files only where that is free.</p></div>
+    <div class="pc sel"><span class="pc-h">Balanced<span class="radio on"></span></span><span class="pc-n"><b>380 KB</b><span>from 2.4 MB</span></span><p>Looks the same as the original. Recommended.</p></div>
+    <div class="pc"><span class="pc-h">Smallest<span class="radio"></span></span><span class="pc-n"><b>240 KB</b><span>from 2.4 MB</span></span><p>You may see small changes if you zoom in.</p></div>
+  </div>
+  <p class="note">Sizes are for a typical 2.4 MB screenshot.</p>
+  <div class="gh">How Scrunch picks the size</div>
+  <div class="grp scale">
+    <p>Scrunch tries several sizes and keeps the smallest one that still passes a visual check. The check compares the result with the original the way your eyes do, not pixel by pixel.</p>
+    <div class="track"><span class="mk" style="left:0%"></span><span class="mk on" style="left:50%"></span><span class="mk" style="left:100%"></span></div>
+    <div class="ticks"><span style="left:0%"><b>Lossless</b>Exact pixels</span><span style="left:50%"><b>Balanced</b>Looks identical</span><span style="left:100%"><b>Smallest</b>Small changes</span></div>
+  </div>
+  <div class="grp">
+    <div class="row"><span class="two"><span>Text in screenshots stays sharp</span><span class="sub">Screenshots and photos are compressed differently.</span></span><span class="sw on"></span></div>
+    <div class="row"><span class="sub" style="font-size:12.5px">Want an exact target number?</span><span class="btn">Open Advanced</span></div>
+  </div>
+</template>
+<template id="pane-formats">
+  <div class="gh" style="margin-top:0">When you copy</div>
+  <div class="grp">
+    <div class="row"><span>Screenshots and UI</span><span class="pop">Keep PNG<svg class="ic"><use href="#i-updown"/></svg></span></div>
+    <div class="row"><span>Photos</span><span class="pop">Keep JPEG<svg class="ic"><use href="#i-updown"/></svg></span></div>
+    <div class="row"><span>HEIC from iPhone</span><span class="pop">Convert to JPEG<svg class="ic"><use href="#i-updown"/></svg></span></div>
+  </div>
+  <div class="gh">When you paste</div>
+  <div class="grp">
+    <div class="row"><span class="two"><span>Give each app the best format it accepts</span><span class="sub">The original format is always there too.</span></span><span class="sw on"></span></div>
+    <div class="row"><span>Browsers</span><span class="val">AVIF or WebP</span></div>
+    <div class="row"><span>Slack</span><span class="val">PNG or JPEG</span></div>
+    <div class="row"><span>Figma</span><span class="val">PNG, exact pixels</span></div>
+    <div class="row"><span>Other apps</span><span class="end"><span class="val">Same as copied</span><span class="btn">Edit…</span></span></div>
+  </div>
+</template>
+<template id="pane-apps">
+  <p class="note" style="margin:0 4px 10px">Rules for images copied from these apps. Other apps use your quality preset.</p>
+  <div class="grp">
+    <div class="row th-row"><span>App</span><span>When you copy from it</span></div>
+    <div class="row"><span class="who"><span class="appi" style="background:#3A7BD5">C</span>CleanShot X</span><span class="pop">Optimize<svg class="ic"><use href="#i-updown"/></svg></span></div>
+    <div class="row"><span class="who"><span class="appi" style="background:#2BA57A">m</span>macshot</span><span class="pop">Optimize<svg class="ic"><use href="#i-updown"/></svg></span></div>
+    <div class="row"><span class="who"><span class="appi" style="background:#1E1E1E">F</span>Figma</span><span class="pop">Skip<svg class="ic"><use href="#i-updown"/></svg></span></div>
+    <div class="row"><span class="who"><span class="appi" style="background:#8A5CF6">P</span>Pixelmator Pro</span><span class="pop">Use Lossless<svg class="ic"><use href="#i-updown"/></svg></span></div>
+    <div class="row"><span class="who"><span class="appi" style="background:#E0663A">S</span>Safari</span><span class="pop">Use Smallest<svg class="ic"><use href="#i-updown"/></svg></span></div>
+    <div class="pm"><span><svg class="ic"><use href="#i-plus"/></svg></span><span><svg class="ic"><use href="#i-minus"/></svg></span></div>
+  </div>
+  <p class="note">Password managers and content marked private are always skipped.</p>
+</template>
+<template id="pane-advanced">
+  <div class="grp">
+    <div class="row"><span class="two"><span>Visual target</span><span class="sub">SSIMULACRA2 score. 90 looks identical; 70 shows small changes when zoomed.</span></span>
+      <span class="end"><span class="field">90</span><span class="stepper"><span>▲</span><span>▼</span></span></span></div>
+    <div class="row"><span class="two"><span>Maximum size</span><span class="sub">Larger images are scaled down to fit.</span></span><span class="pop">No limit<svg class="ic"><use href="#i-updown"/></svg></span></div>
+  </div>
+  <div class="grp">
+    <div class="row"><span class="two"><span>Remove location</span><span class="sub">GPS data is removed from every image.</span></span><span class="sw on"></span></div>
+    <div class="row"><span class="two"><span>Keep other metadata</span><span class="sub">Camera and date. Color profiles are always kept.</span></span><span class="sw"></span></div>
+  </div>
+  <div class="grp">
+    <div class="row"><span class="two"><span>Keep originals for</span><span class="sub">So you can restore them from Recent.</span></span><span class="pop">7 days<svg class="ic"><use href="#i-updown"/></svg></span></div>
+  </div>
+  <div class="grp">
+    <div class="row"><span class="two"><span>Check for updates</span><span class="sub">Off until you turn it on. The only time Scrunch uses the network.</span></span><span class="end"><span class="btn">Check Now</span><span class="sw"></span></span></div>
+  </div>
+</template>
+<template id="pane-about">
+  <div class="about">
+    <svg class="hero-ic" viewBox="0 0 1024 1024" aria-hidden="true"><use href="#icon-b1"/></svg>
+    <span class="nm">Scrunch</span>
+    <span class="vr">Version 1.0 (100)</span>
+    <div class="grp promise">
+      <div class="row"><svg class="ic"><use href="#i-nonet"/></svg><span class="two"><span>Nothing leaves your Mac</span><span class="sub">No account, no telemetry. Scrunch can't reach the network, except optional update checks.</span></span></div>
+      <div class="row"><svg class="ic"><use href="#i-box"/></svg><span class="two"><span>Runs in the App Sandbox</span><span class="sub">Copied images are opened in a separate helper with no access to your files.</span></span></div>
+    </div>
+    <div class="btns"><span class="btn">Acknowledgements</span><span class="btn">Website</span></div>
+  </div>
+</template>
+
+<!-- ======================= 4. onboarding ======================= -->
+<template id="tpl-onb-1">
+  <div class="win onb glass">
+    <div class="top"><span class="lights off"><i></i><i></i><i></i></span><span class="dots"><i class="on"></i><i></i><i></i></span><span style="width:52px"></span></div>
+    <div class="onb-b">
+      <svg class="hero-ic" viewBox="0 0 1024 1024" aria-hidden="true"><use href="#icon-b1"/></svg>
+      <p class="t">Scrunch shrinks the images you copy</p>
+      <p>Copy an image from any app. Before you paste, Scrunch makes it smaller, and it looks the same.</p>
+      <div class="bigsz">2.4 MB → <b>380 KB</b></div>
+      <p style="font-size:11.5px">A typical screenshot</p>
+    </div>
+    <div class="onb-ft"><span></span><span class="btn pri lg">Continue</span></div>
+  </div>
+</template>
+<template id="tpl-onb-2">
+  <div class="win onb glass">
+    <div class="top"><span class="lights off"><i></i><i></i><i></i></span><span class="dots"><i class="on"></i><i class="on"></i><i></i></span><span style="width:52px"></span></div>
+    <div class="onb-b">
+      <span class="big-glyph"><svg><use href="#i-shield"/></svg></span>
+      <p class="t">Your images stay on your Mac</p>
+      <div class="plist">
+        <div><svg class="ic"><use href="#i-box"/></svg><p style="margin:0"><b>Sandboxed.</b> <span>Copied images are opened in a separate helper that can't read your files.</span></p></div>
+        <div><svg class="ic"><use href="#i-nonet"/></svg><p style="margin:0"><b>No network.</b> <span>Scrunch never uploads anything. Update checks are optional and off until you turn them on.</span></p></div>
+        <div><svg class="ic"><use href="#i-noeye"/></svg><p style="margin:0"><b>No telemetry.</b> <span>No account, no usage data, no tracking.</span></p></div>
+      </div>
+    </div>
+    <div class="onb-ft"><span class="btn lg">Back</span><span class="btn pri lg">Continue</span></div>
+  </div>
+</template>
+<template id="tpl-onb-3">
+  <div class="win onb glass">
+    <div class="top"><span class="lights off"><i></i><i></i><i></i></span><span class="dots"><i class="on"></i><i class="on"></i><i class="on"></i></span><span style="width:52px"></span></div>
+    <div class="onb-b" style="align-content:start">
+      <p class="t">Choose how small</p>
+      <div class="grp olist">
+        <div class="row"><span class="olbl"><span class="radio"></span><span class="two"><span>Lossless</span><span class="sub">Exact pixels</span></span></span><span class="val num">1.6 MB</span></div>
+        <div class="row sel"><span class="olbl"><span class="radio on"></span><span class="two"><span>Balanced</span><span class="sub">Looks the same. Recommended.</span></span></span><b class="num">380 KB</b></div>
+        <div class="row"><span class="olbl"><span class="radio"></span><span class="two"><span>Smallest</span><span class="sub">Small changes when zoomed</span></span></span><span class="val num">240 KB</span></div>
+      </div>
+      <div class="grp olist">
+        <div class="row"><span class="two"><span>Optimize Clipboard hotkey</span><span class="sub">Press it any time to shrink the copied image.</span></span><span class="rec">⌃⇧C<svg class="ic"><use href="#i-xc"/></svg></span></div>
+        <div class="row"><span class="olbl"><span class="cb"><svg><use href="#i-tick"/></svg></span>Open Scrunch at login</span></div>
+      </div>
+    </div>
+    <div class="onb-ft"><span class="btn lg">Back</span><span class="btn pri lg">Continue</span></div>
+  </div>
+</template>
+<template id="tpl-onb-4">
+  <div class="win onb glass">
+    <div class="top"><span class="lights off"><i></i><i></i><i></i></span><span></span><span style="width:52px"></span></div>
+    <div class="onb-b">
+      <p class="t">Copy an image to try it</p>
+      <p>Scrunch lives in the menu bar. Its menu has Pause, Recent and Settings.</p>
+      <div class="mini-demo">
+        <div class="mini-mb"><span class="mb-ic on"><svg viewBox="0 0 36 36"><use href="#glyph-b1"/></svg></span><svg width="15" height="12" viewBox="0 0 18 14"><use href="#wifi"/></svg><span>9:41</span></div>
+        <div class="cap glass"><span class="cap-n"><span class="from">2.4 MB →</span> <b>380 KB</b></span><span class="cbtn">Undo</span><span class="cbtn">Compare</span></div>
+      </div>
+      <p style="font-size:11.5px">If macOS asks whether Scrunch may read the clipboard, choose Allow.</p>
+    </div>
+    <div class="onb-ft"><span class="btn lg">Back</span><span class="btn pri lg">Done</span></div>
+  </div>
+</template>
+
+<!-- ======================= 5. icon ======================= -->
+<template id="tpl-dock">
+  <div class="dock glass">
+    <span class="app run"><svg viewBox="0 0 1024 1024"><use href="#dock-a"/></svg></span>
+    <span class="app"><svg viewBox="0 0 1024 1024"><use href="#dock-b"/></svg></span>
+    <span class="app run"><svg viewBox="0 0 1024 1024"><use href="#dock-c"/></svg></span>
+    <span class="app run"><span class="tip glass">Scrunch</span><svg viewBox="0 0 1024 1024"><use href="#icon-b1"/></svg></span>
+    <span class="app"><svg viewBox="0 0 1024 1024"><use href="#dock-d"/></svg></span>
+    <span class="app run"><svg viewBox="0 0 1024 1024"><use href="#dock-e"/></svg></span>
+    <span class="dsep"></span>
+    <span class="app"><svg viewBox="0 0 1024 1024"><use href="#dock-c"/></svg></span>
+  </div>
+</template>
+
+<main>
+  <header class="masthead">
+    <h1>Scrunch<small>Mockups for approval</small></h1>
+    <p class="lede">Every screen for the first release in mood A1 with icon B1. Each mock shows macOS light and dark appearance side by side. Approve, or comment on a screen by its number.</p>
+    <ul class="legend">
+      <li><b>Mood A1</b> clear glass, system accent (blue here), size numbers lead</li>
+      <li><b>Icon B1</b> pinched glass pane on a marigold tile</li>
+      <li><b>Accent</b> #007AFF light, #0A84FF dark; follows the user's macOS setting</li>
+      <li><b>Motion</b> system defaults only</li>
+    </ul>
+    <ul class="toc">
+      <li><a href="#s1">1. Menu</a></li>
+      <li><a href="#s2">2. Result capsule and Compare</a></li>
+      <li><a href="#s3">3. Settings</a></li>
+      <li><a href="#s4">4. Onboarding</a></li>
+      <li><a href="#s5">5. App icon</a></li>
+    </ul>
+  </header>
+
+  <section id="s1" aria-labelledby="h1s">
+    <h2 id="h1s"><span class="n">1</span>Menu bar menu</h2>
+    <p class="sec-intro">Opens from the pinched-pane glyph. The last result sits under the hotkey action; Recent keeps the last three so any of them can go back to the original.</p>
+
+    <article class="opt">
+      <h3>Open</h3>
+      <p class="states"><b>States:</b> automatic mode on, pointer on Optimize Clipboard (accent highlight), last result in the status line, three recent results each with Restore.</p>
+      <div class="pair" data-tpl="tpl-menu-open" data-scene="menu-scene" data-label="menu open"></div>
+    </article>
+
+    <article class="opt">
+      <h3>Paused</h3>
+      <p class="states"><b>States:</b> menu bar glyph dimmed, status line replaced by "Automatic mode paused", switch on. The hotkey still works.</p>
+      <div class="pair" data-tpl="tpl-menu-paused" data-scene="menu-scene" data-label="automatic mode paused"></div>
+    </article>
+
+    <article class="opt">
+      <h3>Hotkey unavailable</h3>
+      <p class="states"><b>States:</b> another app owns ⌃⇧C. The shortcut is removed from Optimize Clipboard, a warning row explains why, and the next item fixes it. The glyph stays normal; automatic mode still works.</p>
+      <div class="pair" data-tpl="tpl-menu-error" data-scene="menu-scene" data-label="hotkey unavailable"></div>
+    </article>
+  </section>
+
+  <section id="s2" aria-labelledby="h2s">
+    <h2 id="h2s"><span class="n">2</span>Result capsule and Compare</h2>
+    <p class="sec-intro">After each automatic shrink, a capsule drops from under the menu bar icon for about 2 seconds, then fades. Hovering keeps it open. It can be turned off in Settings.</p>
+
+    <article class="opt">
+      <h3>Shrunk</h3>
+      <p class="states"><b>States:</b> success. New size in bold, old size quiet. Undo puts the original back on the clipboard; Compare opens the window below.</p>
+      <div class="pair" data-tpl="tpl-cap-ok" data-scene="cap-scene" data-label="capsule after a shrink"></div>
+    </article>
+
+    <article class="opt">
+      <h3>Already optimal</h3>
+      <p class="states"><b>States:</b> no smaller version passed the visual check, so the clipboard is left as it was. No buttons, nothing to undo.</p>
+      <div class="pair" data-tpl="tpl-cap-optimal" data-scene="cap-scene" data-label="already optimal"></div>
+    </article>
+
+    <article class="opt">
+      <h3>Skipped</h3>
+      <p class="states"><b>States:</b> smaller, quieter capsule with the reason. Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".</p>
+      <div class="pair" data-tpl="tpl-cap-skip" data-scene="cap-scene" data-label="skipped"></div>
+    </article>
+
+    <article class="opt">
+      <h3>Compare</h3>
+      <p class="states"><b>States:</b> before and after on one image, divider at 50%. Drag the divider or focus it and use the arrow keys. Restore Original is the same action as Undo.</p>
+      <div class="pair wide" data-tpl="tpl-compare" data-scene="win-scene" data-label="Compare window" data-min="640"></div>
+    </article>
+  </section>
+
+  <section id="s3" aria-labelledby="h3s">
+    <h2 id="h3s"><span class="n">3</span>Settings</h2>
+    <p class="sec-intro">A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped rows. Presets come first; every other behavior is a setting in Advanced (ADR-0002).</p>
+
+    <article class="opt">
+      <h3>General</h3>
+      <p class="states"><b>States:</b> launch at login on, automatic mode on, hotkey recorder showing the default ⌃⇧C, capsule on, lifetime totals.</p>
+      <div class="pair wide" data-tpl="pane-general" data-pane="General" data-scene="win-scene" data-label="Settings, General" data-min="668"></div>
+    </article>
+
+    <article class="opt">
+      <h3>Quality</h3>
+      <p class="states"><b>States:</b> Balanced selected. Each preset shows the result for the same screenshot, and the scale explains the visual target in plain words.</p>
+      <div class="pair wide" data-tpl="pane-quality" data-pane="Quality" data-scene="win-scene" data-label="Settings, Quality" data-min="668"></div>
+    </article>
+
+    <article class="opt">
+      <h3>Formats</h3>
+      <p class="states"><b>States:</b> output rule per kind of image, and paste-target formats on. The app you paste into picks from the formats on the clipboard.</p>
+      <div class="pair wide" data-tpl="pane-formats" data-pane="Formats" data-scene="win-scene" data-label="Settings, Formats" data-min="668"></div>
+    </article>
+
+    <article class="opt">
+      <h3>Apps</h3>
+      <p class="states"><b>States:</b> five per-app rules (Optimize, Skip, or a different preset), add and remove buttons. App icons are placeholders.</p>
+      <div class="pair wide" data-tpl="pane-apps" data-pane="Apps" data-scene="win-scene" data-label="Settings, Apps" data-min="668"></div>
+    </article>
+
+    <article class="opt">
+      <h3>Advanced</h3>
+      <p class="states"><b>States:</b> defaults. Target 90, no size limit, location removed, other metadata removed, originals kept 7 days, update checks off.</p>
+      <div class="pair wide" data-tpl="pane-advanced" data-pane="Advanced" data-scene="win-scene" data-label="Settings, Advanced" data-min="668"></div>
+    </article>
+
+    <article class="opt">
+      <h3>About</h3>
+      <p class="states"><b>States:</b> version and the privacy promise in two lines.</p>
+      <div class="pair wide" data-tpl="pane-about" data-pane="About" data-scene="win-scene" data-label="Settings, About" data-min="668"></div>
+    </article>
+  </section>
+
+  <section id="s4" aria-labelledby="h4s">
+    <h2 id="h4s"><span class="n">4</span>First-launch onboarding</h2>
+    <p class="sec-intro">One glass window, three steps and a finish screen. It opens once, on first launch. Closing it early keeps the defaults: Balanced, ⌃⇧C, open at login.</p>
+
+    <article class="opt">
+      <h3>Step 1: What Scrunch does</h3>
+      <p class="states"><b>States:</b> first dot filled, Continue only.</p>
+      <div class="pair mid" data-tpl="tpl-onb-1" data-scene="win-scene" data-label="onboarding step 1" data-min="464"></div>
+    </article>
+    <article class="opt">
+      <h3>Step 2: Privacy promise</h3>
+      <p class="states"><b>States:</b> App Sandbox, no network except optional update checks, no telemetry.</p>
+      <div class="pair mid" data-tpl="tpl-onb-2" data-scene="win-scene" data-label="onboarding step 2" data-min="464"></div>
+    </article>
+    <article class="opt">
+      <h3>Step 3: Preset and hotkey</h3>
+      <p class="states"><b>States:</b> Balanced preselected, hotkey recorder with ⌃⇧C (click to change), open at login checked.</p>
+      <div class="pair mid" data-tpl="tpl-onb-3" data-scene="win-scene" data-label="onboarding step 3" data-min="464"></div>
+    </article>
+    <article class="opt">
+      <h3>Finish</h3>
+      <p class="states"><b>States:</b> points to the menu bar glyph and previews the capsule the user will see next.</p>
+      <div class="pair mid" data-tpl="tpl-onb-4" data-scene="win-scene" data-label="onboarding finish" data-min="464"></div>
+    </article>
+  </section>
+
+  <section id="s5" aria-labelledby="h5s">
+    <h2 id="h5s"><span class="n">5</span>App icon B1</h2>
+    <p class="sec-intro">One 1024 px master on the macOS 26 grid (824 px tile), scaled down without redrawing. The glyph is a template image: macOS colors it for the menu bar.</p>
+
+    <article class="opt">
+      <h3>Sizes</h3>
+      <p class="states"><b>Check:</b> the pinch must still read at 32 px; at 16 px only the tile and pane outline survive, which is expected.</p>
+      <div class="ic-panels">
+        <div class="ic-panel lp" data-sizes><p class="cap-t">On light</p></div>
+        <div class="ic-panel dp" data-sizes><p class="cap-t">On dark</p></div>
+      </div>
+    </article>
+
+    <article class="opt">
+      <h3>In the Dock</h3>
+      <p class="states"><b>States:</b> running, with its name label. Scrunch is a menu bar app, so it shows here only while onboarding or Settings is open. Other icons are placeholders.</p>
+      <div class="pair mid" data-tpl="tpl-dock" data-scene="dock-scene" data-label="Dock"></div>
+    </article>
+
+    <article class="opt">
+      <h3>Menu bar glyph</h3>
+      <p class="states"><b>States:</b> 16, 18 (default) and 22 px; then 18 px normal, menu open and paused.</p>
+      <div class="pair" id="glyphs"></div>
+    </article>
+  </section>
+
+  <footer>
+    <p>Browser approximations. Real Liquid Glass refracts and adapts to content, so it will look richer in the app. Font is SF Pro on a Mac, the system UI font elsewhere.</p>
+    <p>Sizes and app names in the mocks are sample data.</p>
+  </footer>
+</main>
+
+<script>
+(function () {
+  function render(id) {
+    var frag = document.getElementById(id).content.cloneNode(true);
+    frag.querySelectorAll('[data-inc]').forEach(function (el) {
+      el.replaceWith(render('inc-' + el.dataset.inc));
+    });
+    return frag;
+  }
+
+  var panes = [
+    ['General', 'i-gear'], ['Quality', 'i-dial'], ['Formats', 'i-docs'],
+    ['Apps', 'i-apps'], ['Advanced', 'i-sliders'], ['About', 'i-info']
+  ];
+  function settingsWindow(paneName, tplId) {
+    var win = document.createElement('div');
+    win.className = 'win settings';
+    win.innerHTML =
+      '<aside class="side glass"><span class="lights"><i></i><i></i><i></i></span>' +
+      panes.map(function (p) {
+        return '<div class="si' + (p[0] === paneName ? ' sel' : '') + '"><svg class="ic"><use href="#' + p[1] + '"/></svg>' + p[0] + '</div>';
+      }).join('') + '</aside>' +
+      '<div class="content"><div class="tb"><span class="navs"><svg class="ic"><use href="#i-back"/></svg><svg class="ic"><use href="#i-fwd"/></svg></span><span class="t">' + paneName + '</span></div><div class="pane"></div></div>';
+    win.querySelector('.pane').appendChild(render(tplId));
+    return win;
+  }
+
+  document.querySelectorAll('.pair[data-tpl]').forEach(function (pair) {
+    ['light', 'dark'].forEach(function (t) {
+      var label = t === 'light' ? 'Light' : 'Dark';
+      var col = document.createElement('div');
+      col.className = 'col';
+      var cap = document.createElement('p');
+      cap.className = 'col-cap';
+      cap.textContent = label + ': ' + pair.dataset.label;
+      var xs = document.createElement('div');
+      xs.className = 'xs';
+      var scene = document.createElement('div');
+      scene.className = 'scene ' + pair.dataset.scene + ' t-' + t;
+      if (pair.dataset.min) scene.style.minWidth = pair.dataset.min + 'px';
+      var interactive = pair.dataset.tpl === 'tpl-compare';
+      scene.setAttribute('role', interactive ? 'group' : 'img');
+      scene.setAttribute('aria-label', label + ' mock: ' + pair.dataset.label);
+      scene.appendChild(pair.dataset.pane ? settingsWindow(pair.dataset.pane, pair.dataset.tpl) : render(pair.dataset.tpl));
+      xs.appendChild(scene);
+      col.appendChild(cap);
+      col.appendChild(xs);
+      pair.appendChild(col);
+    });
+  });
+
+  // Compare slider
+  document.addEventListener('input', function (e) {
+    if (!e.target.matches('.cmp-stage input')) return;
+    e.target.closest('.cmp-stage').style.setProperty('--pos', e.target.value + '%');
+  });
+
+  // Icon sizes
+  var sizes = [128, 64, 32, 16];
+  document.querySelectorAll('[data-sizes]').forEach(function (panel) {
+    var row = document.createElement('div');
+    row.className = 'ic-hero';
+    row.innerHTML =
+      '<figure class="big"><svg viewBox="0 0 1024 1024" role="img" aria-label="Scrunch app icon at 256 px"><use href="#icon-b1"/></svg><figcaption>256 px (1024 master)</figcaption></figure>' +
+      sizes.map(function (n) {
+        return '<figure><svg width="' + n + '" height="' + n + '" viewBox="0 0 1024 1024" role="img" aria-label="Scrunch app icon at ' + n + ' px"><use href="#icon-b1"/></svg><figcaption>' + n + ' px</figcaption></figure>';
+      }).join('');
+    panel.appendChild(row);
+  });
+
+  // Menu bar glyph strips
+  var g = function (n, cls) {
+    return '<svg class="' + (cls || '') + '" width="' + n + '" height="' + n + '" viewBox="0 0 36 36" aria-hidden="true"><use href="#glyph-b1"/></svg>';
+  };
+  var tail = '<svg width="16" height="13" viewBox="0 0 18 14" aria-hidden="true"><use href="#wifi"/></svg><span>9:41</span>';
+  document.getElementById('glyphs').innerHTML = ['l', 'd'].map(function (k) {
+    var name = k === 'l' ? 'Light' : 'Dark';
+    return '<div class="col"><p class="col-cap">' + name + ' menu bar</p><div class="strips" role="img" aria-label="Menu bar glyph in a ' + name.toLowerCase() + ' menu bar at 16, 18 and 22 px, and its three states">' +
+      [16, 18, 22].map(function (n) {
+        return '<div class="strip ' + k + '"><span class="sz">' + n + ' px</span><span class="hlbox">' + g(n) + '</span>' + tail + '</div>';
+      }).join('') +
+      '<div class="strip ' + k + '"><span class="sz">Normal, open, paused</span><span class="glyph-states"><span class="hlbox">' + g(18) + '</span><span class="hlbox on">' + g(18) + '</span><span class="hlbox">' + g(18, 'dim') + '</span></span>' + tail + '</div>' +
+      '</div></div>';
+  }).join('');
+})();
+</script>

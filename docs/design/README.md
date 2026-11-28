@@ -1,0 +1,192 @@
+# Scrunch design note
+
+Follow this note when you build or change any Scrunch UI. It records the approved design from issue #15: mood A1 and icon B1.
+
+- Approved mockups: https://claude.ai/code/artifact/ed08dfd9-34ae-42b8-b945-077d4fceacc1
+- Local copy: [`mockups.html`](mockups.html). Open it in a browser. It shows every screen in light and dark.
+- Icon sources: [`icon/scrunch-icon-b1.svg`](icon/scrunch-icon-b1.svg) and [`icon/menubar-glyph.svg`](icon/menubar-glyph.svg).
+
+The mockups are HTML approximations. When the mockups and this note differ, this note wins. When this note and Apple's macOS 26 Human Interface Guidelines differ, ask the maintainer.
+
+## Principles (mood A1)
+
+1. **The size numbers are the hero.** The new size is the boldest thing on screen. Everything else is quieter.
+2. **Clear glass, minimal chrome.** Use native Liquid Glass and native controls. Add no borders, badges or decoration of our own.
+3. **The user's accent color, nothing else.** Scrunch has no brand color in the UI.
+4. **System motion only.** Use the default SwiftUI and AppKit animations. Do not write custom curves, springs or durations, except the capsule time below.
+5. **Quiet by default.** Show a result, then go away. Errors say what happened and how to fix it, in one row.
+
+## Privacy rule
+
+Scrunch never collects user information. This rule applies to every screen.
+
+- No accounts, telemetry, analytics, crash reporting or identifiers.
+- Nothing leaves the Mac, except update checks that the user turns on.
+- History and Recent never show or store the source app name, window titles, file names, paths, or text in images. An entry has only sizes, formats, preset, time, a thumbnail and the image data for Restore and Compare (#24).
+- Do not add UI that asks for, shows or exports such data.
+
+## Materials
+
+- Use native SwiftUI Liquid Glass: `.glassEffect(...)` on custom surfaces, and `GlassEffectContainer` when several glass shapes sit together (the capsule and its buttons, onboarding).
+- Menus, the Settings sidebar, toolbars and windows get glass from the system. Do not add glass to them a second time.
+- Never fake glass in the app with blur, `.ultraThinMaterial` layers, gradients or inner highlights. The mockup CSS (`backdrop-filter`, `.glass::before` sheen, inset shadows) only approximates real glass. Do not copy it into Swift.
+- Content (images in Compare, Recent thumbnails) is not glass. Glass sits on top of content.
+
+## Color
+
+- Use only the system accent color and semantic colors: `Color.accentColor`, `.primary`, `.secondary`, `.tertiary`, `Color(nsColor: .separatorColor)`, `.controlBackgroundColor` and so on.
+- The mock accent is #007AFF light and #0A84FF dark. That is the macOS default blue. In the app, read the user's accent. Do not hard-code these values.
+- Warnings use the system orange (`Color.orange`) with a filled warning symbol, as in "Hotkey unavailable".
+- No brand color in the UI. The marigold-to-tangerine gradient (#FFC531 to #FF7A1A) lives only in the app icon.
+- Light and dark mode must both work. Check every screen in both.
+
+## Type
+
+- Use the system font (SF Pro). Do not bundle fonts. The mockup page headings use other fonts; those are for the review page only.
+- Size numbers are bold and use tabular digits: `.monospacedDigit()`. The old size is regular weight in `.secondary`.
+- Prefer system text styles. Use the mock size as the target and pick the nearest style.
+
+| Use | Mock size (pt) | Weight |
+|---|---|---|
+| Menu item, row label, body | 13 | regular |
+| Secondary line, row subtitle, Recent time | 11.5 | regular, `.secondary` |
+| Menu section header ("Recent") | 11.5 | semibold, `.secondary` |
+| Menu status line: new size | 14.5 | bold |
+| Capsule: old size / new size | 12.5 / 15 | regular / bold |
+| Capsule buttons, Recent Restore | 12.5 / 12 | medium |
+| Settings pane title (toolbar) | 15 | bold |
+| Settings group header | 12 | semibold, `.secondary` |
+| Settings totals, preset size | 20 / 19 | bold |
+| Onboarding title | 21 | bold |
+| Onboarding size example | 30 | bold |
+
+## Spacing and shapes
+
+Values come from the mock CSS. 1 CSS px = 1 pt. Use native control sizes; do not resize native controls to match the mock.
+
+| Element | Value |
+|---|---|
+| Menu | width 292, inner padding 5, corner radius 13 |
+| Menu item | min height 24, padding 2 × 10, highlight radius 7 |
+| Menu separator | 1 pt, inset 10 left and right, 4 above and below |
+| Recent row | thumbnail 34 × 25 (radius 5), gap 10, padding 4 |
+| Capsule | height 38, full capsule shape, padding 14 leading / 5 trailing, gap 6 |
+| Capsule button | height 28, padding 11, capsule shape |
+| Skipped capsule | height 28, padding 10 leading / 12 trailing, icon 14 |
+| Windows | corner radius 16 (system default on macOS 26) |
+| Settings window | width 640, sidebar 178, sidebar item height 28 |
+| Settings toolbar | height 50, pane padding 22 |
+| Settings group | corner radius 10, 12 between groups |
+| Settings row | padding 9 × 12, gap 14 |
+| Group header | 16 above, 6 to its group |
+| Quality preset card | 3 columns, gap 8, radius 12, padding 11 |
+| Compare window | width 580, image 300 high, image radius 10, margin 12 |
+| Onboarding window | 420 × 430 minimum, radius 24, padding 16 / 26 / 22 |
+| Onboarding hero icon | 92 |
+
+Settings uses `Form` with `.formStyle(.grouped)`. That gives these groups, radii and row padding by default.
+
+## Screens
+
+### Menu bar menu
+
+Opens from the menu bar glyph. Items, top to bottom: Optimize Clipboard (⌃⇧C), status line, Pause Automatic Mode (switch), Recent, History… (⌘Y), Settings… (⌘,), Quit Scrunch (⌘Q).
+
+- **Open.** The status line shows the last result: "Shrunk 2.4 MB → **380 KB** (−84%)".
+- **Paused.** The glyph is dimmed. The status line becomes "Automatic mode paused" with "Copied images stay as they are. Press ⌃⇧C to shrink one." The switch is on. The hotkey still works.
+- **Hotkey unavailable.** Optimize Clipboard loses its shortcut. A warning row says "Hotkey ⌃⇧C unavailable" and "Another app uses this shortcut." The next item is "Choose Another Hotkey…". The glyph stays normal.
+- **Clipboard access (#22).** When automatic mode needs "Always Allow", or macOS denies access, use the same warning row form, with a button to the Paste from Other Apps pane.
+- **Recent.** The last three results. Each row: thumbnail, "2.4 MB → **380 KB**", "−84%, just now", and a Restore button. History… opens the full list.
+
+### Result capsule
+
+After each automatic shrink, a capsule drops from under the menu bar icon. It stays about 2 seconds, then fades. While the pointer is on it, it stays. Settings > General can turn it off.
+
+- **Shrunk.** "2.4 MB → **380 KB**", then Undo and Compare. Undo puts the original back on the clipboard.
+- **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
+- **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
+
+When the menu bar icon is hidden (#23), the capsule shows at the top-right of the screen with the menu bar, just below the menu bar, where the icon would be. The "Show result capsule" setting still turns it off.
+
+### Compare
+
+A window with the original and the optimized image in one frame and a divider at 50%. Tags in the top corners: "Original 2.4 MB" and "Optimized 380 KB". A popup selects "Actual Size". The footer says "Looks the same" and "Balanced preset, PNG, 2560 × 1600", with Restore Original and Done (default). Restore Original is the same action as Undo. The user can drag the divider, or focus it and use the arrow keys.
+
+### History (#24)
+
+A window that lists past results, newest first. Open it from the menu ("History…", ⌘Y) and from Settings. It extends Recent.
+
+- Each row: thumbnail, "2.4 MB → **380 KB**", "−84%", format (for example "PNG"), time. No app name, file name or path.
+- Row actions: Restore (original to the clipboard), Compare, Copy Again (optimized to the clipboard), Delete.
+- "Clear History…" removes all entries. Ask for confirmation first.
+- Empty state: one line, for example "Images you shrink show here."
+- With Keep history set to Off, the window says that history is off and links to Settings > Advanced.
+- Use the same row layout as Recent: thumbnail 34 × 25, bold new size with tabular digits.
+
+### Settings
+
+A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped rows. Six panes in this order: General, Quality, Formats, Apps, Advanced, About. Presets come first; every other behavior is a setting in Advanced (ADR-0002, #17).
+
+- **General.** Launch at login (on). Automatic mode (on). Optimize Clipboard hotkey recorder (⌃⇧C) with Restore Default. Show result capsule (on). Show in menu bar (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset.
+  - Next to Show in menu bar, say how to get back: "When the icon is hidden, open Scrunch again to see Settings." Opening the app again (Finder, Spotlight, `open -a`) opens Settings (#23).
+  - When both are off, show a one-line confirmation that explains how to get back.
+  - With Show in Dock off, the Dock icon shows only while onboarding or Settings is open.
+- **Quality.** Three preset cards: Lossless, Balanced (selected), Smallest. Each shows its result for the same 2.4 MB screenshot (1.6 MB, 380 KB, 240 KB). The selected card has an accent ring and a light accent fill. Below: "How Scrunch picks the size" in plain words, the "Text in screenshots stays sharp" switch, and Open Advanced.
+- **Formats.** "When you copy": a format popup per kind of image. "When you paste": "Give each app the best format it accepts" and the format per app.
+- **Apps.** Per-app rules: Optimize, Skip, or another preset. Add and remove buttons. Note: "Password managers and content marked private are always skipped."
+- **Advanced.** Visual target (90), Maximum size (No limit), Remove location (on), Keep other metadata (off), Keep history, Maximum stored, Check for updates (off). Technical names, such as SSIMULACRA2, appear only here.
+  - Keep history: 1 day, 7 days (default), 30 days, Until I clear it, Off. One control for History and Restore (#24).
+  - Maximum stored: 100 MB, 500 MB (default), 1 GB, 5 GB. The oldest entries go first.
+- **About.** Icon, name, version, the privacy promise in two rows, Acknowledgements and Website.
+
+### Onboarding
+
+One glass window, three steps and a finish screen, with page dots. It opens once, on first launch. If the user closes it early, the defaults stay: Balanced, ⌃⇧C, open at login.
+
+1. **What Scrunch does.** Icon, "Scrunch shrinks the images you copy", the 2.4 MB → **380 KB** example. Continue only.
+2. **Privacy promise.** "Your images stay on your Mac": Sandboxed, No network, No telemetry. Back and Continue.
+3. **Preset and hotkey.** "Choose how small": the three presets (Balanced selected), the hotkey recorder, "Open Scrunch at login" (checked).
+4. **Finish.** "Copy an image to try it". Shows the menu bar glyph and a capsule preview. Done.
+
+The finish screen tells the user about the paste permission (#22). Use: "If macOS asks whether Scrunch may read the clipboard, choose Always Allow. Otherwise macOS asks each time you copy." This replaces the "choose Allow" line in the mockups.
+
+## Where the mockups differ
+
+The approved mockups came before these changes. Build from this note, not from the mock, in these places:
+
+- **Menu.** Add "History…" (⌘Y) after Recent (#24).
+- **Settings > General.** Add "Show in menu bar" (on) and "Show in Dock" (off), with the line about how to get back (#23).
+- **Settings > Advanced.** "Keep originals for: 7 days" is replaced by "Keep history" and "Maximum stored" (#24).
+- **Onboarding finish.** Tell the user to choose "Always Allow", not "Allow" (#22).
+- **History rows** show the format; the mock's Recent rows do not. Recent stays as in the mock.
+
+## Copy rules
+
+- Use plain words from the user's side: copy, paste, shrink, smaller, clipboard, original. Do not use engine words (quantize, encode, SSIM) outside Advanced.
+- Use short sentences and active voice: "Another app uses this shortcut." Not "The shortcut could not be registered."
+- Menu items and buttons use title case: "Optimize Clipboard", "Pause Automatic Mode", "Restore Original". Descriptions use sentence case.
+- Add "…" when an item opens more UI: "Settings…", "Choose Another Hotkey…", "Edit…".
+- Sizes: "2.4 MB → 380 KB". Use `ByteCountFormatStyle(style: .file)`. Percent change uses a true minus: "−84%".
+- Times in Recent: "just now", "12 min ago", "1 hr ago".
+- Skip reasons: "Skipped: <reason>", for example "Skipped: password manager".
+- An error names the problem first, then the fix.
+
+## Icon rules
+
+- **App icon (B1).** A frosted glass pane pinched at the sides, with a faint dashed outline of its original size, on a marigold-to-tangerine tile.
+- One 1024 × 1024 master on the macOS 26 grid: an 824 × 824 tile at offset 100, corner radius 185. Scale it down; do not redraw it for small sizes.
+- The pinch must read at 32 px. At 16 px only the tile and the pane outline show. That is expected.
+- The icon is provisional until the branding pass at the end of the roadmap.
+- **Menu bar glyph.** The pinched-rectangle outline from `icon/menubar-glyph.svg`. It is a template image (`isTemplate = true`, or "Render As: Template Image" in the asset catalog). macOS colors it. Do not add color.
+- Default size 18 pt. The path is drawn on a 36-unit grid with a 2.8-unit stroke, so the stroke is 1.4 pt at 18 pt.
+- States: normal; highlighted while the menu is open (system draws this); dimmed when automatic mode is paused (`button.appearsDisabled = true`).
+
+## Accessibility
+
+- **Reduce Motion.** The capsule fades in place. It does not drop. System animations follow the setting by themselves; do not override them.
+- **Reduce Transparency and Increase Contrast.** Native glass adapts. Do not hard-code opacity or borders that break this. Check both settings on every screen.
+- **VoiceOver.** Give each size number a full label. Read "2.4 MB → 380 KB (−84%)" as "Shrunk from 2.4 megabytes to 380 kilobytes, 84 percent smaller". Do not let VoiceOver read the arrow or the minus sign.
+- When the capsule shows, post an announcement with the same label. While VoiceOver focus is on the capsule, keep it open, as with hover.
+- The Compare divider is an adjustable element. The arrow keys move it.
+- Do not use color as the only signal. The paused state also changes the status line text. Warnings have a symbol and text.
+- Everything works with the keyboard: menu, capsule buttons, Settings, onboarding.

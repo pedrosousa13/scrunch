@@ -14,6 +14,10 @@ Canonical label names, as repo labels on pedrosousa13/scrunch — plus `in-progr
 
 Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 
+### Design
+
+UI work follows `docs/design/README.md`.
+
 ## Checks
 
 Test: scripts/test.sh
