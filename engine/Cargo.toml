@@ -11,8 +11,6 @@ crate-type = ["lib", "staticlib", "cdylib"]
 
 [dependencies]
 oxipng = { version = "10.2.1", default-features = false, features = ["parallel"] }
+png = "0.18.1"
 thiserror = "2"
 uniffi.workspace = true
-
-[dev-dependencies]
-png = "0.18.1"

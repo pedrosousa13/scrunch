@@ -1,5 +1,4 @@
 import Foundation
-import ScrunchEngine
 
 public enum ClipboardOutcome: Equatable, Sendable {
     case replaced(before: Int, after: Int)
@@ -11,7 +10,7 @@ public enum ClipboardOutcome: Equatable, Sendable {
     case cancelled
     /// The clipboard changed while the engine was running; the new contents are kept.
     case clipboardChanged
-    /// The engine rejected the PNG data; the pasteboard is untouched.
+    /// The engine rejected the PNG data, or the decoder helper failed; the pasteboard is untouched.
     case failed(reason: String)
 }
 
@@ -19,9 +18,13 @@ public enum ClipboardOutcome: Equatable, Sendable {
 /// on the main actor, so a large image or a slow source app never blocks the UI.
 public struct ClipboardOptimizer: Sendable {
     private let pasteboard: any Pasteboard
+    private let engine: any Engine
 
-    public init(pasteboard: any Pasteboard) {
+    /// - Parameter engine: in the app, an `XPCEngine`, so clipboard bytes are parsed only in
+    ///   the sandboxed decoder helper.
+    public init(pasteboard: any Pasteboard, engine: any Engine) {
         self.pasteboard = pasteboard
+        self.engine = engine
     }
 
     /// Automatic mode: optimizes only when `ClipboardPolicy` allows it.
@@ -43,24 +46,24 @@ public struct ClipboardOptimizer: Sendable {
         guard let (input, changeCount) = await pasteboard.readPNG() else { return .noPNG }
         if let expected, changeCount != expected { return .clipboardChanged }
 
-        // The engine decodes untrusted clipboard bytes in-process for now. Issue #4 moves
-        // decoding into the sandboxed XPC helper (ADR-0001).
-        let result = await Task.detached(priority: .userInitiated) {
-            Result { try optimize(input: input, options: OptimizeOptions(level: 2)) }
-        }.value
+        let result: Result<Data?, EngineFailure>
+        do throws(EngineFailure) {
+            result = .success(try await engine.optimizePNG(input, level: 2))
+        } catch {
+            result = .failure(error)
+        }
 
         if Task.isCancelled { return .cancelled }
         switch result {
-        case let .failure(EngineError.InvalidPng(reason)):
-            return .failed(reason: reason)
-        case let .failure(error):
-            return .failed(reason: error.localizedDescription)
-        case let .success(optimized):
-            guard optimized.report.changed else { return .notSmaller(size: input.count) }
-            guard await pasteboard.replacePNG(optimized.bytes, ifChangeCountIs: changeCount) else {
+        case let .failure(failure):
+            return .failed(reason: failure.reason)
+        case .success(nil):
+            return .notSmaller(size: input.count)
+        case let .success(optimized?):
+            guard await pasteboard.replacePNG(optimized, ifChangeCountIs: changeCount) else {
                 return .clipboardChanged
             }
-            return .replaced(before: input.count, after: optimized.bytes.count)
+            return .replaced(before: input.count, after: optimized.count)
         }
     }
 }

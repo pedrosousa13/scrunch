@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Fuzzes the engine's untrusted-input entry points (decode and optimize) with cargo-fuzz.
+# Usage: scripts/fuzz.sh [seconds]   (default 60)
+# Needs the nightly toolchain and cargo-fuzz:
+#   rustup toolchain install nightly --profile minimal && cargo install cargo-fuzz --locked
+# Seeds come from engine/fuzz/corpus/untrusted_input (committed). New inputs go to
+# engine/fuzz/target/corpus and crashes to engine/fuzz/artifacts (both ignored by git).
+# Copy a crash into the committed corpus once it is fixed, so scripts/test.sh replays it.
+set -euo pipefail
+cd "$(dirname "$0")/../engine"
+
+seconds="${1:-60}"
+mkdir -p fuzz/target/corpus
+# -timeout matches the app's per-request timeout; -rss_limit_mb stays above MAX_PIXELS as RGBA.
+cargo +nightly fuzz run untrusted_input fuzz/target/corpus fuzz/corpus/untrusted_input -- \
+  -max_total_time="$seconds" -timeout=5 -rss_limit_mb=4096

@@ -34,6 +34,8 @@ final class AppModel {
     @ObservationIgnored private let settings = Settings()
     @ObservationIgnored private let gate = RunGate()
     @ObservationIgnored private let pasteboard = SystemPasteboard()
+    /// Clipboard bytes are parsed only in the sandboxed decoder helper, never in the app.
+    @ObservationIgnored private let engine = XPCEngine()
     @ObservationIgnored private var hotkey: GlobalHotkey?
     @ObservationIgnored private var watcher: ClipboardWatcher?
 
@@ -45,7 +47,7 @@ final class AppModel {
         self.hotkey = hotkey
         hotkeyRegistered = hotkey.isRegistered
 
-        let optimizer = ClipboardOptimizer(pasteboard: pasteboard)
+        let optimizer = ClipboardOptimizer(pasteboard: pasteboard, engine: engine)
         let watcher = ClipboardWatcher(
             timer: DispatchPollTimer(),
             gate: gate,
@@ -64,7 +66,7 @@ final class AppModel {
     }
 
     func optimizeClipboard() {
-        let optimizer = ClipboardOptimizer(pasteboard: pasteboard)
+        let optimizer = ClipboardOptimizer(pasteboard: pasteboard, engine: engine)
         gate.start { [weak self] in
             let outcome = await optimizer.run()
             self?.lastOutcome = outcome

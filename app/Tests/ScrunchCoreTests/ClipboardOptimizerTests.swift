@@ -52,7 +52,7 @@ actor FakePasteboard: Pasteboard {
     @Test func pngIsReplacedWhenTheEngineShrinksIt() async throws {
         let pasteboard = FakePasteboard(png: Fixture.compressible)
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard).run()
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine()).run()
 
         let written = try #require(await pasteboard.png)
         #expect(written.count < Fixture.compressible.count)
@@ -63,7 +63,7 @@ actor FakePasteboard: Pasteboard {
     @Test func pngIsLeftUntouchedWhenItDoesNotGetSmaller() async {
         let pasteboard = FakePasteboard(png: Fixture.minimal)
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard).run()
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine()).run()
 
         #expect(await pasteboard.png == Fixture.minimal)
         #expect(await pasteboard.writeCount == 0)
@@ -73,7 +73,7 @@ actor FakePasteboard: Pasteboard {
     @Test func nothingHappensWhenThereIsNoPNG() async {
         let pasteboard = FakePasteboard(png: nil)
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard).run()
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine()).run()
 
         #expect(await pasteboard.png == nil)
         #expect(await pasteboard.writeCount == 0)
@@ -84,7 +84,7 @@ actor FakePasteboard: Pasteboard {
         let corrupt = Data("not really a png".utf8)
         let pasteboard = FakePasteboard(png: corrupt)
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard).run()
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine()).run()
 
         #expect(await pasteboard.png == corrupt)
         #expect(await pasteboard.writeCount == 0)
@@ -99,7 +99,7 @@ actor FakePasteboard: Pasteboard {
         let pasteboard = FakePasteboard(png: Fixture.compressible)
         await pasteboard.copyAfterRead(Fixture.minimal)
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard).run()
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine()).run()
 
         #expect(await pasteboard.png == Fixture.minimal)
         #expect(await pasteboard.writeCount == 0)
@@ -111,7 +111,7 @@ actor FakePasteboard: Pasteboard {
             png: Fixture.compressible, types: [["public.png", "org.nspasteboard.ConcealedType"]]
         )
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard)
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine())
             .runAutomatic(sourceApp: "com.example.Passwords", rules: ClipboardRules())
 
         #expect(outcome == .skipped(.concealed))
@@ -122,7 +122,7 @@ actor FakePasteboard: Pasteboard {
     @Test func automaticRunOptimizesWhatThePolicyAllows() async throws {
         let pasteboard = FakePasteboard(png: Fixture.compressible)
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard)
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine())
             .runAutomatic(sourceApp: "com.apple.Preview", rules: ClipboardRules())
 
         let written = try #require(await pasteboard.png)
@@ -133,7 +133,7 @@ actor FakePasteboard: Pasteboard {
         let pasteboard = FakePasteboard(png: Fixture.minimal)
         await pasteboard.copyAfterTypes(Fixture.compressible)
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard)
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine())
             .runAutomatic(sourceApp: "com.apple.Preview", rules: ClipboardRules())
 
         #expect(outcome == .clipboardChanged)
@@ -144,7 +144,7 @@ actor FakePasteboard: Pasteboard {
     @Test func aCancelledRunWritesNothing() async {
         let pasteboard = FakePasteboard(png: Fixture.compressible)
 
-        let task = Task { await ClipboardOptimizer(pasteboard: pasteboard).run() }
+        let task = Task { await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine()).run() }
         task.cancel()
         let outcome = await task.value
 
