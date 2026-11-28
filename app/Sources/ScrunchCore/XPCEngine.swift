@@ -49,10 +49,18 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         stuck?.connection.invalidate()
     }
 
-    public func optimizePNG(_ png: Data, level: UInt8) async throws(EngineFailure) -> Data? {
+    public func optimize(_ image: Data, quality: QualityPreset) async throws(EngineFailure) -> OptimizeOutcome {
         try await call { helper, finish in
-            helper.optimizePNG(png, level: level) { data, error in
-                finish(error.map { .failure(.rejected($0)) } ?? .success(data))
+            helper.optimize(image, quality: quality.rawValue) { data, reason, error in
+                if let error {
+                    finish(.failure(.rejected(error)))
+                } else if let data {
+                    finish(.success(.smaller(data)))
+                } else if let reason = reason.flatMap(UnchangedReason.init(rawValue:)) {
+                    finish(.success(.unchanged(reason)))
+                } else {
+                    finish(.failure(.rejected("the decoder sent no image and no reason")))
+                }
             }
         }
     }

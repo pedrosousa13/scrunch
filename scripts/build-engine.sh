@@ -5,6 +5,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+if ! command -v cmake >/dev/null; then
+  echo "cmake is missing; the engine builds jpegli (libjxl) with it. Install it with: brew install cmake" >&2
+  exit 1
+fi
+if ! [[ -f engine/third_party/libjxl/lib/jpegli/encode.cc ]]; then
+  echo "The engine's C++ sources are missing. Run: git submodule update --init --depth 1" >&2
+  exit 1
+fi
+
 export MACOSX_DEPLOYMENT_TARGET=26.0
 cargo build --release -p scrunch-engine -p uniffi-bindgen
 

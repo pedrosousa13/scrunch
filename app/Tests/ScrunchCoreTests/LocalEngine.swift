@@ -1,14 +1,19 @@
 import Foundation
 import ScrunchCore
+import ScrunchDecoderProtocol
+import ScrunchDecoderService
 import ScrunchEngine
 
 /// Calls the engine in the test process, for tests about what the optimizer does with results.
 /// The app never does this: it uses `XPCEngine`.
 struct LocalEngine: Engine {
-    func optimizePNG(_ png: Data, level: UInt8) async throws(EngineFailure) -> Data? {
+    func optimize(_ image: Data, quality: QualityPreset) async throws(EngineFailure) -> OptimizeOutcome {
         do {
-            let result = try optimize(input: png, options: OptimizeOptions(level: level))
-            return result.report.changed ? result.bytes : nil
+            let result = try ScrunchEngine.optimize(input: image, options: OptimizeOptions(quality: quality.engineQuality, timeBudgetMs: nil))
+            guard result.report.changed else {
+                return .unchanged(ScrunchDecoderProtocol.UnchangedReason(result.report.unchangedReason))
+            }
+            return .smaller(result.bytes)
         } catch {
             throw .rejected("\(error)")
         }

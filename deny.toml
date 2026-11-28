@@ -33,6 +33,10 @@ exceptions = [
     { crate = "uniffi_parse_rs", allow = ["MPL-2.0"] },
     { crate = "uniffi_pipeline", allow = ["MPL-2.0"] },
     { crate = "uniffi_udl", allow = ["MPL-2.0"] },
+    # mozjpeg, the fallback JPEG encoder (ADR-0001), is under the IJG license: permissive, but
+    # binary distributions must say the software is based in part on the work of the
+    # Independent JPEG Group. Allowed for this crate only.
+    { crate = "mozjpeg-sys", allow = ["IJG"] },
 ]
 
 [bans]

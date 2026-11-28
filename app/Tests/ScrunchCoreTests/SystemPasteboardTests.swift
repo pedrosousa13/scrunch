@@ -59,10 +59,34 @@ final class CopyWhileProviding: NSObject, NSPasteboardItemDataProvider {
         try await withPrivatePasteboard { nsPasteboard in
             copy([imageWithText()], to: nsPasteboard)
 
-            let read = try #require(await SystemPasteboard(name: nsPasteboard.name).readPNG())
+            let read = try #require(await SystemPasteboard(name: nsPasteboard.name).readImage())
 
-            #expect(read.png == Fixture.compressible)
+            #expect(read.data == Fixture.compressible)
+            #expect(read.type == .png)
             #expect(read.changeCount == nsPasteboard.changeCount)
+        }
+    }
+
+    @Test func readsAJPEGAndReplacesItWithAJPEG() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            let item = NSPasteboardItem()
+            item.setData(Fixture.photoJPEG, forType: .init("public.jpeg"))
+            item.setData(Data("stale tiff".utf8), forType: .tiff)
+            item.setString("caption", forType: .string)
+            copy([item], to: nsPasteboard)
+            let pasteboard = SystemPasteboard(name: nsPasteboard.name)
+
+            let read = try #require(await pasteboard.readImage())
+            #expect(read.type == .jpeg)
+            #expect(read.data == Fixture.photoJPEG)
+            let written = await pasteboard.replaceImage(Data([1, 2]), type: .jpeg, ifChangeCountIs: read.changeCount)
+
+            #expect(written)
+            let replaced = try #require(nsPasteboard.pasteboardItems?.first)
+            #expect(replaced.data(forType: .init("public.jpeg")) == Data([1, 2]))
+            #expect(replaced.data(forType: .tiff) == nil)
+            #expect(replaced.data(forType: .png) == nil)
+            #expect(replaced.string(forType: .string) == "caption")
         }
     }
 
@@ -71,7 +95,7 @@ final class CopyWhileProviding: NSObject, NSPasteboardItemDataProvider {
             copy([imageWithText()], to: nsPasteboard)
             let pasteboard = SystemPasteboard(name: nsPasteboard.name)
 
-            let written = await pasteboard.replacePNG(Fixture.minimal, ifChangeCountIs: nsPasteboard.changeCount)
+            let written = await pasteboard.replaceImage(Fixture.minimal, type: .png, ifChangeCountIs: nsPasteboard.changeCount)
 
             #expect(written)
             let items = try #require(nsPasteboard.pasteboardItems)
@@ -94,7 +118,7 @@ final class CopyWhileProviding: NSObject, NSPasteboardItemDataProvider {
             nsPasteboard.setString("copied meanwhile", forType: .string)
 
             let written = await SystemPasteboard(name: nsPasteboard.name)
-                .replacePNG(Fixture.minimal, ifChangeCountIs: seen)
+                .replaceImage(Fixture.minimal, type: .png, ifChangeCountIs: seen)
 
             #expect(!written)
             #expect(nsPasteboard.string(forType: .string) == "copied meanwhile")
@@ -111,7 +135,7 @@ final class CopyWhileProviding: NSObject, NSPasteboardItemDataProvider {
             let seen = nsPasteboard.changeCount
 
             let written = await SystemPasteboard(name: nsPasteboard.name)
-                .replacePNG(Fixture.minimal, ifChangeCountIs: seen)
+                .replaceImage(Fixture.minimal, type: .png, ifChangeCountIs: seen)
 
             #expect(!written)
             #expect(nsPasteboard.string(forType: .string) == "copied meanwhile")
@@ -126,7 +150,7 @@ final class CopyWhileProviding: NSObject, NSPasteboardItemDataProvider {
             text.setString("first item", forType: .string)
             copy([text, imageWithText()], to: nsPasteboard)
 
-            let outcome = await ClipboardOptimizer(pasteboard: SystemPasteboard(name: nsPasteboard.name), engine: LocalEngine()).run()
+            let outcome = await ClipboardOptimizer(pasteboard: SystemPasteboard(name: nsPasteboard.name), engine: LocalEngine()).run(quality: .lossless)
 
             let items = try #require(nsPasteboard.pasteboardItems)
             #expect(items.count == 2)

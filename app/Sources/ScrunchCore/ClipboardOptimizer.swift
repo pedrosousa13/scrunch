@@ -2,19 +2,20 @@ import Foundation
 
 public enum ClipboardOutcome: Equatable, Sendable {
     case replaced(before: Int, after: Int)
-    case notSmaller(size: Int)
-    case noPNG
+    /// The engine left the image as it was, for this reason; the pasteboard is untouched.
+    case unchanged(size: Int, reason: UnchangedReason)
+    case noImage
     /// Automatic mode left the clipboard alone because of the clipboard policy.
     case skipped(SkipReason)
     /// The run was cancelled (automatic mode was paused); the pasteboard is untouched.
     case cancelled
     /// The clipboard changed while the engine was running; the new contents are kept.
     case clipboardChanged
-    /// The engine rejected the PNG data, or the decoder helper failed; the pasteboard is untouched.
+    /// The engine rejected the image data, or the decoder helper failed; the pasteboard is untouched.
     case failed(reason: String)
 }
 
-/// Optimizes the PNG on a pasteboard in place. Neither the pasteboard work nor the engine runs
+/// Optimizes the PNG or JPEG on a pasteboard in place, keeping its format. Neither the pasteboard work nor the engine runs
 /// on the main actor, so a large image or a slow source app never blocks the UI.
 public struct ClipboardOptimizer: Sendable {
     private let pasteboard: any Pasteboard
@@ -28,27 +29,28 @@ public struct ClipboardOptimizer: Sendable {
     }
 
     /// Automatic mode: optimizes only when `ClipboardPolicy` allows it.
-    public func runAutomatic(sourceApp: String?, rules: ClipboardRules) async -> ClipboardOutcome {
+    public func runAutomatic(sourceApp: String?, rules: ClipboardRules, quality: QualityPreset) async -> ClipboardOutcome {
         let (types, checked) = await pasteboard.itemTypes()
         switch ClipboardPolicy.decide(items: types, sourceApp: sourceApp, rules: rules) {
         case let .skip(reason): return .skipped(reason)
-        case .optimize: return await run(ifChangeCountIs: checked)
+        case .optimize: return await run(quality: quality, ifChangeCountIs: checked)
         }
     }
 
-    /// Optimizes the PNG on the pasteboard. When the calling task is cancelled, nothing is written.
-    public func run() async -> ClipboardOutcome {
-        await run(ifChangeCountIs: nil)
+    /// Optimizes the image on the pasteboard. When the calling task is cancelled, nothing is written.
+    public func run(quality: QualityPreset) async -> ClipboardOutcome {
+        await run(quality: quality, ifChangeCountIs: nil)
     }
 
     /// - Parameter expected: the change count the policy checked; a newer copy is left alone.
-    private func run(ifChangeCountIs expected: Int?) async -> ClipboardOutcome {
-        guard let (input, changeCount) = await pasteboard.readPNG() else { return .noPNG }
+    private func run(quality: QualityPreset, ifChangeCountIs expected: Int?) async -> ClipboardOutcome {
+        guard let image = await pasteboard.readImage() else { return .noImage }
+        let (input, changeCount) = (image.data, image.changeCount)
         if let expected, changeCount != expected { return .clipboardChanged }
 
-        let result: Result<Data?, EngineFailure>
+        let result: Result<OptimizeOutcome, EngineFailure>
         do throws(EngineFailure) {
-            result = .success(try await engine.optimizePNG(input, level: 2))
+            result = .success(try await engine.optimize(input, quality: quality))
         } catch {
             result = .failure(error)
         }
@@ -57,10 +59,10 @@ public struct ClipboardOptimizer: Sendable {
         switch result {
         case let .failure(failure):
             return .failed(reason: failure.reason)
-        case .success(nil):
-            return .notSmaller(size: input.count)
-        case let .success(optimized?):
-            guard await pasteboard.replacePNG(optimized, ifChangeCountIs: changeCount) else {
+        case let .success(.unchanged(reason)):
+            return .unchanged(size: input.count, reason: reason)
+        case let .success(.smaller(optimized)):
+            guard await pasteboard.replaceImage(optimized, type: image.type, ifChangeCountIs: changeCount) else {
                 return .clipboardChanged
             }
             return .replaced(before: input.count, after: optimized.count)

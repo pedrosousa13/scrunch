@@ -1,4 +1,13 @@
-use scrunch_engine::{EngineError, OptimizeOptions, optimize};
+use scrunch_engine::{
+    EngineError, ImageFormat, OptimizeOptions, Quality, UnchangedReason, optimize,
+};
+
+fn lossless() -> OptimizeOptions {
+    OptimizeOptions {
+        quality: Quality::Lossless,
+        time_budget_ms: None,
+    }
+}
 
 /// Encodes an RGBA image with no deflate compression, so it has a lot of room to shrink.
 fn uncompressed_png(width: u32, height: u32) -> (Vec<u8>, Vec<u8>) {
@@ -35,10 +44,13 @@ fn decode_rgba(bytes: &[u8]) -> Vec<u8> {
 fn compressible_png_comes_back_smaller_and_pixel_identical() {
     let (input, rgba) = uncompressed_png(64, 64);
 
-    let result = optimize(input.clone(), OptimizeOptions::default()).unwrap();
+    let result = optimize(input.clone(), lossless()).unwrap();
 
     assert!(result.bytes.len() < input.len());
     assert!(result.report.changed);
+    assert_eq!(result.report.format, ImageFormat::Png);
+    assert_eq!(result.report.score, 100.0);
+    assert_eq!(result.report.unchanged_reason, None);
     assert_eq!(result.report.input_size, input.len() as u64);
     assert_eq!(result.report.output_size, result.bytes.len() as u64);
     assert_eq!(decode_rgba(&result.bytes), rgba);
@@ -61,6 +73,10 @@ fn png_that_does_not_get_smaller_is_returned_byte_identical() {
     assert!(!result.report.changed);
     assert_eq!(result.report.input_size, 67);
     assert_eq!(result.report.output_size, 67);
+    assert_eq!(
+        result.report.unchanged_reason,
+        Some(UnchangedReason::AlreadyOptimal)
+    );
 }
 
 #[test]

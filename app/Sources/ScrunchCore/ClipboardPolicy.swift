@@ -17,7 +17,7 @@ public enum ClipboardDecision: Equatable, Sendable {
 
 public enum SkipReason: Equatable, Sendable {
     case noImage
-    /// The clipboard has an image, but not in a format the engine takes yet (only PNG until #6).
+    /// The clipboard has an image, but not in a format the engine takes yet (PNG and JPEG only).
     case unsupportedImage
     case multipleItems
     /// A copied file: its image is only the file icon.
@@ -47,6 +47,7 @@ public enum ClipboardPolicy {
     public static let markerType = "me.pedrosousa.scrunch.optimized"
 
     static let png = UTType.png.identifier
+    static let jpeg = UTType.jpeg.identifier
     static let fileURL = UTType.fileURL.identifier
     static let concealed = "org.nspasteboard.ConcealedType"
     static let transient = "org.nspasteboard.TransientType"
@@ -66,7 +67,7 @@ public enum ClipboardPolicy {
             return .skip(.ignoredSourceApp(sourceApp))
         }
         if types.contains(fileURL) { return .skip(.fileURL) }
-        if types.contains(png) { return .optimize }
+        if types.contains(png) || types.contains(jpeg) { return .optimize }
         if types.contains(where: isImage) { return .skip(.unsupportedImage) }
         return .skip(.noImage)
     }

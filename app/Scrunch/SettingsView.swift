@@ -1,0 +1,114 @@
+import ScrunchCore
+import SwiftUI
+
+/// The Settings window. Only the Quality pane for now; the other panes in
+/// docs/design/README.md come in later issues.
+struct SettingsView: View {
+    @Bindable var model: AppModel
+    @State private var pane: Pane? = .quality
+
+    enum Pane: String, CaseIterable, Identifiable {
+        case quality = "Quality"
+        var id: Self { self }
+        var symbol: String {
+            switch self {
+            case .quality: return "dial.medium"
+            }
+        }
+    }
+
+    var body: some View {
+        NavigationSplitView {
+            List(Pane.allCases, selection: $pane) { pane in
+                Label(pane.rawValue, systemImage: pane.symbol)
+            }
+            .navigationSplitViewColumnWidth(178)
+        } detail: {
+            switch pane ?? .quality {
+            case .quality: QualityPane(quality: $model.quality)
+            }
+        }
+        .frame(width: 640, height: 420)
+    }
+}
+
+/// Settings > Quality: three preset cards and how Scrunch picks the size.
+struct QualityPane: View {
+    @Binding var quality: QualityPreset
+
+    var body: some View {
+        Form {
+            Section {
+                HStack(alignment: .top, spacing: 8) {
+                    ForEach(QualityPreset.allCases, id: \.self) { preset in
+                        PresetCard(preset: preset, isSelected: quality == preset) { quality = preset }
+                    }
+                }
+            }
+            Section("How Scrunch picks the size") {
+                Text("""
+                    Scrunch tries several sizes and keeps the smallest one that still passes a \
+                    visual check. The check compares the result with the original the way your \
+                    eyes do, not pixel by pixel.
+                    """)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Quality")
+    }
+}
+
+struct PresetCard: View {
+    let preset: QualityPreset
+    let isSelected: Bool
+    let select: () -> Void
+
+    var body: some View {
+        Button(action: select) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(preset.title).font(.headline)
+                Text(preset.summary)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
+            .padding(11)
+            .background(
+                isSelected ? Color.accentColor.opacity(0.12) : Color.clear,
+                in: .rect(cornerRadius: 12)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(isSelected ? Color.accentColor : Color(nsColor: .separatorColor),
+                                  lineWidth: isSelected ? 2 : 1)
+            }
+            .contentShape(.rect(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+private extension QualityPreset {
+    var title: String {
+        switch self {
+        case .lossless: return "Lossless"
+        case .balanced: return "Balanced"
+        case .smallest: return "Smallest"
+        }
+    }
+
+    /// Plain words from docs/design: no engine terms outside Advanced.
+    var summary: String {
+        switch self {
+        case .lossless: return "Every pixel stays exactly the same. Smaller files only where that is free."
+        case .balanced: return "Looks the same as the original. Recommended."
+        case .smallest: return "You may see small changes if you zoom in."
+        }
+    }
+}

@@ -24,25 +24,27 @@ public actor SystemPasteboard: Pasteboard {
         return (types, changeCount)
     }
 
-    public func readPNG() -> (png: Data, changeCount: Int)? {
+    public func readImage() -> ClipboardImage? {
         let changeCount = pasteboard.changeCount
-        guard let png = pngItem()?.item.data(forType: .png) else { return nil }
-        return (png, changeCount)
+        guard let (_, item, type) = imageItem(), let data = item.data(forType: .init(type.rawValue)) else {
+            return nil
+        }
+        return ClipboardImage(data: data, type: type, changeCount: changeCount)
     }
 
-    public func replacePNG(_ data: Data, ifChangeCountIs changeCount: Int) -> Bool {
+    public func replaceImage(_ data: Data, type: ImageType, ifChangeCountIs changeCount: Int) -> Bool {
         guard pasteboard.changeCount == changeCount, let items = pasteboard.pasteboardItems else {
             return false
         }
-        let pngIndex = pngItem()?.index
+        let imageIndex = imageItem()?.index
         let copies = items.enumerated().map { index, item in
             let copy = NSPasteboardItem()
-            let isTarget = index == pngIndex
-            for type in item.types where !(isTarget && Self.isImageOrMarker(type)) {
-                if let value = item.data(forType: type) { copy.setData(value, forType: type) }
+            let isTarget = index == imageIndex
+            for itemType in item.types where !(isTarget && Self.isImageOrMarker(itemType)) {
+                if let value = item.data(forType: itemType) { copy.setData(value, forType: itemType) }
             }
             if isTarget {
-                copy.setData(data, forType: .png)
+                copy.setData(data, forType: .init(type.rawValue))
                 copy.setData(Data(), forType: .init(ClipboardPolicy.markerType))
             }
             return copy
@@ -54,11 +56,15 @@ public actor SystemPasteboard: Pasteboard {
         return true
     }
 
-    private func pngItem() -> (index: Int, item: NSPasteboardItem)? {
-        guard let items = pasteboard.pasteboardItems,
-              let index = items.firstIndex(where: { $0.types.contains(.png) })
-        else { return nil }
-        return (index, items[index])
+    /// The first item with a PNG or a JPEG, and which one it has (PNG when it has both).
+    private func imageItem() -> (index: Int, item: NSPasteboardItem, type: ImageType)? {
+        guard let items = pasteboard.pasteboardItems else { return nil }
+        for (index, item) in items.enumerated() {
+            let types = Set(item.types.map(\.rawValue))
+            if types.contains(ImageType.png.rawValue) { return (index, item, .png) }
+            if types.contains(ImageType.jpeg.rawValue) { return (index, item, .jpeg) }
+        }
+        return nil
     }
 
     private static func isImageOrMarker(_ type: NSPasteboard.PasteboardType) -> Bool {

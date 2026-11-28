@@ -1,8 +1,10 @@
 import Foundation
 
-/// User preferences, stored in `UserDefaults`.
-public struct Settings {
+/// User preferences, stored in `UserDefaults`. Sendable because `UserDefaults` is thread-safe,
+/// so a run off the main actor can read the current preset.
+public struct Settings: @unchecked Sendable {
     private static let automaticModeKey = "automaticMode"
+    private static let qualityKey = "quality"
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
@@ -13,5 +15,11 @@ public struct Settings {
     public var automaticMode: Bool {
         get { defaults.object(forKey: Self.automaticModeKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.automaticModeKey) }
+    }
+
+    /// The quality preset every optimization uses. Balanced unless the user chose another.
+    public var quality: QualityPreset {
+        get { defaults.string(forKey: Self.qualityKey).flatMap(QualityPreset.init) ?? .balanced }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.qualityKey) }
     }
 }

@@ -1,5 +1,5 @@
 //! Replays the committed fuzz corpus through the engine: every input must return, not panic.
-use scrunch_engine::{OptimizeOptions, decode, optimize};
+use scrunch_engine::{OptimizeOptions, Quality, decode, optimize};
 
 #[test]
 fn every_fuzz_corpus_input_returns_without_panicking() {
@@ -13,8 +13,8 @@ fn every_fuzz_corpus_input_returns_without_panicking() {
             let _ = optimize(
                 input,
                 OptimizeOptions {
-                    level: 0,
-                    timeout_ms: None,
+                    quality: Quality::Smallest,
+                    time_budget_ms: Some(1000),
                 },
             );
         });
