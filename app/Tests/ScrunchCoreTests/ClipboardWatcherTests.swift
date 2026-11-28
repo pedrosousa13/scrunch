@@ -25,7 +25,7 @@ final class ControlledRun {
             sawCancellation = true
             return .cancelled
         }
-        return .notSmaller(size: 1)
+        return .unchanged(size: 1, reason: .alreadyOptimal)
     }
 
     func finish() {
@@ -99,7 +99,7 @@ final class WatcherHarness {
         await h.settle()
 
         #expect(h.run.sourceApps == ["com.apple.Preview"])
-        #expect(h.outcomes == [.notSmaller(size: 1)])
+        #expect(h.outcomes == [.unchanged(size: 1, reason: .alreadyOptimal)])
     }
 
     @Test func aCopyDuringARunWaitsForItInsteadOfStartingASecond() async {

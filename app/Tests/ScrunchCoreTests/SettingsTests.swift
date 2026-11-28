@@ -16,6 +16,28 @@ import Testing
         }
     }
 
+    @Test func qualityIsBalancedByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).quality == .balanced)
+        }
+    }
+
+    @Test func theChosenQualityIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).quality = .smallest
+
+            #expect(Settings(defaults: defaults).quality == .smallest)
+        }
+    }
+
+    @Test func anUnknownStoredQualityFallsBackToBalanced() {
+        withPrivateDefaults { defaults in
+            defaults.set("extreme", forKey: "quality")
+
+            #expect(Settings(defaults: defaults).quality == .balanced)
+        }
+    }
+
     @Test func pausingAutomaticModeIsRemembered() {
         withPrivateDefaults { defaults in
             Settings(defaults: defaults).automaticMode = false

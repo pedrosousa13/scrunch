@@ -4,7 +4,7 @@ import Testing
 
 @Suite struct EngineBindingTests {
     @Test func compressiblePNGComesBackSmallerThroughTheBinding() throws {
-        let result = try optimize(input: Fixture.compressible, options: OptimizeOptions(level: 2))
+        let result = try optimize(input: Fixture.compressible, options: OptimizeOptions(quality: .lossless, timeBudgetMs: nil))
 
         #expect(result.bytes.count < Fixture.compressible.count)
         #expect(result.report.changed)
@@ -14,7 +14,7 @@ import Testing
 
     @Test func invalidInputThrowsAnEngineError() {
         #expect(throws: EngineError.self) {
-            try optimize(input: Data("not a png".utf8), options: OptimizeOptions(level: 2))
+            try optimize(input: Data("not a png".utf8), options: OptimizeOptions(quality: .lossless, timeBudgetMs: nil))
         }
     }
 }

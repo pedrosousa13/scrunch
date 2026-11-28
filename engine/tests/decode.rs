@@ -137,3 +137,46 @@ fn gray_alpha_png_expands_to_rgba() {
 
     assert_eq!(image.rgba, [10, 10, 10, 20, 30, 30, 30, 40, 50, 50, 50, 60]);
 }
+
+fn corpus(name: &str) -> Vec<u8> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fuzz/corpus/untrusted_input/");
+    std::fs::read(format!("{path}{name}")).unwrap()
+}
+
+#[test]
+fn jpeg_decodes_to_opaque_rgba8() {
+    for (name, width, height) in [
+        ("rgb-4x4.jpg", 4, 4),
+        ("photo-24x18-exif.jpg", 24, 18),
+        ("gray-1x1.jpg", 1, 1),
+    ] {
+        let image = decode(corpus(name)).unwrap();
+
+        assert_eq!((image.width, image.height), (width, height), "{name}");
+        assert_eq!(image.rgba.len(), (width * height * 4) as usize, "{name}");
+        assert!(image.rgba.chunks(4).all(|p| p[3] == 255), "{name}");
+    }
+    let gray = decode(corpus("gray-1x1.jpg")).unwrap();
+    assert_eq!(gray.rgba[0], gray.rgba[1]);
+    assert_eq!(gray.rgba[1], gray.rgba[2]);
+}
+
+#[test]
+fn jpeg_with_huge_dimensions_is_rejected_before_decoding() {
+    match decode(corpus("huge-header-60000x60000.jpg")) {
+        Err(EngineError::ImageTooLarge { width, height }) => {
+            assert_eq!((width, height), (60_000, 60_000))
+        }
+        other => panic!("expected ImageTooLarge, got {other:?}"),
+    }
+}
+
+#[test]
+fn truncated_jpeg_returns_an_error() {
+    let result = decode(corpus("truncated.jpg"));
+
+    assert!(
+        matches!(result, Err(EngineError::InvalidJpeg { .. })),
+        "got {result:?}"
+    );
+}

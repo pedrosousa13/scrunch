@@ -54,8 +54,8 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
         }
     }
 
-    func optimizePNG(_ png: Data, level: UInt8, reply: @escaping @Sendable (Data?, String?) -> Void) {
-        if !stallFirst(reply) { real.optimizePNG(png, level: level, reply: reply) }
+    func optimize(_ image: Data, quality: String, reply: @escaping @Sendable (Data?, String?, String?) -> Void) {
+        if !stallFirst(reply) { real.optimize(image, quality: quality, reply: reply) }
     }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
@@ -87,15 +87,32 @@ extension XPCEngineTests {
         await #expect(throws: EngineFailure.rejected("not an image format Scrunch decodes")) {
             try await engine.decode(Data("not an image".utf8))
         }
-        await #expect(throws: EngineFailure.self) { try await engine.optimizePNG(Data("x".utf8), level: 2) }
+        await #expect(throws: EngineFailure.self) { try await engine.optimize(Data("x".utf8), quality: .balanced) }
     }
 
-    @Test func optimizeReturnsTheSmallerPNGOrNilWhenItDoesNotShrink() async throws {
+    @Test func optimizeReturnsTheSmallerImageOrNilWhenItDoesNotShrink() async throws {
         let engine = InProcessHelper().engine()
 
-        let smaller = try #require(try await engine.optimizePNG(Fixture.compressible, level: 2))
+        guard case let .smaller(smaller) = try await engine.optimize(Fixture.compressible, quality: .lossless) else {
+            Issue.record("expected a smaller PNG")
+            return
+        }
         #expect(smaller.count < Fixture.compressible.count)
-        #expect(try await engine.optimizePNG(Fixture.minimal, level: 2) == nil)
+        #expect(try await engine.optimize(Fixture.minimal, quality: .balanced) == .unchanged(.alreadyOptimal))
+    }
+
+    @Test func theQualityPresetReachesTheEngine() async throws {
+        let engine = InProcessHelper().engine()
+
+        let lossless = try await engine.optimize(Fixture.photoJPEG, quality: .lossless)
+        guard case let .smaller(smallest) = try await engine.optimize(Fixture.photoJPEG, quality: .smallest) else {
+            Issue.record("expected a smaller JPEG")
+            return
+        }
+
+        #expect(lossless == .unchanged(.alreadyOptimal))  // JPEG has no lossless path yet (#30).
+        #expect(smallest.count < Fixture.photoJPEG.count)
+        #expect(smallest.starts(with: [0xFF, 0xD8, 0xFF]))
     }
 }
 
@@ -104,7 +121,7 @@ extension XPCEngineTests {
         let engine = InProcessHelper(StallsOnce()).engine(timeout: .seconds(30))
 
         let start = ContinuousClock.now
-        let task = Task { try await engine.optimizePNG(Fixture.compressible, level: 2) }
+        let task = Task { try await engine.optimize(Fixture.compressible, quality: .balanced) }
         try? await Task.sleep(for: .milliseconds(50))
         task.cancel()
 

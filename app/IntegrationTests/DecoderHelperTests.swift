@@ -31,12 +31,26 @@ import UniformTypeIdentifiers
         #expect(image.width == 64 && image.height == 64 && image.rgba.count == 64 * 64 * 4)
     }
 
-    @Test(arguments: ["truncated.png", "huge-header-100000x100000.png"])
+    @Test func aJPEGShrinksInTheHelperAndStaysAJPEG() async throws {
+        let input = try Self.resource("Fixtures", "photo.jpg")
+
+        guard case let .smaller(output) = try await engine.optimize(input, quality: .smallest) else {
+            Issue.record("expected a smaller JPEG")
+            return
+        }
+
+        #expect(output.count < input.count)
+        #expect(output.starts(with: [0xFF, 0xD8, 0xFF]))
+        let image = try await engine.decode(output)
+        #expect(image.width == 256 && image.height == 192)
+    }
+
+    @Test(arguments: ["truncated.png", "huge-header-100000x100000.png", "truncated.jpg", "huge-header-60000x60000.jpg"])
     func malformedAndHugeInputsAreRejected(_ name: String) async throws {
         let input = try Self.resource("untrusted_input", name)
         await withinTimeout {
             await #expect(throws: EngineFailure.self) { try await engine.decode(input) }
-            await #expect(throws: EngineFailure.self) { try await engine.optimizePNG(input, level: 2) }
+            await #expect(throws: EngineFailure.self) { try await engine.optimize(input, quality: .balanced) }
         }
     }
 
@@ -60,7 +74,7 @@ import UniformTypeIdentifiers
                 if case .timedOut? = await failure(of: { try await engine.decode(input) }) {
                     Issue.record("\(url.lastPathComponent): decode timed out")
                 }
-                if case .timedOut? = await failure(of: { try await engine.optimizePNG(input, level: 2) }) {
+                if case .timedOut? = await failure(of: { try await engine.optimize(input, quality: .smallest) }) {
                     Issue.record("\(url.lastPathComponent): optimize timed out")
                 }
             }
@@ -117,7 +131,7 @@ import UniformTypeIdentifiers
         let tiny = try Self.resource("Fixtures", "minimal.png")
         var tinyOverXPC: [Duration] = []
         for _ in 0..<runs {
-            tinyOverXPC.append(try await ContinuousClock().measure { _ = try await engine.optimizePNG(tiny, level: 0) })
+            tinyOverXPC.append(try await ContinuousClock().measure { _ = try await engine.optimize(tiny, quality: .lossless) })
         }
         let median = { (d: [Duration]) in d.sorted()[d.count / 2] }
         print("""

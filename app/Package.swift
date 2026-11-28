@@ -18,7 +18,9 @@ let package = Package(
         .target(
             name: "ScrunchEngine",
             dependencies: ["ScrunchEngineFFI"],
-            swiftSettings: [.swiftLanguageMode(.v5)]
+            swiftSettings: [.swiftLanguageMode(.v5)],
+            // jpegli, inside the engine, is C++.
+            linkerSettings: [.linkedLibrary("c++")]
         ),
         .target(name: "ScrunchDecoderProtocol"),
         .target(name: "ScrunchDecoderService", dependencies: ["ScrunchDecoderProtocol", "ScrunchEngine"]),

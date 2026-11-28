@@ -1,0 +1,4 @@
+# Every build targets the app's minimum macOS, so C and C++ dependencies built with CMake
+# (jpegli) match the Swift side, whichever command built them first.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "26.0"

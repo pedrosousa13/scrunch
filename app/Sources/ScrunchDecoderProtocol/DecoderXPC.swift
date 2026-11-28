@@ -3,8 +3,10 @@ import Foundation
 /// What the app asks the decoder helper over XPC. Every reply carries either a result or a
 /// readable error message, never both.
 @objc public protocol DecoderXPC {
-    /// Replies with the smaller PNG, or with no data and no error when it would not get smaller.
-    func optimizePNG(_ png: Data, level: UInt8, reply: @escaping @Sendable (Data?, String?) -> Void)
+    /// Replies with a smaller image in the same format; or with no data, an `UnchangedReason`
+    /// raw value and no error when the image stays as it is; or with an error alone.
+    /// `quality` is a `QualityPreset` raw value.
+    func optimize(_ image: Data, quality: String, reply: @escaping @Sendable (Data?, String?, String?) -> Void)
     /// Replies with RGBA8 pixels and the image width and height.
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void)
     #if DEBUG
@@ -26,6 +28,29 @@ public enum DecoderHelper {
     /// How long a request may run in the helper before the helper exits, so stuck work never
     /// outlives it. Longer than `requestTimeout`, so the app reports the timeout first.
     public static let watchdogTimeout: Duration = requestTimeout + .seconds(1)
-    /// Past this, oxipng tries no further optimizations and returns its best result so far.
-    public static let optimizerBudget: Duration = .seconds(3)
+    /// The engine's time budget for one optimization. When it runs out, the engine returns the
+    /// best result so far, or the input unchanged; it may overrun by one encode (about 0.3 s
+    /// for a 12 MP JPEG). On an M3 Pro, in release builds, a 2880 × 1800 screenshot takes
+    /// 0.2 s (Lossless) to 0.9 s (Smallest), and a 12 MP JPEG 0.65 s (#5). The 150 ms target in
+    /// #17 is not reachable at this size: one SSIMULACRA2 score alone takes about 0.2 s.
+    public static let optimizerBudget: Duration = .seconds(1)
+}
+
+/// Why the helper left an image as it was.
+public enum UnchangedReason: String, Sendable {
+    /// Nothing smaller meets the quality.
+    case alreadyOptimal
+    /// The time budget ran out before anything smaller was found.
+    case outOfTime
+    /// The encoder failed before anything smaller was found.
+    case encodeFailed
+}
+
+/// How small the user wants images, from Settings > Quality. Each preset maps to an engine
+/// quality: Lossless keeps every pixel; Balanced and Smallest have SSIMULACRA2 targets
+/// (90 and 70) set in the engine.
+public enum QualityPreset: String, CaseIterable, Sendable {
+    case lossless
+    case balanced
+    case smallest
 }

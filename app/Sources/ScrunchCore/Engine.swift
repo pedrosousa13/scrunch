@@ -1,4 +1,18 @@
 import Foundation
+import ScrunchDecoderProtocol
+
+/// How small the user wants images; see `ScrunchDecoderProtocol.QualityPreset`.
+public typealias QualityPreset = ScrunchDecoderProtocol.QualityPreset
+/// Why an image was left as it was; see `ScrunchDecoderProtocol.UnchangedReason`.
+public typealias UnchangedReason = ScrunchDecoderProtocol.UnchangedReason
+
+/// What optimizing one image gave.
+public enum OptimizeOutcome: Equatable, Sendable {
+    /// A smaller image in the same format.
+    case smaller(Data)
+    /// The image stays as it is.
+    case unchanged(UnchangedReason)
+}
 
 /// Decoded pixels: 8-bit RGBA, unpremultiplied, rows top to bottom with no padding.
 public struct DecodedImage: Equatable, Sendable {
@@ -30,8 +44,8 @@ public enum EngineFailure: Error, Equatable, Sendable {
 /// The image engine as the app sees it. The app's implementation is `XPCEngine`, so untrusted
 /// bytes are only ever parsed in the sandboxed decoder helper, never in the app process.
 public protocol Engine: Sendable {
-    /// Optimizes a PNG losslessly. Returns nil when the result would not be smaller.
-    func optimizePNG(_ png: Data, level: UInt8) async throws(EngineFailure) -> Data?
+    /// Shrinks a PNG or JPEG as far as `quality` allows, keeping its format.
+    func optimize(_ image: Data, quality: QualityPreset) async throws(EngineFailure) -> OptimizeOutcome
     /// Decodes the first frame of an image to RGBA8.
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage
 }

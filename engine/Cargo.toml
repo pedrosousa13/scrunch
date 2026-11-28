@@ -10,7 +10,23 @@ name = "scrunch_engine"
 crate-type = ["lib", "staticlib", "cdylib"]
 
 [dependencies]
+# Cooperative cancellation for the quality metric, so the time budget can stop it.
+enough = "0.4.5"
+fast-ssim2 = { version = "0.9.1", features = ["rayon"] }
+# Builds libjpeg (mozjpeg) for the fallback encoder. Rust never calls it: csrc/mozjpeg_shim.c
+# does. No unwinding: the shim handles errors with setjmp/longjmp.
+mozjpeg-sys = { version = "2.2.3", default-features = false, features = ["with_simd"] }
 oxipng = { version = "10.2.1", default-features = false, features = ["parallel"] }
 png = "0.18.1"
+quantette = { version = "0.6.0", default-features = false, features = ["kmeans", "threads"] }
 thiserror = "2"
+zune-jpeg = "0.5.15"
 uniffi.workspace = true
+
+[build-dependencies]
+cc = "1"
+cmake = "0.1.58"
+
+[dev-dependencies]
+# A second SSIMULACRA2 implementation, so tests check scores independently of the engine.
+ssimulacra2 = "0.5.1"

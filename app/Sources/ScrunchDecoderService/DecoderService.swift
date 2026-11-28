@@ -28,14 +28,24 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         connection.resume()
     }
 
-    public func optimizePNG(_ png: Data, level: UInt8, reply: @escaping @Sendable (Data?, String?) -> Void) {
+    public func optimize(_ image: Data, quality: String, reply: @escaping @Sendable (Data?, String?, String?) -> Void) {
         watched {
+            guard let preset = QualityPreset(rawValue: quality) else {
+                reply(nil, nil, "unknown quality preset \(quality)")
+                return
+            }
             do {
                 let budget = UInt64(DecoderHelper.optimizerBudget / .milliseconds(1))
-                let result = try optimize(input: png, options: OptimizeOptions(level: level, timeoutMs: budget))
-                reply(result.report.changed ? result.bytes : nil, nil)
+                let options = OptimizeOptions(quality: preset.engineQuality, timeBudgetMs: budget)
+                let result = try ScrunchEngine.optimize(input: image, options: options)
+                if result.report.changed {
+                    reply(result.bytes, nil, nil)
+                } else {
+                    let reason = ScrunchDecoderProtocol.UnchangedReason(result.report.unchangedReason)
+                    reply(nil, reason.rawValue, nil)
+                }
             } catch {
-                reply(nil, Self.message(error))
+                reply(nil, nil, Self.message(error))
             }
         }
     }
@@ -81,9 +91,32 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     private static func message(_ error: any Error) -> String {
         switch error {
         case let EngineError.InvalidPng(reason): return "not a valid PNG: \(reason)"
+        case let EngineError.InvalidJpeg(reason): return "not a valid JPEG: \(reason)"
         case EngineError.UnsupportedFormat: return "not an image format Scrunch decodes"
         case let EngineError.ImageTooLarge(width, height): return "image is \(width)×\(height), too large"
         default: return "engine error: \(error.localizedDescription)"
+        }
+    }
+}
+
+extension ScrunchDecoderProtocol.UnchangedReason {
+    /// The engine's reason; nil (the image changed) maps to already optimal.
+    public init(_ engine: ScrunchEngine.UnchangedReason?) {
+        switch engine {
+        case .outOfTime: self = .outOfTime
+        case .encodeFailed: self = .encodeFailed
+        case .alreadyOptimal, nil: self = .alreadyOptimal
+        }
+    }
+}
+
+extension QualityPreset {
+    /// The engine's quality for this preset; the engine owns the SSIMULACRA2 targets.
+    public var engineQuality: Quality {
+        switch self {
+        case .lossless: return .lossless
+        case .balanced: return .balanced
+        case .smallest: return .smallest
         }
     }
 }

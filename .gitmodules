@@ -1,0 +1,12 @@
+[submodule "engine/third_party/libjxl"]
+	path = engine/third_party/libjxl
+	url = https://github.com/libjxl/libjxl
+	shallow = true
+[submodule "engine/third_party/highway"]
+	path = engine/third_party/highway
+	url = https://github.com/google/highway
+	shallow = true
+[submodule "engine/third_party/libjpeg-turbo"]
+	path = engine/third_party/libjpeg-turbo
+	url = https://github.com/libjpeg-turbo/libjpeg-turbo.git
+	shallow = true

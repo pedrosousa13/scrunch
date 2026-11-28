@@ -10,33 +10,98 @@ pub const MAX_DIMENSION: u32 = 65_535;
 /// memory, because macOS gives XPC services no reliable hard memory limit.
 pub const MAX_PIXELS: u64 = 100_000_000;
 
+mod budget;
+mod jpeg;
+mod jpeg_encode;
+mod png_search;
+mod score;
+
+use budget::Deadline;
+
+/// The SSIMULACRA2 score [`Quality::Balanced`] must reach: looks the same as the original.
+pub const BALANCED_SCORE: f64 = 90.0;
+/// The SSIMULACRA2 score [`Quality::Smallest`] must reach: small changes when zoomed in.
+pub const SMALLEST_SCORE: f64 = 70.0;
+
+/// How far the engine may change the pixels. Lossy output must score at least the target on
+/// SSIMULACRA2 (100 = identical, 90 = looks the same, 70 = small changes when zoomed in).
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum Quality {
+    /// Pixel-identical output.
+    Lossless,
+    /// The default: SSIMULACRA2 of at least [`BALANCED_SCORE`].
+    Balanced,
+    /// SSIMULACRA2 of at least [`SMALLEST_SCORE`].
+    Smallest,
+    /// An explicit SSIMULACRA2 target. 100 or more, or NaN, means lossless.
+    Target { score: f64 },
+}
+
+impl Quality {
+    /// The SSIMULACRA2 score lossy output must reach, or None for lossless only.
+    fn min_score(self) -> Option<f64> {
+        let score = match self {
+            Quality::Lossless => return None,
+            Quality::Balanced => BALANCED_SCORE,
+            Quality::Smallest => SMALLEST_SCORE,
+            Quality::Target { score } => score,
+        };
+        (score < 100.0).then_some(score)
+    }
+}
+
 /// Options for [`optimize`].
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct OptimizeOptions {
-    /// oxipng preset, 0 (fastest) to 6 (smallest).
-    pub level: u8,
-    /// Time budget in milliseconds. Past it, oxipng tries no further optimizations and returns
-    /// the best result so far. None means no budget.
+    pub quality: Quality,
+    /// Time budget in milliseconds. When it runs out, the engine starts no more trials and
+    /// returns the best result found so far, or the input. A step already running (one encode
+    /// or one score) is not interrupted, except the quality metric, which stops early; so the
+    /// call can overrun by about one step. None means no budget.
     #[uniffi(default = None)]
-    pub timeout_ms: Option<u64>,
+    pub time_budget_ms: Option<u64>,
 }
 
 impl Default for OptimizeOptions {
     fn default() -> Self {
         Self {
-            level: 2,
-            timeout_ms: None,
+            quality: Quality::Balanced,
+            time_budget_ms: None,
         }
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ImageFormat {
+    Png,
+    Jpeg,
+}
+
+/// Why [`optimize`] returned the input unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum UnchangedReason {
+    /// Nothing smaller meets the quality target.
+    AlreadyOptimal,
+    /// The time budget ran out before anything smaller was found.
+    OutOfTime,
+    /// The encoder failed (for JPEG, jpegli and the mozjpeg fallback both) before anything
+    /// smaller was found.
+    EncodeFailed,
+}
+
 /// What [`optimize`] did.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct OptimizeReport {
     pub input_size: u64,
     pub output_size: u64,
+    /// The output is in the input's format.
+    pub format: ImageFormat,
+    /// SSIMULACRA2 score of the output against the input; 100 when the pixels are identical.
+    pub score: f64,
     /// False when the output is the input, byte for byte.
     pub changed: bool,
+    /// Set when `changed` is false.
+    pub unchanged_reason: Option<UnchangedReason>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -45,10 +110,26 @@ pub struct OptimizeResult {
     pub report: OptimizeReport,
 }
 
+/// An encoded candidate and its score against the input.
+pub(crate) struct Candidate {
+    pub bytes: Vec<u8>,
+    pub score: f64,
+}
+
+/// What a format's search found within the budget.
+#[derive(Default)]
+pub(crate) struct Search {
+    pub candidates: Vec<Candidate>,
+    /// An encode failed, so the search may have missed something smaller.
+    pub encode_failed: bool,
+}
+
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum EngineError {
     #[error("input is not a valid PNG: {reason}")]
     InvalidPng { reason: String },
+    #[error("input is not a valid JPEG: {reason}")]
+    InvalidJpeg { reason: String },
     #[error("input is not an image format the engine decodes")]
     UnsupportedFormat,
     #[error("image is {width}x{height}, larger than the engine accepts")]
@@ -65,18 +146,32 @@ pub struct DecodedImage {
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
-/// Decodes the first frame of an image to RGBA8. Only PNG for now; the format is detected from
-/// the bytes, so more decoders can be added here.
+/// Decodes the first frame of an image to RGBA8. PNG and JPEG; the format is detected from the
+/// bytes, so more decoders can be added here.
 #[uniffi::export]
 pub fn decode(input: Vec<u8>) -> Result<DecodedImage, EngineError> {
     if input.starts_with(PNG_SIGNATURE) {
-        decode_png(&input)
+        Ok(decode_png(&input)?.0)
+    } else if input.starts_with(jpeg::JPEG_SIGNATURE) {
+        let jpeg = jpeg::decode_jpeg(&input)?;
+        let rgba = jpeg
+            .rgb
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|&[r, g, b]| [r, g, b, 255])
+            .collect();
+        Ok(DecodedImage {
+            width: jpeg.width,
+            height: jpeg.height,
+            rgba,
+        })
     } else {
         Err(EngineError::UnsupportedFormat)
     }
 }
 
-fn check_size(width: u32, height: u32) -> Result<(), EngineError> {
+pub(crate) fn check_size(width: u32, height: u32) -> Result<(), EngineError> {
     if width > MAX_DIMENSION
         || height > MAX_DIMENSION
         || u64::from(width) * u64::from(height) > MAX_PIXELS
@@ -120,19 +215,26 @@ fn png_reader(
     Ok(reader)
 }
 
-/// Decodes the whole PNG with the pure-Rust decoder, one row at a time, through IEND.
-/// oxipng inflates with C code (libdeflate), so it only ever sees bytes that pass this.
-fn validate_png(input: &[u8]) -> Result<(), EngineError> {
-    let mut reader = png_reader(input, png::Transformations::IDENTITY)?;
-    while reader.next_row().map_err(invalid_png)?.is_some() {}
-    reader.finish().map_err(invalid_png)
+/// What the lossy search needs to know about a PNG besides its pixels.
+pub(crate) struct PngFacts {
+    /// An APNG: the lossy search only handles the first frame.
+    pub animated: bool,
+    /// More than 8 bits per channel: quantizing to 8-bit palettes would lose them unmeasured.
+    pub sixteen_bit: bool,
 }
 
-fn decode_png(input: &[u8]) -> Result<DecodedImage, EngineError> {
+/// Decodes the first frame to RGBA8 with the pure-Rust decoder and reads the rest of the file
+/// through IEND, so every chunk's CRC is checked. oxipng inflates with C code (libdeflate), so
+/// it only ever sees bytes that pass this.
+pub(crate) fn decode_png(input: &[u8]) -> Result<(DecodedImage, PngFacts), EngineError> {
     let mut reader = png_reader(
         input,
         png::Transformations::normalize_to_color8() | png::Transformations::ALPHA,
     )?;
+    let facts = PngFacts {
+        animated: reader.info().animation_control.is_some(),
+        sixteen_bit: reader.info().bit_depth == png::BitDepth::Sixteen,
+    };
     let size = reader
         .output_buffer_size()
         .ok_or(EngineError::ImageTooLarge {
@@ -161,36 +263,67 @@ fn decode_png(input: &[u8]) -> Result<DecodedImage, EngineError> {
             });
         }
     }
-    Ok(DecodedImage {
+    reader.finish().map_err(invalid_png)?;
+    let image = DecodedImage {
         width: frame.width,
         height: frame.height,
         rgba,
-    })
+    };
+    Ok((image, facts))
 }
 
-/// Optimizes a PNG losslessly. Returns the input unchanged when the result would not be smaller.
+/// Finds the smallest output, in the input's format, that meets `options.quality`. Never
+/// returns anything larger than the input: when nothing smaller passes, the output is the input
+/// and the report says why.
 #[uniffi::export]
 pub fn optimize(input: Vec<u8>, options: OptimizeOptions) -> Result<OptimizeResult, EngineError> {
-    validate_png(&input)?;
-    let mut opts = oxipng::Options::from_preset(options.level);
-    opts.timeout = options.timeout_ms.map(std::time::Duration::from_millis);
-    let output =
-        oxipng::optimize_from_memory(&input, &opts).map_err(|e| EngineError::InvalidPng {
-            reason: e.to_string(),
-        })?;
-    let input_size = input.len() as u64;
-    let bytes = if output.len() < input.len() {
-        output
+    let deadline = Deadline::new(options.time_budget_ms.map(std::time::Duration::from_millis));
+    let target = options.quality.min_score();
+    let (format, search) = if input.starts_with(PNG_SIGNATURE) {
+        (
+            ImageFormat::Png,
+            png_search::optimize(&input, target, &deadline)?,
+        )
+    } else if input.starts_with(jpeg::JPEG_SIGNATURE) {
+        (
+            ImageFormat::Jpeg,
+            jpeg::optimize(&input, target, &deadline)?,
+        )
     } else {
-        input
+        return Err(EngineError::UnsupportedFormat);
     };
-    let output_size = bytes.len() as u64;
-    Ok(OptimizeResult {
-        bytes,
-        report: OptimizeReport {
+    let input_size = input.len() as u64;
+    let best = search
+        .candidates
+        .into_iter()
+        .filter(|c| c.bytes.len() < input.len())
+        .min_by_key(|c| c.bytes.len());
+    let report =
+        |output_size: u64, score: f64, unchanged_reason: Option<UnchangedReason>| OptimizeReport {
             input_size,
             output_size,
-            changed: output_size < input_size,
+            format,
+            score,
+            changed: unchanged_reason.is_none(),
+            unchanged_reason,
+        };
+    Ok(match best {
+        Some(best) => OptimizeResult {
+            report: report(best.bytes.len() as u64, best.score, None),
+            bytes: best.bytes,
         },
+        None => {
+            let reason = if search.encode_failed {
+                UnchangedReason::EncodeFailed
+            } else if deadline.cut_short() {
+                UnchangedReason::OutOfTime
+            } else {
+                UnchangedReason::AlreadyOptimal
+            };
+            OptimizeResult {
+                bytes: input,
+                report: report(input_size, 100.0, Some(reason)),
+            }
+        }
     })
 }
