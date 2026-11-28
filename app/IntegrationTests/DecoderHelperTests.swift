@@ -116,6 +116,53 @@ import UniformTypeIdentifiers
         print("After a timeout, the next request took \(waited) and reached a new helper process")
     }
 
+    @Test func aCancelledRequestNeitherHoldsUpNorFailsTheNext() async throws {
+        let task = Task { try await engine.stallHelperForTesting(seconds: 60) }
+        // Cancel only once the helper is blocked in the stall. Asked on a second connection to
+        // the same helper process, since the first one queues behind the stall.
+        let observer = XPCEngine()
+        let giveUp = ContinuousClock.now + .seconds(5)
+        while try await observer.helperStallsInProgressForTesting() == 0 {
+            try #require(ContinuousClock.now < giveUp, "the stall never started")
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        task.cancel()
+        #expect(await failure(of: { try await task.value }) == .cancelled)
+
+        // Without retiring the cancelled request's helper, this request would queue behind the
+        // stall and fail when the helper's watchdog ends it.
+        let next = ContinuousClock.now
+        let image = try await engine.decode(try Self.resource("Fixtures", "minimal.png"))
+        #expect(image.width == 1)
+        print("After a cancelled stall, the next request took \(ContinuousClock.now - next)")
+    }
+
+    /// The engine's budget covers validation and the search, and may overrun by the one step it
+    /// cannot interrupt; the helper's watchdog allows for both. Noise is the worst case for every
+    /// step, and 6016 × 3384 (a 6K display) is the largest screenshot a Mac makes.
+    @Test func theWatchdogNeverEndsTheHelperOnALargeNoisyPNG() async throws {
+        let png = try Self.noisyPNG(width: 6016, height: 3384)
+        let helper = try await engine.helperProcessIDForTesting()
+        let limit = DecoderHelper.optimizerBudget + DecoderHelper.lastStepMargin
+        #expect(DecoderHelper.watchdogTimeout > limit)
+
+        func measure(_ name: String, _ body: () async throws -> Void) async throws {
+            let start = ContinuousClock.now
+            try await body()
+            let elapsed = ContinuousClock.now - start
+            #expect(elapsed < limit, "\(name)")
+            print("6016x3384 noisy PNG (\(png.count) bytes), \(name): \(elapsed)")
+        }
+        for quality in QualityPreset.allCases {
+            try await measure("optimize \(quality)") { _ = try await engine.optimize(png, quality: quality) }
+            try await measure("convert to JPEG \(quality)") { _ = try await engine.convert(png, to: .jpeg, quality: quality) }
+        }
+        try await measure("isOpaque") { _ = try await engine.isOpaque(png) }
+        try await measure("decode") { _ = try await engine.decode(png) }
+
+        #expect(try await engine.helperProcessIDForTesting() == helper)
+    }
+
     /// Prints how much an XPC round trip adds to decoding a typical screenshot.
     @Test func measureXPCOverheadForAScreenshot() async throws {
         let png = try Self.screenshotLikePNG(width: 2880, height: 1800)
@@ -139,6 +186,27 @@ import UniformTypeIdentifiers
             in-process decode \(median(inProcess)), over XPC \(median(overXPC)), \
             overhead \(median(overXPC) - median(inProcess)); 67-byte PNG optimize round trip \(median(tinyOverXPC))
             """)
+    }
+
+    /// Opaque random pixels: nothing compresses, so every engine step takes its longest.
+    static func noisyPNG(width: Int, height: Int) throws -> Data {
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let words = context.data!.bindMemory(to: UInt64.self, capacity: width * height / 2)
+        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
+        for i in 0..<(width * height / 2) {
+            state ^= state << 13
+            state ^= state >> 7
+            state ^= state << 17
+            words[i] = state
+        }
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
+        return data as Data
     }
 
     /// Text-like rows over a flat background with a gradient strip, like a screenshot.

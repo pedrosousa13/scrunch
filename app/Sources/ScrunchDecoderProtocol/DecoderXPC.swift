@@ -22,23 +22,34 @@ import Foundation
     func stallForTesting(seconds: Double, reply: @escaping @Sendable () -> Void)
     /// Replies with the helper's process ID.
     func processIDForTesting(reply: @escaping @Sendable (Int32) -> Void)
+    /// Replies with how many `stallForTesting` requests the helper process is blocked in.
+    func stallsInProgressForTesting(reply: @escaping @Sendable (Int) -> Void)
     #endif
 }
 
 public enum DecoderHelper {
     /// The bundle ID of the XPC service embedded in Scrunch.app.
     public static let serviceName = "me.pedrosousa.scrunch.decoder"
-    /// How long the app waits for a reply before it fails the request.
-    public static let requestTimeout: Duration = .seconds(5)
-    /// How long a request may run in the helper before the helper exits, so stuck work never
-    /// outlives it. Longer than `requestTimeout`, so the app reports the timeout first.
-    public static let watchdogTimeout: Duration = requestTimeout + .seconds(1)
-    /// The engine's time budget for one optimization. When it runs out, the engine returns the
-    /// best result so far, or the input unchanged; it may overrun by one encode (about 0.3 s
-    /// for a 12 MP JPEG). On an M3 Pro, in release builds, a 2880 × 1800 screenshot takes
-    /// 0.2 s (Lossless) to 0.9 s (Smallest), and a 12 MP JPEG 0.65 s (#5). The 150 ms target in
-    /// #17 is not reachable at this size: one SSIMULACRA2 score alone takes about 0.2 s.
+    /// The engine's time budget for one optimization or conversion. It starts when the helper
+    /// passes the request to the engine and covers validating the input as well as the search. When it runs
+    /// out, the engine returns the best result so far, or the input unchanged. On an M3 Pro, in
+    /// release builds, a 2880 × 1800 screenshot takes 0.2 s (Lossless) to 0.9 s (Smallest), and
+    /// a 12 MP JPEG 0.65 s (#5). The 150 ms target in #17 is not reachable at this size: one
+    /// SSIMULACRA2 score alone takes about 0.2 s.
     public static let optimizerBudget: Duration = .seconds(1)
+    /// How far past `optimizerBudget` a request may run: the step the engine cannot interrupt
+    /// once started (one oxipng compression, quantization or JPEG encode), and for a conversion
+    /// the encode it must finish. Measured on a 6016 × 3384 (6K) PNG of noise, the worst case
+    /// for every step, on an M3 Pro: at most 1.6 s in all, so 0.6 s past the budget; the rest
+    /// is headroom for a busy Mac (#26). Bigger images overrun more: on a 100 MP PNG of noise
+    /// one oxipng compression alone takes 6 to 9 s, so such a request times out.
+    public static let lastStepMargin: Duration = .seconds(4)
+    /// How long the app waits for a reply before it fails the request.
+    public static let requestTimeout: Duration = optimizerBudget + lastStepMargin
+    /// How long a request may run in the helper before the helper exits, so stuck work never
+    /// outlives it. Longer than `requestTimeout`, so the app reports the timeout first, and so
+    /// longer than the budget plus the last step: no valid image up to 6K reaches it.
+    public static let watchdogTimeout: Duration = requestTimeout + .seconds(1)
 }
 
 /// The image formats Scrunch works with, by pasteboard type identifier.

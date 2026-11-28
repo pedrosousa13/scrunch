@@ -11,10 +11,11 @@ import ScrunchDecoderProtocol
 /// macOS gives XPC services no reliable hard memory limit. Instead the engine rejects images
 /// over `MAX_PIXELS` or `MAX_DIMENSION` before it allocates their pixels, every request here
 /// fails after `timeout`, and the helper exits when a request runs past
-/// `DecoderHelper.watchdogTimeout`. XPC runs one helper process per app, so after a timeout the
-/// next request waits for that stuck helper to exit, then gets a fresh one. launchd relaunches
-/// a service no sooner than 10 s after its previous launch, so that can add a few seconds when
-/// the helper got stuck soon after it started.
+/// `DecoderHelper.watchdogTimeout`. XPC runs one helper process per app, so after a timeout or a
+/// cancellation the next request waits until that helper has answered everything sent to it,
+/// or has exited and a fresh one starts. launchd relaunches a service no sooner than 10 s after
+/// its previous launch, so that can add a few seconds when the helper got stuck soon after it
+/// started.
 public final class XPCEngine: Engine, @unchecked Sendable {
     public static let defaultTimeout = DecoderHelper.requestTimeout
 
@@ -23,8 +24,11 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     private let makeConnection: @Sendable () -> NSXPCConnection
     private let lock = NSLock()
     private var current: NSXPCConnection?
-    /// The connection to a helper whose request timed out, until that helper exits.
-    private var stuck: (connection: NSXPCConnection, exited: Signal, deadline: ContinuousClock.Instant)?
+    /// The connection to a helper whose request timed out or was cancelled, until that helper
+    /// exits or has answered every request sent on it.
+    private var stuck: Stuck?
+    /// How many requests on each connection the helper has not answered yet.
+    private var unanswered: [ObjectIdentifier: Int] = [:]
 
     /// Connects to the decoder helper embedded in the app.
     public convenience init(timeout: Duration = defaultTimeout) {
@@ -118,6 +122,14 @@ public final class XPCEngine: Engine, @unchecked Sendable {
             helper.processIDForTesting { finish(.success($0)) }
         }
     }
+
+    /// How many `stallHelperForTesting` requests the helper process is blocked in, on any
+    /// connection.
+    public func helperStallsInProgressForTesting() async throws(EngineFailure) -> Int {
+        try await call { helper, finish in
+            helper.stallsInProgressForTesting { finish(.success($0)) }
+        }
+    }
     #endif
 
     private typealias Finish<T> = @Sendable (Result<T, EngineFailure>) -> Void
@@ -127,14 +139,17 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     private func call<T: Sendable>(
         _ send: (DecoderXPC, @escaping Finish<T>) -> Void
     ) async throws(EngineFailure) -> T {
-        let connection = await connection()
+        let connection = try await connection()
         let id = ObjectIdentifier(connection)
         let start = ContinuousClock.now
         let once = Once<Result<T, EngineFailure>>()
         let result = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 once.attach(continuation)
-                let finish: Finish<T> = { once.resume($0) }
+                let finish: Finish<T> = { [weak self] result in
+                    once.resume(result)
+                    self?.answered(id)
+                }
                 let proxy = connection.remoteObjectProxyWithErrorHandler { error in
                     finish(.failure(.helperFailed(error.localizedDescription)))
                 }
@@ -147,53 +162,92 @@ public final class XPCEngine: Engine, @unchecked Sendable {
                 }
                 send(helper, finish)
             }
-        } onCancel: {
-            once.resume(.failure(.cancelled))
+        } onCancel: { [weak self] in
+            if once.resume(.failure(.cancelled)) { self?.retire(id, requestStart: start) }
         }
         return try result.get()
     }
 
-    /// After a timeout, waits until the stuck helper exits (or should have), so the next
-    /// connection reaches a fresh helper process.
-    private func waitForStuckHelper() async {
-        if let stuck = lock.withLock({ stuck }) {
-            await stuck.exited.wait(until: stuck.deadline)
-            lock.withLock { if self.stuck?.exited === stuck.exited { self.stuck = nil } }
-            stuck.connection.invalidate()
+    /// The connection for one more request: call `answered` when its reply or error arrives.
+    ///
+    /// After a timeout or a cancellation, first waits until the stuck helper is idle or exits
+    /// (or should have), so the request neither queues behind its work nor dies with it. Checks
+    /// again after every wait, under the lock, because another request can get stuck meanwhile.
+    /// Throws `.cancelled` at once when the task is cancelled.
+    private func connection() async throws(EngineFailure) -> NSXPCConnection {
+        enum Next {
+            case ready(NSXPCConnection)
+            case wait(Stuck)
+        }
+        while true {
+            if Task.isCancelled { throw .cancelled }
+            let next: Next = lock.withLock {
+                if let stuck { return .wait(stuck) }
+                if let current {
+                    unanswered[ObjectIdentifier(current), default: 0] += 1
+                    return .ready(current)
+                }
+                let connection = makeConnection()
+                connection.remoteObjectInterface = NSXPCInterface(with: DecoderXPC.self)
+                // A crashed helper interrupts the connection; open a new one for the next request.
+                let id = ObjectIdentifier(connection)
+                connection.interruptionHandler = { [weak self] in self?.drop(id) }
+                connection.invalidationHandler = { [weak self] in self?.drop(id) }
+                connection.resume()
+                current = connection
+                unanswered[id] = 1
+                return .ready(connection)
+            }
+            switch next {
+            case let .ready(connection):
+                return connection
+            case let .wait(stuck):
+                await stuck.idle.wait(until: stuck.deadline)
+                if Task.isCancelled { throw .cancelled }
+                let cleared = lock.withLock {
+                    guard self.stuck?.idle === stuck.idle else { return false }
+                    self.stuck = nil
+                    return true
+                }
+                if cleared { stuck.connection.invalidate() }
+            }
         }
     }
 
-    private func connection() async -> NSXPCConnection {
-        await waitForStuckHelper()
-        return lock.withLock {
-            if let current { return current }
-            let connection = makeConnection()
-            connection.remoteObjectInterface = NSXPCInterface(with: DecoderXPC.self)
-            // A crashed helper interrupts the connection; open a new one for the next request.
-            let id = ObjectIdentifier(connection)
-            connection.interruptionHandler = { [weak self] in self?.drop(id) }
-            connection.invalidationHandler = { [weak self] in self?.drop(id) }
-            connection.resume()
-            current = connection
-            return connection
-        }
-    }
-
-    /// The request on this connection timed out, so its helper may be stuck. The helper's
-    /// watchdog makes it exit; until then the next request waits rather than reach it.
+    /// The request on this connection timed out or was cancelled, so its helper may still be
+    /// working on it. The helper's watchdog makes it exit; until then the next request waits
+    /// rather than queue behind that work and fail when the watchdog ends it.
+    /// When the helper answers every request on the connection first, it is no longer busy,
+    /// and the next request goes ahead.
     private func retire(_ id: ObjectIdentifier, requestStart: ContinuousClock.Instant) {
-        lock.withLock {
-            guard let current, ObjectIdentifier(current) == id else { return }
+        let replaced: Stuck? = lock.withLock {
+            guard let current, ObjectIdentifier(current) == id, unanswered[id] != nil else { return nil }
             self.current = nil
-            stuck = (current, Signal(), requestStart + helperWatchdog + .seconds(1))
+            defer { stuck = Stuck(connection: current, idle: Signal(), deadline: requestStart + helperWatchdog + .seconds(1)) }
+            return stuck
         }
+        // No connection opens while one is stuck, so there is none to replace; never leak one.
+        replaced?.connection.invalidate()
+    }
+
+    /// The helper answered a request on this connection, or the connection failed.
+    private func answered(_ id: ObjectIdentifier) {
+        let idle: Signal? = lock.withLock {
+            assert(unanswered[id] != nil, "a request was answered twice")
+            unanswered[id, default: 1] -= 1
+            guard unanswered[id] == 0 else { return nil }
+            unanswered[id] = nil
+            guard let stuck, ObjectIdentifier(stuck.connection) == id else { return nil }
+            return stuck.idle
+        }
+        idle?.fire()
     }
 
     /// Stops using the connection with this identity: its helper exited or it failed.
     private func drop(_ id: ObjectIdentifier) {
         let dropped: NSXPCConnection? = lock.withLock {
             if let stuck, ObjectIdentifier(stuck.connection) == id {
-                stuck.exited.fire()
+                stuck.idle.fire()
                 return nil
             }
             guard let current, ObjectIdentifier(current) == id else { return nil }
@@ -202,6 +256,15 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         }
         dropped?.invalidate()
     }
+}
+
+/// A connection whose helper may still be busy with a request that timed out or was cancelled.
+private struct Stuck: @unchecked Sendable {
+    let connection: NSXPCConnection
+    /// Fires when the helper exits or has answered every request on the connection.
+    let idle: Signal
+    /// When the helper's watchdog should have ended it.
+    let deadline: ContinuousClock.Instant
 }
 
 /// Resumes a continuation once with the first result it gets; later results are ignored.
@@ -236,17 +299,20 @@ private final class Once<T: Sendable>: @unchecked Sendable {
     }
 }
 
-/// Fires once; waiters wake when it fires or at their deadline.
+/// Fires once; waiters wake when it fires, at their deadline, or when their task is cancelled.
 private final class Signal: @unchecked Sendable {
     private let lock = NSLock()
     private var fired = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var nextWaiter = 0
+    private var waiters: [Int: CheckedContinuation<Void, Never>] = [:]
+    /// Waiters cancelled before they started waiting.
+    private var cancelled: Set<Int> = []
 
     func fire() {
         let woken = lock.withLock {
             fired = true
-            defer { waiters = [] }
-            return waiters
+            defer { waiters = [:] }
+            return waiters.values
         }
         woken.forEach { $0.resume() }
     }
@@ -254,16 +320,31 @@ private final class Signal: @unchecked Sendable {
     func wait(until deadline: ContinuousClock.Instant) async {
         let remaining = deadline - .now
         guard remaining > .zero else { return }
-        await withCheckedContinuation { continuation in
-            let waiting = lock.withLock {
-                if fired { return false }
-                waiters.append(continuation)
-                return true
+        let waiter = lock.withLock {
+            defer { nextWaiter += 1 }
+            return nextWaiter
+        }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let waiting = lock.withLock {
+                    if fired || cancelled.remove(waiter) != nil { return false }
+                    waiters[waiter] = continuation
+                    return true
+                }
+                guard waiting else { return continuation.resume() }
+                DispatchQueue.global().asyncAfter(deadline: .now() + remaining.timeInterval) { [weak self] in
+                    self?.fire()
+                }
             }
-            guard waiting else { return continuation.resume() }
-            DispatchQueue.global().asyncAfter(deadline: .now() + remaining.timeInterval) { [weak self] in
-                self?.fire()
+        } onCancel: {
+            let continuation = lock.withLock {
+                guard let continuation = waiters.removeValue(forKey: waiter) else {
+                    cancelled.insert(waiter)
+                    return CheckedContinuation<Void, Never>?.none
+                }
+                return continuation
             }
+            continuation?.resume()
         }
     }
 }
