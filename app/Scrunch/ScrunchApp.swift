@@ -39,6 +39,10 @@ final class AppModel {
     var quality: QualityPreset {
         didSet { settings.quality = quality }
     }
+    /// Settings > Formats: give each app the best format it accepts. Applies from the next copy.
+    var pasteTargetFormats: Bool {
+        didSet { settings.pasteTargetFormats = pasteTargetFormats }
+    }
     @ObservationIgnored private let settings = ScrunchCore.Settings()
     @ObservationIgnored private let gate = RunGate()
     @ObservationIgnored private let pasteboard = SystemPasteboard()
@@ -50,20 +54,21 @@ final class AppModel {
     init() {
         automaticMode = settings.automaticMode
         quality = settings.quality
+        pasteTargetFormats = settings.pasteTargetFormats
         let hotkey = GlobalHotkey(GlobalHotkey.optimizeClipboard) { [weak self] in
             self?.optimizeClipboard()
         }
         self.hotkey = hotkey
         hotkeyRegistered = hotkey.isRegistered
 
-        let optimizer = ClipboardOptimizer(pasteboard: pasteboard, engine: engine)
         let watcher = ClipboardWatcher(
             timer: DispatchPollTimer(),
             gate: gate,
             changeCount: { [pasteboard] in pasteboard.changeCount },
             frontmostApp: { NSWorkspace.shared.frontmostApplication?.bundleIdentifier },
-            run: { [settings] sourceApp in
-                await optimizer.runAutomatic(sourceApp: sourceApp, rules: ClipboardRules(), quality: settings.quality)
+            run: { [pasteboard, engine, settings] sourceApp in
+                await Self.optimizer(pasteboard, engine, settings)
+                    .runAutomatic(sourceApp: sourceApp, rules: ClipboardRules(), quality: settings.quality)
             },
             onOutcome: { [weak self] outcome in
                 if case let .skipped(reason) = outcome, reason.isQuiet { return }
@@ -71,11 +76,26 @@ final class AppModel {
             }
         )
         self.watcher = watcher
+        // Promised formats live in this process: put them on the clipboard before it exits.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [pasteboard] _ in
+            pasteboard.resolvePromises()
+        }
         if automaticMode { watcher.start() }
     }
 
+    /// Made for each run, so a change in Settings applies from the next copy.
+    private nonisolated static func optimizer(
+        _ pasteboard: SystemPasteboard, _ engine: XPCEngine, _ settings: ScrunchCore.Settings
+    ) -> ClipboardOptimizer {
+        // At paste time the frontmost app is the paste target; macOS does not say which app asked.
+        let context = PasteContext { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
+        return ClipboardOptimizer(pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil)
+    }
+
     func optimizeClipboard() {
-        let optimizer = ClipboardOptimizer(pasteboard: pasteboard, engine: engine)
+        let optimizer = Self.optimizer(pasteboard, engine, settings)
         let quality = quality
         gate.start { [weak self] in
             let outcome = await optimizer.run(quality: quality)

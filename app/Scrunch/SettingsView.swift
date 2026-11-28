@@ -1,7 +1,7 @@
 import ScrunchCore
 import SwiftUI
 
-/// The Settings window. Only the Quality pane for now; the other panes in
+/// The Settings window. Quality, and the paste switch of Formats, for now; the other panes in
 /// docs/design/README.md come in later issues.
 struct SettingsView: View {
     @Bindable var model: AppModel
@@ -9,10 +9,12 @@ struct SettingsView: View {
 
     enum Pane: String, CaseIterable, Identifiable {
         case quality = "Quality"
+        case formats = "Formats"
         var id: Self { self }
         var symbol: String {
             switch self {
             case .quality: return "dial.medium"
+            case .formats: return "photo.on.rectangle.angled"
             }
         }
     }
@@ -26,6 +28,7 @@ struct SettingsView: View {
         } detail: {
             switch pane ?? .quality {
             case .quality: QualityPane(quality: $model.quality)
+            case .formats: FormatsPane(pasteTargetFormats: $model.pasteTargetFormats)
             }
         }
         .frame(width: 640, height: 420)
@@ -57,6 +60,27 @@ struct QualityPane: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Quality")
+    }
+}
+
+/// Settings > Formats: only "When you paste" for now; the format per kind and per app come later.
+struct FormatsPane: View {
+    @Binding var pasteTargetFormats: Bool
+
+    var body: some View {
+        Form {
+            Section("When you paste") {
+                Toggle("Give each app the best format it accepts", isOn: $pasteTargetFormats)
+                Text("""
+                    Scrunch makes the image when you paste, for the app you paste into: every \
+                    pixel for design apps, small files for chat and mail.
+                    """)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Formats")
     }
 }
 

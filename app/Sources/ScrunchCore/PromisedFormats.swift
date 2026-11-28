@@ -1,0 +1,214 @@
+import AppKit
+
+/// How Scrunch picks the format for each paste, from Settings.
+public struct PasteContext: Sendable {
+    /// How long a paste waits for a format still being made. AppKit asks for promised data
+    /// synchronously, usually on the main thread of the app that owns the clipboard (Scrunch),
+    /// while the pasting app waits.
+    public static let defaultWaitBudget: Duration = .milliseconds(300)
+
+    public var formats: PasteTargetFormats
+    public var waitBudget: Duration
+    /// Bundle ID of the frontmost app. macOS does not tell a data provider which app asked for
+    /// the data, so the frontmost app at paste time is taken as the paste target.
+    public let frontmostApp: @Sendable () -> String?
+
+    public init(
+        formats: PasteTargetFormats = .standard,
+        waitBudget: Duration = defaultWaitBudget,
+        frontmostApp: @escaping @Sendable () -> String?
+    ) {
+        self.formats = formats
+        self.waitBudget = waitBudget
+        self.frontmostApp = frontmostApp
+    }
+}
+
+/// Makes every image type Scrunch promises on the clipboard when an app pastes it, in the
+/// format the paste target prefers (`PasteTargetFormats`). Each is made from the original copy
+/// in the decoder helper.
+///
+/// First paste wins: AppKit keeps the bytes a provider gives for a type and never asks for that
+/// type again, so later pastes of the same copy, into any app, get what the first target got.
+/// This is a platform limit.
+///
+/// Bytes always match their type. When a format is not ready within the wait budget, or fails,
+/// the copied type gets the original bytes, and any other type gets nothing, so the pasting app
+/// falls back to another type on the clipboard. A transparent PNG is never promised as a JPEG.
+///
+/// `prepare()` starts the likely formats right after the copy, so most pastes are served from
+/// memory.
+///
+/// No deadlock: a paste blocks the thread AppKit calls in, often the main thread, but nothing
+/// that finishes a conversion needs that thread. Conversions run in detached tasks on the
+/// cooperative pool, and `XPCEngine` gets its replies, errors and timeouts on XPC and global
+/// dispatch queues, never on the main queue or the main actor.
+///
+/// The paste target's bundle ID is used only in memory, to choose the format; it is never
+/// stored or logged.
+public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unchecked Sendable {
+    /// Above this many bytes, a JPEG copy's lossless PNG is made only when an app asks for it,
+    /// not warmed after the copy: it is slow to make, and the one decoder helper is shared.
+    public static let losslessWarmLimit = 1_000_000
+
+    /// What the engine is asked to make.
+    private struct Request: Hashable {
+        let type: ImageType
+        let quality: QualityPreset
+    }
+
+    /// One conversion, which any number of pastes can wait for.
+    private final class Job: @unchecked Sendable {
+        private let lock = NSLock()
+        private let done = DispatchGroup()
+        private var result: Data?
+        var task: Task<Void, Never>?
+
+        init() { done.enter() }
+
+        init(finished data: Data) {
+            result = data
+        }
+
+        func finish(_ data: Data?) {
+            lock.withLock { result = data }
+            done.leave()
+        }
+
+        /// The result now, without waiting; nil while it is being made or when it failed.
+        var ready: Data? { lock.withLock { result } }
+
+        /// The result, or nil when the conversion failed or is not done within `budget`.
+        func wait(_ budget: Duration) -> Data? {
+            let nanoseconds = Int(budget / .nanoseconds(1))
+            guard done.wait(timeout: .now() + .nanoseconds(nanoseconds)) == .success else { return nil }
+            return ready
+        }
+    }
+
+    public let copied: ImageType
+    /// The copied type first, then each other type the image can become without loss of
+    /// transparency.
+    public let promisedTypes: [ImageType]
+    private let quality: QualityPreset
+    private let engine: any Engine
+    private let context: PasteContext
+    private let lock = NSLock()
+    /// Nil once the clipboard has moved on.
+    private var originalData: Data?
+    private var jobs: [Request: Job] = [:]
+    /// Quitting: answer with what is ready, and start nothing.
+    private var resolving = false
+
+    /// - Parameters:
+    ///   - original: the copied image as it was, before Scrunch optimized it.
+    ///   - optimized: the copied image optimized at `quality`.
+    ///   - opaque: false when the image has transparency, so it is not promised as a JPEG.
+    ///   - quality: the user's preset, for formats the target takes at the preset.
+    public init(
+        original: Data, copied: ImageType, optimized: Data, opaque: Bool,
+        quality: QualityPreset, engine: any Engine, context: PasteContext
+    ) {
+        originalData = original
+        self.copied = copied
+        promisedTypes = [copied] + ImageType.allCases.filter { $0 != copied && ($0 != .jpeg || opaque) }
+        self.quality = quality
+        self.engine = engine
+        self.context = context
+        jobs[Request(type: copied, quality: quality)] = Job(finished: optimized)
+    }
+
+    /// The original copy, for Scrunch's own reads of its clipboard; nil once it has moved on.
+    public var original: Data? { lock.withLock { originalData } }
+
+    /// True once the clipboard has moved on and the images are freed.
+    public var isFinished: Bool { original == nil }
+
+    /// Starts making, in the background, what an unknown app would get for each promised type,
+    /// then a JPEG copy's lossless PNG when it is small enough.
+    public func prepare() {
+        for type in promisedTypes {
+            _ = job(for: request(for: type, target: nil))
+        }
+        if copied == .jpeg, promisedTypes.contains(.png), (original?.count ?? .max) <= Self.losslessWarmLimit {
+            _ = job(for: Request(type: .png, quality: .lossless))
+        }
+    }
+
+    /// Waits until every conversion started so far has ended.
+    public func prepared() async {
+        let tasks = lock.withLock { jobs.values.compactMap(\.task) }
+        for task in tasks { await task.value }
+    }
+
+    /// From now on, answers every type with the best result already made, without waiting or
+    /// starting anything: for quitting, when AppKit or `SystemPasteboard.resolvePromises()`
+    /// collects every promised type.
+    public func resolveWithWhatIsReady() {
+        lock.withLock { resolving = true }
+    }
+
+    /// The bytes for `type`, in the format the frontmost app prefers. Waits up to the budget.
+    /// Nil only for a type other than the copied one: bytes never carry another type's label.
+    public func data(for type: ImageType) -> Data? {
+        let (original, resolving) = lock.withLock { (originalData, self.resolving) }
+        guard let original else { return nil }
+        let made: Data?
+        if resolving {
+            // What an unknown app would get, else any other result of that type.
+            made = lock.withLock {
+                jobs[request(for: type, target: nil)]?.ready
+                    ?? jobs.lazy.filter { $0.key.type == type }.compactMap(\.value.ready).first
+            }
+        } else {
+            let target = context.frontmostApp()
+            if copied == .png, context.formats.format(for: type, copied: copied, target: target) == .losslessPNG {
+                // A PNG copy is lossless already: no conversion to wait for.
+                made = original
+            } else {
+                made = job(for: request(for: type, target: target)).wait(context.waitBudget)
+            }
+        }
+        return made ?? (type == copied ? original : nil)
+    }
+
+    public func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        guard let imageType = ImageType(rawValue: type.rawValue), let data = data(for: imageType) else { return }
+        item.setData(data, forType: type)
+    }
+
+    /// The clipboard moved on: stop conversions nobody will ask for, and free the images.
+    public func pasteboardFinishedWithDataProvider(_ pasteboard: NSPasteboard) {
+        let dropped = lock.withLock {
+            defer { jobs = [:]; originalData = nil }
+            return jobs.values.compactMap(\.task)
+        }
+        dropped.forEach { $0.cancel() }
+    }
+
+    private func request(for type: ImageType, target: String?) -> Request {
+        switch context.formats.format(for: type, copied: copied, target: target) {
+        case .png: return Request(type: .png, quality: quality)
+        case .losslessPNG: return Request(type: .png, quality: .lossless)
+        case .jpeg: return Request(type: .jpeg, quality: quality)
+        }
+    }
+
+    private func job(for request: Request) -> Job {
+        lock.withLock {
+            if let job = jobs[request] { return job }
+            let job = Job()
+            guard let original = originalData, !resolving else {
+                job.finish(nil)
+                return job
+            }
+            let engine = engine
+            // Detached, so it never runs on the main actor that a paste may be blocking.
+            job.task = Task.detached(priority: .userInitiated) {
+                job.finish(try? await engine.convert(original, to: request.type, quality: request.quality))
+            }
+            jobs[request] = job
+            return job
+        }
+    }
+}

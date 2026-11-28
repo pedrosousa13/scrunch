@@ -11,12 +11,14 @@ pub const MAX_DIMENSION: u32 = 65_535;
 pub const MAX_PIXELS: u64 = 100_000_000;
 
 mod budget;
+mod convert;
 mod jpeg;
 mod jpeg_encode;
 mod png_search;
 mod score;
 
 use budget::Deadline;
+pub use convert::{convert, is_opaque};
 
 /// The SSIMULACRA2 score [`Quality::Balanced`] must reach: looks the same as the original.
 pub const BALANCED_SCORE: f64 = 90.0;
@@ -134,6 +136,9 @@ pub enum EngineError {
     UnsupportedFormat,
     #[error("image is {width}x{height}, larger than the engine accepts")]
     ImageTooLarge { width: u32, height: u32 },
+    /// [`convert`] cannot make this image in the asked format.
+    #[error("cannot convert the image: {reason}")]
+    CannotConvert { reason: String },
 }
 
 /// Decoded pixels: 8-bit RGBA, unpremultiplied, rows top to bottom with no padding.
@@ -221,6 +226,10 @@ pub(crate) struct PngFacts {
     pub animated: bool,
     /// More than 8 bits per channel: quantizing to 8-bit palettes would lose them unmeasured.
     pub sixteen_bit: bool,
+    /// The ICC profile, decompressed, to carry into another format.
+    pub icc_profile: Option<Vec<u8>>,
+    /// The eXIf chunk (orientation among others), to carry into another format.
+    pub exif: Option<Vec<u8>>,
 }
 
 /// Decodes the first frame to RGBA8 with the pure-Rust decoder and reads the rest of the file
@@ -234,6 +243,8 @@ pub(crate) fn decode_png(input: &[u8]) -> Result<(DecodedImage, PngFacts), Engin
     let facts = PngFacts {
         animated: reader.info().animation_control.is_some(),
         sixteen_bit: reader.info().bit_depth == png::BitDepth::Sixteen,
+        icc_profile: reader.info().icc_profile.as_ref().map(|p| p.to_vec()),
+        exif: reader.info().exif_metadata.as_ref().map(|e| e.to_vec()),
     };
     let size = reader
         .output_buffer_size()

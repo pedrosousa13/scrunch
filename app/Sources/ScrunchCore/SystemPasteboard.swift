@@ -1,4 +1,5 @@
 import AppKit
+import Synchronization
 
 /// `Pasteboard` backed by an `NSPasteboard` (the general pasteboard by default).
 /// Reads and writes run on a serial queue of their own, never on the main thread: reading an
@@ -6,6 +7,24 @@ import AppKit
 public actor SystemPasteboard: Pasteboard {
     private let queue = DispatchSerialQueue(label: "me.pedrosousa.scrunch.pasteboard", qos: .userInitiated)
     private nonisolated(unsafe) let pasteboard: NSPasteboard
+    /// The promises Scrunch last wrote, while they are still on the clipboard. Behind a lock,
+    /// so `resolvePromises()` can run on the main thread as the app quits.
+    private let lastWrite = Mutex<LastWrite?>(nil)
+
+    #if DEBUG
+    private var afterClearing: @Sendable () -> Void = {}
+
+    /// Runs `body` right after a write clears the pasteboard, before it writes the items.
+    public func afterClearingForTesting(_ body: @escaping @Sendable () -> Void) {
+        afterClearing = body
+    }
+    #endif
+
+    private struct LastWrite {
+        let promise: PromisedFormats
+        /// The change count right after the write.
+        let changeCount: Int
+    }
 
     public init(name: NSPasteboard.Name = .general) {
         pasteboard = NSPasteboard(name: name)
@@ -24,15 +43,22 @@ public actor SystemPasteboard: Pasteboard {
         return (types, changeCount)
     }
 
+    /// On a clipboard Scrunch wrote with promises, the original copy from memory: reading the
+    /// pasteboard would wait on Scrunch's own promise.
     public func readImage() -> ClipboardImage? {
         let changeCount = pasteboard.changeCount
+        if let current = currentWrite(), let original = current.promise.original {
+            return ClipboardImage(data: original, type: current.promise.copied, changeCount: changeCount)
+        }
         guard let (_, item, type) = imageItem(), let data = item.data(forType: .init(type.rawValue)) else {
             return nil
         }
         return ClipboardImage(data: data, type: type, changeCount: changeCount)
     }
 
-    public func replaceImage(_ data: Data, type: ImageType, ifChangeCountIs changeCount: Int) -> Bool {
+    public func replaceImage(
+        _ data: Data, type: ImageType, promising promise: PromisedFormats?, ifChangeCountIs changeCount: Int
+    ) -> Bool {
         guard pasteboard.changeCount == changeCount, let items = pasteboard.pasteboardItems else {
             return false
         }
@@ -44,16 +70,51 @@ public actor SystemPasteboard: Pasteboard {
                 if let value = item.data(forType: itemType) { copy.setData(value, forType: itemType) }
             }
             if isTarget {
-                copy.setData(data, forType: .init(type.rawValue))
+                if let promise {
+                    copy.setDataProvider(promise, forTypes: promise.promisedTypes.map { .init($0.rawValue) })
+                } else {
+                    copy.setData(data, forType: .init(type.rawValue))
+                }
                 copy.setData(Data(), forType: .init(ClipboardPolicy.markerType))
             }
             return copy
         }
         // Reading the items can run the source app's lazy data providers; check again.
         guard pasteboard.changeCount == changeCount, !Task.isCancelled else { return false }
-        pasteboard.clearContents()
+        promise?.prepare()
+        let written = pasteboard.clearContents()
+        #if DEBUG
+        afterClearing()
+        #endif
         pasteboard.writeObjects(copies)
+        // Kept while on the clipboard, so the promises outlive this call. The change count is
+        // the one `clearContents()` returned (`writeObjects` does not change it), so a copy made
+        // by another app in between is never taken for this write.
+        lastWrite.withLock { $0 = promise.map { LastWrite(promise: $0, changeCount: written) } }
         return true
+    }
+
+    /// For quitting: puts every type Scrunch promised on the clipboard, with what is ready and
+    /// without waiting (the original bytes for the copied type at worst), so nothing is lost
+    /// when the app exits. Reading a promised type in this process makes AppKit ask the
+    /// provider now and keep its answer.
+    public nonisolated func resolvePromises() {
+        guard let current = currentWrite() else { return }
+        current.promise.resolveWithWhatIsReady()
+        for item in pasteboard.pasteboardItems ?? [] where item.types.contains(.init(ClipboardPolicy.markerType)) {
+            for type in current.promise.promisedTypes {
+                _ = item.data(forType: .init(type.rawValue))
+            }
+        }
+    }
+
+    /// The last write, while the clipboard still holds it; forgotten once it moves on.
+    private nonisolated func currentWrite() -> LastWrite? {
+        let changeCount = pasteboard.changeCount
+        return lastWrite.withLock { last in
+            if let current = last, current.changeCount != changeCount { last = nil }
+            return last
+        }
     }
 
     /// The first item with a PNG or a JPEG, and which one it has (PNG when it has both).

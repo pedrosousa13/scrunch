@@ -1,10 +1,8 @@
 import Foundation
+import ScrunchDecoderProtocol
 
-/// The image formats Scrunch optimizes on the clipboard.
-public enum ImageType: String, Sendable {
-    case png = "public.png"
-    case jpeg = "public.jpeg"
-}
+/// The image formats Scrunch optimizes on the clipboard; see `ScrunchDecoderProtocol.ImageType`.
+public typealias ImageType = ScrunchDecoderProtocol.ImageType
 
 /// An image read from the clipboard, with the change count seen when it was read.
 public struct ClipboardImage: Equatable, Sendable {
@@ -27,7 +25,14 @@ public protocol Pasteboard: Sendable {
     /// The image of the first item that has a PNG or a JPEG, PNG first, or nil when there is none.
     func readImage() async -> ClipboardImage?
     /// Replaces every image type of that item with this image, keeps every non-image type,
-    /// and adds `ClipboardPolicy.markerType`. Writes nothing and returns false when the change
-    /// count is no longer `changeCount`, so a newer copy is never overwritten.
-    func replaceImage(_ data: Data, type: ImageType, ifChangeCountIs changeCount: Int) async -> Bool
+    /// and adds `ClipboardPolicy.markerType`. With `promising`, the image types are promised
+    /// instead, made when an app pastes them, and `data` is not written. Writes nothing and returns false when the
+    /// change count is no longer `changeCount`, so a newer copy is never overwritten.
+    func replaceImage(_ data: Data, type: ImageType, promising: PromisedFormats?, ifChangeCountIs changeCount: Int) async -> Bool
+}
+
+extension Pasteboard {
+    public func replaceImage(_ data: Data, type: ImageType, ifChangeCountIs changeCount: Int) async -> Bool {
+        await replaceImage(data, type: type, promising: nil, ifChangeCountIs: changeCount)
+    }
 }
