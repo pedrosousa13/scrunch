@@ -13,6 +13,8 @@ public enum ClipboardOutcome: Equatable, Sendable {
     case clipboardChanged
     /// The engine rejected the image data, or the decoder helper failed; the pasteboard is untouched.
     case failed(reason: String)
+    /// macOS denies Scrunch clipboard access (Always Deny); nothing was read.
+    case accessDenied
 }
 
 /// Optimizes the PNG or JPEG on a pasteboard in place, keeping its format. Neither the pasteboard work nor the engine runs

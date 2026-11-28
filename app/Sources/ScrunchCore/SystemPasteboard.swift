@@ -37,6 +37,9 @@ public actor SystemPasteboard: Pasteboard {
     /// Cheap enough to poll from any thread.
     public nonisolated var changeCount: Int { pasteboard.changeCount }
 
+    /// Whether macOS asks, allows or denies reading this pasteboard. Reading it never alerts.
+    public nonisolated var accessBehavior: NSPasteboard.AccessBehavior { pasteboard.accessBehavior }
+
     public func itemTypes() -> (types: [[String]], changeCount: Int) {
         let changeCount = pasteboard.changeCount
         let types = (pasteboard.pasteboardItems ?? []).map { $0.types.map(\.rawValue) }

@@ -1,18 +1,20 @@
 import ScrunchCore
 import SwiftUI
 
-/// The Settings window. Quality, and the paste switch of Formats, for now; the other panes in
-/// docs/design/README.md come in later issues.
+/// The Settings window. Clipboard access in General, Quality, and the paste switch of Formats,
+/// for now; the rest of docs/design/README.md comes in later issues.
 struct SettingsView: View {
     @Bindable var model: AppModel
-    @State private var pane: Pane? = .quality
+    @State private var pane: Pane? = .general
 
     enum Pane: String, CaseIterable, Identifiable {
+        case general = "General"
         case quality = "Quality"
         case formats = "Formats"
         var id: Self { self }
         var symbol: String {
             switch self {
+            case .general: return "gearshape"
             case .quality: return "dial.medium"
             case .formats: return "photo.on.rectangle.angled"
             }
@@ -26,12 +28,43 @@ struct SettingsView: View {
             }
             .navigationSplitViewColumnWidth(178)
         } detail: {
-            switch pane ?? .quality {
+            switch pane ?? .general {
+            case .general: GeneralPane(model: model)
             case .quality: QualityPane(quality: $model.quality)
             case .formats: FormatsPane(pasteTargetFormats: $model.pasteTargetFormats)
             }
         }
         .frame(width: 640, height: 420)
+    }
+}
+
+/// Settings > General: only clipboard access for now (#22). Onboarding is not built yet, so
+/// its line about Always Allow (docs/design/README.md) lives here.
+struct GeneralPane: View {
+    let model: AppModel
+
+    var body: some View {
+        Form {
+            Section("Clipboard access") {
+                if let notice = model.pasteAccess.notice {
+                    Label(notice.title, systemImage: "exclamationmark.triangle.fill")
+                } else {
+                    Label("Always Allow is on", systemImage: "checkmark.circle.fill")
+                }
+                Text("""
+                    If macOS asks whether Scrunch may read the clipboard, choose Always Allow. \
+                    Otherwise macOS asks each time you copy.
+                    """)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                if model.pasteAccess.notice != nil {
+                    Button("Open Privacy Settings…") { model.openPrivacySettings() }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("General")
+        .onAppear { model.refreshPasteAccess() }
     }
 }
 

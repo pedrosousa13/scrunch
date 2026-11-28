@@ -41,12 +41,18 @@ final class WatcherHarness {
     let gate = RunGate()
     var changeCount = 10
     var frontmostApp: String? = "com.apple.Preview"
+    var canRead = true
+    private(set) var canReadChecks = 0
     private(set) var frontmostAppReads = 0
     private(set) var outcomes: [ClipboardOutcome] = []
     lazy var watcher = ClipboardWatcher(
         timer: timer,
         gate: gate,
         changeCount: { [unowned self] in changeCount },
+        canRead: { [unowned self] in
+            canReadChecks += 1
+            return canRead
+        },
         frontmostApp: { [unowned self] in
             frontmostAppReads += 1
             return frontmostApp
@@ -63,6 +69,35 @@ final class WatcherHarness {
 
 @MainActor
 @Suite struct ClipboardWatcherTests {
+    @Test func accessIsCheckedOnlyWhenTheClipboardChanged() async {
+        let h = WatcherHarness()
+        h.watcher.start()
+
+        h.timer.fire()
+        #expect(h.canReadChecks == 0)
+
+        h.changeCount += 1
+        h.timer.fire()
+        await h.settle()
+        #expect(h.canReadChecks == 1)
+        #expect(h.run.sourceApps.count == 1)
+        h.run.finish()
+        await h.settle()
+    }
+
+    @Test func aCopyIsNotReadWhenAccessIsDenied() async {
+        let h = WatcherHarness()
+        h.canRead = false
+        h.watcher.start()
+
+        h.changeCount += 1
+        h.timer.fire()
+        await h.settle()
+
+        #expect(h.run.sourceApps.isEmpty)
+        #expect(h.frontmostAppReads == 0)
+    }
+
     @Test func pollingAnUnchangedClipboardDoesNothing() async {
         let h = WatcherHarness()
         h.watcher.start()
