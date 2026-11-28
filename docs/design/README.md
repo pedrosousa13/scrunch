@@ -18,7 +18,7 @@ The mockups are HTML approximations. When the mockups and this note differ, this
 
 ## Privacy rule
 
-Scrunch never collects user information. This rule applies to every screen.
+Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-configurability.md)). This rule applies to every screen.
 
 - No accounts, telemetry, analytics, crash reporting or identifiers.
 - Nothing leaves the Mac, except update checks that the user turns on.
@@ -125,7 +125,7 @@ A window that lists past results, newest first. Open it from the menu ("History�
 
 ### Settings
 
-A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped rows. Six panes in this order: General, Quality, Formats, Apps, Advanced, About. Presets come first; every other behavior is a setting in Advanced (ADR-0002, #17).
+A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped rows. Six panes in this order: General, Quality, Formats, Apps, Advanced, About. Presets come first; every other behavior is a setting in Advanced ([ADR-0002](../adr/0002-performance-and-configurability.md), #17).
 
 - **General.** Launch at login (on). Automatic mode (on). Optimize Clipboard hotkey recorder (⌃⇧C) with Restore Default. Show result capsule (on). Show in menu bar (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset.
   - Next to Show in menu bar, say how to get back: "When the icon is hidden, open Scrunch again to see Settings." Opening the app again (Finder, Spotlight, `open -a`) opens Settings (#23).
@@ -138,6 +138,7 @@ A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped ro
   - Keep history: 1 day, 7 days (default), 30 days, Until I clear it, Off. One control for History and Restore (#24).
   - Maximum stored: 100 MB, 500 MB (default), 1 GB, 5 GB. The oldest entries go first.
 - **About.** Icon, name, version, the privacy promise in two rows, Acknowledgements and Website.
+  - Acknowledgements shows [`ACKNOWLEDGEMENTS.md`](../../ACKNOWLEDGEMENTS.md): every bundled third-party component and its license. It includes the line "This software is based in part on the work of the Independent JPEG Group", which the mozjpeg license requires in every binary that Scrunch distributes.
 
 ### Onboarding
 
