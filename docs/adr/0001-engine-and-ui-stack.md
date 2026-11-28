@@ -1,6 +1,6 @@
 # 0001: Engine and UI stack
 
-Status: accepted (2026-11-27)
+Status: accepted (2026-11-27). Amended 2026-11-28 (see the amendment at the end). The license section is superseded by [ADR-0003](0003-gpl-license.md).
 
 ## Context
 
@@ -35,3 +35,17 @@ Privacy: the app has the App Sandbox and no network entitlement. There is no tel
 - PNG output is expected to be slightly larger than libimagequant output. A commercial libimagequant license can be revisited later.
 - JPEG XL and jpegli need our own C bindings to libjxl.
 - Any new dependency needs a license check before it is added.
+
+## Amendment (2026-11-28)
+
+This note changes the decision above. The text above stays as it was written.
+
+- **License (superseded).** [ADR-0003](0003-gpl-license.md) replaces the license section. Scrunch is GPL-3.0-or-later. The rule "every dependency must have a permissive license" and the License column of the table are superseded. A dependency now needs a license that is compatible with GPL-3.0. No code is copied from Clop or Squish.
+- **Updates.** Sparkle 2 (MIT) will be the in-app updater. It is not built yet (#19). It will use its downloader XPC service, so the main app keeps no network entitlement. Update checks will be opt-in. The appcast will be signed with EdDSA and hosted on https://scrunch.pedrosousa.me. The Homebrew cask stays as the second channel. This replaces "no in-app updater".
+- **UniFFI.** Its runtime crates (MPL-2.0) are linked into the app, unmodified. MPL-2.0 is per-file copyleft, so this is allowed. This replaces "tool only".
+- **Perceptual quality.** Scoring uses `fast-ssim2`, an SSIMULACRA2 implementation (BSD-2-Clause, BSD-3-Clause and MIT). This replaces `ssimulacra2` in the engine. `ssimulacra2` stays as a test-only check.
+- **JPEG encode.** Our own C shim calls jpegli from libjxl, pinned by commit (BSD-3-Clause). mozjpeg (IJG, BSD-3-Clause, Zlib) is the fallback.
+- **JPEG decode.** zune-jpeg.
+- **Time budget.** A first result in 150 ms and the final result in 1 s (two tiers, #28). This replaces the earlier single 150 ms budget. [ADR-0002](0002-performance-and-configurability.md) has the budgets.
+- **Audio.** MP3 output uses LAME (LGPL), which GPL-3.0 allows (#20). AAC through AVFoundation stays available.
+- **Privacy.** [ADR-0002](0002-performance-and-configurability.md) has the privacy rule. Today the app makes no network traffic at all. After #19, the only network traffic will be the opt-in Sparkle update check.
