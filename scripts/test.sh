@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks dependency licenses, builds the engine and the app, runs Rust and Swift tests,
-# and checks the app entitlements.
+# runs the integration tests against the real decoder helper, and checks entitlements.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -12,7 +12,7 @@ fi
 echo "==> Licenses"
 cargo deny check licenses
 
-echo "==> Rust tests"
+echo "==> Rust tests (includes replaying the fuzz corpus)"
 cargo test --workspace
 
 echo "==> Engine for Swift"
@@ -26,8 +26,29 @@ echo "==> App build"
 xcodebuild -project app/Scrunch.xcodeproj -scheme Scrunch -configuration Debug \
   -derivedDataPath build/DerivedData -quiet build
 
+echo "==> Integration tests (inside Scrunch.app, against the real decoder helper)"
+# A separate build: building for testing adds test-only entitlements, such as read access to
+# the whole disk, that the entitlements check below must not see.
+xcodebuild -project app/Scrunch.xcodeproj -scheme Scrunch -configuration Debug \
+  -derivedDataPath build/DerivedDataTests -quiet test
+
 echo "==> Entitlements"
+app=build/DerivedData/Build/Products/Debug/Scrunch.app
 scripts/check-entitlements.sh
-scripts/check-entitlements.sh build/DerivedData/Build/Products/Debug/Scrunch.app
+scripts/check-entitlements.sh "$app"
+
+echo "==> The app does not link the engine; only the decoder helper does"
+scripts/check-engine-isolation.sh "$app"
+# The check must also catch a leak: an app with the engine linked outside the helper fails.
+leak="$(mktemp -d)"
+trap 'rm -rf "$leak"' EXIT
+mkdir -p "$leak/Leaky.app/Contents/MacOS"
+cp "$app/Contents/XPCServices/ScrunchDecoder.xpc/Contents/MacOS/ScrunchDecoder" "$leak/Leaky.app/Contents/MacOS/"
+if out="$(scripts/check-engine-isolation.sh "$leak/Leaky.app")" \
+  || ! grep -q "engine symbols found outside the decoder helper" <<<"$out"; then
+  echo "FAIL: check-engine-isolation.sh did not catch an app that links the engine"
+  exit 1
+fi
+echo "engine isolation check catches a leak: ok"
 
 echo "All tests passed."

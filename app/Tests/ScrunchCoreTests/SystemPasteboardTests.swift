@@ -126,7 +126,7 @@ final class CopyWhileProviding: NSObject, NSPasteboardItemDataProvider {
             text.setString("first item", forType: .string)
             copy([text, imageWithText()], to: nsPasteboard)
 
-            let outcome = await ClipboardOptimizer(pasteboard: SystemPasteboard(name: nsPasteboard.name)).run()
+            let outcome = await ClipboardOptimizer(pasteboard: SystemPasteboard(name: nsPasteboard.name), engine: LocalEngine()).run()
 
             let items = try #require(nsPasteboard.pasteboardItems)
             #expect(items.count == 2)

@@ -1,0 +1,164 @@
+import Foundation
+import ImageIO
+import ScrunchCore
+import ScrunchDecoderProtocol
+import ScrunchEngine
+import Testing
+import UniformTypeIdentifiers
+
+/// Runs inside Scrunch.app against the real decoder helper, in its own sandboxed process.
+@Suite(.serialized) struct DecoderHelperTests {
+    static let resources = Bundle(for: BundleToken.self).resourceURL!
+    final class BundleToken {}
+
+    let engine = XPCEngine()
+
+    static func resource(_ folder: String, _ name: String) throws -> Data {
+        try Data(contentsOf: resources.appending(components: folder, name))
+    }
+
+    /// Fails the test if `body` takes longer than the engine's timeout plus some slack.
+    @discardableResult
+    func withinTimeout<T>(_ body: () async throws -> T) async rethrows -> T {
+        let start = ContinuousClock.now
+        let result = try await body()
+        #expect(ContinuousClock.now - start < XPCEngine.defaultTimeout + .seconds(1))
+        return result
+    }
+
+    @Test func aValidPNGDecodesInTheHelper() async throws {
+        let image = try await engine.decode(try Self.resource("Fixtures", "compressible.png"))
+        #expect(image.width == 64 && image.height == 64 && image.rgba.count == 64 * 64 * 4)
+    }
+
+    @Test(arguments: ["truncated.png", "huge-header-100000x100000.png"])
+    func malformedAndHugeInputsAreRejected(_ name: String) async throws {
+        let input = try Self.resource("untrusted_input", name)
+        await withinTimeout {
+            await #expect(throws: EngineFailure.self) { try await engine.decode(input) }
+            await #expect(throws: EngineFailure.self) { try await engine.optimizePNG(input, level: 2) }
+        }
+    }
+
+    @Test func garbageAndEmptyInputsAreRejected() async {
+        for input in [Data(), Data("not an image".utf8), Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])] {
+            await withinTimeout {
+                await #expect(throws: EngineFailure.self) { try await engine.decode(input) }
+            }
+        }
+    }
+
+    /// Valid seeds decode and broken ones fail; either way each returns within the timeout and
+    /// the helper keeps serving.
+    @Test func everyFuzzCorpusInputReturnsWithinTheTimeout() async throws {
+        let corpus = try FileManager.default.contentsOfDirectory(
+            at: Self.resources.appending(component: "untrusted_input"), includingPropertiesForKeys: nil)
+        #expect(corpus.count >= 5)
+        for url in corpus {
+            let input = try Data(contentsOf: url)
+            await withinTimeout {
+                if case .timedOut? = await failure(of: { try await engine.decode(input) }) {
+                    Issue.record("\(url.lastPathComponent): decode timed out")
+                }
+                if case .timedOut? = await failure(of: { try await engine.optimizePNG(input, level: 2) }) {
+                    Issue.record("\(url.lastPathComponent): optimize timed out")
+                }
+            }
+        }
+        _ = try await engine.decode(try Self.resource("Fixtures", "minimal.png"))
+    }
+
+    @Test func aCrashedHelperFailsTheRequestAndTheNextRequestGetsAFreshHelper() async throws {
+        _ = try await engine.decode(try Self.resource("Fixtures", "minimal.png"))
+
+        let crash = await withinTimeout { await failure(of: { try await engine.crashHelperForTesting() }) }
+        guard case .helperFailed? = crash else {
+            Issue.record("expected .helperFailed, got \(String(describing: crash))")
+            return
+        }
+
+        let image = try await engine.decode(try Self.resource("Fixtures", "minimal.png"))
+        #expect(image.width == 1)
+    }
+
+    @Test func aRequestThatRunsTooLongTimesOutAndTheNextGetsAFreshHelper() async throws {
+        let stuckHelper = try await engine.helperProcessIDForTesting()
+
+        let start = ContinuousClock.now
+        let stall = await failure(of: { try await engine.stallHelperForTesting(seconds: 60) })
+        #expect(stall == .timedOut)
+        #expect(ContinuousClock.now - start < XPCEngine.defaultTimeout + .seconds(1))
+
+        let next = ContinuousClock.now
+        let image = try await engine.decode(try Self.resource("Fixtures", "minimal.png"))
+        let waited = ContinuousClock.now - next
+        #expect(image.width == 1)
+        // The next request waits for the stuck helper's watchdog to end it, then for launchd,
+        // which relaunches a service no sooner than 10 s after its previous launch. The crash
+        // test just relaunched the helper, so here that can add up to 10 s; measured: 1.5 s
+        // when the stuck helper had run for over 10 s, 5.5 s right after a relaunch.
+        #expect(waited < DecoderHelper.watchdogTimeout - XPCEngine.defaultTimeout + .seconds(11))
+        #expect(try await engine.helperProcessIDForTesting() != stuckHelper)
+        print("After a timeout, the next request took \(waited) and reached a new helper process")
+    }
+
+    /// Prints how much an XPC round trip adds to decoding a typical screenshot.
+    @Test func measureXPCOverheadForAScreenshot() async throws {
+        let png = try Self.screenshotLikePNG(width: 2880, height: 1800)
+        _ = try await engine.decode(png)  // Warm up the helper.
+
+        let runs = 10
+        var inProcess: [Duration] = []
+        var overXPC: [Duration] = []
+        for _ in 0..<runs {
+            inProcess.append(try ContinuousClock().measure { _ = try ScrunchEngine.decode(input: png) })
+            overXPC.append(try await ContinuousClock().measure { _ = try await engine.decode(png) })
+        }
+        let tiny = try Self.resource("Fixtures", "minimal.png")
+        var tinyOverXPC: [Duration] = []
+        for _ in 0..<runs {
+            tinyOverXPC.append(try await ContinuousClock().measure { _ = try await engine.optimizePNG(tiny, level: 0) })
+        }
+        let median = { (d: [Duration]) in d.sorted()[d.count / 2] }
+        print("""
+            XPC overhead, 2880x1800 screenshot PNG (\(png.count) bytes in, \(2880 * 1800 * 4) bytes RGBA out): \
+            in-process decode \(median(inProcess)), over XPC \(median(overXPC)), \
+            overhead \(median(overXPC) - median(inProcess)); 67-byte PNG optimize round trip \(median(tinyOverXPC))
+            """)
+    }
+
+    /// Text-like rows over a flat background with a gradient strip, like a screenshot.
+    static func screenshotLikePNG(width: Int, height: Int) throws -> Data {
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setFillColor(CGColor(gray: 0.96, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        for row in stride(from: 40, to: height - 200, by: 28) {
+            for word in stride(from: 60, to: width - 300, by: 97) where (row ^ word) % 5 != 0 {
+                context.setFillColor(CGColor(red: 0.1, green: 0.1, blue: CGFloat(word % 255) / 255, alpha: 1))
+                context.fill(CGRect(x: word, y: row, width: 40 + (row * word) % 50, height: 14))
+            }
+        }
+        for x in 0..<width {
+            context.setFillColor(CGColor(red: CGFloat(x) / CGFloat(width), green: 0.4, blue: 0.8, alpha: 1))
+            context.fill(CGRect(x: x, y: height - 150, width: 1, height: 150))
+        }
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
+        return data as Data
+    }
+}
+
+/// The engine failure `body` threw, or nil when it succeeded.
+private func failure<T>(of body: () async throws -> T) async -> EngineFailure? {
+    do {
+        _ = try await body()
+        return nil
+    } catch {
+        return error as? EngineFailure ?? .helperFailed("unexpected error \(error)")
+    }
+}

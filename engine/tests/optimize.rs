@@ -1,4 +1,4 @@
-use scrunch_engine::{OptimizeOptions, optimize};
+use scrunch_engine::{EngineError, OptimizeOptions, optimize};
 
 /// Encodes an RGBA image with no deflate compression, so it has a lot of room to shrink.
 fn uncompressed_png(width: u32, height: u32) -> (Vec<u8>, Vec<u8>) {
@@ -81,4 +81,99 @@ fn non_png_and_corrupt_input_return_an_error() {
         let result = result.unwrap_or_else(|_| panic!("{name}: engine panicked"));
         assert!(result.is_err(), "{name}: expected an error");
     }
+}
+
+#[test]
+fn huge_dimensions_are_rejected_before_optimizing() {
+    // IHDR claiming 100000x100000 RGBA, then an empty IDAT and IEND.
+    let mut input = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    input.extend_from_slice(&[0, 0, 0, 13, b'I', b'H', b'D', b'R']);
+    input.extend_from_slice(&[
+        0x00, 0x01, 0x86, 0xA0, 0x00, 0x01, 0x86, 0xA0, 8, 6, 0, 0, 0,
+    ]);
+    input.extend_from_slice(&[0xA8, 0x52, 0x0B, 0xC8]);
+    input.extend_from_slice(&[0, 0, 0, 0, b'I', b'D', b'A', b'T', 0x35, 0xAF, 0x06, 0x1E]);
+    input.extend_from_slice(&ALREADY_MINIMAL_PNG[ALREADY_MINIMAL_PNG.len() - 12..]);
+
+    let result = optimize(input, OptimizeOptions::default());
+
+    assert!(
+        matches!(
+            result,
+            Err(EngineError::ImageTooLarge {
+                width: 100_000,
+                height: 100_000
+            })
+        ),
+        "got {result:?}"
+    );
+}
+
+/// A 4x4 RGB PNG with a 13-byte suggested palette: oxipng takes it, but the PNG spec and the
+/// pure-Rust decoder do not.
+fn rgb_png_with_13_byte_palette() -> Vec<u8> {
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(data);
+        let crc = crc32(&out[start..]);
+        out.extend_from_slice(&crc.to_be_bytes());
+    }
+    let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    chunk(&mut out, b"IHDR", &[0, 0, 0, 4, 0, 0, 0, 4, 8, 2, 0, 0, 0]);
+    chunk(&mut out, b"PLTE", &[0; 13]);
+    // zlib stored block holding 4 rows of filter byte 0 + 12 zero bytes.
+    let raw = [0u8; 4 * 13];
+    let mut idat = vec![
+        0x78,
+        0x01,
+        0x01,
+        raw.len() as u8,
+        0,
+        !(raw.len() as u8),
+        0xFF,
+    ];
+    idat.extend_from_slice(&raw);
+    idat.extend_from_slice(&adler32(&raw).to_be_bytes());
+    chunk(&mut out, b"IDAT", &idat);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in bytes {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn adler32(bytes: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    for &x in bytes {
+        a = (a + x as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    (b << 16) | a
+}
+
+#[test]
+fn input_the_pure_rust_decoder_rejects_never_reaches_oxipng() {
+    let input = rgb_png_with_13_byte_palette();
+    assert!(scrunch_engine::decode(input.clone()).is_err());
+
+    let result = optimize(input, OptimizeOptions::default());
+
+    assert!(
+        matches!(result, Err(EngineError::InvalidPng { .. })),
+        "got {result:?}"
+    );
 }

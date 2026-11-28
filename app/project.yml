@@ -18,6 +18,7 @@ targets:
     sources: [Scrunch]
     dependencies:
       - package: ScrunchCore
+      - target: ScrunchDecoder
     info:
       path: Scrunch/Info.plist
       properties:
@@ -35,3 +36,54 @@ targets:
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"
         ENABLE_HARDENED_RUNTIME: YES
+    scheme:
+      testTargets: [ScrunchIntegrationTests]
+  ScrunchDecoder:
+    # The decoder helper: parses untrusted image bytes in its own sandbox, with no file or
+    # network entitlements. Embedded in Scrunch.app/Contents/XPCServices.
+    type: xpc-service
+    platform: macOS
+    sources: [Decoder]
+    dependencies:
+      - package: ScrunchCore
+        product: ScrunchDecoderService
+    info:
+      path: Decoder/Info.plist
+      properties:
+        CFBundleDisplayName: ScrunchDecoder
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        XPCService:
+          ServiceType: Application
+    entitlements:
+      path: Decoder/Decoder.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.pedrosousa.scrunch.decoder
+        # No get-task-allow in Debug either: the App Sandbox is the helper's only entitlement.
+        CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        ENABLE_HARDENED_RUNTIME: YES
+  ScrunchIntegrationTests:
+    # Runs inside Scrunch.app, against the real decoder helper.
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - IntegrationTests
+      - path: ../engine/fuzz/corpus/untrusted_input
+        type: folder
+      - path: Tests/ScrunchCoreTests/Fixtures
+        type: folder
+    dependencies:
+      - target: Scrunch
+      - package: ScrunchCore
+        products: [ScrunchCore, ScrunchDecoderProtocol, ScrunchEngine]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.pedrosousa.scrunch.integration-tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
