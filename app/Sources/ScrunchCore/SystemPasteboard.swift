@@ -97,6 +97,39 @@ public actor SystemPasteboard: Pasteboard {
         return written
     }
 
+    public func readContents() -> PasteboardContents? {
+        let changeCount = pasteboard.changeCount
+        // Reading Scrunch's own promises here would wait on this actor.
+        guard currentWrite() == nil, let items = pasteboard.pasteboardItems else { return nil }
+        var contents: [[PasteboardEntry]] = []
+        for item in items {
+            var entries: [PasteboardEntry] = []
+            for type in item.types {
+                // A type with no data means the original cannot be put back as it was.
+                guard let data = item.data(forType: type) else { return nil }
+                entries.append(PasteboardEntry(type: type.rawValue, data: data))
+            }
+            contents.append(entries)
+        }
+        // Reading the items can run the source app's lazy data providers; check again.
+        guard pasteboard.changeCount == changeCount else { return nil }
+        return PasteboardContents(items: contents, changeCount: changeCount)
+    }
+
+    public func writeContents(_ items: [[PasteboardEntry]], ifChangeCountIs changeCount: Int) -> Int? {
+        guard pasteboard.changeCount == changeCount, !Task.isCancelled else { return nil }
+        let copies = items.map { entries in
+            let copy = NSPasteboardItem()
+            for entry in entries { copy.setData(entry.data, forType: .init(entry.type)) }
+            copy.setData(Data(), forType: .init(ClipboardPolicy.markerType))
+            return copy
+        }
+        let written = pasteboard.clearContents()
+        pasteboard.writeObjects(copies)
+        lastWrite.withLock { $0 = nil }
+        return written
+    }
+
     /// For quitting: puts every type Scrunch promised on the clipboard, with what is ready and
     /// without waiting (the original bytes for the copied type at worst), so nothing is lost
     /// when the app exits. Reading a promised type in this process makes AppKit ask the

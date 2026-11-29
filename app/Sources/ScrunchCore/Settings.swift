@@ -7,6 +7,7 @@ public struct Settings: @unchecked Sendable {
     private static let qualityKey = "quality"
     private static let pasteTargetFormatsKey = "pasteTargetFormats"
     private static let appRulesKey = "appRules"
+    private static let showResultCapsuleKey = "showResultCapsule"
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
@@ -40,5 +41,11 @@ public struct Settings: @unchecked Sendable {
             return (try? JSONDecoder().decode([AppRule].self, from: data)) ?? []
         }
         nonmutating set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.appRulesKey) }
+    }
+
+    /// Settings > General: show the result capsule after a run. On unless the user turned it off.
+    public var showResultCapsule: Bool {
+        get { defaults.object(forKey: Self.showResultCapsuleKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.showResultCapsuleKey) }
     }
 }

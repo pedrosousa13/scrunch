@@ -90,7 +90,7 @@ Settings uses `Form` with `.formStyle(.grouped)`. That gives these groups, radii
 
 ### Menu bar menu
 
-Opens from the menu bar glyph. Items, top to bottom: Optimize Clipboard (⌃⇧C), status line, Pause Automatic Mode (switch), Recent, History… (⌘Y), Settings… (⌘,), Quit Scrunch (⌘Q).
+Opens from the menu bar glyph. Items, top to bottom: Optimize Clipboard (⌃⇧C), status line, Pause Automatic Mode (switch), Restore Original (disabled when there is nothing to restore), totals status line ("12 images optimized, 48 MB saved"), Recent, History… (⌘Y), Settings… (⌘,), Quit Scrunch (⌘Q).
 
 - **Open.** The status line shows the last result: "Shrunk 2.4 MB → **380 KB** (−84%)".
 - **Paused.** The glyph is dimmed. The status line becomes "Automatic mode paused" with "Copied images stay as they are. Press ⌃⇧C to shrink one." The switch is on. The hotkey still works.
@@ -100,9 +100,9 @@ Opens from the menu bar glyph. Items, top to bottom: Optimize Clipboard (⌃⇧C
 
 ### Result capsule
 
-After each automatic shrink, a capsule drops from under the menu bar icon. It stays about 2 seconds, then fades. While the pointer is on it, it stays. Settings > General can turn it off.
+After each shrink, automatic or from the hotkey, a capsule drops from under the menu bar icon. It stays about 2 seconds, then fades. While the pointer is on it, it stays. Settings > General can turn it off.
 
-- **Shrunk.** "2.4 MB → **380 KB**", then Undo and Compare. Undo puts the original back on the clipboard.
+- **Shrunk.** "2.4 MB → **380 KB** −84%", then Undo and Compare. Undo puts the original back on the clipboard.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
 
@@ -168,7 +168,7 @@ The approved mockups came before these changes. Build from this note, not from t
 - Use short sentences and active voice: "Another app uses this shortcut." Not "The shortcut could not be registered."
 - Menu items and buttons use title case: "Optimize Clipboard", "Pause Automatic Mode", "Restore Original". Descriptions use sentence case.
 - Add "…" when an item opens more UI: "Settings…", "Choose Another Hotkey…", "Edit…".
-- Sizes: "2.4 MB → 380 KB". Use `ByteCountFormatStyle(style: .file)`. Percent change uses a true minus: "−84%".
+- Sizes: "2.4 MB → 380 KB". Use `FileSize.string` (`ByteCountFormatter`, `.file` style), which writes "KB" as in these examples. Percent change uses a true minus: "−84%".
 - Times in Recent: "just now", "12 min ago", "1 hr ago".
 - Skip reasons: "Skipped: <reason>", for example "Skipped: password manager".
 - An error names the problem first, then the fix.

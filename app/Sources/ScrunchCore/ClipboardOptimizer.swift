@@ -27,6 +27,7 @@ public struct ClipboardOptimizer: Sendable {
     private let engine: any Engine
     private let pasteContext: PasteContext?
     private let clock: RunClock
+    private let original: OriginalKeeper?
 
     /// How often the final search checks for a new copy, which cancels it.
     public static let copyCheckInterval: Duration = .milliseconds(100)
@@ -37,14 +38,16 @@ public struct ClipboardOptimizer: Sendable {
     ///   - pasteContext: when set, every format is promised instead of written, made for
     ///     the app that pastes them (`PromisedFormats`).
     ///   - clock: times the run's budget and the checks for a new copy.
+    ///   - original: when set, keeps the original of each image this run shrinks, for Restore Original.
     public init(
         pasteboard: any Pasteboard, engine: any Engine, pasteContext: PasteContext? = nil,
-        clock: some Clock<Duration> = ContinuousClock()
+        clock: some Clock<Duration> = ContinuousClock(), original: OriginalKeeper? = nil
     ) {
         self.pasteboard = pasteboard
         self.engine = engine
         self.pasteContext = pasteContext
         self.clock = RunClock(clock)
+        self.original = original
     }
 
     /// Automatic mode: optimizes only when `ClipboardPolicy` allows it, with the source app's
@@ -93,10 +96,12 @@ public struct ClipboardOptimizer: Sendable {
             case .failed, .unchanged: break
             case let .smaller(fast):
                 let promise = await promise(fast)
+                let kept = await original?.original(before: current.changeCount)
                 guard let written = await pasteboard.replaceImage(fast, type: image.type, promising: promise, ifChangeCountIs: current.changeCount) else {
                     return .clipboardChanged
                 }
                 current = (fast.count, written)
+                if let kept { original?.keep(kept, wroteAt: written) }
             }
         }
         let firstWrite = current.size < input.count ? ClipboardOutcome.replaced(before: input.count, after: current.size) : nil
@@ -111,7 +116,9 @@ public struct ClipboardOptimizer: Sendable {
         }
         if case let .smaller(optimized)? = final, optimized.count < current.size {
             let promise = await promise(optimized)
-            if await pasteboard.replaceImage(optimized, type: image.type, promising: promise, ifChangeCountIs: current.changeCount) != nil {
+            let kept = await original?.original(before: current.changeCount)
+            if let written = await pasteboard.replaceImage(optimized, type: image.type, promising: promise, ifChangeCountIs: current.changeCount) {
+                if let kept { original?.keep(kept, wroteAt: written) }
                 return .replaced(before: input.count, after: optimized.count)
             }
             return firstWrite ?? .clipboardChanged

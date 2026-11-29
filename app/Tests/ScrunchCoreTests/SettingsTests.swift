@@ -86,4 +86,18 @@ import Testing
             #expect(Settings(defaults: defaults).appRules == [])
         }
     }
+
+    @Test func theResultCapsuleIsOnByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).showResultCapsule)
+        }
+    }
+
+    @Test func turningTheResultCapsuleOffIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).showResultCapsule = false
+
+            #expect(!Settings(defaults: defaults).showResultCapsule)
+        }
+    }
 }

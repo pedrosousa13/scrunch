@@ -41,13 +41,16 @@ struct SettingsView: View {
     }
 }
 
-/// Settings > General: only clipboard access for now (#22). Onboarding is not built yet, so
-/// its line about Always Allow (docs/design/README.md) lives here.
+/// Settings > General: the result capsule, clipboard access (#22) and the totals, for now.
+/// Onboarding is not built yet, so its line about Always Allow (docs/design/README.md) lives here.
 struct GeneralPane: View {
-    let model: AppModel
+    @Bindable var model: AppModel
 
     var body: some View {
         Form {
+            Section {
+                Toggle("Show result capsule", isOn: $model.showResultCapsule)
+            }
             Section("Clipboard access") {
                 if let notice = model.pasteAccess.notice {
                     Label(notice.title, systemImage: "exclamationmark.triangle.fill")
@@ -64,10 +67,26 @@ struct GeneralPane: View {
                     Button("Open Privacy Settings…") { model.openPrivacySettings() }
                 }
             }
+            Section("Since you installed Scrunch") {
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    total(model.imagesOptimized.formatted(), Statistics.imagesOptimizedLabel(model.imagesOptimized))
+                    total(FileSize.string(model.bytesSaved), "saved")
+                    Spacer()
+                    Button("Reset") { model.resetStatistics() }
+                }
+            }
         }
         .formStyle(.grouped)
         .navigationTitle("General")
         .onAppear { model.refreshPasteAccess() }
+    }
+
+    private func total(_ value: String, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value).font(.title.bold()).monospacedDigit()
+            Text(label).font(.callout).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

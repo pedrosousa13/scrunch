@@ -47,11 +47,28 @@ final class AppModel {
     var appRules: [AppRule] {
         didSet { settings.appRules = appRules }
     }
+    /// Settings > General: show the result capsule after a run.
+    var showResultCapsule: Bool {
+        didSet { settings.showResultCapsule = showResultCapsule }
+    }
+    /// Whether Restore Original can put the last original back: only until the next copy.
+    /// Checked after each run and when the menu opens.
+    private(set) var canRestore = false
+    /// Lifetime totals, from `Statistics`.
+    private(set) var imagesOptimized = 0
+    private(set) var bytesSaved = 0
     @ObservationIgnored private let settings = ScrunchCore.Settings()
+    @ObservationIgnored private let statistics = Statistics()
     @ObservationIgnored private let gate = RunGate()
     @ObservationIgnored private let pasteboard = SystemPasteboard()
     /// Clipboard bytes are parsed only in the sandboxed decoder helper, never in the app.
     @ObservationIgnored private let engine = XPCEngine()
+    /// The original of the last shrunk image, in memory only, for Restore Original.
+    @ObservationIgnored private lazy var original = OriginalKeeper(pasteboard: pasteboard)
+    /// While an original is kept, checks the change count, even with automatic mode paused, so
+    /// the original leaves memory soon after the next copy.
+    @ObservationIgnored private let originalTimer = DispatchPollTimer(interval: .seconds(1), leeway: .milliseconds(500))
+    @ObservationIgnored private lazy var capsule = ResultCapsulePresenter { [weak self] in self?.restoreOriginal() }
     @ObservationIgnored private var hotkey: GlobalHotkey?
     @ObservationIgnored private var watcher: ClipboardWatcher?
     @ObservationIgnored private var accessMonitor: PasteAccessMonitor?
@@ -61,6 +78,9 @@ final class AppModel {
         quality = settings.quality
         pasteTargetFormats = settings.pasteTargetFormats
         appRules = settings.appRules
+        showResultCapsule = settings.showResultCapsule
+        imagesOptimized = statistics.imagesOptimized
+        bytesSaved = statistics.bytesSaved
         let hotkey = GlobalHotkey(GlobalHotkey.optimizeClipboard) { [weak self] in
             self?.optimizeClipboard()
         }
@@ -76,13 +96,16 @@ final class AppModel {
                 return self?.pasteAccess.canRead ?? false
             },
             frontmostApp: { NSWorkspace.shared.frontmostApplication?.bundleIdentifier },
-            run: { [pasteboard, engine, settings] sourceApp in
-                await Self.optimizer(pasteboard, engine, settings)
+            run: { [pasteboard, engine, settings, original] sourceApp in
+                await Self.optimizer(pasteboard, engine, settings, original)
                     .runAutomatic(sourceApp: sourceApp, rules: ClipboardRules(apps: settings.appRules), quality: settings.quality)
             },
             onOutcome: { [weak self] outcome in
-                if case let .skipped(reason) = outcome, reason.isQuiet { return }
-                self?.lastOutcome = outcome
+                if case let .skipped(reason) = outcome, reason.isQuiet {
+                    self?.dropOriginalIfCopied()
+                    return
+                }
+                self?.finish(outcome)
             }
         )
         self.watcher = watcher
@@ -108,7 +131,10 @@ final class AppModel {
         // live as long as the app, so their tokens are not kept.
         for name in [NSApplication.didBecomeActiveNotification, NSWindow.didBecomeKeyNotification] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refreshPasteAccess() }
+                MainActor.assumeIsolated {
+                    self?.refreshPasteAccess()
+                    self?.refreshRestore()
+                }
             }
         }
         updateWatcher()
@@ -134,11 +160,13 @@ final class AppModel {
 
     /// Made for each run, so a change in Settings applies from the next copy.
     private nonisolated static func optimizer(
-        _ pasteboard: SystemPasteboard, _ engine: XPCEngine, _ settings: ScrunchCore.Settings
+        _ pasteboard: SystemPasteboard, _ engine: XPCEngine, _ settings: ScrunchCore.Settings, _ original: OriginalKeeper
     ) -> ClipboardOptimizer {
         // At paste time the frontmost app is the paste target; macOS does not say which app asked.
         let context = PasteContext { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
-        return ClipboardOptimizer(pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil)
+        return ClipboardOptimizer(
+            pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil, original: original
+        )
     }
 
     func optimizeClipboard() {
@@ -147,12 +175,54 @@ final class AppModel {
             lastOutcome = .accessDenied
             return
         }
-        let optimizer = Self.optimizer(pasteboard, engine, settings)
+        let optimizer = Self.optimizer(pasteboard, engine, settings, original)
         let quality = quality
         gate.start { [weak self] in
             let outcome = await optimizer.run(quality: quality)
-            self?.lastOutcome = outcome
+            self?.finish(outcome)
         }
+    }
+
+    /// A run from the hotkey or automatic mode ended: show it, count it, and offer Restore.
+    private func finish(_ outcome: ClipboardOutcome) {
+        lastOutcome = outcome
+        statistics.record(outcome)
+        imagesOptimized = statistics.imagesOptimized
+        bytesSaved = statistics.bytesSaved
+        if showResultCapsule, let content = ResultCapsule(outcome) {
+            capsule.show(content)
+        }
+        refreshRestore()
+        if original.keepsOriginal(atChangeCount: pasteboard.changeCount) {
+            originalTimer.start { [weak self] in self?.dropOriginalIfCopied() }
+        }
+    }
+
+    /// Drops the kept original once the clipboard moved past Scrunch's write.
+    private func dropOriginalIfCopied() {
+        guard !original.keepsOriginal(atChangeCount: pasteboard.changeCount) else { return }
+        originalTimer.stop()
+        canRestore = false
+    }
+
+    func refreshRestore() {
+        Task { canRestore = await original.canRestore }
+    }
+
+    /// Restore Original, and the capsule's Undo: the original goes back on the clipboard.
+    func restoreOriginal() {
+        capsule.hide()
+        Task {
+            if await original.restore() { lastOutcome = nil }
+            canRestore = false
+        }
+    }
+
+    /// Settings > General > Reset.
+    func resetStatistics() {
+        statistics.reset()
+        imagesOptimized = 0
+        bytesSaved = 0
     }
 }
 
@@ -190,6 +260,9 @@ struct MenuView: View {
                           !(outcome == .accessDenied && model.pasteAccess.notice != nil) {
                     status(outcome.summary)
                 }
+                row("Restore Original", shortcut: "") { model.restoreOriginal() }
+                    .disabled(!model.canRestore)
+                status(model.totals)
                 Divider()
                 row("Settings…", shortcut: "⌘,") {
                     // A menu bar app is not active; bring the Settings window to the front.
@@ -203,7 +276,10 @@ struct MenuView: View {
             .padding(10)
         }
         .frame(width: 260)
-        .onAppear { model.refreshPasteAccess() }
+        .onAppear {
+            model.refreshPasteAccess()
+            model.refreshRestore()
+        }
     }
 
     /// The warning row form from docs/design: a title, and one line on how to fix it.
@@ -240,5 +316,13 @@ struct MenuView: View {
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 8))
+    }
+}
+
+extension AppModel {
+    /// "12 images optimized, 48 MB saved".
+    var totals: String {
+        let images = "\(imagesOptimized.formatted()) \(Statistics.imagesOptimizedLabel(imagesOptimized))"
+        return "\(images), \(FileSize.string(bytesSaved)) saved"
     }
 }
