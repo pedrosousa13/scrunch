@@ -19,6 +19,10 @@ mod jpeg_encode;
 mod png_search;
 mod quality_search;
 mod score;
+/// The integration tests' fixtures and helpers, for unit tests that need them.
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod test_common;
 mod webp;
 
 use std::sync::Arc;

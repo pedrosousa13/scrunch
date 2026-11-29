@@ -9,7 +9,7 @@ use zune_jpeg::zune_core::colorspace::ColorSpace;
 use crate::budget::Deadline;
 use crate::jpeg::{self, JPEG_SIGNATURE, QUALITY_MAX};
 use crate::jpeg_encode::{Image, encode};
-use crate::score::RgbaScorer;
+use crate::score::Scorer;
 use crate::{
     ContentKind, DecodedImage, EngineError, ImageFormat, OptimizeOptions, PNG_SIGNATURE, PngFacts,
     avif, content, decode_png, optimize, png_search, quality_search, rgb_to_rgba, webp,
@@ -130,8 +130,8 @@ fn lossy_search(
         usize::MAX,
         deadline,
         |quality| encode(rgba, *width, *height, quality),
-        || RgbaScorer::new(rgba, *width, *height, deadline),
-        |scorer, bytes| scorer.score(&decode(bytes)?, deadline),
+        || Scorer::for_rgba(rgba, *width, *height, deadline),
+        |scorer, bytes| scorer.score_rgba(&decode(bytes)?, deadline),
     );
     let passed = search
         .candidates

@@ -4,7 +4,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{decode_rgb, fixture};
+use common::{decode_rgb, fixture, window_with_shadow, window_with_shadow_sized};
 use scrunch_engine::{ImageFormat, OptimizeOptions, Quality, UnchangedReason, convert, optimize};
 
 const BUDGET: Duration = Duration::from_millis(1000);
@@ -14,23 +14,56 @@ const OVERRUN: Duration = Duration::from_millis(500);
 
 #[test]
 fn every_preset_returns_within_the_budget_on_the_fixture_set() {
-    for name in ["screenshot.png", "photo.png", "photo-12mp.jpg"] {
-        let input = fixture(name);
+    let inputs = ["screenshot.png", "photo.png", "photo-12mp.jpg"]
+        .map(|name| (name, fixture(name)))
+        .into_iter()
+        // A Retina window screenshot with a transparent shadow: the lossy search with alpha.
+        .chain([(
+            "window with shadow",
+            window_with_shadow("screenshots/code@2x.png"),
+        )])
+        // An opaque screenshot small enough that quantette runs after libimagequant.
+        .chain([("code@1x.png", fixture("screenshots/code@1x.png"))])
+        .map(|(name, input)| (name, input, BUDGET));
+    // The largest screenshot a Mac makes (a 6K display, 6016 × 3384), with alpha. A
+    // libimagequant call is a step the search cannot interrupt, and the metric stops only
+    // between its scales, which take long at this size. Longer budgets too, so that the first
+    // trial fits in some of them: on the opaque 6K screenshot below; with alpha the metric
+    // takes about twice as long, and the first trial fits in none. In this test, not a separate one: tests run in parallel, and
+    // a second heavy test would slow this one down.
+    let six_k = window_with_shadow_sized("screenshots/code@2x.png", 6016, 3384);
+    let six_k = [1000, 1250, 1500].map(|ms| {
+        (
+            "6K window with shadow",
+            six_k.clone(),
+            Duration::from_millis(ms),
+        )
+    });
+    // A 6K screenshot with no alpha: libimagequant, then quantette when the budget has room.
+    let opaque_six_k = screenshot_6k();
+    let opaque_six_k = [1000, 1250, 1500].map(|ms| {
+        (
+            "6K screenshot",
+            opaque_six_k.clone(),
+            Duration::from_millis(ms),
+        )
+    });
+    for (name, input, budget) in inputs.chain(six_k).chain(opaque_six_k) {
         for quality in [Quality::Lossless, Quality::Balanced, Quality::Smallest] {
             let start = Instant::now();
             let result = optimize(
                 input.clone(),
                 OptimizeOptions {
                     quality,
-                    time_budget_ms: Some(BUDGET.as_millis() as u64),
+                    time_budget_ms: Some(budget.as_millis() as u64),
                 },
             )
             .unwrap();
             let elapsed = start.elapsed();
 
             assert!(
-                elapsed <= BUDGET + OVERRUN,
-                "{name} {quality:?}: took {elapsed:?}"
+                elapsed <= budget + OVERRUN,
+                "{name}, budget {budget:?}, {quality:?}: took {elapsed:?}"
             );
             assert!(result.bytes.len() <= input.len(), "{name} {quality:?}");
             decode_rgb(&result.bytes);

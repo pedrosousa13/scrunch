@@ -6,7 +6,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{SCREENSHOTS, decode_rgb, fixture, ssimulacra2};
+use common::{SCREENSHOTS, decode_rgb, fixture, ssimulacra2, window_with_shadow};
 use scrunch_engine::{
     Candidate, ImageFormat, OptimizeOptions, Quality, convert, optimize, optimize_fast,
     palette_trial,
@@ -161,6 +161,62 @@ fn screenshot_calibration() {
                     pct(jpeg.len())
                 );
             }
+        }
+    }
+}
+
+/// The lossy PNG search on the fixture set (#5) and the realistic screenshots (#29): at each
+/// target, the size and score of what the search writes, and the median time of 3 runs. No time
+/// budget. Then the same for window screenshots with a transparent shadow (see
+/// `common::window_with_shadow`). Compares quantizers (#31): run it on each and compare sizes at
+/// the same target.
+///
+///     cargo test --release -p scrunch-engine --test benchmark lossy_png_search -- --ignored --nocapture --test-threads 1
+#[test]
+#[ignore = "benchmark; run in release mode with --ignored --nocapture"]
+fn lossy_png_search() {
+    let screenshots: Vec<String> = SCREENSHOTS
+        .iter()
+        .flat_map(|(name, _, _)| [1, 2].map(|scale| format!("screenshots/{name}@{scale}x.png")))
+        .collect();
+    let opaque = ["screenshot.png", "photo.png"]
+        .map(String::from)
+        .into_iter()
+        .chain(screenshots.clone())
+        .map(|file| (file.clone(), fixture(&file)));
+    let transparent = screenshots
+        .into_iter()
+        .map(|file| (format!("{file} with shadow"), window_with_shadow(&file)));
+    println!("| Fixture | Target | Output | Score | Time |");
+    println!("|---|---:|---:|---:|---:|");
+    for (file, input) in opaque.chain(transparent) {
+        for target in [85.0, 70.0] {
+            let run = || {
+                let start = Instant::now();
+                let result = optimize(
+                    input.clone(),
+                    OptimizeOptions {
+                        quality: Quality::Target { score: target },
+                        time_budget_ms: None,
+                    },
+                )
+                .unwrap();
+                (result, start.elapsed())
+            };
+            let mut runs: Vec<_> = (0..3).map(|_| run()).collect();
+            runs.sort_by_key(|(_, time)| *time);
+            let (result, time) = &runs[1];
+            let kind = if result.report.score < 100.0 {
+                ""
+            } else {
+                " (lossless)"
+            };
+            println!(
+                "| {file} | {target:.0} | {:.1} KB{kind} | {:.1} | {} ms |",
+                result.bytes.len() as f64 / 1000.0,
+                result.report.score,
+                time.as_millis()
+            );
         }
     }
 }

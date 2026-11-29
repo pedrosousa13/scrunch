@@ -1,8 +1,6 @@
 //! JPEG: decoding with the pure-Rust zune-jpeg, and re-encoding (jpegli, mozjpeg as fallback)
 //! at the lowest quality setting whose output meets the SSIMULACRA2 target.
 
-use quantette::deps::palette::Srgb;
-use quantette::deps::palette::cast::from_component_slice;
 use zune_jpeg::JpegDecoder;
 use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
@@ -11,7 +9,7 @@ use zune_jpeg::zune_core::options::DecoderOptions;
 use crate::budget::Deadline;
 use crate::jpeg_encode::{Image, encode};
 use crate::quality_search;
-use crate::score::Scorer;
+use crate::score::{Layout, Scorer};
 use crate::{EngineError, MAX_DIMENSION, Search, check_size, content};
 
 /// The quality settings the search covers (libjpeg scale). Above 95 the files grow fast for
@@ -133,7 +131,6 @@ pub(crate) fn search(
         height,
         gray,
     };
-    let pixels: &[Srgb<u8>] = from_component_slice(rgb);
     let qualities = quality_search::Qualities {
         range: QUALITY_MIN..=QUALITY_MAX,
         last_resort: None,
@@ -145,10 +142,10 @@ pub(crate) fn search(
         size_limit,
         deadline,
         |quality| encode(&image, quality, markers).ok(),
-        || Scorer::new(pixels, width, height, deadline),
+        || Scorer::new(rgb, Layout::Rgb, width, height, deadline),
         |scorer, bytes| {
             let decoded = decode_jpeg(bytes).ok()?;
-            scorer.score(from_component_slice(&decoded.rgb), deadline)
+            scorer.score(&decoded.rgb, deadline)
         },
     )
     .0
