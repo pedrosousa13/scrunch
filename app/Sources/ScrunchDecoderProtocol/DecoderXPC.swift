@@ -82,7 +82,7 @@ public enum UnchangedReason: String, Sendable {
 /// How small the user wants images, from Settings > Quality. Each preset maps to an engine
 /// quality: Lossless keeps every pixel; Balanced and Smallest have SSIMULACRA2 targets
 /// (90 and 70) set in the engine.
-public enum QualityPreset: String, CaseIterable, Sendable {
+public enum QualityPreset: String, CaseIterable, Codable, Sendable {
     case lossless
     case balanced
     case smallest

@@ -30,6 +30,8 @@ targets:
       path: Scrunch/Scrunch.entitlements
       properties:
         com.apple.security.app-sandbox: true
+        # Settings > Apps: read the bundle ID of an app the user picks in the open panel (#8).
+        com.apple.security.files.user-selected.read-only: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.pedrosousa.scrunch

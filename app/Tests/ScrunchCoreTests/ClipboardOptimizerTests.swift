@@ -337,6 +337,29 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         #expect(await engine.qualities == [.lossless, .smallest])
     }
 
+    @Test func aPresetRuleForTheSourceAppReachesTheEngineInsteadOfTheGlobalPreset() async {
+        let engine = QualitySpy()
+        let rules = ClipboardRules(apps: [AppRule(bundleID: "com.example.Design", name: "Design", action: .preset(.lossless))])
+
+        _ = await ClipboardOptimizer(pasteboard: FakePasteboard(png: Fixture.compressible), engine: engine)
+            .runAutomatic(sourceApp: "com.example.Design", rules: rules, quality: .smallest)
+
+        #expect(await engine.qualities == [.lossless])
+    }
+
+    @Test func aSkipRuleLeavesTheClipboardUntouched() async {
+        let pasteboard = FakePasteboard(png: Fixture.compressible)
+        let rules = ClipboardRules(apps: [AppRule(bundleID: "com.example.Design", name: "Design", action: .skip)])
+
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine())
+            .runAutomatic(sourceApp: "com.example.Design", rules: rules, quality: .balanced)
+
+        #expect(outcome == .skipped(.ignoredSourceApp("Design")))
+        #expect(outcome.summary == "Skipped: Design rule")
+        #expect(await pasteboard.png == Fixture.compressible)
+        #expect(await pasteboard.writeCount == 0)
+    }
+
     @Test func aCancelledRunWritesNothing() async {
         let pasteboard = FakePasteboard(png: Fixture.compressible)
 

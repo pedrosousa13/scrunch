@@ -6,6 +6,7 @@ public struct Settings: @unchecked Sendable {
     private static let automaticModeKey = "automaticMode"
     private static let qualityKey = "quality"
     private static let pasteTargetFormatsKey = "pasteTargetFormats"
+    private static let appRulesKey = "appRules"
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
@@ -29,5 +30,15 @@ public struct Settings: @unchecked Sendable {
     public var pasteTargetFormats: Bool {
         get { defaults.object(forKey: Self.pasteTargetFormatsKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.pasteTargetFormatsKey) }
+    }
+
+    /// Settings > Apps: a rule per source app, as JSON. None unless the user added some, and
+    /// none when the stored data cannot be read.
+    public var appRules: [AppRule] {
+        get {
+            guard let data = defaults.data(forKey: Self.appRulesKey) else { return [] }
+            return (try? JSONDecoder().decode([AppRule].self, from: data)) ?? []
+        }
+        nonmutating set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.appRulesKey) }
     }
 }
