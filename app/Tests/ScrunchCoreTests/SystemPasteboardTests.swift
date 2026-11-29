@@ -12,10 +12,16 @@ final class CopyWhileProviding: NSObject, NSPasteboardItemDataProvider {
     }
 }
 
+/// Promises a type and then supplies nothing for it.
+final class ProvidesNothing: NSObject, NSPasteboardItemDataProvider {
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {}
+}
+
 /// Runs against private named pasteboards, never the general one.
 @MainActor
 @Suite(.serialized) struct SystemPasteboardTests {
     static let appType = NSPasteboard.PasteboardType("com.example.app-specific")
+    static let unreadableType = NSPasteboard.PasteboardType("com.example.unreadable")
 
     private func withPrivatePasteboard(_ body: (NSPasteboard) async throws -> Void) async rethrows {
         let pasteboard = NSPasteboard(name: .init("scrunch-test-\(UUID().uuidString)"))
@@ -107,6 +113,43 @@ final class CopyWhileProviding: NSObject, NSPasteboardItemDataProvider {
             #expect(item.string(forType: .html) == "<b>caption</b>")
             #expect(item.data(forType: Self.appType) == Data([1, 2, 3]))
             #expect(item.types.contains(.init(ClipboardPolicy.markerType)))
+        }
+    }
+
+    @Test func restoreOriginalPutsBackEveryTypeAsCopied() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            copy([imageWithText()], to: nsPasteboard)
+            let copied = nsPasteboard.pasteboardItems![0].types.map { ($0, nsPasteboard.pasteboardItems![0].data(forType: $0)) }
+            let pasteboard = SystemPasteboard(name: nsPasteboard.name)
+            let original = OriginalKeeper(pasteboard: pasteboard)
+            let shrinks = TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: .smaller(Fixture.minimal))
+            _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, original: original).run(quality: .balanced)
+
+            #expect(await original.restore())
+
+            let item = try #require(nsPasteboard.pasteboardItems?.first)
+            for (type, data) in copied {
+                #expect(item.data(forType: type) == data, "\(type.rawValue)")
+            }
+            #expect(item.types.contains(.init(ClipboardPolicy.markerType)))
+        }
+    }
+
+        @Test func anOriginalWithATypeThatCannotBeReadIsNotKept() async {
+        await withPrivatePasteboard { nsPasteboard in
+            let item = imageWithText()
+            let provider = ProvidesNothing()
+            item.setDataProvider(provider, forTypes: [Self.unreadableType])
+            copy([item], to: nsPasteboard)
+            let pasteboard = SystemPasteboard(name: nsPasteboard.name)
+            let original = OriginalKeeper(pasteboard: pasteboard)
+            let shrinks = TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: .smaller(Fixture.minimal))
+
+            let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, original: original).run(quality: .balanced)
+
+            #expect(outcome == .replaced(before: Fixture.compressible.count, after: Fixture.minimal.count))
+            #expect(await !original.canRestore)
+            withExtendedLifetime(provider) {}
         }
     }
 

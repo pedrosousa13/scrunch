@@ -5,8 +5,7 @@ extension ClipboardOutcome {
     public var summary: String {
         switch self {
         case let .replaced(before, after):
-            let format = { (bytes: Int) in ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
-            return "Shrunk \(format(before)) to \(format(after))"
+            return "Shrunk \(FileSize.string(before)) → \(FileSize.string(after)) (\(FileSize.change(from: before, to: after)))"
         case .unchanged(_, .alreadyOptimal): return "Already optimal; clipboard left as is"
         case .unchanged(_, .outOfTime): return "Ran out of time; clipboard left as is"
         case .unchanged(_, .encodeFailed): return "Could not encode a smaller image; clipboard left as is"

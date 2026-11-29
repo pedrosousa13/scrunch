@@ -1,0 +1,197 @@
+import AppKit
+import ScrunchCore
+import SwiftUI
+
+/// The result capsule (docs/design/README.md): drops from under the menu bar icon, stays about
+/// 2 seconds, or while the pointer or VoiceOver focus is on it, then fades. It lives in its own borderless panel,
+/// which never takes focus from the app the user is in.
+@MainActor
+final class ResultCapsulePresenter {
+    /// How long the capsule stays: the one duration the design note sets.
+    private static let shownFor: Duration = .seconds(2)
+    /// Room for the capsule and the drop, centered under the icon.
+    private static let panelSize = CGSize(width: 360, height: 56)
+
+    private let state = CapsuleState()
+    private let undo: () -> Void
+    private var panel: NSPanel?
+    private var hideTask: Task<Void, Never>?
+
+    init(undo: @escaping () -> Void) {
+        self.undo = undo
+    }
+
+    func show(_ content: ResultCapsule) {
+        let panel = panel ?? makePanel()
+        self.panel = panel
+        panel.setFrameOrigin(Self.origin())
+        panel.orderFrontRegardless()
+        state.content = content
+        withAnimation { state.isShown = true }
+        NSAccessibility.post(
+            element: NSApp as Any, notification: .announcementRequested,
+            userInfo: [.announcement: content.accessibilityLabel, .priority: NSAccessibilityPriorityLevel.high.rawValue]
+        )
+        hideLater()
+    }
+
+    func hide() {
+        hideTask?.cancel()
+        guard state.isShown else { return }
+        withAnimation {
+            state.isShown = false
+        } completion: { [weak self] in
+            if self?.state.isShown == false { self?.panel?.orderOut(nil) }
+        }
+    }
+
+    private func hideLater() {
+        hideTask?.cancel()
+        hideTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.shownFor)
+            guard !Task.isCancelled, let self, !state.isHeld else { return }
+            hide()
+        }
+    }
+
+    private func hover(_ isHovered: Bool) {
+        state.isHovered = isHovered
+        holdOrHideLater()
+    }
+
+    private func focus(_ isFocused: Bool) {
+        state.isFocused = isFocused
+        holdOrHideLater()
+    }
+
+    private func holdOrHideLater() {
+        if state.isHeld { hideTask?.cancel() } else { hideLater() }
+    }
+
+    private func makePanel() -> NSPanel {
+        let panel = NSPanel(
+            contentRect: CGRect(origin: .zero, size: Self.panelSize),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true
+        )
+        panel.isFloatingPanel = true
+        panel.level = .statusBar
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.contentView = NSHostingView(
+            rootView: ResultCapsuleView(
+                state: state, undo: undo, hover: { [weak self] in self?.hover($0) }, focus: { [weak self] in self?.focus($0) }
+            )
+        )
+        return panel
+    }
+
+    /// Centered under the menu bar icon; at the top right of the screen when the icon's
+    /// window is not found.
+    private static func origin() -> CGPoint {
+        let size = panelSize
+        let icon = NSApp.windows.first { $0.className == "NSStatusBarWindow" }
+        guard let screen = icon?.screen ?? NSScreen.main else { return .zero }
+        let visible = screen.visibleFrame
+        let midX = icon?.frame.midX ?? (visible.maxX - size.width / 2)
+        let top = icon?.frame.minY ?? visible.maxY
+        let x = min(max(midX - size.width / 2, visible.minX), visible.maxX - size.width)
+        return CGPoint(x: x, y: top - size.height)
+    }
+}
+
+@MainActor
+@Observable
+private final class CapsuleState {
+    var content: ResultCapsule?
+    var isShown = false
+    var isHovered = false
+    var isFocused = false
+    /// The pointer or VoiceOver focus is on the capsule, so it stays.
+    var isHeld: Bool { isHovered || isFocused }
+}
+
+private struct ResultCapsuleView: View {
+    let state: CapsuleState
+    let undo: () -> Void
+    let hover: (Bool) -> Void
+    let focus: (Bool) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AccessibilityFocusState private var focused: Part?
+
+    /// The parts of the capsule VoiceOver can focus.
+    private enum Part { case result, undo }
+
+    var body: some View {
+        VStack {
+            if state.isShown, let content = state.content {
+                capsule(content)
+                    .onHover(perform: hover)
+                    .onChange(of: focused != nil) { focus($1) }
+                    // With Reduce Motion, the capsule fades in place; it does not drop.
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .padding(.top, 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private func capsule(_ content: ResultCapsule) -> some View {
+        GlassEffectContainer {
+            HStack(spacing: 6) {
+                switch content {
+                case let .shrunk(before, after, change):
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("\(before) →").font(.callout).foregroundStyle(.secondary)
+                        Text(after).font(.title3.bold())
+                        Text(change).font(.callout).foregroundStyle(.secondary)
+                    }
+                    .monospacedDigit()
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(content.accessibilityLabel)
+                    .accessibilityFocused($focused, equals: .result)
+                    Button("Undo", action: undo)
+                        .font(.callout.weight(.medium))
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.capsule)
+                        .accessibilityFocused($focused, equals: .undo)
+                case let .alreadyOptimal(size):
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "checkmark")
+                        Text("Already optimal").font(.title3.bold())
+                        Text("\(size), no change").font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(content.accessibilityLabel)
+                    .accessibilityFocused($focused, equals: .result)
+                case let .skipped(reason):
+                    HStack(spacing: 6) {
+                        Image(systemName: "nosign").font(.system(size: 14))
+                        Text("Skipped: \(reason)").font(.callout)
+                    }
+                    .foregroundStyle(.secondary)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(content.accessibilityLabel)
+                    .accessibilityFocused($focused, equals: .result)
+                }
+            }
+            .padding(.leading, content.isSkipped ? 10 : 14)
+            .padding(.trailing, content.hasButtons ? 5 : content.isSkipped ? 12 : 14)
+            .frame(height: content.isSkipped ? 28 : 38)
+            .glassEffect(.regular, in: .capsule)
+        }
+    }
+}
+
+private extension ResultCapsule {
+    var hasButtons: Bool {
+        if case .shrunk = self { return true } else { return false }
+    }
+
+    /// The smaller, quieter capsule.
+    var isSkipped: Bool {
+        if case .skipped = self { return true } else { return false }
+    }
+}

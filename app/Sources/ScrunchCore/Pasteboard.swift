@@ -17,6 +17,29 @@ public struct ClipboardImage: Equatable, Sendable {
     }
 }
 
+/// One type of a pasteboard item, with its bytes.
+public struct PasteboardEntry: Equatable, Sendable {
+    public let type: String
+    public let data: Data
+
+    public init(type: String, data: Data) {
+        self.type = type
+        self.data = data
+    }
+}
+
+/// Every item on the pasteboard, each as its types and bytes in order, with the change count
+/// seen when they were read.
+public struct PasteboardContents: Equatable, Sendable {
+    public let items: [[PasteboardEntry]]
+    public let changeCount: Int
+
+    public init(items: [[PasteboardEntry]], changeCount: Int) {
+        self.items = items
+        self.changeCount = changeCount
+    }
+}
+
 /// The clipboard as the optimizer sees it. The app uses `SystemPasteboard`; tests use a fake.
 /// Each read also returns the change count it saw, so a later write can refuse a newer copy.
 public protocol Pasteboard: Sendable {
@@ -32,6 +55,15 @@ public protocol Pasteboard: Sendable {
     /// write, so a later write can refuse anything copied since. Writes nothing and returns nil when the
     /// change count is no longer `changeCount`, so a newer copy is never overwritten.
     func replaceImage(_ data: Data, type: ImageType, promising: PromisedFormats?, ifChangeCountIs changeCount: Int) async -> Int?
+    /// Every type of every item, with its bytes, for Restore Original. Nil when the clipboard
+    /// changed while reading, holds Scrunch's own promises, or has a type whose data cannot be
+    /// read: the original could not be put back exactly.
+    func readContents() async -> PasteboardContents?
+    /// Replaces the clipboard with these items as they are, with one deliberate difference: it
+    /// adds `ClipboardPolicy.markerType` to each item, so automatic mode does not optimize them
+    /// again. Every other type keeps its exact bytes. Returns the change count right after the
+    /// write; writes nothing and returns nil when the change count is no longer `changeCount`.
+    func writeContents(_ items: [[PasteboardEntry]], ifChangeCountIs changeCount: Int) async -> Int?
 }
 
 extension Pasteboard {

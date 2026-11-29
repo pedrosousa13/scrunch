@@ -15,6 +15,10 @@ actor FakePasteboard: Pasteboard {
     private var copiedByAnotherAppAfterTypes: Data?
     /// Simulates another app copying this PNG right after the optimizer reads the PNG.
     private var copiedByAnotherAppAfterRead: Data?
+    /// Every type and its bytes, when the clipboard holds more than the image.
+    private(set) var contents: [[PasteboardEntry]]?
+    /// Some type's data cannot be read, so the whole clipboard cannot be read as it is.
+    private var hasUnreadableType = false
 
     init(png: Data?, types: [[String]] = [["public.png"]]) {
         image = png
@@ -26,6 +30,15 @@ actor FakePasteboard: Pasteboard {
         image = jpeg
         imageType = .jpeg
         types = [["public.jpeg"]]
+    }
+
+    /// One item with these types and bytes; the image is its PNG, or else its JPEG.
+    init(item: [PasteboardEntry]) {
+        let image = item.first { $0.type == ImageType.png.rawValue } ?? item.first { $0.type == ImageType.jpeg.rawValue }
+        self.image = image?.data
+        imageType = image.map { ImageType(rawValue: $0.type)! } ?? .png
+        types = [item.map(\.type)]
+        contents = [item]
     }
 
     var png: Data? { imageType == .png ? image : nil }
@@ -52,8 +65,33 @@ actor FakePasteboard: Pasteboard {
         image = data
         imageType = type
         types = [[type.rawValue, ClipboardPolicy.markerType]]
+        contents = nil
         writeCount += 1
         writes.append(data)
+        changeCount += 1
+        return changeCount
+    }
+
+    func makeATypeUnreadable() { hasUnreadableType = true }
+
+    func readContents() -> PasteboardContents? {
+        if hasUnreadableType { return nil }
+        let items = contents ?? types.map { item in
+            item.map { PasteboardEntry(type: $0, data: $0 == imageType.rawValue ? image ?? Data() : Data()) }
+        }
+        return PasteboardContents(items: items, changeCount: changeCount)
+    }
+
+    func writeContents(_ items: [[PasteboardEntry]], ifChangeCountIs expected: Int) -> Int? {
+        guard changeCount == expected else { return nil }
+        let marked = items.map { $0 + [PasteboardEntry(type: ClipboardPolicy.markerType, data: Data())] }
+        contents = marked
+        types = marked.map { $0.map(\.type) }
+        let first = marked.first ?? []
+        let image = first.first { $0.type == ImageType.png.rawValue } ?? first.first { $0.type == ImageType.jpeg.rawValue }
+        self.image = image?.data
+        imageType = image.map { ImageType(rawValue: $0.type)! } ?? .png
+        writeCount += 1
         changeCount += 1
         return changeCount
     }
@@ -62,6 +100,7 @@ actor FakePasteboard: Pasteboard {
     func copy(_ other: Data) {
         image = other
         imageType = .png
+        contents = nil
         changeCount += 1
     }
 }
@@ -303,6 +342,12 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
             #expect(outcome == .unchanged(size: Fixture.compressible.count, reason: reason))
             #expect(await pasteboard.writeCount == 0)
         }
+    }
+
+    /// The design's form, "Shrunk 2.4 MB → 380 KB (−84%)", with the capsule's rounding.
+    @Test func theStatusLineShowsBothSizesAndThePercentChange() {
+        #expect(ClipboardOutcome.replaced(before: 2_400_000, after: 380_000).summary == "Shrunk 2.4 MB → 380 KB (−84%)")
+        #expect(ClipboardOutcome.replaced(before: 1_000_000, after: 999_000).summary == "Shrunk 1 MB → 999 KB (−1%)")
     }
 
     @Test func theStatusLineSaysWhyTheImageWasLeftAsIs() {
