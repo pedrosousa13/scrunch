@@ -330,7 +330,7 @@ mod tests {
         assert_eq!(mozjpeg, 0);
     }
 
-    /// At Balanced the photo only passes at qualities whose output is larger than the input.
+    /// At a target of 90 the photo only passes at qualities whose output is larger than the input.
     /// The search stops at the first failing quality that is no smaller than the input (91,
     /// after 95, 63, 79 and 87) instead of bisecting on to 93.
     #[test]
@@ -338,7 +338,7 @@ mod tests {
         let _lock = hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner());
         hooks::set_failing(false, false);
         let options = OptimizeOptions {
-            quality: Quality::Balanced,
+            quality: Quality::Target { score: 90.0 },
             time_budget_ms: None,
         };
 

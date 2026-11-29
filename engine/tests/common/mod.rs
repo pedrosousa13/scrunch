@@ -11,6 +11,16 @@ pub fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
+/// The realistic screenshot fixtures in fixtures/screenshots, each at 1x and 2x (#29): the
+/// name, then the window size in points.
+pub const SCREENSHOTS: [(&str, u32, u32); 5] = [
+    ("settings", 820, 632),
+    ("code", 900, 712),
+    ("chart", 960, 692),
+    ("article", 880, 732),
+    ("dark", 900, 592),
+];
+
 /// RGB8 pixels, decoded with the pure-Rust decoders, not the engine.
 pub struct Rgb {
     pub width: usize,

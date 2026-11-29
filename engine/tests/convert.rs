@@ -43,7 +43,7 @@ fn an_opaque_png_becomes_a_jpeg_that_meets_the_quality_target() {
     let (before, after) = (decode_rgb(&input), decode_rgb(&output));
     assert_eq!((after.width, after.height), (before.width, before.height));
     // A different SSIMULACRA2 implementation from the engine's: allow a little disagreement.
-    assert!(ssimulacra2(&before, &after) >= 88.0);
+    assert!(ssimulacra2(&before, &after) >= 83.0);
 }
 
 #[test]

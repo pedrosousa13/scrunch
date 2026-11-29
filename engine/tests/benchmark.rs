@@ -6,8 +6,11 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::fixture;
-use scrunch_engine::{OptimizeOptions, Quality, optimize, optimize_fast};
+use common::{SCREENSHOTS, decode_rgb, fixture, ssimulacra2};
+use scrunch_engine::{
+    Candidate, ImageFormat, OptimizeOptions, Quality, convert, optimize, optimize_fast,
+    palette_trial,
+};
 
 /// ADR-0002: the first result is on the clipboard within 150 ms of the copy.
 const FIRST_RESULT_BUDGET: Duration = Duration::from_millis(150);
@@ -70,6 +73,94 @@ fn fixture_set_benchmark() {
                 report.input_size / 1000,
                 report.score,
             );
+        }
+    }
+}
+
+/// Calibrates Balanced on the realistic screenshots (#29). Per fixture: the lossless size; size
+/// and score for fixed palette sizes, with and without dithering; what the search picks at
+/// several targets; and the smallest JPEG that meets each target. No time budget.
+///
+///     cargo test --release -p scrunch-engine --test benchmark screenshot_calibration -- --ignored --nocapture
+#[test]
+#[ignore = "benchmark; run in release mode with --ignored --nocapture"]
+fn screenshot_calibration() {
+    let kb = |bytes: usize| format!("{:.1} KB", bytes as f64 / 1000.0);
+    for (name, _, _) in SCREENSHOTS {
+        for scale in [1, 2] {
+            let file = format!("screenshots/{name}@{scale}x.png");
+            let input = fixture(&file);
+            let original = decode_rgb(&input);
+            let run = |quality| {
+                optimize(
+                    input.clone(),
+                    OptimizeOptions {
+                        quality,
+                        time_budget_ms: None,
+                    },
+                )
+                .unwrap()
+            };
+            let lossless = run(Quality::Lossless).bytes.len();
+            let pct = |bytes: usize| format!("{:.0}%", bytes as f64 * 100.0 / lossless as f64);
+            println!(
+                "\n### {file}\n\n{} × {}, {} as drawn.\n",
+                original.width,
+                original.height,
+                kb(input.len())
+            );
+            println!("| Output | Size | % of lossless | SSIMULACRA2 |");
+            println!("|---|---:|---:|---:|");
+            println!("| Lossless PNG | {} | 100% | 100.0 |", kb(lossless));
+            for dither in [false, true] {
+                for size in [256, 128, 64, 32] {
+                    let Candidate { bytes, score } = palette_trial(&input, size, dither).unwrap();
+                    let label = if dither { "dithered" } else { "plain" };
+                    println!(
+                        "| {size} colors, {label} | {} | {} | {score:.1} |",
+                        kb(bytes.len()),
+                        pct(bytes.len())
+                    );
+                }
+            }
+            for target in [90.0, 85.0, 80.0, 70.0] {
+                let result = run(Quality::Target { score: target });
+                let picked = if result.report.score < 100.0 {
+                    "palette"
+                } else {
+                    "lossless"
+                };
+                println!(
+                    "| PNG search, target {target:.0} ({picked}) | {} | {} | {:.1} |",
+                    kb(result.bytes.len()),
+                    pct(result.bytes.len()),
+                    result.report.score
+                );
+            }
+            let jpeg = |quality| {
+                convert(
+                    input.clone(),
+                    ImageFormat::Jpeg,
+                    OptimizeOptions {
+                        quality,
+                        time_budget_ms: None,
+                    },
+                )
+                .unwrap()
+            };
+            // At Lossless, convert encodes at the top of the quality range; it does the same
+            // when no quality meets the target.
+            let top = jpeg(Quality::Lossless);
+            for target in [90.0, 85.0, 80.0] {
+                let jpeg = jpeg(Quality::Target { score: target });
+                let score = ssimulacra2(&original, &decode_rgb(&jpeg));
+                let top_quality = if jpeg == top { ", top quality" } else { "" };
+                println!(
+                    "| JPEG, target {target:.0}{top_quality} | {} | {} | {score:.1} |",
+                    kb(jpeg.len()),
+                    pct(jpeg.len())
+                );
+            }
         }
     }
 }

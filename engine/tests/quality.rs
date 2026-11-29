@@ -62,7 +62,7 @@ fn lossless_keeps_every_fixture_pixel_identical() {
 #[test]
 fn png_fixtures_meet_balanced_and_smallest_targets() {
     for name in ["screenshot.png", "photo.png"] {
-        check_meets_target(name, Quality::Balanced, 90.0);
+        check_meets_target(name, Quality::Balanced, 85.0);
         check_meets_target(name, Quality::Smallest, 70.0);
     }
 }
@@ -128,7 +128,7 @@ fn lossy_png_keeps_the_pixel_density_so_it_pastes_at_the_same_size() {
 
 #[test]
 fn jpeg_fixture_meets_balanced_and_smallest_targets() {
-    check_meets_target("photo-12mp.jpg", Quality::Balanced, 90.0);
+    check_meets_target("photo-12mp.jpg", Quality::Balanced, 85.0);
     let smallest = check_meets_target("photo-12mp.jpg", Quality::Smallest, 70.0);
 
     assert!(smallest < fixture("photo-12mp.jpg").len());
