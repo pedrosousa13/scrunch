@@ -23,7 +23,10 @@ final class AppModel {
     private(set) var lastOutcome: ClipboardOutcome?
     /// True during any run, from the hotkey or automatic mode.
     var isOptimizing: Bool { gate.isRunning }
-    private(set) var hotkeyRegistered = false
+    /// The Optimize Clipboard hotkey, from Settings > General.
+    let hotkey: HotkeyController
+    /// The Settings pane on show. "Choose Another Hotkey…" opens General.
+    var settingsPane: SettingsView.Pane? = .general
     /// Turning automatic mode off stops it at once; a run in progress writes nothing more.
     var automaticMode: Bool {
         didSet {
@@ -69,7 +72,6 @@ final class AppModel {
     /// the original leaves memory soon after the next copy.
     @ObservationIgnored private let originalTimer = DispatchPollTimer(interval: .seconds(1), leeway: .milliseconds(500))
     @ObservationIgnored private lazy var capsule = ResultCapsulePresenter { [weak self] in self?.restoreOriginal() }
-    @ObservationIgnored private var hotkey: GlobalHotkey?
     @ObservationIgnored private var watcher: ClipboardWatcher?
     @ObservationIgnored private var accessMonitor: PasteAccessMonitor?
 
@@ -81,11 +83,9 @@ final class AppModel {
         showResultCapsule = settings.showResultCapsule
         imagesOptimized = statistics.imagesOptimized
         bytesSaved = statistics.bytesSaved
-        let hotkey = GlobalHotkey(GlobalHotkey.optimizeClipboard) { [weak self] in
-            self?.optimizeClipboard()
-        }
-        self.hotkey = hotkey
-        hotkeyRegistered = hotkey.isRegistered
+        let registrar = GlobalHotkey()
+        hotkey = HotkeyController(settings: settings, registrar: registrar)
+        registrar.action = { [weak self] in self?.optimizeClipboard() }
 
         let watcher = ClipboardWatcher(
             timer: DispatchPollTimer(),
@@ -235,16 +235,20 @@ struct MenuView: View {
             VStack(alignment: .leading, spacing: 8) {
                 row(
                     "Optimize Clipboard",
-                    shortcut: model.hotkeyRegistered ? GlobalHotkey.optimizeClipboard.label : ""
+                    shortcut: model.hotkey.isRegistered ? model.hotkey.shortcut.displayString : ""
                 ) {
                     model.optimizeClipboard()
                 }
                 .disabled(model.isOptimizing)
-                if !model.hotkeyRegistered {
-                    status("Hotkey \(GlobalHotkey.optimizeClipboard.label) unavailable: another app may be using it")
+                if let unavailable = model.hotkey.unavailable {
+                    WarningRow(notice: unavailable.notice).padding(.horizontal, 10)
+                    row("Choose Another Hotkey…", shortcut: "") {
+                        model.settingsPane = .general
+                        showSettings()
+                    }
                 }
                 if let notice = model.pasteAccess.notice {
-                    warning(notice)
+                    WarningRow(notice: notice).padding(.horizontal, 10)
                     row("Open Privacy Settings…", shortcut: "") { model.openPrivacySettings() }
                 }
                 Toggle(isOn: Binding(get: { !model.automaticMode }, set: { model.automaticMode = !$0 })) {
@@ -264,12 +268,8 @@ struct MenuView: View {
                     .disabled(!model.canRestore)
                 status(model.totals)
                 Divider()
-                row("Settings…", shortcut: "⌘,") {
-                    // A menu bar app is not active; bring the Settings window to the front.
-                    NSApplication.shared.activate()
-                    openSettings()
-                }
-                .keyboardShortcut(",")
+                row("Settings…", shortcut: "⌘,", action: showSettings)
+                    .keyboardShortcut(",")
                 row("Quit Scrunch", shortcut: "⌘Q") { NSApplication.shared.terminate(nil) }
                     .keyboardShortcut("q")
             }
@@ -282,18 +282,10 @@ struct MenuView: View {
         }
     }
 
-    /// The warning row form from docs/design: a title, and one line on how to fix it.
-    private func warning(_ notice: PasteAccessNotice) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(notice.title).font(.callout.weight(.semibold))
-                Text(notice.detail).font(.caption).foregroundStyle(.secondary)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 10)
-        .accessibilityElement(children: .combine)
+    private func showSettings() {
+        // A menu bar app is not active; bring the Settings window to the front.
+        NSApplication.shared.activate()
+        openSettings()
     }
 
     private func status(_ text: String) -> some View {

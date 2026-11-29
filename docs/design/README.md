@@ -94,7 +94,7 @@ Opens from the menu bar glyph. Items, top to bottom: Optimize Clipboard (⌃⇧C
 
 - **Open.** The status line shows the last result: "Shrunk 2.4 MB → **380 KB** (−84%)".
 - **Paused.** The glyph is dimmed. The status line becomes "Automatic mode paused" with "Copied images stay as they are. Press ⌃⇧C to shrink one." The switch is on. The hotkey still works.
-- **Hotkey unavailable.** Optimize Clipboard loses its shortcut. A warning row says "Hotkey ⌃⇧C unavailable" and "Another app uses this shortcut." The next item is "Choose Another Hotkey…". The glyph stays normal.
+- **Hotkey unavailable.** Optimize Clipboard loses its shortcut. A warning row says "Hotkey ⌃⇧C unavailable" and who uses the shortcut: "Another app uses this shortcut.", "macOS uses this shortcut." or "Every app uses this shortcut." The next item is "Choose Another Hotkey…". The glyph stays normal.
 - **Clipboard access (#22).** When automatic mode needs "Always Allow", or macOS denies access, use the same warning row form, with a button to the Paste from Other Apps pane.
 - **Recent.** The last three results. Each row: thumbnail, "2.4 MB → **380 KB**", "−84%, just now", and a Restore button. History… opens the full list.
 

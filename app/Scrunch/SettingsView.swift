@@ -5,7 +5,6 @@ import SwiftUI
 /// Apps, for now; the rest of docs/design/README.md comes in later issues.
 struct SettingsView: View {
     @Bindable var model: AppModel
-    @State private var pane: Pane? = .general
 
     enum Pane: String, CaseIterable, Identifiable {
         case general = "General"
@@ -25,12 +24,12 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(Pane.allCases, selection: $pane) { pane in
+            List(Pane.allCases, selection: $model.settingsPane) { pane in
                 Label(pane.rawValue, systemImage: pane.symbol)
             }
             .navigationSplitViewColumnWidth(178)
         } detail: {
-            switch pane ?? .general {
+            switch model.settingsPane ?? .general {
             case .general: GeneralPane(model: model)
             case .quality: QualityPane(quality: $model.quality)
             case .formats: FormatsPane(pasteTargetFormats: $model.pasteTargetFormats)
@@ -41,7 +40,7 @@ struct SettingsView: View {
     }
 }
 
-/// Settings > General: the result capsule, clipboard access (#22) and the totals, for now.
+/// Settings > General: the hotkey, the result capsule, clipboard access (#22) and the totals, for now.
 /// Onboarding is not built yet, so its line about Always Allow (docs/design/README.md) lives here.
 struct GeneralPane: View {
     @Bindable var model: AppModel
@@ -49,6 +48,20 @@ struct GeneralPane: View {
     var body: some View {
         Form {
             Section {
+                LabeledContent("Optimize Clipboard") {
+                    HStack {
+                        HotkeyRecorder(shortcut: model.hotkey.shortcut, onStart: model.hotkey.dismissRefusal) {
+                            model.hotkey.change(to: $0)
+                        }
+                        Button("Restore Default") { model.hotkey.restoreDefault() }
+                            .disabled(model.hotkey.isDefault)
+                    }
+                }
+                if let refused = model.hotkey.refused {
+                    WarningRow(notice: refused.notice)
+                } else if let unavailable = model.hotkey.unavailable {
+                    WarningRow(notice: unavailable.notice)
+                }
                 Toggle("Show result capsule", isOn: $model.showResultCapsule)
             }
             Section("Clipboard access") {
@@ -78,7 +91,10 @@ struct GeneralPane: View {
         }
         .formStyle(.grouped)
         .navigationTitle("General")
-        .onAppear { model.refreshPasteAccess() }
+        .onAppear {
+            model.refreshPasteAccess()
+            model.hotkey.dismissRefusal()
+        }
     }
 
     private func total(_ value: String, _ label: String) -> some View {
@@ -87,6 +103,56 @@ struct GeneralPane: View {
             Text(label).font(.callout).foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// The hotkey recorder: click, then press the new shortcut. Escape cancels. A key needs ⌘ or ⌃.
+/// While recording it takes every key press in the app, so it stops when it loses focus, its
+/// window stops being key, or the app stops being active.
+struct HotkeyRecorder: View {
+    let shortcut: Shortcut
+    let onStart: () -> Void
+    let record: (Shortcut) -> Void
+    @State private var monitor: Any?
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        Button {
+            monitor == nil ? start() : stop()
+        } label: {
+            Text(monitor == nil ? shortcut.displayString : "Type Shortcut")
+                .frame(minWidth: 96)
+        }
+        .accessibilityLabel("Optimize Clipboard hotkey")
+        .accessibilityValue(monitor == nil ? shortcut.displayString : "Type Shortcut")
+        .focusable()
+        .focused($isFocused)
+        .onChange(of: isFocused) { if !isFocused { stop() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in stop() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in stop() }
+        .onDisappear(perform: stop)
+    }
+
+    private func start() {
+        onStart()
+        isFocused = true
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            switch RecorderKey(keyCode: event.keyCode, modifiers: event.modifierFlags) {
+            case let .record(new):
+                stop()
+                record(new)
+            case .cancel:
+                stop()
+            case .ignore:
+                break
+            }
+            return nil
+        }
+    }
+
+    private func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
     }
 }
 
