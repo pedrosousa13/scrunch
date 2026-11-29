@@ -100,4 +100,28 @@ import Testing
             #expect(!Settings(defaults: defaults).showResultCapsule)
         }
     }
+
+    @Test func theHotkeyIsControlShiftCByDefault() {
+        withPrivateDefaults { defaults in
+            // ⌃⇧C as Carbon stores it: key code 8 is C; 0x1000 is ⌃ and 0x200 is ⇧.
+            #expect(Settings(defaults: defaults).hotkey == Shortcut(keyCode: 8, modifiers: 0x1200))
+        }
+    }
+
+    @Test func theChosenHotkeyIsRemembered() {
+        withPrivateDefaults { defaults in
+            let shortcut = Shortcut(keyCode: 40, modifiers: 0x0900)  // ⌥⌘K: 0x800 is ⌥, 0x100 is ⌘
+            Settings(defaults: defaults).hotkey = shortcut
+
+            #expect(Settings(defaults: defaults).hotkey == shortcut)
+        }
+    }
+
+    @Test func anUnreadableStoredHotkeyFallsBackToTheDefault() {
+        withPrivateDefaults { defaults in
+            defaults.set(Data("not json".utf8), forKey: "hotkey")
+
+            #expect(Settings(defaults: defaults).hotkey == .optimizeClipboard)
+        }
+    }
 }

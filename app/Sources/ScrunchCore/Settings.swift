@@ -8,6 +8,7 @@ public struct Settings: @unchecked Sendable {
     private static let pasteTargetFormatsKey = "pasteTargetFormats"
     private static let appRulesKey = "appRules"
     private static let showResultCapsuleKey = "showResultCapsule"
+    private static let hotkeyKey = "hotkey"
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
@@ -47,5 +48,15 @@ public struct Settings: @unchecked Sendable {
     public var showResultCapsule: Bool {
         get { defaults.object(forKey: Self.showResultCapsuleKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.showResultCapsuleKey) }
+    }
+
+    /// Settings > General: the Optimize Clipboard hotkey, as JSON. ⌃⇧C unless the user recorded
+    /// another, and ⌃⇧C when the stored data cannot be read.
+    public var hotkey: Shortcut {
+        get {
+            guard let data = defaults.data(forKey: Self.hotkeyKey) else { return .optimizeClipboard }
+            return (try? JSONDecoder().decode(Shortcut.self, from: data)) ?? .optimizeClipboard
+        }
+        nonmutating set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.hotkeyKey) }
     }
 }
