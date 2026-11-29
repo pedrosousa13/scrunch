@@ -136,6 +136,67 @@ struct Quantized {
     indices: Vec<u8>,
 }
 
+/// What every palette trial works on: the input's pixels and the metric's reference side.
+struct Trials {
+    pixels: Vec<Srgb<u8>>,
+    width: u32,
+    height: u32,
+    scorer: Scorer,
+}
+
+impl Trials {
+    /// None when the image is not eligible (animated, more than 8 bits per channel, or not
+    /// opaque: quantette has no alpha), or the budget ran out.
+    fn new(decoded: DecodedImage, facts: &PngFacts, deadline: &Deadline) -> Option<Self> {
+        if facts.animated || facts.sixteen_bit {
+            return None;
+        }
+        if decoded.rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 255) {
+            return None;
+        }
+        let (width, height) = (decoded.width, decoded.height);
+        let pixels: Vec<Srgb<u8>> = decoded
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| Srgb::new(p[0], p[1], p[2]))
+            .collect();
+        drop(decoded);
+        let scorer = Scorer::new(&pixels, width, height, deadline)?;
+        ImageRef::new(width, height, &pixels).ok()?;
+        Some(Self {
+            pixels,
+            width,
+            height,
+            scorer,
+        })
+    }
+
+    /// Quantizes to `size` colors and scores the result. Ok(None) when the budget stopped the
+    /// metric; quantette failing is an encode failure.
+    fn run(
+        &self,
+        size: u16,
+        dither: bool,
+        deadline: &Deadline,
+    ) -> Result<Option<(f64, Quantized)>, EncodeFailed> {
+        // Checked in `new`, so this does not fail.
+        let image =
+            ImageRef::new(self.width, self.height, &self.pixels).map_err(|_| EncodeFailed)?;
+        let quantized = quantize(image, size, dither).ok_or(EncodeFailed)?;
+        let rgb: Vec<Srgb<u8>> = quantized
+            .indices
+            .iter()
+            .map(|&i| quantized.palette[usize::from(i)])
+            .collect();
+        Ok(self
+            .scorer
+            .score(&rgb, deadline)
+            .map(|score| (score, quantized)))
+    }
+}
+
 /// Searches palette sizes for the smallest one that meets `target`, then encodes it.
 ///
 /// Two families of trials, without and then with Floyd–Steinberg dithering. Without dithering
@@ -144,8 +205,8 @@ struct Quantized {
 /// In each family, 256 colors is tried first: when that fails, no smaller palette passes, so
 /// the family costs one trial. Otherwise a binary search finds the smallest passing size.
 ///
-/// Returns Ok(None) when the image is not eligible (animated, more than 8 bits per channel, or
-/// not opaque: quantette has no alpha), nothing passes, or the budget ran out.
+/// Returns Ok(None) when the image is not eligible (see [`Trials::new`]), nothing passes, or
+/// the budget ran out.
 fn lossy(
     input: &[u8],
     decoded: DecodedImage,
@@ -153,43 +214,17 @@ fn lossy(
     target: f64,
     deadline: &Deadline,
 ) -> Result<Option<Candidate>, EncodeFailed> {
-    if facts.animated || facts.sixteen_bit {
-        return Ok(None);
-    }
-    if decoded.rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 255) {
-        return Ok(None);
-    }
-    let (width, height) = (decoded.width, decoded.height);
-    let pixels: Vec<Srgb<u8>> = decoded
-        .rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|p| Srgb::new(p[0], p[1], p[2]))
-        .collect();
-    drop(decoded);
-    let Some(scorer) = Scorer::new(&pixels, width, height, deadline) else {
-        return Ok(None);
-    };
-    let Ok(image) = ImageRef::new(width, height, &pixels) else {
+    let Some(trials) = Trials::new(decoded, facts, deadline) else {
         return Ok(None);
     };
 
-    // None when the budget ran out; quantette failing is an encode failure.
+    // None when the budget ran out.
     let mut trial_time = Duration::ZERO;
     let mut trial = |size: u16, dither: bool| -> Result<Option<(f64, Quantized)>, EncodeFailed> {
         if !deadline.allows(trial_time) {
             return Ok(None);
         }
-        let (result, elapsed) = timed(|| {
-            let quantized = quantize(image, size, dither).ok_or(EncodeFailed)?;
-            let rgb: Vec<Srgb<u8>> = quantized
-                .indices
-                .iter()
-                .map(|&i| quantized.palette[usize::from(i)])
-                .collect();
-            Ok(scorer.score(&rgb, deadline).map(|score| (score, quantized)))
-        });
+        let (result, elapsed) = timed(|| trials.run(size, dither, deadline));
         trial_time = elapsed;
         result
     };
@@ -224,8 +259,20 @@ fn lossy(
     let Some((score, quantized)) = best else {
         return Ok(None);
     };
-    let bytes = encode(input, width, height, quantized, deadline)?;
+    let bytes = encode(input, trials.width, trials.height, quantized, deadline)?;
     Ok(bytes.map(|bytes| Candidate { bytes, score }))
+}
+
+/// One trial of the lossy search at a fixed palette size, outside the search: the PNG the search
+/// would write and its score. For the calibration benchmark (#29), not for the app. None when
+/// the input is not eligible for the lossy search or a step fails.
+pub fn palette_trial(input: &[u8], size: u16, dither: bool) -> Option<Candidate> {
+    let (decoded, facts) = decode_png(input).ok()?;
+    let deadline = Deadline::new(None);
+    let trials = Trials::new(decoded, &facts, &deadline)?;
+    let (score, quantized) = trials.run(size, dither, &deadline).ok()??;
+    let bytes = encode(input, trials.width, trials.height, quantized, &deadline).ok()??;
+    Some(Candidate { bytes, score })
 }
 
 fn quantize(image: ImageRef<'_, Srgb<u8>>, size: u16, dither: bool) -> Option<Quantized> {

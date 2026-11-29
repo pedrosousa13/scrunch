@@ -131,10 +131,10 @@ A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped ro
   - Next to Show in menu bar, say how to get back: "When the icon is hidden, open Scrunch again to see Settings." Opening the app again (Finder, Spotlight, `open -a`) opens Settings (#23).
   - When both are off, show a one-line confirmation that explains how to get back.
   - With Show in Dock off, the Dock icon shows only while onboarding or Settings is open.
-- **Quality.** Three preset cards: Lossless, Balanced (selected), Smallest. Each shows its result for the same 2.4 MB screenshot (1.6 MB, 380 KB, 240 KB). The selected card has an accent ring and a light accent fill. Below: "How Scrunch picks the size" in plain words, the "Text in screenshots stays sharp" switch, and Open Advanced.
+- **Quality.** Three preset cards: Lossless, Balanced (selected), Smallest. Each shows its result for the same screenshot, measured on the `dark@2x.png` fixture (291 KB as drawn): Lossless 181 KB, Balanced 77 KB, Smallest 66 KB (#29; Balanced at its current threshold of 85, see [the calibration benchmark](../benchmarks/2026-11-29-balanced-calibration.md)). The selected card has an accent ring and a light accent fill. Below: "How Scrunch picks the size" in plain words, the "Text in screenshots stays sharp" switch, and Open Advanced.
 - **Formats.** "When you copy": a format popup per kind of image. "When you paste": "Give each app the best format it accepts" and the format per app.
 - **Apps.** Per-app rules: Optimize, Skip, or another preset. Add and remove buttons. Note: "Password managers and content marked private are always skipped."
-- **Advanced.** Visual target (90), Maximum size (No limit), Remove location (on), Keep other metadata (off), Keep history, Maximum stored, Check for updates (off). Technical names, such as SSIMULACRA2, appear only here.
+- **Advanced.** Visual target (85), Maximum size (No limit), Remove location (on), Keep other metadata (off), Keep history, Maximum stored, Check for updates (off). Technical names, such as SSIMULACRA2, appear only here.
   - Keep history: 1 day, 7 days (default), 30 days, Until I clear it, Off. One control for History and Restore (#24).
   - Maximum stored: 100 MB, 500 MB (default), 1 GB, 5 GB. The oldest entries go first.
 - **About.** Icon, name, version, the privacy promise in two rows, Acknowledgements and Website.
@@ -160,6 +160,7 @@ The approved mockups came before these changes. Build from this note, not from t
 - **Settings > Advanced.** "Keep originals for: 7 days" is replaced by "Keep history" and "Maximum stored" (#24).
 - **Onboarding finish.** Tell the user to choose "Always Allow", not "Allow" (#22).
 - **History rows** show the format; the mock's Recent rows do not. Recent stays as in the mock.
+- **Settings > Quality cards.** The mock's cards still show the old synthetic sizes. The measured sizes in the Quality section of this note win.
 
 ## Copy rules
 
