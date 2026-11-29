@@ -90,8 +90,16 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
         }
     }
 
-    func optimize(_ image: Data, quality: String, reply: @escaping @Sendable (Data?, String?, String?) -> Void) {
-        answer(reply) { self.real.optimize(image, quality: quality, reply: reply) }
+    func optimize(_ image: Data, quality: String, budgetMilliseconds: Int, reply: @escaping @Sendable (Data?, String?, String?) -> Void) {
+        answer(reply) { self.real.optimize(image, quality: quality, budgetMilliseconds: budgetMilliseconds, reply: reply) }
+    }
+
+    func cancelOptimize(reply: @escaping @Sendable () -> Void) {
+        real.cancelOptimize(reply: reply)
+    }
+
+    func optimizeFast(_ image: Data, reply: @escaping @Sendable (Data?, String?, String?) -> Void) {
+        answer(reply) { self.real.optimizeFast(image, reply: reply) }
     }
 
     func convert(_ image: Data, format: String, quality: String, reply: @escaping @Sendable (Data?, String?) -> Void) {
@@ -144,6 +152,25 @@ extension XPCEngineTests {
         }
         #expect(smaller.count < Fixture.compressible.count)
         #expect(try await engine.optimize(Fixture.minimal, quality: .balanced) == .unchanged(.alreadyOptimal))
+    }
+
+    @Test func theBudgetReachesTheEngine() async throws {
+        let engine = InProcessHelper().engine()
+
+        let outcome = try await engine.optimize(Fixture.compressible, quality: .lossless, budget: .zero)
+
+        #expect(outcome == .unchanged(.outOfTime))
+    }
+
+    @Test func theFastTierShrinksAPNGLosslesslyAndLeavesAJPEG() async throws {
+        let engine = InProcessHelper().engine()
+
+        guard case let .smaller(smaller) = try await engine.optimizeFast(Fixture.compressible) else {
+            Issue.record("expected a smaller PNG")
+            return
+        }
+        #expect(try await engine.decode(smaller) == engine.decode(Fixture.compressible))
+        #expect(try await engine.optimizeFast(Fixture.photoJPEG) == .unchanged(.alreadyOptimal))
     }
 
     @Test func theQualityPresetReachesTheEngine() async throws {
@@ -203,6 +230,23 @@ extension XPCEngineTests {
     }
 }
 
+extension XPCEngineTests {
+    @Test func cancellingASearchEndsItInTheHelperSoTheNextRequestStartsAtOnce() async throws {
+        // The helper never exits, so without ending the search the next request waits until
+        // the search has used its budget.
+        let engine = InProcessHelper().engine(helperWatchdog: .seconds(30))
+        let image = Fixture.screenshot
+        let task = Task { try await engine.optimize(image, quality: .smallest) }
+        try await Task.sleep(for: .milliseconds(100))
+        task.cancel()
+        await #expect(throws: EngineFailure.cancelled) { try await task.value }
+
+        let start = ContinuousClock.now
+        _ = try await engine.optimizeFast(Fixture.compressible)
+        #expect(ContinuousClock.now - start < .milliseconds(400))
+    }
+}
+
 /// Stands in for the helper process, which serves every connection: a conversion stalls for
 /// `stall`, anything else answers at once. Records each request that reaches it on another
 /// connection while a stalled conversion is still running, which in the real helper would queue
@@ -236,7 +280,16 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
         }
     }
 
-    func optimize(_ image: Data, quality: String, reply: @escaping @Sendable (Data?, String?, String?) -> Void) {
+    func optimize(_ image: Data, quality: String, budgetMilliseconds: Int, reply: @escaping @Sendable (Data?, String?, String?) -> Void) {
+        _ = arrive()
+        reply(nil, UnchangedReason.alreadyOptimal.rawValue, nil)
+    }
+
+    func cancelOptimize(reply: @escaping @Sendable () -> Void) {
+        reply()
+    }
+
+    func optimizeFast(_ image: Data, reply: @escaping @Sendable (Data?, String?, String?) -> Void) {
         _ = arrive()
         reply(nil, UnchangedReason.alreadyOptimal.rawValue, nil)
     }

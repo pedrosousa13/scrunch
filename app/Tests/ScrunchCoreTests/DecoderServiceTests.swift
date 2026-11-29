@@ -1,4 +1,5 @@
 import Foundation
+import ScrunchDecoderProtocol
 import ScrunchDecoderService
 import Synchronization
 import Testing
@@ -31,5 +32,34 @@ import Testing
         try await Task.sleep(for: .milliseconds(400))
 
         #expect(overruns.value == 0)
+    }
+
+    /// Runs `optimize` on `service` with the whole budget, and returns its reply.
+    static func optimize(_ image: Data, on service: DecoderService) async -> (Data?, String?, String?) {
+        await withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                let budget = Int(DecoderHelper.optimizerBudget / .milliseconds(1))
+                service.optimize(image, quality: QualityPreset.smallest.rawValue, budgetMilliseconds: budget) {
+                    done.resume(returning: ($0, $1, $2))
+                }
+            }
+        }
+    }
+
+    @Test func cancelOptimizeEndsTheSearchInFlightButNoLaterOne() async throws {
+        let service = DecoderService()
+        let start = ContinuousClock.now
+        async let search = Self.optimize(Fixture.screenshot, on: service)
+        try await Task.sleep(for: .milliseconds(100))
+
+        await withCheckedContinuation { done in service.cancelOptimize { done.resume() } }
+        let (data, reason, error) = await search
+
+        // Uncancelled, the search runs the whole budget.
+        #expect(ContinuousClock.now - start < DecoderHelper.optimizerBudget / 2)
+        #expect(data == nil && error == nil)
+        #expect(reason == UnchangedReason.outOfTime.rawValue)
+        let (later, _, _) = await Self.optimize(Fixture.compressible, on: service)
+        #expect(later.map { $0.count < Fixture.compressible.count } == true)
     }
 }

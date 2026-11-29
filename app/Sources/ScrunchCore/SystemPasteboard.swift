@@ -61,9 +61,9 @@ public actor SystemPasteboard: Pasteboard {
 
     public func replaceImage(
         _ data: Data, type: ImageType, promising promise: PromisedFormats?, ifChangeCountIs changeCount: Int
-    ) -> Bool {
+    ) -> Int? {
         guard pasteboard.changeCount == changeCount, let items = pasteboard.pasteboardItems else {
-            return false
+            return nil
         }
         let imageIndex = imageItem()?.index
         let copies = items.enumerated().map { index, item in
@@ -83,7 +83,7 @@ public actor SystemPasteboard: Pasteboard {
             return copy
         }
         // Reading the items can run the source app's lazy data providers; check again.
-        guard pasteboard.changeCount == changeCount, !Task.isCancelled else { return false }
+        guard pasteboard.changeCount == changeCount, !Task.isCancelled else { return nil }
         promise?.prepare()
         let written = pasteboard.clearContents()
         #if DEBUG
@@ -94,7 +94,7 @@ public actor SystemPasteboard: Pasteboard {
         // the one `clearContents()` returned (`writeObjects` does not change it), so a copy made
         // by another app in between is never taken for this write.
         lastWrite.withLock { $0 = promise.map { LastWrite(promise: $0, changeCount: written) } }
-        return true
+        return written
     }
 
     /// For quitting: puts every type Scrunch promised on the clipboard, with what is ready and

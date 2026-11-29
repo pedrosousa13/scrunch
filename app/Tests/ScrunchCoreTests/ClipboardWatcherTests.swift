@@ -16,6 +16,8 @@ final class FakePollTimer: PollTimer {
 final class ControlledRun {
     private(set) var sourceApps: [String?] = []
     private(set) var sawCancellation = false
+    /// What a cancelled run returns: `.replaced` when it wrote before it was cancelled.
+    var outcomeWhenCancelled = ClipboardOutcome.cancelled
     private var pending: [CheckedContinuation<Void, Never>] = []
 
     func callAsFunction(_ sourceApp: String?) async -> ClipboardOutcome {
@@ -23,7 +25,7 @@ final class ControlledRun {
         await withCheckedContinuation { pending.append($0) }
         if Task.isCancelled {
             sawCancellation = true
-            return .cancelled
+            return outcomeWhenCancelled
         }
         return .unchanged(size: 1, reason: .alreadyOptimal)
     }
@@ -174,6 +176,21 @@ final class WatcherHarness {
         #expect(h.outcomes.isEmpty)
         #expect(!h.timer.isStarted)
         #expect(!h.watcher.isRunning)
+    }
+
+    @Test func aWriteMadeBeforeStoppingIsStillReported() async {
+        let h = WatcherHarness()
+        h.run.outcomeWhenCancelled = .replaced(before: 100, after: 60)
+        h.watcher.start()
+        h.changeCount += 1
+        h.timer.fire()
+        await h.settle()
+
+        h.watcher.stop()
+        h.run.finish()
+        await h.settle()
+
+        #expect(h.outcomes == [.replaced(before: 100, after: 60)])
     }
 
     @Test func anAutomaticRunHoldsTheSharedGate() async {

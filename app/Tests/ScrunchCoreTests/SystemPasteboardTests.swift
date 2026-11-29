@@ -81,7 +81,7 @@ final class CopyWhileProviding: NSObject, NSPasteboardItemDataProvider {
             #expect(read.data == Fixture.photoJPEG)
             let written = await pasteboard.replaceImage(Data([1, 2]), type: .jpeg, ifChangeCountIs: read.changeCount)
 
-            #expect(written)
+            #expect(written == nsPasteboard.changeCount)
             let replaced = try #require(nsPasteboard.pasteboardItems?.first)
             #expect(replaced.data(forType: .init("public.jpeg")) == Data([1, 2]))
             #expect(replaced.data(forType: .tiff) == nil)
@@ -97,7 +97,7 @@ final class CopyWhileProviding: NSObject, NSPasteboardItemDataProvider {
 
             let written = await pasteboard.replaceImage(Fixture.minimal, type: .png, ifChangeCountIs: nsPasteboard.changeCount)
 
-            #expect(written)
+            #expect(written == nsPasteboard.changeCount)
             let items = try #require(nsPasteboard.pasteboardItems)
             #expect(items.count == 1)
             let item = items[0]
@@ -120,7 +120,7 @@ final class CopyWhileProviding: NSObject, NSPasteboardItemDataProvider {
             let written = await SystemPasteboard(name: nsPasteboard.name)
                 .replaceImage(Fixture.minimal, type: .png, ifChangeCountIs: seen)
 
-            #expect(!written)
+            #expect(written == nil)
             #expect(nsPasteboard.string(forType: .string) == "copied meanwhile")
             #expect(nsPasteboard.data(forType: .png) == nil)
         }
@@ -137,7 +137,7 @@ final class CopyWhileProviding: NSObject, NSPasteboardItemDataProvider {
             let written = await SystemPasteboard(name: nsPasteboard.name)
                 .replaceImage(Fixture.minimal, type: .png, ifChangeCountIs: seen)
 
-            #expect(!written)
+            #expect(written == nil)
             #expect(nsPasteboard.string(forType: .string) == "copied meanwhile")
             #expect(nsPasteboard.data(forType: .png) == nil)
             withExtendedLifetime(provider) {}

@@ -13,7 +13,8 @@ import ScrunchDecoderProtocol
 /// fails after `timeout`, and the helper exits when a request runs past
 /// `DecoderHelper.watchdogTimeout`. XPC runs one helper process per app, so after a timeout or a
 /// cancellation the next request waits until that helper has answered everything sent to it,
-/// or has exited and a fresh one starts. launchd relaunches a service no sooner than 10 s after
+/// or has exited and a fresh one starts. A cancelled `optimize` also asks the helper to end its
+/// search, so that wait is short (#28). launchd relaunches a service no sooner than 10 s after
 /// its previous launch, so that can add a few seconds when the helper got stuck soon after it
 /// started.
 public final class XPCEngine: Engine, @unchecked Sendable {
@@ -53,19 +54,29 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         stuck?.connection.invalidate()
     }
 
-    public func optimize(_ image: Data, quality: QualityPreset) async throws(EngineFailure) -> OptimizeOutcome {
+    public func optimize(_ image: Data, quality: QualityPreset, budget: Duration) async throws(EngineFailure) -> OptimizeOutcome {
+        let milliseconds = Int(budget / .milliseconds(1))
+        return try await call(endsSearchWhenCancelled: true) { helper, finish in
+            helper.optimize(image, quality: quality.rawValue, budgetMilliseconds: milliseconds) { Self.finish(finish, $0, $1, $2) }
+        }
+    }
+
+    public func optimizeFast(_ image: Data) async throws(EngineFailure) -> OptimizeOutcome {
         try await call { helper, finish in
-            helper.optimize(image, quality: quality.rawValue) { data, reason, error in
-                if let error {
-                    finish(.failure(.rejected(error)))
-                } else if let data {
-                    finish(.success(.smaller(data)))
-                } else if let reason = reason.flatMap(UnchangedReason.init(rawValue:)) {
-                    finish(.success(.unchanged(reason)))
-                } else {
-                    finish(.failure(.rejected("the decoder sent no image and no reason")))
-                }
-            }
+            helper.optimizeFast(image) { Self.finish(finish, $0, $1, $2) }
+        }
+    }
+
+    /// Finishes an `optimize` or `optimizeFast` request with the helper's reply.
+    private static func finish(_ finish: Finish<OptimizeOutcome>, _ data: Data?, _ reason: String?, _ error: String?) {
+        if let error {
+            finish(.failure(.rejected(error)))
+        } else if let data {
+            finish(.success(.smaller(data)))
+        } else if let reason = reason.flatMap(UnchangedReason.init(rawValue:)) {
+            finish(.success(.unchanged(reason)))
+        } else {
+            finish(.failure(.rejected("the decoder sent no image and no reason")))
         }
     }
 
@@ -136,7 +147,11 @@ public final class XPCEngine: Engine, @unchecked Sendable {
 
     /// Sends one request and waits for its reply, a connection error, the timeout or the
     /// cancellation of the calling task, whichever comes first.
+    /// - Parameter endsSearchWhenCancelled: on cancellation, also ask the helper to end its
+    ///   `optimize` search, so it is idle again in a moment rather than when the budget runs
+    ///   out (#28).
     private func call<T: Sendable>(
+        endsSearchWhenCancelled: Bool = false,
         _ send: (DecoderXPC, @escaping Finish<T>) -> Void
     ) async throws(EngineFailure) -> T {
         let connection = try await connection()
@@ -163,7 +178,9 @@ public final class XPCEngine: Engine, @unchecked Sendable {
                 send(helper, finish)
             }
         } onCancel: { [weak self] in
-            if once.resume(.failure(.cancelled)) { self?.retire(id, requestStart: start) }
+            guard once.resume(.failure(.cancelled)) else { return }
+            self?.retire(id, requestStart: start)
+            if endsSearchWhenCancelled { self?.cancelSearches() }
         }
         return try result.get()
     }
@@ -228,6 +245,20 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         }
         // No connection opens while one is stuck, so there is none to replace; never leak one.
         replaced?.connection.invalidate()
+    }
+
+    /// Asks the helper to end its `optimize` searches. The retired connection stays the safety
+    /// net: the next request still waits until its helper is idle, which this only hastens.
+    /// Sent on a connection of its own, because the helper answers one connection's requests
+    /// in order, so on the busy one it would wait for the search (#28).
+    private func cancelSearches() {
+        // NSXPCConnection is thread-safe; it is only invalidated from the reply handlers.
+        nonisolated(unsafe) let connection = makeConnection()
+        connection.remoteObjectInterface = NSXPCInterface(with: DecoderXPC.self)
+        connection.resume()
+        let proxy = connection.remoteObjectProxyWithErrorHandler { _ in connection.invalidate() }
+        guard let helper = proxy as? DecoderXPC else { return connection.invalidate() }
+        helper.cancelOptimize { connection.invalidate() }
     }
 
     /// The helper answered a request on this connection, or the connection failed.

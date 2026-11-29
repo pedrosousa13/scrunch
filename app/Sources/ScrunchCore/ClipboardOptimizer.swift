@@ -1,6 +1,9 @@
 import Foundation
+import ScrunchDecoderProtocol
 
 public enum ClipboardOutcome: Equatable, Sendable {
+    /// The clipboard holds a smaller image. `before` is the size of the original copy and `after`
+    /// the size at the end of the run: with two tiers (#28), the final result, never both.
     case replaced(before: Int, after: Int)
     /// The engine left the image as it was, for this reason; the pasteboard is untouched.
     case unchanged(size: Int, reason: UnchangedReason)
@@ -23,16 +26,25 @@ public struct ClipboardOptimizer: Sendable {
     private let pasteboard: any Pasteboard
     private let engine: any Engine
     private let pasteContext: PasteContext?
+    private let clock: RunClock
+
+    /// How often the final search checks for a new copy, which cancels it.
+    public static let copyCheckInterval: Duration = .milliseconds(100)
 
     /// - Parameters:
     ///   - engine: in the app, an `XPCEngine`, so clipboard bytes are parsed only in the
     ///     sandboxed decoder helper.
     ///   - pasteContext: when set, every format is promised instead of written, made for
     ///     the app that pastes them (`PromisedFormats`).
-    public init(pasteboard: any Pasteboard, engine: any Engine, pasteContext: PasteContext? = nil) {
+    ///   - clock: times the run's budget and the checks for a new copy.
+    public init(
+        pasteboard: any Pasteboard, engine: any Engine, pasteContext: PasteContext? = nil,
+        clock: some Clock<Duration> = ContinuousClock()
+    ) {
         self.pasteboard = pasteboard
         self.engine = engine
         self.pasteContext = pasteContext
+        self.clock = RunClock(clock)
     }
 
     /// Automatic mode: optimizes only when `ClipboardPolicy` allows it.
@@ -44,47 +56,134 @@ public struct ClipboardOptimizer: Sendable {
         }
     }
 
-    /// Optimizes the image on the pasteboard. When the calling task is cancelled, nothing is written.
+    /// Optimizes the image on the pasteboard in two tiers (#28). First a fast lossless result
+    /// goes on the clipboard, when one is smaller. Then the full search for `quality` runs on the
+    /// original with what is left of `DecoderHelper.optimizerBudget` since the run started, and
+    /// its result replaces the fast one only when it is smaller. A new copy cancels the search.
+    /// The outcome counts the run once, from the original to what the clipboard holds at the
+    /// end. When the calling task is cancelled, nothing more is written.
     public func run(quality: QualityPreset) async -> ClipboardOutcome {
         await run(quality: quality, ifChangeCountIs: nil)
     }
 
     /// - Parameter expected: the change count the policy checked; a newer copy is left alone.
     private func run(quality: QualityPreset, ifChangeCountIs expected: Int?) async -> ClipboardOutcome {
+        let start = clock.elapsed()
         guard let image = await pasteboard.readImage() else { return .noImage }
-        let (input, changeCount) = (image.data, image.changeCount)
-        if let expected, changeCount != expected { return .clipboardChanged }
-
-        let result: Result<OptimizeOutcome, EngineFailure>
-        do throws(EngineFailure) {
-            result = .success(try await engine.optimize(input, quality: quality))
-        } catch {
-            result = .failure(error)
+        let input = image.data
+        if let expected, image.changeCount != expected { return .clipboardChanged }
+        var opaque: Bool?
+        func promise(_ optimized: Data) async -> PromisedFormats? {
+            guard let pasteContext else { return nil }
+            if opaque == nil { opaque = await isOpaque(image) }
+            return PromisedFormats(
+                original: input, copied: image.type, optimized: optimized, opaque: opaque ?? false,
+                quality: quality, engine: engine, context: pasteContext
+            )
         }
 
-        if Task.isCancelled { return .cancelled }
-        switch result {
-        case let .failure(failure):
-            return .failed(reason: failure.reason)
-        case let .success(.unchanged(reason)):
-            return .unchanged(size: input.count, reason: reason)
-        case let .success(.smaller(optimized)):
-            let promise = await promisedFormats(original: image, optimized: optimized, quality: quality)
-            guard await pasteboard.replaceImage(optimized, type: image.type, promising: promise, ifChangeCountIs: changeCount) else {
-                return .clipboardChanged
+        // Tier 1: what the clipboard holds after it, and the change count to write over. A JPEG
+        // has no fast step. A failed fast step leaves the final search to try.
+        var current = (size: input.count, changeCount: image.changeCount)
+        if image.type == .png {
+            switch await outcome(of: { () async throws(EngineFailure) in try await engine.optimizeFast(input) }) {
+            case .cancelled: return .cancelled
+            case .failed, .unchanged: break
+            case let .smaller(fast):
+                let promise = await promise(fast)
+                guard let written = await pasteboard.replaceImage(fast, type: image.type, promising: promise, ifChangeCountIs: current.changeCount) else {
+                    return .clipboardChanged
+                }
+                current = (fast.count, written)
             }
-            return .replaced(before: input.count, after: optimized.count)
+        }
+        let firstWrite = current.size < input.count ? ClipboardOutcome.replaced(before: input.count, after: current.size) : nil
+
+        // Tier 2: the full search, on the original, with the time left since the run started. Its
+        // result is dropped when it is not smaller than what tier 1 left; a new copy cancels it.
+        // The helper takes whole milliseconds, so less than 1 ms left is no time left.
+        let left = DecoderHelper.optimizerBudget - (clock.elapsed() - start)
+        guard left >= .milliseconds(1) else { return firstWrite ?? .unchanged(size: input.count, reason: .outOfTime) }
+        let final = await cancellingOnNewCopy(since: current.changeCount) { () async throws(EngineFailure) in
+            try await engine.optimize(input, quality: quality, budget: left)
+        }
+        if case let .smaller(optimized)? = final, optimized.count < current.size {
+            let promise = await promise(optimized)
+            if await pasteboard.replaceImage(optimized, type: image.type, promising: promise, ifChangeCountIs: current.changeCount) != nil {
+                return .replaced(before: input.count, after: optimized.count)
+            }
+            return firstWrite ?? .clipboardChanged
+        }
+        if let firstWrite { return firstWrite }
+        switch final {
+        case nil: return .clipboardChanged
+        case .cancelled: return .cancelled
+        case let .failed(reason): return .failed(reason: reason)
+        case let .unchanged(reason): return .unchanged(size: input.count, reason: reason)
+        // The engine never returns an image that is not smaller than the input.
+        case .smaller: return .unchanged(size: input.count, reason: .alreadyOptimal)
         }
     }
 
-    /// Every format the image can be pasted as, when there is a paste context. A PNG whose
-    /// transparency is unknown is not promised as a JPEG.
-    private func promisedFormats(original: ClipboardImage, optimized: Data, quality: QualityPreset) async -> PromisedFormats? {
-        guard let pasteContext else { return nil }
-        let opaque = original.type == .jpeg ? true : ((try? await engine.isOpaque(original.data)) ?? false)
-        return PromisedFormats(
-            original: original.data, copied: original.type, optimized: optimized, opaque: opaque,
-            quality: quality, engine: engine, context: pasteContext
-        )
+    /// What one engine request gave, with a cancelled calling task taking precedence.
+    private enum RequestOutcome {
+        case smaller(Data)
+        case unchanged(UnchangedReason)
+        case failed(String)
+        case cancelled
+    }
+
+    private func outcome(of request: () async throws(EngineFailure) -> OptimizeOutcome) async -> RequestOutcome {
+        let result: Result<OptimizeOutcome, EngineFailure>
+        do throws(EngineFailure) {
+            result = .success(try await request())
+        } catch {
+            result = .failure(error)
+        }
+        if Task.isCancelled { return .cancelled }
+        switch result {
+        case let .failure(failure): return .failed(failure.reason)
+        case let .success(.unchanged(reason)): return .unchanged(reason)
+        case let .success(.smaller(data)): return .smaller(data)
+        }
+    }
+
+    /// Runs `request` while checking the pasteboard every `copyCheckInterval`. When its change
+    /// count moves past `changeCount`, cancels the request and returns nil.
+    private func cancellingOnNewCopy(
+        since changeCount: Int,
+        _ request: @escaping @Sendable () async throws(EngineFailure) -> OptimizeOutcome
+    ) async -> RequestOutcome? {
+        await withTaskGroup(of: RequestOutcome?.self) { group in
+            group.addTask { await outcome(of: request) }
+            group.addTask {
+                while (try? await clock.sleep(Self.copyCheckInterval)) != nil {
+                    if await pasteboard.changeCount != changeCount { return nil }
+                }
+                return .cancelled
+            }
+            let first = await group.next() ?? .cancelled
+            group.cancelAll()
+            return first
+        }
+    }
+
+    /// Whether every pixel is opaque, so the image can be promised as a JPEG. A PNG whose
+    /// transparency is unknown is taken as not opaque.
+    private func isOpaque(_ image: ClipboardImage) async -> Bool {
+        image.type == .jpeg ? true : ((try? await engine.isOpaque(image.data)) ?? false)
+    }
+}
+
+/// The parts of a `Clock` a run uses, so any clock can be injected.
+private struct RunClock: Sendable {
+    /// Time since the clock was injected.
+    let elapsed: @Sendable () -> Duration
+    let sleep: @Sendable (Duration) async throws -> Void
+
+    init<C: Clock<Duration>>(_ clock: C) {
+        let origin = clock.now
+        elapsed = { origin.duration(to: clock.now) }
+        sleep = { try await clock.sleep(for: $0) }
     }
 }

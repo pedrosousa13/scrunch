@@ -17,6 +17,9 @@ mod jpeg_encode;
 mod png_search;
 mod score;
 
+use std::sync::Arc;
+
+pub use budget::Cancellation;
 use budget::Deadline;
 pub use convert::{convert, is_opaque};
 
@@ -288,7 +291,22 @@ pub(crate) fn decode_png(input: &[u8]) -> Result<(DecodedImage, PngFacts), Engin
 /// and the report says why.
 #[uniffi::export]
 pub fn optimize(input: Vec<u8>, options: OptimizeOptions) -> Result<OptimizeResult, EngineError> {
-    let deadline = Deadline::new(options.time_budget_ms.map(std::time::Duration::from_millis));
+    optimize_cancellable(input, options, Cancellation::new())
+}
+
+/// Like [`optimize`], but `cancellation` can end the search early from another thread (#28).
+/// A cancelled search returns the input unchanged, out of time, whatever it found so far: the
+/// caller no longer wants it.
+#[uniffi::export]
+pub fn optimize_cancellable(
+    input: Vec<u8>,
+    options: OptimizeOptions,
+    cancellation: Arc<Cancellation>,
+) -> Result<OptimizeResult, EngineError> {
+    let deadline = Deadline::cancellable(
+        options.time_budget_ms.map(std::time::Duration::from_millis),
+        cancellation,
+    );
     let target = options.quality.min_score();
     let (format, search) = if input.starts_with(PNG_SIGNATURE) {
         (
@@ -303,11 +321,39 @@ pub fn optimize(input: Vec<u8>, options: OptimizeOptions) -> Result<OptimizeResu
     } else {
         return Err(EngineError::UnsupportedFormat);
     };
+    Ok(smallest(input, format, search, &deadline))
+}
+
+/// The first tier of a clipboard optimization (#28): a fast, lossless result, whatever the
+/// quality preset, with no SSIMULACRA2 search; [`optimize`] is the second tier. A PNG gets one
+/// fast oxipng compression. A JPEG has no fast lossless step, so it comes back unchanged.
+/// Never returns anything larger than the input.
+#[uniffi::export]
+pub fn optimize_fast(input: Vec<u8>) -> Result<OptimizeResult, EngineError> {
+    let (format, search) = if input.starts_with(PNG_SIGNATURE) {
+        (ImageFormat::Png, png_search::fast(&input)?)
+    } else if input.starts_with(jpeg::JPEG_SIGNATURE) {
+        (ImageFormat::Jpeg, Search::default())
+    } else {
+        return Err(EngineError::UnsupportedFormat);
+    };
+    // No budget: the fast tier is never cut short.
+    Ok(smallest(input, format, search, &Deadline::new(None)))
+}
+
+/// The smallest candidate that is smaller than the input, or the input and why it stays.
+fn smallest(
+    input: Vec<u8>,
+    format: ImageFormat,
+    search: Search,
+    deadline: &Deadline,
+) -> OptimizeResult {
     let input_size = input.len() as u64;
+    // A cancelled search's result is no longer wanted.
     let best = search
         .candidates
         .into_iter()
-        .filter(|c| c.bytes.len() < input.len())
+        .filter(|c| c.bytes.len() < input.len() && !deadline.cancelled())
         .min_by_key(|c| c.bytes.len());
     let report =
         |output_size: u64, score: f64, unchanged_reason: Option<UnchangedReason>| OptimizeReport {
@@ -318,7 +364,7 @@ pub fn optimize(input: Vec<u8>, options: OptimizeOptions) -> Result<OptimizeResu
             changed: unchanged_reason.is_none(),
             unchanged_reason,
         };
-    Ok(match best {
+    match best {
         Some(best) => OptimizeResult {
             report: report(best.bytes.len() as u64, best.score, None),
             bytes: best.bytes,
@@ -326,7 +372,7 @@ pub fn optimize(input: Vec<u8>, options: OptimizeOptions) -> Result<OptimizeResu
         None => {
             let reason = if search.encode_failed {
                 UnchangedReason::EncodeFailed
-            } else if deadline.cut_short() {
+            } else if deadline.cut_short() || deadline.cancelled() {
                 UnchangedReason::OutOfTime
             } else {
                 UnchangedReason::AlreadyOptimal
@@ -336,5 +382,5 @@ pub fn optimize(input: Vec<u8>, options: OptimizeOptions) -> Result<OptimizeResu
                 report: report(input_size, 100.0, Some(reason)),
             }
         }
-    })
+    }
 }

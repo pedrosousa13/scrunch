@@ -44,8 +44,11 @@ public enum EngineFailure: Error, Equatable, Sendable {
 /// The image engine as the app sees it. The app's implementation is `XPCEngine`, so untrusted
 /// bytes are only ever parsed in the sandboxed decoder helper, never in the app process.
 public protocol Engine: Sendable {
-    /// Shrinks a PNG or JPEG as far as `quality` allows, keeping its format.
-    func optimize(_ image: Data, quality: QualityPreset) async throws(EngineFailure) -> OptimizeOutcome
+    /// Shrinks a PNG or JPEG as far as `quality` allows within `budget`, keeping its format.
+    func optimize(_ image: Data, quality: QualityPreset, budget: Duration) async throws(EngineFailure) -> OptimizeOutcome
+    /// The first tier (#28): a fast, lossless result, whatever the preset, with no quality search.
+    /// A JPEG stays as it is.
+    func optimizeFast(_ image: Data) async throws(EngineFailure) -> OptimizeOutcome
     /// The smallest image in `format` that meets `quality`, converted from the other format when
     /// needed. Unlike `optimize`, the result may be larger than the input.
     func convert(_ image: Data, to format: ImageType, quality: QualityPreset) async throws(EngineFailure) -> Data
@@ -53,4 +56,11 @@ public protocol Engine: Sendable {
     func isOpaque(_ image: Data) async throws(EngineFailure) -> Bool
     /// Decodes the first frame of an image to RGBA8.
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage
+}
+
+extension Engine {
+    /// With the whole budget, `DecoderHelper.optimizerBudget`.
+    public func optimize(_ image: Data, quality: QualityPreset) async throws(EngineFailure) -> OptimizeOutcome {
+        try await optimize(image, quality: quality, budget: DecoderHelper.optimizerBudget)
+    }
 }

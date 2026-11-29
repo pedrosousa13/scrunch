@@ -12,7 +12,7 @@ Scrunch runs all day in the menu bar and changes what the user pastes. A slow re
 
 The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 (Retina 1440 × 900) screenshot, 2.4 MB, RGBA. The budgets are for a release build on Apple Silicon.
 
-- **Two tiers for an automatic clipboard PNG optimization (#28).** A first result is on the clipboard within 150 ms of the copy. The final result is on the clipboard within 1 s. If nothing fast is smaller, the original stays until the final result is ready.
+- **150 ms to first result, 1 s to final result (#28).** A clipboard optimization of a PNG runs in two tiers; a JPEG has no fast tier and gets only the final result. A fast lossless result is on the clipboard within 150 ms of the copy. The final result of the preset's search is on the clipboard within 1 s. If nothing fast is smaller, the original stays until the final result is ready. The final result replaces the first one only when it is smaller and the clipboard did not change after the first write.
 - **Idle uses about 0% CPU.** The clipboard check compares only the pasteboard change count, every 300 ms. It reads nothing else unless the count changed.
 - **No engine work or pasteboard I/O on the main thread.** The one exception is a paste that asks for a promised format (#7). That paste waits at most 300 ms, then gets the best result already made, or the original.
 - **Each feature brief states its own budget.** A brief without a budget is not ready for an agent.

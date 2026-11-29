@@ -12,6 +12,8 @@ import Synchronization
 public final class DecoderService: NSObject, DecoderXPC, Sendable {
     private let watchdog: Duration
     private let onOverrun: @Sendable () -> Void
+    /// The `optimize` searches running now, for `cancelOptimize` to end (#28).
+    private let searches = Mutex<[ObjectIdentifier: Cancellation]>([:])
 
     /// - Parameter onOverrun: called when a request runs past `watchdog`; exits the helper.
     public init(
@@ -29,25 +31,52 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         connection.resume()
     }
 
-    public func optimize(_ image: Data, quality: String, reply: @escaping @Sendable (Data?, String?, String?) -> Void) {
+    public func optimize(
+        _ image: Data, quality: String, budgetMilliseconds: Int, reply: @escaping @Sendable (Data?, String?, String?) -> Void
+    ) {
         watched {
             guard let preset = QualityPreset(rawValue: quality) else {
                 reply(nil, nil, "unknown quality preset \(quality)")
                 return
             }
             do {
-                let budget = UInt64(DecoderHelper.optimizerBudget / .milliseconds(1))
+                // Never more than the watchdog allows for.
+                let most = Int(DecoderHelper.optimizerBudget / .milliseconds(1))
+                let budget = UInt64(min(max(budgetMilliseconds, 0), most))
                 let options = OptimizeOptions(quality: preset.engineQuality, timeBudgetMs: budget)
-                let result = try ScrunchEngine.optimize(input: image, options: options)
-                if result.report.changed {
-                    reply(result.bytes, nil, nil)
-                } else {
-                    let reason = ScrunchDecoderProtocol.UnchangedReason(result.report.unchangedReason)
-                    reply(nil, reason.rawValue, nil)
-                }
+                let cancellation = Cancellation()
+                let id = ObjectIdentifier(cancellation)
+                searches.withLock { $0[id] = cancellation }
+                defer { _ = searches.withLock { $0.removeValue(forKey: id) } }
+                Self.reply(try optimizeCancellable(input: image, options: options, cancellation: cancellation), reply)
             } catch {
                 reply(nil, nil, Self.message(error))
             }
+        }
+    }
+
+    public func cancelOptimize(reply: @escaping @Sendable () -> Void) {
+        searches.withLock { $0.values.forEach { $0.cancel() } }
+        reply()
+    }
+
+    public func optimizeFast(_ image: Data, reply: @escaping @Sendable (Data?, String?, String?) -> Void) {
+        watched {
+            do {
+                Self.reply(try ScrunchEngine.optimizeFast(input: image), reply)
+            } catch {
+                reply(nil, nil, Self.message(error))
+            }
+        }
+    }
+
+    /// Replies with the smaller image, or with why the image stays as it is.
+    private static func reply(_ result: OptimizeResult, _ reply: @Sendable (Data?, String?, String?) -> Void) {
+        if result.report.changed {
+            reply(result.bytes, nil, nil)
+        } else {
+            let reason = ScrunchDecoderProtocol.UnchangedReason(result.report.unchangedReason)
+            reply(nil, reason.rawValue, nil)
         }
     }
 
@@ -166,10 +195,13 @@ extension QualityPreset {
     }
 }
 
-/// The helper's `NSXPCListener.service()` delegate.
+/// The helper's `NSXPCListener.service()` delegate. Every connection shares one service, so
+/// `cancelOptimize` on one connection reaches a search running for another (#28).
 public final class DecoderListenerDelegate: NSObject, NSXPCListenerDelegate {
+    private let service = DecoderService()
+
     public func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
-        DecoderService.configure(connection)
+        DecoderService.configure(connection, exporting: service)
         return true
     }
 }

@@ -137,6 +137,27 @@ import UniformTypeIdentifiers
         print("After a cancelled stall, the next request took \(ContinuousClock.now - next)")
     }
 
+    /// A new copy cancels the second tier; the next copy's first tier must not wait until the
+    /// cancelled search has used its budget (#28).
+    @Test func aCancelledSearchEndsInTheHelperSoTheNextRequestStartsAtOnce() async throws {
+        let png = try Self.screenshotLikePNG(width: 2880, height: 1800)
+        let next = try Self.resource("Fixtures", "compressible.png")
+        let helper = try await engine.helperProcessIDForTesting()
+        let task = Task { try await engine.optimize(png, quality: .smallest) }
+        try await Task.sleep(for: .milliseconds(200))
+        task.cancel()
+        #expect(await failure(of: { try await task.value }) == .cancelled)
+
+        let start = ContinuousClock.now
+        _ = try await engine.optimizeFast(next)
+        let waited = ContinuousClock.now - start
+        // Measured: about 30 ms; 0.5 s when the search runs on to the end of its budget.
+        #expect(waited < .milliseconds(250))
+        // The helper went idle; it was not ended and relaunched.
+        #expect(try await engine.helperProcessIDForTesting() == helper)
+        print("After a cancelled search, the next request took \(waited)")
+    }
+
     /// The engine's budget covers validation and the search, and may overrun by the one step it
     /// cannot interrupt; the helper's watchdog allows for both. Noise is the worst case for every
     /// step, and 6016 × 3384 (a 6K display) is the largest screenshot a Mac makes.
