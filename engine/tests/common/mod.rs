@@ -28,8 +28,46 @@ pub struct Rgb {
     pub pixels: Vec<u8>,
 }
 
-/// Decodes a PNG or JPEG. Panics when the bytes do not decode: every output must.
+pub fn is_webp(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP".as_slice())
+}
+
+pub fn is_avif(bytes: &[u8]) -> bool {
+    bytes.get(4..12) == Some(b"ftypavif".as_slice())
+}
+
+/// Converts a WebP or AVIF to PNG with macOS ImageIO (`sips`): a decoder independent of the
+/// engine's, and the one the apps people paste into use. Panics when it does not decode.
+pub fn to_png_with_imageio(bytes: &[u8]) -> Vec<u8> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "scrunch-engine-test-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (input, output) = (dir.join("input"), dir.join("output.png"));
+    std::fs::write(&input, bytes).unwrap();
+    let status = std::process::Command::new("sips")
+        .args(["-s", "format", "png"])
+        .arg(&input)
+        .arg("--out")
+        .arg(&output)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "sips could not decode the image");
+    let png = std::fs::read(&output).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    png
+}
+
+/// Decodes a PNG, JPEG, WebP or AVIF. Panics when the bytes do not decode: every output must.
 pub fn decode_rgb(bytes: &[u8]) -> Rgb {
+    if is_webp(bytes) || is_avif(bytes) {
+        return decode_rgb(&to_png_with_imageio(bytes));
+    }
     if bytes.starts_with(b"\x89PNG") {
         let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
         decoder.set_transformations(png::Transformations::normalize_to_color8());

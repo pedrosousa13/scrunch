@@ -1,8 +1,6 @@
 //! JPEG: decoding with the pure-Rust zune-jpeg, and re-encoding (jpegli, mozjpeg as fallback)
 //! at the lowest quality setting whose output meets the SSIMULACRA2 target.
 
-use std::time::Duration;
-
 use quantette::deps::palette::Srgb;
 use quantette::deps::palette::cast::from_component_slice;
 use zune_jpeg::JpegDecoder;
@@ -10,21 +8,16 @@ use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 
-use crate::budget::{Deadline, timed};
+use crate::budget::Deadline;
 use crate::jpeg_encode::{Image, encode};
+use crate::quality_search;
 use crate::score::Scorer;
-use crate::{Candidate, EngineError, MAX_DIMENSION, Search, check_size};
+use crate::{EngineError, MAX_DIMENSION, Search, check_size, content};
 
 /// The quality settings the search covers (libjpeg scale). Above 95 the files grow fast for
 /// little gain.
 const QUALITY_MIN: u8 = 30;
 pub(crate) const QUALITY_MAX: u8 = 95;
-/// Targets from this score up are tried at the top of the range first, since on photos jpegli
-/// needs a quality near 95 to reach a SSIMULACRA2 of 90. Lower targets start mid-range, which
-/// usually passes and saves a trial.
-const TOP_FIRST_FROM: f64 = 80.0;
-/// The search stops when the bracket around the lowest passing quality is this narrow.
-const QUALITY_PRECISION: u8 = 3;
 
 pub(crate) const JPEG_SIGNATURE: &[u8] = &[0xFF, 0xD8, 0xFF];
 
@@ -87,25 +80,31 @@ pub(crate) fn optimize(
     deadline: &Deadline,
 ) -> Result<Search, EngineError> {
     let jpeg = decode_jpeg(input)?;
-    let Some(target) = target else {
-        return Ok(Search::default());
-    };
+    let content = Some(content::classify(&jpeg.rgb, 3, jpeg.width, jpeg.height));
     let gray = match jpeg.input_colorspace {
         ColorSpace::Luma => true,
         ColorSpace::YCbCr | ColorSpace::RGB => false,
-        _ => return Ok(Search::default()),
+        _ => {
+            return Ok(Search {
+                content,
+                ..Search::default()
+            });
+        }
     };
-    let markers = metadata_segments(input);
-    Ok(search(
-        &jpeg.rgb,
-        jpeg.width,
-        jpeg.height,
-        gray,
-        &markers,
-        target,
-        input.len(),
-        deadline,
-    ))
+    let found = match target {
+        Some(target) => search(
+            &jpeg.rgb,
+            jpeg.width,
+            jpeg.height,
+            gray,
+            &metadata_segments(input),
+            target,
+            input.len(),
+            deadline,
+        ),
+        None => Search::default(),
+    };
+    Ok(Search { content, ..found })
 }
 
 /// Searches jpegli quality settings for the smallest encoding of these RGB8 pixels that meets
@@ -135,113 +134,24 @@ pub(crate) fn search(
         gray,
     };
     let pixels: &[Srgb<u8>] = from_component_slice(rgb);
-    if !deadline.allows(Duration::ZERO) {
-        return Search::default();
-    }
-    // The first two trials' encodes run alongside the metric's reference side, which takes
-    // about as long: three single-threaded jobs at once.
-    let first_mid = (QUALITY_MIN + QUALITY_MAX).div_ceil(2);
-    let (scorer, encode_time, mut prepared) = std::thread::scope(|scope| {
-        let mid = scope.spawn(|| encode(&image, first_mid, markers));
-        let top = scope.spawn(|| timed(|| encode(&image, QUALITY_MAX, markers)));
-        let scorer = Scorer::new(pixels, width, height, deadline);
-        let (top, encode_time) = top.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
-        let mid = mid.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
-        (
-            scorer,
-            encode_time,
-            vec![(QUALITY_MAX, top), (first_mid, mid)],
-        )
-    });
-    let Some(scorer) = scorer else {
-        return Search::default();
+    let qualities = quality_search::Qualities {
+        range: QUALITY_MIN..=QUALITY_MAX,
+        last_resort: None,
+        pixels: u64::from(width) * u64::from(height),
     };
-
-    // A trial is an encode, unless it was prepared above, then a decode and a score.
-    let mut score_time = Duration::ZERO;
-    let mut trial = |quality: u8| -> Trial {
-        let ready = prepared.iter().position(|(q, _)| *q == quality);
-        let estimate = score_time
-            + if ready.is_some() {
-                Duration::ZERO
-            } else {
-                encode_time
-            };
-        if !deadline.allows(estimate) {
-            return Trial::OutOfTime;
-        }
-        let encoded = match ready {
-            Some(i) => prepared.swap_remove(i).1,
-            None => encode(&image, quality, markers),
-        };
-        let Ok(bytes) = encoded else {
-            return Trial::EncodeFailed;
-        };
-        let (score, elapsed) = timed(|| {
-            let decoded = decode_jpeg(&bytes).ok()?;
+    quality_search::search(
+        qualities,
+        target,
+        size_limit,
+        deadline,
+        |quality| encode(&image, quality, markers).ok(),
+        || Scorer::new(pixels, width, height, deadline),
+        |scorer, bytes| {
+            let decoded = decode_jpeg(bytes).ok()?;
             scorer.score(from_component_slice(&decoded.rgb), deadline)
-        });
-        score_time = elapsed;
-        match score {
-            Some(score) => Trial::Scored(Candidate { bytes, score }),
-            // The output does not decode, or the budget stopped the metric.
-            None if deadline.cut_short() => Trial::OutOfTime,
-            None => Trial::EncodeFailed,
-        }
-    };
-
-    // Invariant: once something passed, hi is the lowest quality known to pass; lo is the
-    // highest known to fail, or QUALITY_MIN.
-    let (mut lo, mut hi) = (QUALITY_MIN, QUALITY_MAX);
-    let mut search = Search::default();
-    let mut best: Option<Candidate> = None;
-    let mut quality = if target < TOP_FIRST_FROM {
-        first_mid
-    } else {
-        QUALITY_MAX
-    };
-    loop {
-        let candidate = match trial(quality) {
-            Trial::Scored(candidate) => candidate,
-            Trial::OutOfTime => break,
-            Trial::EncodeFailed => {
-                search.encode_failed = true;
-                break;
-            }
-        };
-        if candidate.score >= target {
-            hi = quality;
-            if best
-                .as_ref()
-                .is_none_or(|b| candidate.bytes.len() < b.bytes.len())
-            {
-                best = Some(candidate);
-            }
-        } else {
-            lo = quality;
-            // Higher quality only makes the file bigger, and lower quality fails the target:
-            // when this failing output is already no smaller than the input, nothing can be.
-            if candidate.bytes.len() >= size_limit {
-                break;
-            }
-        }
-        quality = match best {
-            // Nothing passed yet: the top of the range is the last hope.
-            None if quality < QUALITY_MAX => QUALITY_MAX,
-            None => break,
-            Some(_) if hi - lo <= QUALITY_PRECISION => break,
-            Some(_) => lo + (hi - lo).div_ceil(2),
-        };
-    }
-    search.candidates.extend(best);
-    search
-}
-
-/// How one trial ended.
-enum Trial {
-    Scored(Candidate),
-    OutOfTime,
-    EncodeFailed,
+        },
+    )
+    .0
 }
 
 /// The input's metadata segments, to copy into the output: APP1 to APP13 and APP15 (EXIF with

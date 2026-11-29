@@ -44,6 +44,9 @@ license_file() {
 mozjpeg="$(crate_dir mozjpeg-sys)"
 libdeflate="$(crate_dir libdeflate-sys)/libdeflate"
 libdeflate_version="$(sed -n 's/^#define LIBDEFLATE_VERSION_STRING[[:space:]]*"\(.*\)"/\1/p' "$libdeflate/libdeflate.h")"
+libwebp="$(crate_dir libwebp-sys)/vendor"
+libwebp_version="$(sed -nE 's/^#define ENC_(MAJ|MIN|REV)_VERSION[[:space:]]+([0-9]+).*/\2/p' "$libwebp/src/enc/vp8i_enc.h" | paste -sd. -)"
+rav1e="$(crate_dir rav1e)"
 
 {
   cat <<EOF
@@ -64,6 +67,7 @@ Scrunch is free software under the GNU General Public License, version 3 or late
 | libjpeg-turbo (headers only) | commit $(commit libjpeg-turbo) | IJG, BSD-3-Clause, Zlib | https://github.com/libjpeg-turbo/libjpeg-turbo | jpegli's libjpeg API headers |
 | mozjpeg (built by the mozjpeg-sys crate) | mozjpeg-sys $(crate_version mozjpeg-sys) | IJG, BSD-3-Clause, Zlib | https://github.com/mozilla/mozjpeg | Fallback JPEG encode |
 | libdeflate (built by the libdeflate-sys crate) | $libdeflate_version | MIT | https://github.com/ebiggers/libdeflate | DEFLATE compression in oxipng |
+| libwebp (built by the libwebp-sys crate) | $libwebp_version, libwebp-sys $(crate_version libwebp-sys) | BSD-3-Clause | https://chromium.googlesource.com/webm/libwebp | WebP encode |
 
 ## Rust crates
 
@@ -92,6 +96,15 @@ EOF
   license_file "mozjpeg: license file of the mozjpeg-sys crate" \
     "$mozjpeg/LICENSE" "mozjpeg-sys $(crate_version mozjpeg-sys)/LICENSE"
   license_file "libdeflate: MIT" "$libdeflate/COPYING" "libdeflate-sys $(crate_version libdeflate-sys)/libdeflate/COPYING"
+  license_file "libwebp: BSD-3-Clause" "$libwebp/COPYING" "libwebp-sys $(crate_version libwebp-sys)/vendor/COPYING"
+  license_file "libwebp: patent grant" "$libwebp/PATENTS" "libwebp-sys $(crate_version libwebp-sys)/vendor/PATENTS"
+  cat <<'EOF'
+### Patent license of rav1e
+
+rav1e, the AV1 encoder behind AVIF, ships the Alliance for Open Media patent license next to its BSD-2-Clause license (listed with the other Rust crates).
+
+EOF
+  license_file "rav1e: AOMedia Patent License 1.0" "$rav1e/PATENTS" "rav1e $(crate_version rav1e)/PATENTS"
   cat <<'EOF'
 ### Rust crates
 

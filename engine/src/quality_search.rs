@@ -1,0 +1,191 @@
+//! The lossy quality search shared by the JPEG, WebP and AVIF encoders: the lowest encoder
+//! quality setting whose output meets the SSIMULACRA2 target.
+
+use std::ops::RangeInclusive;
+use std::time::Duration;
+
+use crate::budget::{Deadline, timed};
+use crate::{Candidate, Search};
+
+/// Targets from this score up are tried at the top of the range first, since on photos the
+/// encoders need a quality near the top to reach a SSIMULACRA2 of 90. Lower targets start
+/// mid-range, which usually passes and saves a trial.
+const TOP_FIRST_FROM: f64 = 80.0;
+/// The search stops when the bracket around the lowest passing quality is this narrow.
+const QUALITY_PRECISION: u8 = 3;
+
+/// Images above this many pixels encode one quality at a time: two encodes at once beside the
+/// metric's reference side take several GB near the 100 MP cap.
+const PARALLEL_MAX_PIXELS: u64 = 25_000_000;
+
+/// What the search covers.
+pub(crate) struct Qualities {
+    /// The encoder qualities bisected; lower quality means a smaller file.
+    pub range: RangeInclusive<u8>,
+    /// A quality above the range, tried once when nothing in the range meets the target.
+    pub last_resort: Option<u8>,
+    /// The image's pixel count, which decides whether encodes run in parallel.
+    pub pixels: u64,
+}
+
+/// Bisects the range for the lowest quality whose output meets `target`. When the top of the
+/// range fails, nothing in it passes, and the last resort, if any, is tried.
+///
+/// `encode` makes the output at a quality (None when the encoder fails). `reference` prepares
+/// the metric's reference side; below [`PARALLEL_MAX_PIXELS`] it runs alongside the first two
+/// encodes. `score` decodes an output and scores it against the reference (None when the
+/// output does not decode or the budget stopped the metric). A failing output of `size_limit`
+/// bytes or more ends the search: lower quality fails the target, and higher quality is no
+/// smaller. An encode that fails stops the search and is reported.
+///
+/// When nothing passes, also returns the output at the highest quality the search made, scored
+/// or not: a fallback for when nothing passes, or the budget runs out before anything is scored.
+pub(crate) fn search<R>(
+    qualities: Qualities,
+    target: f64,
+    size_limit: usize,
+    deadline: &Deadline,
+    encode: impl Fn(u8) -> Option<Vec<u8>> + Sync,
+    reference: impl FnOnce() -> Option<R>,
+    score: impl Fn(&R, &[u8]) -> Option<f64>,
+) -> (Search, Option<Vec<u8>>) {
+    let (min, max) = (*qualities.range.start(), *qualities.range.end());
+    if !deadline.allows(Duration::ZERO) {
+        return (Search::default(), None);
+    }
+    let first_mid = min + (max - min).div_ceil(2);
+    let (reference, mut encode_time, mut prepared) = if qualities.pixels <= PARALLEL_MAX_PIXELS {
+        // The first two trials' encodes run alongside the metric's reference side, which takes
+        // about as long.
+        std::thread::scope(|scope| {
+            let mid = scope.spawn(|| encode(first_mid));
+            let top = scope.spawn(|| timed(|| encode(max)));
+            let reference = reference();
+            let (top, encode_time) = top.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
+            let mid = mid.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
+            (reference, encode_time, vec![(max, top), (first_mid, mid)])
+        })
+    } else {
+        (reference(), Duration::ZERO, Vec::new())
+    };
+    // The output at the highest quality made so far, when it did not pass.
+    let mut highest: Option<(u8, Vec<u8>)> = None;
+    let mut keep = |quality: u8, bytes: Vec<u8>| {
+        if highest.as_ref().is_none_or(|(q, _)| quality > *q) {
+            highest = Some((quality, bytes));
+        }
+    };
+    let Some(reference) = reference else {
+        for (quality, bytes) in prepared {
+            if let Some(bytes) = bytes {
+                keep(quality, bytes);
+            }
+        }
+        return (Search::default(), highest.map(|(_, bytes)| bytes));
+    };
+
+    // A trial is an encode, unless it was prepared above, then a decode and a score.
+    let mut score_time = Duration::ZERO;
+    let mut trial = |quality: u8, prepared: &mut Vec<(u8, Option<Vec<u8>>)>| -> Trial {
+        let ready = prepared.iter().position(|(q, _)| *q == quality);
+        let estimate = score_time
+            + if ready.is_some() {
+                Duration::ZERO
+            } else {
+                encode_time
+            };
+        if !deadline.allows(estimate) {
+            return Trial::OutOfTime(None);
+        }
+        let encoded = match ready {
+            Some(i) => prepared.swap_remove(i).1,
+            None => {
+                let (encoded, elapsed) = timed(|| encode(quality));
+                encode_time = elapsed;
+                encoded
+            }
+        };
+        let Some(bytes) = encoded else {
+            return Trial::EncodeFailed;
+        };
+        let (scored, elapsed) = timed(|| score(&reference, &bytes));
+        score_time = elapsed;
+        match scored {
+            Some(score) => Trial::Scored(Candidate { bytes, score }),
+            None if deadline.cut_short() => Trial::OutOfTime(Some(bytes)),
+            None => Trial::EncodeFailed,
+        }
+    };
+
+    // Invariant: once something passed, hi is the lowest quality known to pass; lo is the
+    // highest known to fail, or the bottom of the range.
+    let (mut lo, mut hi) = (min, max);
+    let mut search = Search::default();
+    let mut best: Option<Candidate> = None;
+    let mut quality = if target < TOP_FIRST_FROM {
+        first_mid
+    } else {
+        max
+    };
+    loop {
+        let candidate = match trial(quality, &mut prepared) {
+            Trial::Scored(candidate) => candidate,
+            Trial::OutOfTime(bytes) => {
+                if let Some(bytes) = bytes {
+                    keep(quality, bytes);
+                }
+                break;
+            }
+            Trial::EncodeFailed => {
+                search.encode_failed = true;
+                break;
+            }
+        };
+        if candidate.score >= target {
+            hi = quality;
+            if best
+                .as_ref()
+                .is_none_or(|b| candidate.bytes.len() < b.bytes.len())
+            {
+                best = Some(candidate);
+            }
+        } else {
+            lo = quality;
+            // Higher quality only makes the file bigger, and lower quality fails the target:
+            // when this failing output is already no smaller than the limit, nothing can be.
+            let too_big = candidate.bytes.len() >= size_limit;
+            keep(quality, candidate.bytes);
+            if too_big {
+                break;
+            }
+        }
+        quality = match best {
+            // Nothing passed yet: the top of the range is the last hope, then the last resort.
+            None if quality < max => max,
+            None => match qualities.last_resort {
+                Some(last) if quality < last => last,
+                _ => break,
+            },
+            Some(_) if hi - lo <= QUALITY_PRECISION => break,
+            Some(_) => lo + (hi - lo).div_ceil(2),
+        };
+    }
+    if best.is_some() {
+        search.candidates.extend(best);
+        return (search, None);
+    }
+    for (quality, bytes) in prepared {
+        if let Some(bytes) = bytes {
+            keep(quality, bytes);
+        }
+    }
+    (search, highest.map(|(_, bytes)| bytes))
+}
+
+/// How one trial ended.
+enum Trial {
+    Scored(Candidate),
+    /// The budget ran out, before the encode or, with its output, during the score.
+    OutOfTime(Option<Vec<u8>>),
+    EncodeFailed,
+}

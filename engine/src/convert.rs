@@ -1,5 +1,6 @@
-//! Converting between PNG and JPEG, for apps that ask the clipboard for a format other than the
-//! one copied (#7). The color profile and EXIF (orientation) go with the pixels.
+//! Converting between formats, for apps that ask the clipboard for a format other than the one
+//! copied (#7): PNG and JPEG both ways, with the color profile and EXIF (orientation), and from
+//! either to WebP and AVIF (#6).
 
 use std::borrow::Cow;
 
@@ -8,9 +9,10 @@ use zune_jpeg::zune_core::colorspace::ColorSpace;
 use crate::budget::Deadline;
 use crate::jpeg::{self, JPEG_SIGNATURE, QUALITY_MAX};
 use crate::jpeg_encode::{Image, encode};
+use crate::score::RgbaScorer;
 use crate::{
-    EngineError, ImageFormat, OptimizeOptions, PNG_SIGNATURE, PngFacts, decode_png, optimize,
-    png_search,
+    ContentKind, DecodedImage, EngineError, ImageFormat, OptimizeOptions, PNG_SIGNATURE, PngFacts,
+    avif, content, decode_png, optimize, png_search, quality_search, rgb_to_rgba, webp,
 };
 
 /// APP2 segments start with this, then a sequence number and a count (ICC.1, annex B.4).
@@ -27,6 +29,18 @@ const SEGMENT_MAX: usize = 65_533;
 /// no transparency, so a PNG with any transparent pixel is refused rather than flattened.
 /// When the budget runs out, or at Lossless (JPEG cannot be lossless), a JPEG is encoded at the
 /// highest quality the search uses.
+///
+/// WebP: a graphic ([`ContentKind`]) is lossless, and so is anything at Lossless. A photo gets
+/// the lossy quality search, and is lossless when nothing lossy passes, or at the highest
+/// quality the search uses when the budget runs out first. AVIF: always the lossy quality
+/// search over ravif qualities 30 to 95; when nothing in that range meets the target, one more
+/// trial at 100, the top of ravif's range, and when 100 passes the search narrows between 95
+/// and 100 for the smallest that passes. When even 100 misses the target, the output is
+/// the 100 encode, below the target: as JPEG returns its top quality when nothing passes. When
+/// the budget runs out first, the output is the highest quality the search made. At Lossless,
+/// AVIF has no practical lossless mode, so it is encoded at 95, as JPEG is at its top. WebP and
+/// AVIF keep transparency. WebP is at most 16383 pixels wide and high; a larger image is
+/// refused.
 #[uniffi::export]
 pub fn convert(
     input: Vec<u8>,
@@ -48,7 +62,151 @@ pub fn convert(
     match format {
         ImageFormat::Jpeg => png_to_jpeg(&input, target, &deadline),
         ImageFormat::Png => jpeg_to_png(&input, target, &deadline),
+        ImageFormat::WebP => {
+            let image = rgba(&input, source)?;
+            if image.width.max(image.height) > webp::MAX_DIMENSION {
+                return Err(cannot(&format!(
+                    "WebP images are at most {} pixels wide and high",
+                    webp::MAX_DIMENSION
+                )));
+            }
+            to_webp(&image, target, &deadline)
+        }
+        ImageFormat::Avif => to_avif(&rgba(&input, source)?, target, &deadline),
     }
+}
+
+/// The pixels of a PNG or JPEG as RGBA8.
+fn rgba(input: &[u8], source: ImageFormat) -> Result<DecodedImage, EngineError> {
+    if source == ImageFormat::Png {
+        return Ok(decode_png(input)?.0);
+    }
+    let decoded = jpeg::decode_jpeg(input)?;
+    // The decoder's RGB for CMYK and YCCK is only approximate, as in `jpeg::optimize`.
+    if !matches!(
+        decoded.input_colorspace,
+        ColorSpace::Luma | ColorSpace::YCbCr | ColorSpace::RGB
+    ) {
+        return Err(cannot("CMYK JPEGs are not converted"));
+    }
+    Ok(DecodedImage {
+        width: decoded.width,
+        height: decoded.height,
+        rgba: rgb_to_rgba(&decoded.rgb),
+    })
+}
+
+/// What a lossy search for WebP or AVIF found.
+struct Lossy {
+    /// The smallest output that meets the target.
+    passed: Option<Vec<u8>>,
+    /// When nothing passed, the output at the highest quality the search made, scored or not.
+    highest: Option<Vec<u8>>,
+}
+
+/// The lossy search for an encoder that takes RGBA8 and a quality, scored with alpha.
+fn lossy_search(
+    image: &DecodedImage,
+    range: std::ops::RangeInclusive<u8>,
+    last_resort: Option<u8>,
+    target: f64,
+    deadline: &Deadline,
+    encode: impl Fn(&[u8], u32, u32, u8) -> Option<Vec<u8>> + Sync,
+    decode: impl Fn(&[u8]) -> Option<Vec<u8>>,
+) -> Lossy {
+    let DecodedImage {
+        width,
+        height,
+        rgba,
+    } = image;
+    let qualities = quality_search::Qualities {
+        range,
+        last_resort,
+        pixels: u64::from(*width) * u64::from(*height),
+    };
+    let (search, highest) = quality_search::search(
+        qualities,
+        target,
+        usize::MAX,
+        deadline,
+        |quality| encode(rgba, *width, *height, quality),
+        || RgbaScorer::new(rgba, *width, *height, deadline),
+        |scorer, bytes| scorer.score(&decode(bytes)?, deadline),
+    );
+    let passed = search
+        .candidates
+        .into_iter()
+        .map(|c| c.bytes)
+        .min_by_key(Vec::len);
+    Lossy { passed, highest }
+}
+
+/// A photo that ran out of time gets the highest lossy quality the search uses, as JPEG does,
+/// rather than a lossless file many times larger that also takes time to make.
+fn to_webp(
+    image: &DecodedImage,
+    target: Option<f64>,
+    deadline: &Deadline,
+) -> Result<Vec<u8>, EngineError> {
+    let content = content::classify(&image.rgba, 4, image.width, image.height);
+    if let (Some(target), ContentKind::Photo) = (target, content) {
+        let lossy = |rgba: &[u8], width, height, quality| {
+            webp::encode(rgba, width, height, webp::Mode::Lossy { quality }, None)
+        };
+        let found = lossy_search(
+            image,
+            webp::LOSSY_QUALITIES,
+            None,
+            target,
+            deadline,
+            lossy,
+            webp::decode,
+        );
+        if let Some(passed) = found.passed {
+            return Ok(passed);
+        }
+        if let (true, Some(highest)) = (deadline.cut_short(), found.highest) {
+            return Ok(highest);
+        }
+    }
+    webp::lossless(&image.rgba, image.width, image.height, deadline)
+        .ok_or_else(|| cannot("the WebP encoder failed"))
+}
+
+fn to_avif(
+    image: &DecodedImage,
+    target: Option<f64>,
+    deadline: &Deadline,
+) -> Result<Vec<u8>, EngineError> {
+    let found = target.map(|target| {
+        lossy_search(
+            image,
+            avif::QUALITIES,
+            Some(avif::QUALITY_TOP),
+            target,
+            deadline,
+            avif::encode,
+            avif::decode,
+        )
+    });
+    match found {
+        Some(Lossy {
+            passed: Some(output),
+            ..
+        })
+        | Some(Lossy {
+            highest: Some(output),
+            ..
+        }) => Some(output),
+        // Lossless, or the search made nothing at all.
+        _ => avif::encode(
+            &image.rgba,
+            image.width,
+            image.height,
+            *avif::QUALITIES.end(),
+        ),
+    }
+    .ok_or_else(|| cannot("the AVIF encoder failed"))
 }
 
 /// False when the image has a pixel that is not fully opaque, so it cannot become a JPEG.

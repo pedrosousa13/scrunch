@@ -164,3 +164,78 @@ fn screenshot_calibration() {
         }
     }
 }
+
+/// WebP and AVIF against PNG and JPEG (#6). Per fixture and preset: the content the report
+/// names, then for each format the output's size, its SSIMULACRA2 from the rust-av crate on the
+/// output decoded with ImageIO (100 when lossless), and the time. The input's own format goes
+/// through `optimize`, the others through `convert`. BUDGET_MS sets a time budget.
+///
+///     cargo test --release -p scrunch-engine --test benchmark webp_avif -- --ignored --nocapture
+#[test]
+#[ignore = "benchmark; run in release mode with --ignored --nocapture"]
+fn webp_avif_benchmark() {
+    let budget = std::env::var("BUDGET_MS").ok().and_then(|b| b.parse().ok());
+    println!("time budget: {budget:?} ms");
+    println!("| Fixture | Content | Preset | PNG | JPEG | WebP | AVIF |");
+    println!("|---|---|---|---|---|---|---|");
+    let screenshots = SCREENSHOTS.map(|(name, _, _)| format!("screenshots/{name}@2x.png"));
+    let others = [
+        "screenshot.png",
+        "mixed/card-over-photo.png",
+        "photo.png",
+        "photo-12mp.jpg",
+        "photos/sky.jpg",
+    ]
+    .map(String::from);
+    for name in screenshots.iter().chain(&others) {
+        let input = fixture(name);
+        let original = decode_rgb(&input);
+        let own = if input.starts_with(b"\x89PNG") {
+            ImageFormat::Png
+        } else {
+            ImageFormat::Jpeg
+        };
+        for quality in [Quality::Balanced, Quality::Smallest] {
+            let options = OptimizeOptions {
+                quality,
+                time_budget_ms: budget,
+            };
+            let content = optimize(input.clone(), options.clone())
+                .unwrap()
+                .report
+                .content
+                .unwrap();
+            let cells: Vec<String> = [
+                ImageFormat::Png,
+                ImageFormat::Jpeg,
+                ImageFormat::WebP,
+                ImageFormat::Avif,
+            ]
+            .into_iter()
+            .map(|format| {
+                let start = Instant::now();
+                let output = if format == own {
+                    optimize(input.clone(), options.clone()).unwrap().bytes
+                } else {
+                    convert(input.clone(), format, options.clone()).unwrap()
+                };
+                let ms = start.elapsed().as_millis();
+                let decoded = decode_rgb(&output);
+                let score = if decoded.pixels == original.pixels {
+                    100.0
+                } else {
+                    ssimulacra2(&original, &decoded)
+                };
+                format!(
+                    "{:.1} KB, {score:.1}, {ms} ms",
+                    output.len() as f64 / 1000.0
+                )
+            })
+            .collect();
+            println!(
+                "| `{name}` | {content:?} | {quality:?} | {} |",
+                cells.join(" | ")
+            );
+        }
+    }
+}
