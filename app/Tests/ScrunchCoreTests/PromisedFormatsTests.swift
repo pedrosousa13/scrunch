@@ -32,7 +32,11 @@ final class FakeConverter: Engine, Sendable {
         return Self.image(format, quality)
     }
 
-    func optimize(_ image: Data, quality: QualityPreset) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimize(_ image: Data, quality: QualityPreset, budget: Duration) async throws(EngineFailure) -> OptimizeOutcome {
+        fatalError("not used")
+    }
+
+    func optimizeFast(_ image: Data) async throws(EngineFailure) -> OptimizeOutcome {
         fatalError("not used")
     }
 
@@ -85,7 +89,7 @@ final class Frontmost: Sendable {
             optimized ?? FakeConverter.image(type, .balanced), type: type, promising: promise,
             ifChangeCountIs: nsPasteboard.changeCount
         )
-        #expect(written)
+        #expect(written != nil)
         return (promise, pasteboard)
     }
 

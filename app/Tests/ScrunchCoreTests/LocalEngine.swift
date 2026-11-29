@@ -5,11 +5,24 @@ import ScrunchDecoderService
 import ScrunchEngine
 
 /// Calls the engine in the test process, for tests about what the optimizer does with results.
-/// The app never does this: it uses `XPCEngine`.
+/// The app never does this: it uses `XPCEngine`. It ignores the time budget, so results do not
+/// depend on how fast the test machine is.
 struct LocalEngine: Engine {
-    func optimize(_ image: Data, quality: QualityPreset) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimize(_ image: Data, quality: QualityPreset, budget: Duration) async throws(EngineFailure) -> OptimizeOutcome {
         do {
             let result = try ScrunchEngine.optimize(input: image, options: OptimizeOptions(quality: quality.engineQuality, timeBudgetMs: nil))
+            guard result.report.changed else {
+                return .unchanged(ScrunchDecoderProtocol.UnchangedReason(result.report.unchangedReason))
+            }
+            return .smaller(result.bytes)
+        } catch {
+            throw .rejected("\(error)")
+        }
+    }
+
+    func optimizeFast(_ image: Data) async throws(EngineFailure) -> OptimizeOutcome {
+        do {
+            let result = try ScrunchEngine.optimizeFast(input: image)
             guard result.report.changed else {
                 return .unchanged(ScrunchDecoderProtocol.UnchangedReason(result.report.unchangedReason))
             }

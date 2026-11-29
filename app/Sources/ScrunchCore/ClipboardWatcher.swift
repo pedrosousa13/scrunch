@@ -59,8 +59,9 @@ public final class ClipboardWatcher {
     ///   - canRead: whether macOS lets Scrunch read the clipboard; checked only after the
     ///     change count changed, before anything is read.
     ///   - frontmostApp: bundle ID of the frontmost app, taken as the app that copied.
-    ///   - run: optimizes the clipboard; it must write nothing when its task is cancelled.
-    ///   - onOutcome: gets the outcome of each run that was not cancelled.
+    ///   - run: optimizes the clipboard; it must write nothing more once its task is cancelled.
+    ///   - onOutcome: gets the outcome of each run that was not cancelled, and of a cancelled
+    ///     run that had already replaced the image (#28).
     public init(
         timer: PollTimer,
         gate: RunGate,
@@ -87,7 +88,7 @@ public final class ClipboardWatcher {
         timer.start { [weak self] in self?.poll() }
     }
 
-    /// Stops watching at once. A run in progress is cancelled and writes nothing.
+    /// Stops watching at once. A run in progress is cancelled and writes nothing more.
     public func stop() {
         guard isRunning else { return }
         isRunning = false
@@ -106,7 +107,8 @@ public final class ClipboardWatcher {
         let run = self.run
         inFlight = gate.start { [weak self] in
             let outcome = await run(sourceApp)
-            guard let self, !Task.isCancelled else { return }
+            let wrote = if case .replaced = outcome { true } else { false }
+            guard let self, wrote || !Task.isCancelled else { return }
             inFlight = nil
             onOutcome(outcome)
         }

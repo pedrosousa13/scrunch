@@ -1,13 +1,44 @@
-//! Speed, size and score on the fixture set. Not a gate: run it in release mode and read the
-//! table.
+//! Speed, size and score on the fixture set. Run it in release mode and read the table. The
+//! fixture-set table is not a gate; the first tier's time is (#28).
 //!
-//!     cargo test --release -p scrunch-engine --test benchmark -- --ignored --nocapture
+//!     cargo test --release -p scrunch-engine --test benchmark -- --ignored --nocapture --test-threads 1
 mod common;
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use common::fixture;
-use scrunch_engine::{OptimizeOptions, Quality, optimize};
+use scrunch_engine::{OptimizeOptions, Quality, optimize, optimize_fast};
+
+/// ADR-0002: the first result is on the clipboard within 150 ms of the copy.
+const FIRST_RESULT_BUDGET: Duration = Duration::from_millis(150);
+
+#[test]
+#[ignore = "benchmark; run in release mode with --ignored --nocapture"]
+fn first_tier_is_within_150_ms_on_the_screenshot() {
+    let input = fixture("screenshot.png");
+    // The decoder helper stays warm between copies, so the first, cold call is not counted.
+    let cold = Instant::now();
+    optimize_fast(input.clone()).unwrap();
+    let cold = cold.elapsed();
+    let mut times: Vec<Duration> = (0..7)
+        .map(|_| {
+            let start = Instant::now();
+            let result = optimize_fast(input.clone()).unwrap();
+            assert!(result.report.changed);
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let median = times[times.len() / 2];
+    let output = optimize_fast(input.clone()).unwrap().report.output_size;
+    println!(
+        "first tier, screenshot.png: {} KB -> {} KB; median {median:?}, max {:?}, cold {cold:?}",
+        input.len() / 1000,
+        output / 1000,
+        times[times.len() - 1],
+    );
+    assert!(median <= FIRST_RESULT_BUDGET, "first tier took {median:?}");
+}
 
 #[test]
 #[ignore = "benchmark; run in release mode with --ignored --nocapture"]

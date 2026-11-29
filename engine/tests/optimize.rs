@@ -1,5 +1,7 @@
+mod common;
+
 use scrunch_engine::{
-    EngineError, ImageFormat, OptimizeOptions, Quality, UnchangedReason, optimize,
+    EngineError, ImageFormat, OptimizeOptions, Quality, UnchangedReason, optimize, optimize_fast,
 };
 
 fn lossless() -> OptimizeOptions {
@@ -192,4 +194,65 @@ fn input_the_pure_rust_decoder_rejects_never_reaches_oxipng() {
         matches!(result, Err(EngineError::InvalidPng { .. })),
         "got {result:?}"
     );
+}
+
+#[test]
+fn fast_tier_png_comes_back_smaller_and_pixel_identical() {
+    let (input, rgba) = uncompressed_png(64, 64);
+
+    let result = optimize_fast(input.clone()).unwrap();
+
+    assert!(result.bytes.len() < input.len());
+    assert!(result.report.changed);
+    assert_eq!(result.report.format, ImageFormat::Png);
+    assert_eq!(result.report.score, 100.0);
+    assert_eq!(result.report.output_size, result.bytes.len() as u64);
+    assert_eq!(decode_rgba(&result.bytes), rgba);
+}
+
+#[test]
+fn fast_tier_keeps_every_pixel_of_the_screenshot() {
+    let input = common::fixture("screenshot.png");
+
+    let result = optimize_fast(input.clone()).unwrap();
+
+    assert!(result.bytes.len() < input.len());
+    assert_eq!(decode_rgba(&result.bytes), decode_rgba(&input));
+}
+
+#[test]
+fn fast_tier_returns_a_png_that_does_not_get_smaller_byte_identical() {
+    let result = optimize_fast(ALREADY_MINIMAL_PNG.to_vec()).unwrap();
+
+    assert_eq!(result.bytes, ALREADY_MINIMAL_PNG);
+    assert!(!result.report.changed);
+    assert_eq!(
+        result.report.unchanged_reason,
+        Some(UnchangedReason::AlreadyOptimal)
+    );
+}
+
+#[test]
+fn fast_tier_leaves_a_jpeg_as_it_is() {
+    let input = common::fixture("photo-12mp.jpg");
+
+    let result = optimize_fast(input.clone()).unwrap();
+
+    assert_eq!(result.bytes, input);
+    assert!(!result.report.changed);
+    assert_eq!(result.report.format, ImageFormat::Jpeg);
+}
+
+#[test]
+fn fast_tier_rejects_what_the_pure_rust_decoder_rejects() {
+    let result = optimize_fast(rgb_png_with_13_byte_palette());
+
+    assert!(
+        matches!(result, Err(EngineError::InvalidPng { .. })),
+        "got {result:?}"
+    );
+    assert!(matches!(
+        optimize_fast(b"hello, not an image".to_vec()),
+        Err(EngineError::UnsupportedFormat)
+    ));
 }

@@ -24,7 +24,7 @@ final class AppModel {
     /// True during any run, from the hotkey or automatic mode.
     var isOptimizing: Bool { gate.isRunning }
     private(set) var hotkeyRegistered = false
-    /// Turning automatic mode off stops it at once; a run in progress writes nothing.
+    /// Turning automatic mode off stops it at once; a run in progress writes nothing more.
     var automaticMode: Bool {
         didSet {
             settings.automaticMode = automaticMode

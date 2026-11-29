@@ -22,6 +22,12 @@ const OXIPNG_LEVEL: u8 = 2;
 /// fixture set, rounded up.
 const DEFLATE_LADDER: [(u8, u32); 3] = [(5, 1), (8, 3), (11, 6)];
 
+/// The fast tier (#28): oxipng's fastest preset at libdeflate level 3. On a 2880 × 1800
+/// screenshot on an M3 Pro this takes about 100 ms after the 30 ms decode, inside the 150 ms
+/// budget for the first result. Higher levels gain a few percent and cost the margin.
+const FAST_OXIPNG_LEVEL: u8 = 0;
+const FAST_DEFLATE_LEVEL: u8 = 3;
+
 /// Palette sizes the search tries, smallest first. Bigger palettes score higher; the search
 /// looks for the smallest one that still meets the target.
 const PALETTE_SIZES: [u16; 12] = [2, 4, 8, 16, 24, 32, 48, 64, 96, 128, 192, 256];
@@ -51,6 +57,25 @@ pub(crate) fn optimize(
             Ok(candidate) => search.candidates.extend(candidate),
             Err(EncodeFailed) => search.encode_failed = true,
         }
+    }
+    Ok(search)
+}
+
+/// The fast tier: one fast oxipng compression, lossless, with no quality search. Like
+/// [`optimize`], oxipng only sees bytes the pure-Rust decoder accepted.
+pub(crate) fn fast(input: &[u8]) -> Result<Search, EngineError> {
+    decode_png(input)?;
+    let mut opts = oxipng::Options::from_preset(FAST_OXIPNG_LEVEL);
+    opts.deflater = oxipng::Deflater::Libdeflater {
+        compression: FAST_DEFLATE_LEVEL,
+    };
+    let mut search = Search::default();
+    match oxipng::optimize_from_memory(input, &opts) {
+        Ok(bytes) => search.candidates.push(Candidate {
+            bytes,
+            score: 100.0,
+        }),
+        Err(_) => search.encode_failed = true,
     }
     Ok(search)
 }
