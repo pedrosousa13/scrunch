@@ -2,7 +2,9 @@
 //! decodes, and is never larger than the input.
 mod common;
 
-use common::{decode_rgb, fixture, ssimulacra2};
+use common::{
+    decode_rgb, decode_rgba, fixture, ssimulacra2, ssimulacra2_alpha, window_with_shadow,
+};
 use scrunch_engine::{OptimizeOptions, Quality, optimize};
 
 /// The scores come from two implementations; allow for rounding differences between them.
@@ -124,6 +126,73 @@ fn lossy_png_keeps_the_pixel_density_so_it_pastes_at_the_same_size() {
     let reader = decoder.read_info().unwrap();
     let dims = reader.info().pixel_dims.expect("pHYs kept");
     assert_eq!((dims.xppu, dims.yppu), (5669, 5669));
+}
+
+#[test]
+fn a_transparent_png_gets_a_lossy_palette_that_keeps_its_alpha() {
+    let input = window_with_shadow("screenshots/settings@1x.png");
+    let original = decode_rgba(&input);
+    let lossless = check_meets_target_rgba(&input, Quality::Lossless, 100.0);
+    for (quality, target) in [(Quality::Balanced, 85.0), (Quality::Smallest, 70.0)] {
+        let output = check_meets_target_rgba(&input, quality, target);
+        assert!(
+            output.len() < lossless.len(),
+            "{quality:?}: not smaller than lossless"
+        );
+        let output = decode_rgba(&output);
+        let alphas = original
+            .pixels
+            .chunks(4)
+            .zip(output.pixels.chunks(4))
+            .map(|(a, b)| (a[3], b[3]));
+        let mut partial = 0;
+        for (before, after) in alphas {
+            if before == 0 {
+                assert_eq!(after, 0, "{quality:?}: a transparent pixel became visible");
+            }
+            if after > 0 && after < 255 {
+                partial += 1;
+            }
+        }
+        assert!(
+            partial > 1000,
+            "{quality:?}: only {partial} partly transparent pixels left"
+        );
+    }
+}
+
+/// Like [`check_meets_target`], for an input with alpha: the score is checked the way the
+/// reference SSIMULACRA2 scores transparent images.
+fn check_meets_target_rgba(input: &[u8], quality: Quality, target: f64) -> Vec<u8> {
+    let result = optimize(
+        input.to_vec(),
+        OptimizeOptions {
+            quality,
+            time_budget_ms: None,
+        },
+    )
+    .unwrap();
+    assert!(
+        result.bytes.len() <= input.len(),
+        "{quality:?}: larger than input"
+    );
+    if quality != Quality::Lossless {
+        assert!(
+            result.report.score < 100.0,
+            "{quality:?}: expected the lossy path"
+        );
+    }
+    assert!(
+        result.report.score >= target,
+        "{quality:?}: reported score {} below {target}",
+        result.report.score
+    );
+    let independent = ssimulacra2_alpha(&decode_rgba(input), &decode_rgba(&result.bytes));
+    assert!(
+        independent >= target - TOLERANCE,
+        "{quality:?}: independent score {independent} below {target}"
+    );
+    result.bytes
 }
 
 #[test]

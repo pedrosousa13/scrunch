@@ -27,7 +27,14 @@ libwebp-sys = "=0.14.4"
 mozjpeg-sys = { version = "2.2.3", default-features = false, features = ["with_simd"] }
 oxipng = { version = "10.2.1", default-features = false, features = ["parallel"] }
 png = "0.18.1"
-quantette = { version = "0.6.0", default-features = false, features = ["kmeans", "threads"] }
+# libimagequant, the pngquant engine (GPL-3.0-or-later), for lossy PNG with alpha (#31).
+# Pinned exactly, as #31 requires: a new release can change every lossy PNG size and score.
+imagequant = "=4.4.1"
+# Second lossy PNG quantizer (#31): on opaque images only (it has no alpha), after
+# libimagequant while the time budget has room. It wins on some screenshots
+# (docs/benchmarks/2026-11-29-libimagequant.md). Pinned exactly, like imagequant: a new
+# release can change lossy PNG sizes and scores.
+quantette = { version = "=0.6.0", default-features = false, features = ["kmeans", "threads"] }
 # Pure-Rust AV1 decoder (a port of dav1d), to score the engine's own AVIF output (never input).
 # ravif writes 10-bit AVIF, so only the 16-bit pixel path is built. No assembly: the published
 # 1.1.0 crate leaves out a header its Arm assembly needs.

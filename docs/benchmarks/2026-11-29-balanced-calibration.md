@@ -12,6 +12,33 @@ Recommendation: set Balanced to **85**. The maintainer confirmed (option A) and 
 
 JPEG is not a good fit for these screenshots. At every target, the smallest JPEG that passes is 1.5 to 3.5 times bigger than the PNG the search picks at the same target. At 90, no JPEG quality passes on any fixture. JPEG output matters only when the paste target asks for JPEG (#7).
 
+## Rerun with libimagequant (#31)
+
+The lossy PNG search now quantizes with libimagequant (#31), so this benchmark ran again on the same Mac, same fixtures and same method, at the #31 branch. The documented method still picks **85**, the current `BALANCED_SCORE`:
+
+- **At 90, one fixture still stays lossless:** `code@2x` (its best palette scores 89.6 at 256 colors), while `code@1x` goes lossy. The 1x/2x disagreement that ruled 90 out is still there, on one window now instead of two. 9 of 10 go lossy; the total is 611.9 KB (56% of lossless).
+- **At 85, all 10 go lossy**, at 29% to 43% of lossless, 409.3 KB in total (37%). The outputs score 85.3 to 87.7.
+- **80 gains little over 85:** 377.9 KB (34%), 31 KB or 7.7% less than at 85 (it was 11% with quantette).
+- **70 (Smallest) stays distinct:** 320.1 KB (29%).
+
+What the PNG search writes at each threshold with libimagequant: size, % of lossless, SSIMULACRA2. Lossless sizes do not change.
+
+| Fixture | Lossless | Target 90 | Target 85 (Balanced) | Target 80 | Target 70 (Smallest) |
+|---|---:|---:|---:|---:|---:|
+| `settings@1x.png` | 45.6 KB | 17.8 KB (39%), 91.1 | 14.0 KB (31%), 85.3 | 14.0 KB (31%), 85.3 | 11.4 KB (25%), 74.1 |
+| `settings@2x.png` | 125.2 KB | 58.8 KB (47%), 90.4 | 42.6 KB (34%), 86.3 | 36.5 KB (29%), 83.1 | 29.0 KB (23%), 72.0 |
+| `code@1x.png` | 93.0 KB | 37.7 KB (41%), 90.7 | 33.5 KB (36%), 86.7 | 29.4 KB (32%), 83.6 | 23.0 KB (25%), 71.1 |
+| `code@2x.png` | 205.8 KB | 205.8 KB (100%), lossless | 83.3 KB (40%), 86.1 | 75.7 KB (37%), 84.3 | 63.9 KB (31%), 74.7 |
+| `chart@1x.png` | 48.1 KB | 18.5 KB (38%), 90.6 | 13.8 KB (29%), 86.2 | 12.5 KB (26%), 81.6 | 9.9 KB (21%), 72.0 |
+| `chart@2x.png` | 124.0 KB | 58.5 KB (47%), 90.2 | 40.5 KB (33%), 85.4 | 38.0 KB (31%), 84.2 | 31.0 KB (25%), 77.3 |
+| `article@1x.png` | 62.3 KB | 25.7 KB (41%), 92.0 | 20.7 KB (33%), 85.7 | 20.7 KB (33%), 85.7 | 18.2 KB (29%), 71.2 |
+| `article@2x.png` | 130.1 KB | 60.7 KB (47%), 90.5 | 51.4 KB (39%), 87.7 | 46.9 KB (36%), 83.3 | 44.8 KB (34%), 77.5 |
+| `dark@1x.png` | 80.6 KB | 38.4 KB (48%), 91.3 | 30.9 KB (38%), 85.7 | 30.9 KB (38%), 85.7 | 22.8 KB (28%), 78.1 |
+| `dark@2x.png` | 181.1 KB | 90.0 KB (50%), 90.9 | 78.6 KB (43%), 86.9 | 73.3 KB (40%), 80.9 | 66.1 KB (36%), 72.4 |
+| **All 10** | **1095.8 KB** | **611.9 KB (56%)** | **409.3 KB (37%)** | **377.9 KB (34%)** | **320.1 KB (29%)** |
+
+The JPEG rows do not change. The comparison with quantette, fixture by fixture, is in [2026-11-29-libimagequant.md](2026-11-29-libimagequant.md). The sections below are the original run, with quantette.
+
 ## Setup
 
 - Mac: Apple M3 Pro, 36 GB RAM, macOS 27.2.1 (26B131)
@@ -54,7 +81,7 @@ What the PNG search writes at each threshold: size, % of lossless, SSIMULACRA2.
 - **80 gains little over 85**: 47 KB on 415 KB (11%): 0 to 10 points of lossless per fixture, 3 to 5 on most. The largest gains are `dark@1x` (30.4 to 22.4 KB, score 87.6 to 83.1) and `article@2x` (62.8 to 53.4 KB), where 80 picks a plain palette at 80.1 over a dithered one at 86.1. That article output is text-heavy and sits right on the threshold.
 - **85 keeps a margin above Smallest (70).** At 70 the search writes 340.5 KB in total (31%), only 8% less than at 80. The three presets stay distinct: lossless, 85 and 70.
 
-These are the engine's scores, not a visual check. The constant changed to 85 on the maintainer's decision (option A). The side-by-side check of the 85 outputs of `settings@2x`, `code@2x` and `article@2x` against the originals is still to do, in manual acceptance (#14); the article illustration and small gray text are where a palette shows first. libimagequant (#31) can change these numbers: rerun this benchmark when it lands.
+These are the engine's scores, not a visual check. The constant changed to 85 on the maintainer's decision (option A). The side-by-side check of the 85 outputs of `settings@2x`, `code@2x` and `article@2x` against the originals is still to do, in manual acceptance (#14); the article illustration and small gray text are where a palette shows first. libimagequant (#31) changed these numbers; see [Rerun with libimagequant](#rerun-with-libimagequant-31).
 
 ## Other findings
 
