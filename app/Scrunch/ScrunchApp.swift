@@ -43,6 +43,10 @@ final class AppModel {
     var pasteTargetFormats: Bool {
         didSet { settings.pasteTargetFormats = pasteTargetFormats }
     }
+    /// Settings > Apps: a rule per source app. Applies from the next copy.
+    var appRules: [AppRule] {
+        didSet { settings.appRules = appRules }
+    }
     @ObservationIgnored private let settings = ScrunchCore.Settings()
     @ObservationIgnored private let gate = RunGate()
     @ObservationIgnored private let pasteboard = SystemPasteboard()
@@ -56,6 +60,7 @@ final class AppModel {
         automaticMode = settings.automaticMode
         quality = settings.quality
         pasteTargetFormats = settings.pasteTargetFormats
+        appRules = settings.appRules
         let hotkey = GlobalHotkey(GlobalHotkey.optimizeClipboard) { [weak self] in
             self?.optimizeClipboard()
         }
@@ -73,7 +78,7 @@ final class AppModel {
             frontmostApp: { NSWorkspace.shared.frontmostApplication?.bundleIdentifier },
             run: { [pasteboard, engine, settings] sourceApp in
                 await Self.optimizer(pasteboard, engine, settings)
-                    .runAutomatic(sourceApp: sourceApp, rules: ClipboardRules(), quality: settings.quality)
+                    .runAutomatic(sourceApp: sourceApp, rules: ClipboardRules(apps: settings.appRules), quality: settings.quality)
             },
             onOutcome: { [weak self] outcome in
                 if case let .skipped(reason) = outcome, reason.isQuiet { return }

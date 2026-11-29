@@ -59,4 +59,31 @@ import Testing
             #expect(!Settings(defaults: defaults).automaticMode)
         }
     }
+
+    @Test func thereAreNoAppRulesByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).appRules == [])
+        }
+    }
+
+    @Test func appRulesAreRemembered() {
+        withPrivateDefaults { defaults in
+            let rules = [
+                AppRule(bundleID: "com.example.Design", name: "Design", action: .preset(.lossless)),
+                AppRule(bundleID: "com.example.Passwords", name: "Passwords", action: .skip),
+                AppRule(bundleID: "com.example.Chat", name: "Chat", action: .optimize),
+            ]
+            Settings(defaults: defaults).appRules = rules
+
+            #expect(Settings(defaults: defaults).appRules == rules)
+        }
+    }
+
+    @Test func unreadableAppRulesFallBackToNone() {
+        withPrivateDefaults { defaults in
+            defaults.set(Data("not json".utf8), forKey: "appRules")
+
+            #expect(Settings(defaults: defaults).appRules == [])
+        }
+    }
 }

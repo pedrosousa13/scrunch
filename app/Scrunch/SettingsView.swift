@@ -1,8 +1,8 @@
 import ScrunchCore
 import SwiftUI
 
-/// The Settings window. Clipboard access in General, Quality, and the paste switch of Formats,
-/// for now; the rest of docs/design/README.md comes in later issues.
+/// The Settings window. Clipboard access in General, Quality, the paste switch of Formats, and
+/// Apps, for now; the rest of docs/design/README.md comes in later issues.
 struct SettingsView: View {
     @Bindable var model: AppModel
     @State private var pane: Pane? = .general
@@ -11,12 +11,14 @@ struct SettingsView: View {
         case general = "General"
         case quality = "Quality"
         case formats = "Formats"
+        case apps = "Apps"
         var id: Self { self }
         var symbol: String {
             switch self {
             case .general: return "gearshape"
             case .quality: return "dial.medium"
             case .formats: return "photo.on.rectangle.angled"
+            case .apps: return "square.grid.2x2"
             }
         }
     }
@@ -32,6 +34,7 @@ struct SettingsView: View {
             case .general: GeneralPane(model: model)
             case .quality: QualityPane(quality: $model.quality)
             case .formats: FormatsPane(pasteTargetFormats: $model.pasteTargetFormats)
+            case .apps: AppsPane(rules: $model.appRules)
             }
         }
         .frame(width: 640, height: 420)
@@ -114,6 +117,104 @@ struct FormatsPane: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Formats")
+    }
+}
+
+/// Settings > Apps: a rule per source app (#8). The app is the one in front when you copy.
+struct AppsPane: View {
+    @Binding var rules: [AppRule]
+
+    var body: some View {
+        Form {
+            Section {
+                if rules.isEmpty {
+                    Text("Copies from every app use the preset in Quality.")
+                        .foregroundStyle(.secondary)
+                }
+                // Rows read `rules` by value and find their rule by bundle ID, so removing one
+                // leaves no row binding pointing past the end of the array.
+                ForEach(rules) { rule in
+                    HStack(spacing: 14) {
+                        Picker(selection: action(of: rule.bundleID)) {
+                            Text("Optimize").tag(AppRule.Action.optimize)
+                            Text("Skip").tag(AppRule.Action.skip)
+                            Divider()
+                            ForEach(QualityPreset.allCases, id: \.self) { preset in
+                                Text(preset.title).tag(AppRule.Action.preset(preset))
+                            }
+                        } label: {
+                            Text(rule.name)
+                            Text(rule.bundleID)
+                        }
+                        Button {
+                            rules.removeAll { $0.bundleID == rule.bundleID }
+                        } label: {
+                            Image(systemName: "minus.circle")
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Remove \(rule.name)")
+                    }
+                }
+            } header: {
+                Text("Rules")
+            } footer: {
+                HStack {
+                    Menu("Add App") {
+                        ForEach(runningApps, id: \.bundleID) { app in
+                            Button(app.name) { rules.append(app) }
+                        }
+                        Divider()
+                        Button("Choose App…", action: chooseApp)
+                    }
+                    .fixedSize()
+                    Spacer()
+                }
+            }
+            Section {
+                Text("Password managers and content marked private are always skipped.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Apps")
+    }
+
+    private func action(of bundleID: String) -> Binding<AppRule.Action> {
+        Binding(
+            get: { rules.first { $0.bundleID == bundleID }?.action ?? .optimize },
+            set: { action in
+                if let index = rules.firstIndex(where: { $0.bundleID == bundleID }) { rules[index].action = action }
+            }
+        )
+    }
+
+    /// A new rule for an app with no rule yet; nil when it has one. New rules start as Skip.
+    private func newRule(bundleID: String, name: String) -> AppRule? {
+        rules.contains { $0.bundleID == bundleID } ? nil : AppRule(bundleID: bundleID, name: name, action: .skip)
+    }
+
+    /// Open apps with a Dock icon that have no rule yet.
+    private var runningApps: [AppRule] {
+        NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && $0.bundleIdentifier != Bundle.main.bundleIdentifier }
+            .compactMap { app in
+                app.bundleIdentifier.flatMap { newRule(bundleID: $0, name: app.localizedName ?? $0) }
+            }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    private func chooseApp() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(filePath: "/Applications")
+        guard panel.runModal() == .OK, let url = panel.url, let bundle = Bundle(url: url),
+              let bundleID = bundle.bundleIdentifier else { return }
+        // The same name as `localizedName` for a running app, when the bundle has one.
+        let name = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+            ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
+            ?? url.deletingPathExtension().lastPathComponent
+        if let rule = newRule(bundleID: bundleID, name: name) { rules.append(rule) }
     }
 }
 

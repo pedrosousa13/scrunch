@@ -47,12 +47,14 @@ public struct ClipboardOptimizer: Sendable {
         self.clock = RunClock(clock)
     }
 
-    /// Automatic mode: optimizes only when `ClipboardPolicy` allows it.
+    /// Automatic mode: optimizes only when `ClipboardPolicy` allows it, with the source app's
+    /// preset rule when it has one, or else `quality`.
     public func runAutomatic(sourceApp: String?, rules: ClipboardRules, quality: QualityPreset) async -> ClipboardOutcome {
         let (types, checked) = await pasteboard.itemTypes()
         switch ClipboardPolicy.decide(items: types, sourceApp: sourceApp, rules: rules) {
         case let .skip(reason): return .skipped(reason)
-        case .optimize: return await run(quality: quality, ifChangeCountIs: checked)
+        case .optimize:
+            return await run(quality: rules.preset(for: sourceApp, global: quality), ifChangeCountIs: checked)
         }
     }
 
