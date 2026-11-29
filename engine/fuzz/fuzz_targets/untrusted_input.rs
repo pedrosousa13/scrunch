@@ -11,8 +11,9 @@ fuzz_target!(|data: &[u8]| {
     // Smallest runs every path: validation, lossless, and the lossy search with its decoders.
     let options = OptimizeOptions { quality: Quality::Smallest, time_budget_ms: Some(1000) };
     let _ = optimize(data.to_vec(), options.clone());
-    // Converting reaches the other format's encoder and the metadata carried across.
-    for format in [ImageFormat::Png, ImageFormat::Jpeg] {
+    // Converting reaches the other formats' encoders (WebP and AVIF too) and the metadata
+    // carried across.
+    for format in [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP, ImageFormat::Avif] {
         let _ = convert(data.to_vec(), format, options.clone());
     }
 });

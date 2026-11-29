@@ -60,4 +60,11 @@ fn main() {
         .includes(std::env::split_paths(&libjpeg_include))
         .opt_level(2)
         .compile("scrunch_mozjpeg_shim");
+
+    // In fuzz builds (cfg(fuzzing)) rav1e links libFuzzer, whose entry point only the fuzz
+    // target defines. The fuzzer never loads the engine's dynamic library, so let that library
+    // leave the symbol unresolved instead of failing to link.
+    if std::env::var_os("CARGO_CFG_FUZZING").is_some() {
+        println!("cargo:rustc-cdylib-link-arg=-Wl,-undefined,dynamic_lookup");
+    }
 }

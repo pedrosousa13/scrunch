@@ -1,10 +1,13 @@
 //! Replays the committed fuzz corpus through the engine: every input must return, not panic.
+//! The corpus has valid images too, so every encoder runs.
 use scrunch_engine::{ImageFormat, OptimizeOptions, Quality, convert, decode, is_opaque, optimize};
 
 #[test]
 fn every_fuzz_corpus_input_returns_without_panicking() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/fuzz/corpus/untrusted_input");
     let mut count = 0;
+    // Inputs that converted to WebP and to AVIF.
+    let mut encoded = [0, 0];
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         let input = std::fs::read(&path).unwrap();
@@ -19,9 +22,20 @@ fn every_fuzz_corpus_input_returns_without_panicking() {
             for format in [ImageFormat::Png, ImageFormat::Jpeg] {
                 let _ = convert(input.clone(), format, options.clone());
             }
+            [ImageFormat::WebP, ImageFormat::Avif]
+                .map(|format| convert(input.clone(), format, options.clone()).is_ok())
         });
-        assert!(replay.is_ok(), "{} panicked", path.display());
+        let Ok(converted) = replay else {
+            panic!("{} panicked", path.display());
+        };
+        for (n, ok) in encoded.iter_mut().zip(converted) {
+            *n += usize::from(ok);
+        }
         count += 1;
     }
     assert!(count >= 5, "corpus has only {count} inputs");
+    assert!(
+        encoded.iter().all(|&n| n >= 3),
+        "inputs converted to WebP and AVIF: {encoded:?}"
+    );
 }

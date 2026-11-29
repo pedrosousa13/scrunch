@@ -10,12 +10,16 @@ pub const MAX_DIMENSION: u32 = 65_535;
 /// memory, because macOS gives XPC services no reliable hard memory limit.
 pub const MAX_PIXELS: u64 = 100_000_000;
 
+mod avif;
 mod budget;
+mod content;
 mod convert;
 mod jpeg;
 mod jpeg_encode;
 mod png_search;
+mod quality_search;
 mod score;
+mod webp;
 
 use std::sync::Arc;
 
@@ -82,6 +86,21 @@ impl Default for OptimizeOptions {
 pub enum ImageFormat {
     Png,
     Jpeg,
+    /// Output only: [`convert`] makes WebP, nothing decodes it.
+    WebP,
+    /// Output only: [`convert`] makes AVIF, nothing decodes it.
+    Avif,
+}
+
+/// What an image shows, from its pixels (#6). It picks the encoder within a format: lossless for
+/// graphics, lossy for photos, where the format has both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ContentKind {
+    /// Screenshots, UI, text and charts: few exact colors and sharp edges. Mixed images where
+    /// these cover most of the image, and text-heavy ones, are graphics too.
+    Graphic,
+    /// Photos, and mixed images that are mostly photo.
+    Photo,
 }
 
 /// Why [`optimize`] returned the input unchanged.
@@ -109,6 +128,8 @@ pub struct OptimizeReport {
     pub changed: bool,
     /// Set when `changed` is false.
     pub unchanged_reason: Option<UnchangedReason>,
+    /// What the input shows. Set by [`optimize`]; the fast tier does not classify.
+    pub content: Option<ContentKind>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -131,6 +152,8 @@ pub(crate) struct Search {
     pub candidates: Vec<Candidate>,
     /// An encode failed, so the search may have missed something smaller.
     pub encode_failed: bool,
+    /// What the input shows, when the search decoded it.
+    pub content: Option<ContentKind>,
 }
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -166,21 +189,23 @@ pub fn decode(input: Vec<u8>) -> Result<DecodedImage, EngineError> {
         Ok(decode_png(&input)?.0)
     } else if input.starts_with(jpeg::JPEG_SIGNATURE) {
         let jpeg = jpeg::decode_jpeg(&input)?;
-        let rgba = jpeg
-            .rgb
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .flat_map(|&[r, g, b]| [r, g, b, 255])
-            .collect();
         Ok(DecodedImage {
             width: jpeg.width,
             height: jpeg.height,
-            rgba,
+            rgba: rgb_to_rgba(&jpeg.rgb),
         })
     } else {
         Err(EngineError::UnsupportedFormat)
     }
+}
+
+/// RGB8 pixels as RGBA8, opaque.
+pub(crate) fn rgb_to_rgba(rgb: &[u8]) -> Vec<u8> {
+    rgb.as_chunks::<3>()
+        .0
+        .iter()
+        .flat_map(|&[r, g, b]| [r, g, b, 255])
+        .collect()
 }
 
 pub(crate) fn check_size(width: u32, height: u32) -> Result<(), EngineError> {
@@ -367,6 +392,7 @@ fn smallest(
             score,
             changed: unchanged_reason.is_none(),
             unchanged_reason,
+            content: search.content,
         };
     match best {
         Some(best) => OptimizeResult {

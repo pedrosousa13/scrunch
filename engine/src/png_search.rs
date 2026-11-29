@@ -9,7 +9,7 @@ use quantette::{ImageRef, PaletteSize, Pipeline, QuantizeMethod};
 
 use crate::budget::{Deadline, timed};
 use crate::score::Scorer;
-use crate::{Candidate, DecodedImage, EngineError, PngFacts, Search, decode_png};
+use crate::{Candidate, DecodedImage, EngineError, PngFacts, Search, content, decode_png};
 
 /// oxipng preset for every output. Level 2 is oxipng's default balance of size and speed.
 const OXIPNG_LEVEL: u8 = 2;
@@ -43,6 +43,7 @@ pub(crate) fn optimize(
     deadline: &Deadline,
 ) -> Result<Search, EngineError> {
     let (decoded, facts) = decode_png(input)?;
+    let content = content::classify(&decoded.rgba, 4, decoded.width, decoded.height);
     let (lossless, lossy) = std::thread::scope(|scope| {
         let lossless = scope.spawn(|| lossless(input, deadline));
         let lossy = target.map(|target| lossy(input, decoded, &facts, target, deadline));
@@ -51,7 +52,10 @@ pub(crate) fn optimize(
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         (lossless, lossy)
     });
-    let mut search = Search::default();
+    let mut search = Search {
+        content: Some(content),
+        ..Search::default()
+    };
     for result in [lossless, lossy.unwrap_or(Ok(None))] {
         match result {
             Ok(candidate) => search.candidates.extend(candidate),

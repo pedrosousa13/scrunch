@@ -1,6 +1,6 @@
 # 0001: Engine and UI stack
 
-Status: accepted (2026-11-27). Amended 2026-11-28 (see the amendment at the end). The license section is superseded by [ADR-0003](0003-gpl-license.md).
+Status: accepted (2026-11-27). Amended 2026-11-28 and 2026-11-29 (see the amendments at the end). The license section is superseded by [ADR-0003](0003-gpl-license.md).
 
 ## Context
 
@@ -49,3 +49,7 @@ This note changes the decision above. The text above stays as it was written.
 - **Time budget.** A first result in 150 ms and the final result in 1 s (two tiers, #28). This replaces the earlier single 150 ms budget. [ADR-0002](0002-performance-and-configurability.md) has the budgets.
 - **Audio.** MP3 output uses LAME (LGPL), which GPL-3.0 allows (#20). AAC through AVFoundation stays available.
 - **Privacy.** [ADR-0002](0002-performance-and-configurability.md) has the privacy rule. Today the app makes no network traffic at all. After #19, the only network traffic will be the opt-in Sparkle update check.
+
+## Amendment (2026-11-29)
+
+- **WebP and AVIF encode (#6).** WebP uses libwebp through libwebp-sys, to encode only: nothing libwebp decodes reaches it. AVIF uses ravif with rav1e, to encode only. The engine decodes its own WebP and AVIF output, never input, to score it: image-webp for WebP, and avif-parse with rav1d (a pure-Rust port of dav1d) for AVIF. Untrusted input is still only PNG and JPEG, decoded in pure Rust. Sizes, times and the rav1e speed are in [the WebP and AVIF benchmark](../benchmarks/2026-11-29-webp-avif.md).
