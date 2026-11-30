@@ -1,12 +1,13 @@
 import ScrunchCore
+import Synchronization
 import Testing
 
 @MainActor
 final class FakePollTimer: PollTimer {
-    private var tick: (@MainActor () -> Void)?
+    private(set) var tick: (@Sendable () -> Void)?
     var isStarted: Bool { tick != nil }
 
-    func start(_ tick: @escaping @MainActor () -> Void) { self.tick = tick }
+    func start(_ tick: @escaping @Sendable () -> Void) { self.tick = tick }
     func stop() { tick = nil }
     func fire() { tick?() }
 }
@@ -41,18 +42,39 @@ final class WatcherHarness {
     let timer = FakePollTimer()
     let run = ControlledRun()
     let gate = RunGate()
-    var changeCount = 10
+    /// The pasteboard, read on the timer's queue: here, whichever thread fires the tick.
+    final class Clipboard: Sendable {
+        let changeCount = Mutex(10)
+    }
+    let clipboard = Clipboard()
+    var changeCount: Int {
+        get { clipboard.changeCount.withLock { $0 } }
+        set { clipboard.changeCount.withLock { $0 = newValue } }
+    }
+    /// While true, each access check waits until `releaseAccessChecks()`.
+    var holdsAccessChecks = false
+    private var heldAccessChecks: [CheckedContinuation<Void, Never>] = []
     var frontmostApp: String? = "com.apple.Preview"
     var canRead = true
+    /// The access check stops the watcher, as the app does when it finds access denied.
+    var stopsWhileCheckingAccess = false
+    /// The access check stops the watcher and starts it again, once.
+    var restartsWhileCheckingAccess = false
     private(set) var canReadChecks = 0
     private(set) var frontmostAppReads = 0
     private(set) var outcomes: [ClipboardOutcome] = []
     lazy var watcher = ClipboardWatcher(
         timer: timer,
         gate: gate,
-        changeCount: { [unowned self] in changeCount },
+        changeCount: { [clipboard] in clipboard.changeCount.withLock { $0 } },
         canRead: { [unowned self] in
             canReadChecks += 1
+            if holdsAccessChecks { await withCheckedContinuation { heldAccessChecks.append($0) } }
+            if stopsWhileCheckingAccess { stopWatcher() }
+            if restartsWhileCheckingAccess {
+                restartsWhileCheckingAccess = false
+                restartWatcher()
+            }
             return canRead
         },
         frontmostApp: { [unowned self] in
@@ -62,6 +84,26 @@ final class WatcherHarness {
         run: { [unowned self] in await run($0) },
         onOutcome: { [unowned self] in outcomes.append($0) }
     )
+
+    private func stopWatcher() { watcher.stop() }
+
+    private func restartWatcher() {
+        watcher.stop()
+        watcher.start()
+    }
+
+    /// Starts the watcher, and fires the first tick, which notes what is on the clipboard.
+    func start() async {
+        watcher.start()
+        timer.fire()
+        await settle()
+    }
+
+    func releaseAccessChecks() {
+        holdsAccessChecks = false
+        heldAccessChecks.forEach { $0.resume() }
+        heldAccessChecks.removeAll()
+    }
 
     /// Lets tasks the watcher started make progress.
     func settle() async {
@@ -73,7 +115,7 @@ final class WatcherHarness {
 @Suite struct ClipboardWatcherTests {
     @Test func accessIsCheckedOnlyWhenTheClipboardChanged() async {
         let h = WatcherHarness()
-        h.watcher.start()
+        await h.start()
 
         h.timer.fire()
         #expect(h.canReadChecks == 0)
@@ -90,7 +132,7 @@ final class WatcherHarness {
     @Test func aCopyIsNotReadWhenAccessIsDenied() async {
         let h = WatcherHarness()
         h.canRead = false
-        h.watcher.start()
+        await h.start()
 
         h.changeCount += 1
         h.timer.fire()
@@ -102,7 +144,7 @@ final class WatcherHarness {
 
     @Test func pollingAnUnchangedClipboardDoesNothing() async {
         let h = WatcherHarness()
-        h.watcher.start()
+        await h.start()
 
         h.timer.fire()
         h.timer.fire()
@@ -115,7 +157,7 @@ final class WatcherHarness {
     @Test func whatWasOnTheClipboardBeforeStartIsLeftAlone() async {
         let h = WatcherHarness()
         h.changeCount = 42
-        h.watcher.start()
+        await h.start()
 
         h.timer.fire()
         await h.settle()
@@ -125,7 +167,7 @@ final class WatcherHarness {
 
     @Test func aNewCopyRunsOnceWithTheFrontmostApp() async {
         let h = WatcherHarness()
-        h.watcher.start()
+        await h.start()
 
         h.changeCount += 1
         h.timer.fire()
@@ -141,7 +183,7 @@ final class WatcherHarness {
 
     @Test func aCopyDuringARunWaitsForItInsteadOfStartingASecond() async {
         let h = WatcherHarness()
-        h.watcher.start()
+        await h.start()
         h.changeCount += 1
         h.timer.fire()
         await h.settle()
@@ -161,7 +203,7 @@ final class WatcherHarness {
 
     @Test func stoppingCancelsTheRunAndStopsPolling() async {
         let h = WatcherHarness()
-        h.watcher.start()
+        await h.start()
         h.changeCount += 1
         h.timer.fire()
         await h.settle()
@@ -181,7 +223,7 @@ final class WatcherHarness {
     @Test func aWriteMadeBeforeStoppingIsStillReported() async {
         let h = WatcherHarness()
         h.run.outcomeWhenCancelled = .replaced(before: 100, after: 60)
-        h.watcher.start()
+        await h.start()
         h.changeCount += 1
         h.timer.fire()
         await h.settle()
@@ -195,7 +237,7 @@ final class WatcherHarness {
 
     @Test func anAutomaticRunHoldsTheSharedGate() async {
         let h = WatcherHarness()
-        h.watcher.start()
+        await h.start()
         h.changeCount += 1
         h.timer.fire()
         await h.settle()
@@ -210,7 +252,7 @@ final class WatcherHarness {
 
     @Test func aCopyDuringAHotkeyRunWaitsForIt() async {
         let h = WatcherHarness()
-        h.watcher.start()
+        await h.start()
         let hotkeyRun = ControlledRun()
         h.gate.start { _ = await hotkeyRun(nil) }
         await h.settle()
@@ -225,5 +267,124 @@ final class WatcherHarness {
         h.timer.fire()
         await h.settle()
         #expect(h.run.sourceApps == ["com.apple.Preview"])
+    }
+
+    @Test func aTickWhileACheckIsPendingStartsNoSecondCheck() async {
+        let h = WatcherHarness()
+        await h.start()
+
+        h.holdsAccessChecks = true
+        h.changeCount += 1
+        h.timer.fire()
+        await h.settle()
+        h.changeCount += 1
+        h.timer.fire()
+        h.timer.fire()
+        await h.settle()
+        #expect(h.canReadChecks == 1)
+
+        h.releaseAccessChecks()
+        await h.settle()
+        #expect(h.run.sourceApps == ["com.apple.Preview"])
+        h.run.finish()
+        await h.settle()
+    }
+
+    @Test func stoppingBeforeAChangedCountReachesTheMainActorStartsNoRun() async {
+        let h = WatcherHarness()
+        await h.start()
+
+        h.changeCount += 1
+        h.timer.fire()
+        h.watcher.stop()
+        await h.settle()
+
+        #expect(h.canReadChecks == 0)
+        #expect(h.run.sourceApps.isEmpty)
+        #expect(!h.gate.isRunning)
+    }
+
+    @Test func aChangedCountFromBeforeARestartIsLeftAlone() async {
+        let h = WatcherHarness()
+        await h.start()
+
+        h.changeCount += 1
+        h.timer.fire()
+        h.watcher.stop()
+        h.watcher.start()
+        await h.settle()
+        h.timer.fire()
+        await h.settle()
+
+        #expect(h.canReadChecks == 0)
+        #expect(h.run.sourceApps.isEmpty)
+    }
+
+    @Test func aHotkeyRunStartedWhileACheckIsPendingIsWaitedFor() async {
+        let h = WatcherHarness()
+        await h.start()
+
+        h.holdsAccessChecks = true
+        h.changeCount += 1
+        h.timer.fire()
+        await h.settle()
+        let hotkeyRun = ControlledRun()
+        h.gate.start { _ = await hotkeyRun(nil) }
+        h.releaseAccessChecks()
+        await h.settle()
+        #expect(h.run.sourceApps.isEmpty)
+
+        hotkeyRun.finish()
+        await h.settle()
+        h.timer.fire()
+        await h.settle()
+        #expect(h.run.sourceApps == ["com.apple.Preview"])
+        h.run.finish()
+        await h.settle()
+    }
+
+    @Test func aTickOffTheMainThreadStartsTheRunOnTheMainActor() async throws {
+        let h = WatcherHarness()
+        await h.start()
+        let tick = try #require(h.timer.tick)
+
+        h.changeCount += 1
+        await Task.detached { tick() }.value
+        await h.settle()
+
+        #expect(h.run.sourceApps == ["com.apple.Preview"])
+        h.run.finish()
+        await h.settle()
+    }
+
+    @Test func stoppingWhileAccessIsCheckedStartsNoRun() async {
+        let h = WatcherHarness()
+        h.stopsWhileCheckingAccess = true
+        await h.start()
+
+        h.changeCount += 1
+        h.timer.fire()
+        await h.settle()
+
+        #expect(h.canReadChecks == 1)
+        #expect(h.run.sourceApps.isEmpty)
+        #expect(!h.gate.isRunning)
+    }
+
+    @Test func aCopyMadeBeforeARestartDuringTheAccessCheckIsLeftAlone() async {
+        let h = WatcherHarness()
+        h.restartsWhileCheckingAccess = true
+        await h.start()
+
+        h.changeCount += 1
+        h.timer.fire()
+        await h.settle()
+        h.timer.fire()
+        await h.settle()
+
+        #expect(h.canReadChecks == 1)
+        #expect(h.run.sourceApps.isEmpty)
+        #expect(!h.gate.isRunning)
+        #expect(h.watcher.isRunning)
     }
 }

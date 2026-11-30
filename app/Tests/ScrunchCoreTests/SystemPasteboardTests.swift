@@ -1,5 +1,6 @@
 import AppKit
 import ScrunchCore
+import Synchronization
 import Testing
 
 /// Supplies its type lazily, and copies something else while doing so: what a source app's
@@ -204,6 +205,60 @@ final class ProvidesNothing: NSObject, NSPasteboardItemDataProvider {
             #expect(items[1].string(forType: .string) == "caption")
             #expect(items[1].types.contains(.init(ClipboardPolicy.markerType)))
             #expect(outcome == .replaced(before: Fixture.compressible.count, after: png.count))
+        }
+    }
+
+    /// `NSPasteboard` is not documented as thread-safe: a poll of the change count or the access
+    /// behavior during a write waits on the pasteboard's queue instead of reading from a second thread.
+    @Test func readsDuringAWriteWaitForItOnThePasteboardsQueue() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            copy([imageWithText()], to: nsPasteboard)
+            let pasteboard = SystemPasteboard(name: nsPasteboard.name)
+            let writing = Mutex(false)
+            let release = DispatchSemaphore(value: 0)
+            await pasteboard.afterClearingForTesting {
+                writing.withLock { $0 = true }
+                release.wait()
+            }
+            let before = nsPasteboard.changeCount
+            let write = Task { await pasteboard.replaceImage(Fixture.minimal, type: .png, ifChangeCountIs: before) }
+            while !writing.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+
+            let done = Mutex((changeCount: false, accessBehavior: false))
+            let changeCount = Task {
+                let value = await pasteboard.changeCount
+                done.withLock { $0.changeCount = true }
+                return value
+            }
+            let accessBehavior = Task {
+                let value = await pasteboard.accessBehavior
+                done.withLock { $0.accessBehavior = true }
+                return value
+            }
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(!done.withLock { $0.changeCount })
+            #expect(!done.withLock { $0.accessBehavior })
+
+            release.signal()
+            let written = try #require(await write.value)
+            #expect(await changeCount.value == written)
+            #expect(await accessBehavior.value == nsPasteboard.accessBehavior)
+        }
+    }
+
+    /// What automatic mode's poll does: a timer on the pasteboard's queue reads the count there.
+    @Test func aTimerOnThePasteboardsQueueReadsTheChangeCountThere() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            copy([imageWithText()], to: nsPasteboard)
+            let pasteboard = SystemPasteboard(name: nsPasteboard.name)
+            let timer = DispatchPollTimer(interval: .milliseconds(10), leeway: .milliseconds(0), queue: pasteboard.queue)
+            let read = Mutex<Int?>(nil)
+
+            timer.start { read.withLock { $0 = pasteboard.changeCountOnQueue() } }
+            while read.withLock({ $0 }) == nil { try await Task.sleep(for: .milliseconds(5)) }
+            timer.stop()
+
+            #expect(read.withLock { $0 } == nsPasteboard.changeCount)
         }
     }
 }

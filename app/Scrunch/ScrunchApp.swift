@@ -172,6 +172,8 @@ final class AppModel {
     /// While an original is kept, checks the change count, even with automatic mode paused, so
     /// the original leaves memory soon after the next copy.
     @ObservationIgnored private let originalTimer = DispatchPollTimer(interval: .seconds(1), leeway: .milliseconds(500))
+    /// The check `dropOriginalIfCopied()` started, while it is pending; a tick meanwhile does nothing.
+    @ObservationIgnored private var originalCheck: Task<Void, Never>?
     @ObservationIgnored private lazy var capsule = ResultCapsulePresenter(
         undo: { [weak self] in self?.restoreOriginal() },
         compareEntry: { [history] in await ResultCapsule.compare($0, in: history) }
@@ -180,6 +182,8 @@ final class AppModel {
     @ObservationIgnored private weak var settingsWindow: NSWindow?
     @ObservationIgnored private var settingsWindowObservers: [any NSObjectProtocol] = []
     @ObservationIgnored private var accessMonitor: PasteAccessMonitor?
+    /// Makes `accessMonitor` at launch; done once the first read of the permission is back.
+    @ObservationIgnored private var accessMonitorSetup: Task<Void, Never>?
     @ObservationIgnored private let onboarding = Onboarding(launchAtLogin: SystemLaunchAtLogin())
     @ObservationIgnored private var onboardingWindow: NSWindow?
     @ObservationIgnored private var onboardingCloseObserver: (any NSObjectProtocol)?
@@ -209,11 +213,12 @@ final class AppModel {
         registrar.action = { [weak self] in self?.optimizeClipboard() }
 
         let watcher = ClipboardWatcher(
-            timer: DispatchPollTimer(),
+            // Ticks on the pasteboard's queue: an idle poll wakes no other thread.
+            timer: DispatchPollTimer(queue: pasteboard.queue),
             gate: gate,
-            changeCount: { [pasteboard] in pasteboard.changeCount },
+            changeCount: { [pasteboard] in pasteboard.changeCountOnQueue() },
             canRead: { [weak self] in
-                self?.refreshPasteAccess()
+                await self?.accessMonitor?.refresh()
                 return self?.pasteAccess.canRead ?? false
             },
             frontmostApp: { NSWorkspace.shared.frontmostApplication?.bundleIdentifier },
@@ -237,17 +242,22 @@ final class AppModel {
         ) { [pasteboard] _ in
             pasteboard.resolvePromises()
         }
-        let accessMonitor = PasteAccessMonitor(
-            accessBehavior: { [pasteboard] in pasteboard.accessBehavior },
-            onChange: { [weak self] access in
-                guard let self else { return }
-                pasteAccess = access
-                lastOutcome = access.outcomeToShow(lastOutcome)
-                updateWatcher()
-            }
-        )
-        self.accessMonitor = accessMonitor
-        pasteAccess = accessMonitor.state
+        // The permission is read on the pasteboard's queue; automatic mode starts once it is known.
+        accessMonitorSetup = Task { [weak self, pasteboard] in
+            let accessMonitor = await PasteAccessMonitor(
+                accessBehavior: { [pasteboard] in await pasteboard.accessBehavior },
+                onChange: { [weak self] access in
+                    guard let self else { return }
+                    pasteAccess = access
+                    lastOutcome = access.outcomeToShow(lastOutcome)
+                    updateWatcher()
+                }
+            )
+            guard let self else { return }
+            self.accessMonitor = accessMonitor
+            pasteAccess = accessMonitor.state
+            updateWatcher()
+        }
         // The app becoming active, and any of its windows becoming key: the menu's window
         // becomes key each time it opens, which `onAppear` does not promise. These observers
         // live as long as the app, so their tokens are not kept.
@@ -259,10 +269,9 @@ final class AppModel {
                 }
             }
         }
-        updateWatcher()
         // The first look at History applies retention: expired entries go at launch.
         refreshHistory()
-        historyPruneTimer.start { [weak self] in self?.refreshHistory() }
+        historyPruneTimer.startOnMainActor { [weak self] in self?.refreshHistory() }
     }
 
     /// Shows or hides one icon. Hiding the last one waits for the confirmation in Settings,
@@ -365,7 +374,7 @@ final class AppModel {
     /// Reads the paste permission again. With Always Deny, automatic mode stops polling
     /// instead of failing on every copy; it starts again when access comes back.
     func refreshPasteAccess() {
-        accessMonitor?.refresh()
+        Task { await accessMonitor?.refresh() }
     }
 
     func openPrivacySettings() {
@@ -373,7 +382,7 @@ final class AppModel {
     }
 
     private func updateWatcher() {
-        if automaticMode && pasteAccess.canRead {
+        if automaticMode && accessMonitor != nil && pasteAccess.canRead {
             watcher?.start()
         } else {
             watcher?.stop()
@@ -394,16 +403,20 @@ final class AppModel {
     }
 
     func optimizeClipboard() {
-        refreshPasteAccess()
-        guard pasteAccess.canRead else {
-            lastOutcome = .accessDenied
-            return
-        }
         let optimizer = Self.optimizer(pasteboard, engine, settings, original, history)
         let quality = quality
+        // The gate is taken at the press, so a press during a run does nothing, and a poll cannot
+        // start a run while the permission is read. A press at launch waits for its first read.
         gate.start { [weak self] in
+            guard let self else { return }
+            await accessMonitorSetup?.value
+            await accessMonitor?.refresh()
+            guard pasteAccess.canRead else {
+                lastOutcome = .accessDenied
+                return
+            }
             let outcome = await optimizer.run(quality: quality)
-            self?.finish(outcome)
+            finish(outcome)
         }
     }
 
@@ -418,16 +431,22 @@ final class AppModel {
         }
         refreshRestore()
         if case .replaced = outcome { refreshHistory() }
-        if original.keepsOriginal(atChangeCount: pasteboard.changeCount) {
-            originalTimer.start { [weak self] in self?.dropOriginalIfCopied() }
+        Task { [weak self] in
+            guard let self, await original.canRestore else { return }
+            originalTimer.startOnMainActor { [weak self] in self?.dropOriginalIfCopied() }
         }
     }
 
     /// Drops the kept original once the clipboard moved past Scrunch's write.
     private func dropOriginalIfCopied() {
-        guard !original.keepsOriginal(atChangeCount: pasteboard.changeCount) else { return }
-        originalTimer.stop()
-        canRestore = false
+        guard originalCheck == nil else { return }
+        originalCheck = Task {
+            if await !original.holdsOriginal {
+                originalTimer.stop()
+                canRestore = false
+            }
+            originalCheck = nil
+        }
     }
 
     func refreshRestore() {
