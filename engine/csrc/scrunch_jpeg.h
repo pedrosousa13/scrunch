@@ -1,8 +1,10 @@
-/* C shims around the JPEG encoders. Rust calls only these functions.
+/* C shims around the JPEG encoders (jpegli, mozjpeg) and mozjpeg's lossless rewrite, which
+ * also reads the input JPEG. Rust calls only these functions.
  *
- * libjpeg-style encoders report errors by calling error_exit, which must not return. The shims
- * catch it with setjmp/longjmp, inside C, and return an error code instead, so no Rust panic or
- * C++ exception ever crosses a C or C++ frame. jpegli is built with -fno-exceptions. */
+ * libjpeg-style libraries report errors, in compression and decompression alike, by calling
+ * error_exit, which must not return. The shims catch it with setjmp/longjmp, inside C, and
+ * return an error code instead, so no Rust panic or C++ exception ever crosses a C or C++
+ * frame. jpegli is built with -fno-exceptions. */
 #ifndef SCRUNCH_JPEG_H
 #define SCRUNCH_JPEG_H
 
@@ -33,5 +35,15 @@ typedef struct {
 int scrunch_jpegli_encode(const scrunch_jpeg_params *params, uint8_t **out, size_t *out_len);
 int scrunch_mozjpeg_encode(const scrunch_jpeg_params *params, uint8_t **out, size_t *out_len);
 void scrunch_jpeg_free(uint8_t *buffer);
+
+/* Rewrite a JPEG without decoding its pixels, as jpegtran does, with mozjpeg: the same DCT
+ * coefficients, written as progressive scans with optimized Huffman tables, plus `markers`.
+ * The input's own APPn and COM segments are not copied; pass the ones to keep. Any libjpeg
+ * warning (corrupt or truncated data) is a failure: the output would not be the same image.
+ * Return 0 and set *out (free with scrunch_jpeg_free) and *out_len on success; nonzero with
+ * *out NULL on failure. */
+int scrunch_mozjpeg_transcode(const uint8_t *input, size_t input_len,
+                              const scrunch_jpeg_marker *markers, size_t marker_count,
+                              uint8_t **out, size_t *out_len);
 
 #endif

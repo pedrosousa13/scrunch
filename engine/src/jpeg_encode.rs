@@ -1,4 +1,5 @@
-//! JPEG encoding through the C shims in csrc/: jpegli first, mozjpeg when jpegli fails.
+//! JPEG encoding through the C shims in csrc/: jpegli first, mozjpeg when jpegli fails; and the
+//! lossless rewrite of a JPEG's coefficients with mozjpeg.
 //!
 //! The shims catch the encoders' errors with setjmp/longjmp in C and return an error code, so
 //! nothing unwinds through C or C++ frames.
@@ -34,6 +35,14 @@ mod ffi {
         ) -> c_int;
         pub fn scrunch_mozjpeg_encode(
             params: *const Params,
+            out: *mut *mut u8,
+            out_len: *mut usize,
+        ) -> c_int;
+        pub fn scrunch_mozjpeg_transcode(
+            input: *const u8,
+            input_len: usize,
+            markers: *const Marker,
+            marker_count: usize,
             out: *mut *mut u8,
             out_len: *mut usize,
         ) -> c_int;
@@ -88,14 +97,7 @@ fn encode_with(
     if image.pixels.len() != image.width as usize * image.height as usize * channels {
         return Err(EncodeFailed);
     }
-    let markers: Vec<ffi::Marker> = markers
-        .iter()
-        .map(|(marker, data)| ffi::Marker {
-            marker: *marker,
-            data: data.as_ptr(),
-            len: data.len(),
-        })
-        .collect();
+    let markers = ffi_markers(markers);
     let params = ffi::Params {
         pixels: image.pixels.as_ptr(),
         width: image.width,
@@ -114,6 +116,51 @@ fn encode_with(
             Encoder::Mozjpeg => ffi::scrunch_mozjpeg_encode(&params, &mut out, &mut len),
         }
     };
+    let bytes = take_output(status, out, len)?;
+    #[cfg(test)]
+    hooks::record(encoder);
+    Ok(bytes)
+}
+
+/// Rewrites a JPEG without decoding its pixels: the same DCT coefficients, as progressive scans
+/// with optimized Huffman tables (jpegtran-style, with mozjpeg), and `markers` (APPn or COM
+/// segments) copied into the output.
+pub(crate) fn transcode(input: &[u8], markers: &[(u8, Vec<u8>)]) -> Result<Vec<u8>, EncodeFailed> {
+    #[cfg(test)]
+    if hooks::transcode_fails() {
+        return Err(EncodeFailed);
+    }
+    let markers = ffi_markers(markers);
+    let (mut out, mut len) = (std::ptr::null_mut(), 0usize);
+    // SAFETY: input and markers point at live buffers of the lengths passed; the shim reads
+    // them, writes only to out and len, and on success hands over a malloc'd buffer.
+    let status = unsafe {
+        ffi::scrunch_mozjpeg_transcode(
+            input.as_ptr(),
+            input.len(),
+            markers.as_ptr(),
+            markers.len(),
+            &mut out,
+            &mut len,
+        )
+    };
+    take_output(status, out, len)
+}
+
+/// The segments in the shims' form. The result borrows from `markers`' data.
+fn ffi_markers(markers: &[(u8, Vec<u8>)]) -> Vec<ffi::Marker> {
+    markers
+        .iter()
+        .map(|(marker, data)| ffi::Marker {
+            marker: *marker,
+            data: data.as_ptr(),
+            len: data.len(),
+        })
+        .collect()
+}
+
+/// Copies a shim's output into a Vec and frees it.
+fn take_output(status: c_int, out: *mut u8, len: usize) -> Result<Vec<u8>, EncodeFailed> {
     if status != 0 || out.is_null() {
         return Err(EncodeFailed);
     }
@@ -121,12 +168,11 @@ fn encode_with(
     let bytes = unsafe { std::slice::from_raw_parts(out, len) }.to_vec();
     // SAFETY: out came from the shim and is freed once.
     unsafe { ffi::scrunch_jpeg_free(out) };
-    #[cfg(test)]
-    hooks::record(encoder);
     Ok(bytes)
 }
 
-/// Test hooks: make an encoder fail, and count successful encodes per encoder.
+/// Test hooks: make an encoder or the lossless rewrite fail, and count successful encodes per
+/// encoder.
 #[cfg(test)]
 pub(crate) mod hooks {
     use super::Encoder;
@@ -135,16 +181,29 @@ pub(crate) mod hooks {
 
     static FAIL_JPEGLI: AtomicBool = AtomicBool::new(false);
     static FAIL_MOZJPEG: AtomicBool = AtomicBool::new(false);
+    static FAIL_TRANSCODE: AtomicBool = AtomicBool::new(false);
     static JPEGLI_ENCODES: AtomicUsize = AtomicUsize::new(0);
     static MOZJPEG_ENCODES: AtomicUsize = AtomicUsize::new(0);
     /// Tests that touch the hooks hold this, so they do not see each other's settings.
     pub static LOCK: Mutex<()> = Mutex::new(());
 
+    /// Sets which encoders fail, lets the lossless rewrite work, and zeroes the counts. Every
+    /// hook test starts with this, so a test that panicked leaves nothing set for the next one.
     pub fn set_failing(jpegli: bool, mozjpeg: bool) {
         FAIL_JPEGLI.store(jpegli, Ordering::SeqCst);
         FAIL_MOZJPEG.store(mozjpeg, Ordering::SeqCst);
+        FAIL_TRANSCODE.store(false, Ordering::SeqCst);
         JPEGLI_ENCODES.store(0, Ordering::SeqCst);
         MOZJPEG_ENCODES.store(0, Ordering::SeqCst);
+    }
+
+    /// Makes the lossless rewrite fail, until set back or reset by [`set_failing`].
+    pub fn set_transcode_failing(failing: bool) {
+        FAIL_TRANSCODE.store(failing, Ordering::SeqCst);
+    }
+
+    pub(super) fn transcode_fails() -> bool {
+        FAIL_TRANSCODE.load(Ordering::SeqCst)
     }
 
     pub fn encodes(encoder: Encoder) -> usize {
@@ -171,11 +230,14 @@ pub(crate) mod hooks {
 
 #[cfg(test)]
 mod tests {
-    use super::{EncodeFailed, Encoder, Image, encode_with, hooks};
+    use super::{EncodeFailed, Encoder, Image, encode_with, hooks, transcode};
 
-    /// Keeps the hook tests from making these encoders fail meanwhile.
+    /// Keeps the hook tests from making these encoders fail meanwhile, and clears whatever a
+    /// hook test that panicked left set.
     fn no_hooks() -> std::sync::MutexGuard<'static, ()> {
-        hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner())
+        let lock = hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        hooks::set_failing(false, false);
+        lock
     }
 
     fn gray(width: u32, height: u32) -> Vec<u8> {
@@ -231,5 +293,68 @@ mod tests {
             assert!(bytes.len() > 120_000, "{encoder:?}");
             assert!(crate::jpeg::decode_jpeg(&bytes).is_ok(), "{encoder:?}");
         }
+    }
+
+    fn photo() -> Vec<u8> {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/photo-12mp.jpg");
+        std::fs::read(path).unwrap()
+    }
+
+    #[test]
+    fn a_transcoded_jpeg_is_smaller_and_decodes_to_the_same_pixels() {
+        let _hooks = no_hooks();
+        let input = photo();
+
+        let output = transcode(&input, &[]).unwrap();
+
+        assert!(
+            output.len() < input.len(),
+            "{} {}",
+            output.len(),
+            input.len()
+        );
+        let decode = |bytes: &[u8]| crate::jpeg::decode_jpeg(bytes).unwrap().rgb;
+        assert!(decode(&output) == decode(&input));
+    }
+
+    #[test]
+    fn transcoding_copies_the_given_markers() {
+        let _hooks = no_hooks();
+        let comment = b"scrunch transcode test".to_vec();
+
+        let output = transcode(&photo(), &[(0xFE, comment.clone())]).unwrap();
+
+        let segments = crate::metadata::jpeg_metadata_segments(&output);
+        assert_eq!(segments, vec![(0xFE, comment)]);
+    }
+
+    /// A file that libjpeg cannot read fails through error_exit, the shim's longjmp path.
+    #[test]
+    fn transcoding_a_file_that_is_not_a_jpeg_returns_an_error() {
+        let _hooks = no_hooks();
+        let result = transcode(b"not a jpeg at all", &[]);
+        assert!(matches!(result, Err(EncodeFailed)));
+    }
+
+    /// A truncated file makes libjpeg warn and fill the rest with gray; that is not the same
+    /// image, so it is an error.
+    #[test]
+    fn transcoding_a_truncated_jpeg_returns_an_error() {
+        let _hooks = no_hooks();
+        let input = photo();
+        let result = transcode(&input[..input.len() / 2], &[]);
+        assert!(matches!(result, Err(EncodeFailed)));
+    }
+
+    /// A test that panics with the rewrite set to fail must not leak that into the next one:
+    /// the reset every hook test runs clears it.
+    #[test]
+    fn resetting_the_hooks_also_lets_the_rewrite_work_again() {
+        let _hooks = no_hooks();
+        hooks::set_transcode_failing(true);
+
+        hooks::set_failing(false, false);
+
+        assert!(transcode(&photo(), &[]).is_ok());
     }
 }
