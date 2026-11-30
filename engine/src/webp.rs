@@ -144,3 +144,68 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Vec<u8>> {
         rgb_to_rgba(&buf)
     })
 }
+
+/// Adds an ICC profile and an EXIF block to a WebP that libwebp wrote, so the colors show as in
+/// the input and the metadata the policy keeps stays: an ICCP chunk after the VP8X header, which
+/// is added when the file has none (libwebp writes the simple format when there is no alpha to
+/// carry), and an EXIF chunk after the image data. `alpha` sets the VP8X alpha flag for a
+/// lossless file with transparency. None when the file is not what libwebp writes.
+pub(crate) fn with_metadata(
+    webp: &[u8],
+    icc: Option<&[u8]>,
+    exif: Option<&[u8]>,
+    width: u32,
+    height: u32,
+    alpha: bool,
+) -> Option<Vec<u8>> {
+    const ICC_FLAG: u8 = 0x20;
+    const ALPHA_FLAG: u8 = 0x10;
+    const EXIF_FLAG: u8 = 0x08;
+    let flags =
+        if icc.is_some() { ICC_FLAG } else { 0 } | if exif.is_some() { EXIF_FLAG } else { 0 };
+    if webp.get(..4)? != b"RIFF" || webp.get(8..12)? != b"WEBP" {
+        return None;
+    }
+    let chunks = &webp[12..];
+    let first = chunks.get(..4)?;
+    let mut vp8x = Vec::with_capacity(18);
+    let rest = if first == b"VP8X" {
+        let header = chunks.get(..18)?;
+        vp8x.extend_from_slice(header);
+        vp8x[8] |= flags;
+        &chunks[18..]
+    } else {
+        let (w, h) = (width.checked_sub(1)?, height.checked_sub(1)?);
+        vp8x.extend_from_slice(b"VP8X");
+        vp8x.extend_from_slice(&10u32.to_le_bytes());
+        vp8x.push(flags | if alpha { ALPHA_FLAG } else { 0 });
+        vp8x.extend_from_slice(&[0, 0, 0]);
+        vp8x.extend_from_slice(&w.to_le_bytes()[..3]);
+        vp8x.extend_from_slice(&h.to_le_bytes()[..3]);
+        chunks
+    };
+    let extra = icc.map_or(0, <[u8]>::len) + exif.map_or(0, <[u8]>::len);
+    let mut out = Vec::with_capacity(webp.len() + extra + 40);
+    out.extend_from_slice(b"RIFF\0\0\0\0WEBP");
+    out.extend_from_slice(&vp8x);
+    let chunk = |out: &mut Vec<u8>, name: &[u8], data: &[u8]| -> Option<()> {
+        out.extend_from_slice(name);
+        out.extend_from_slice(&u32::try_from(data.len()).ok()?.to_le_bytes());
+        out.extend_from_slice(data);
+        // Chunks are padded to an even size.
+        if data.len() % 2 == 1 {
+            out.push(0);
+        }
+        Some(())
+    };
+    if let Some(icc) = icc {
+        chunk(&mut out, b"ICCP", icc)?;
+    }
+    out.extend_from_slice(rest);
+    if let Some(exif) = exif {
+        chunk(&mut out, b"EXIF", exif)?;
+    }
+    let riff_size = u32::try_from(out.len() - 8).ok()?;
+    out[4..8].copy_from_slice(&riff_size.to_le_bytes());
+    Some(out)
+}

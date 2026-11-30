@@ -1,6 +1,9 @@
 //! Replays the committed fuzz corpus through the engine: every input must return, not panic.
 //! The corpus has valid images too, so every encoder runs.
-use scrunch_engine::{ImageFormat, OptimizeOptions, Quality, convert, decode, is_opaque, optimize};
+use scrunch_engine::{
+    ImageFormat, MetadataPolicy, OptimizeOptions, Quality, convert, decode, is_opaque, optimize,
+    optimize_fast,
+};
 
 #[test]
 fn every_fuzz_corpus_input_returns_without_panicking() {
@@ -15,10 +18,18 @@ fn every_fuzz_corpus_input_returns_without_panicking() {
             let options = OptimizeOptions {
                 quality: Quality::Smallest,
                 time_budget_ms: Some(1000),
+                metadata: Default::default(),
             };
             let _ = decode(input.clone());
             let _ = is_opaque(input.clone());
             let _ = optimize(input.clone(), options.clone());
+            for (remove_location, keep_other) in [(false, false), (true, true)] {
+                let policy = MetadataPolicy {
+                    remove_location,
+                    keep_other,
+                };
+                let _ = optimize_fast(input.clone(), policy);
+            }
             for format in [ImageFormat::Png, ImageFormat::Jpeg] {
                 let _ = convert(input.clone(), format, options.clone());
             }

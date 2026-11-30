@@ -1,6 +1,6 @@
 # 0002: Performance budgets, configurability and privacy
 
-Status: accepted (2026-11-28)
+Status: accepted (2026-11-28), amended (2026-11-29): a JPEG gets a fast tier to remove metadata; amended (2026-11-30): HDR JPEG XMP keeps all but its location, and an Apple gain map JPEG keeps its maker note
 
 ## Context
 
@@ -12,7 +12,7 @@ Scrunch runs all day in the menu bar and changes what the user pastes. A slow re
 
 The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 (Retina 1440 × 900) screenshot, 2.4 MB, RGBA. The budgets are for a release build on Apple Silicon.
 
-- **150 ms to first result, 1 s to final result (#28).** A clipboard optimization of a PNG runs in two tiers; a JPEG has no fast tier and gets only the final result. A fast lossless result is on the clipboard within 150 ms of the copy. The final result of the preset's search is on the clipboard within 1 s. If nothing fast is smaller, the original stays until the final result is ready. The final result replaces the first one only when it is smaller and the clipboard did not change after the first write.
+- **150 ms to first result, 1 s to final result (#28).** A clipboard optimization of a PNG runs in two tiers. A JPEG has no fast lossless step, so it gets a fast tier only when the **Metadata policy** removes something: the fast tier then removes that metadata and changes nothing else, so a final search that fails or runs out of time never leaves the **Location** on the clipboard. Removing metadata edits the JPEG's segments and does not decode or encode the image, so it fits the 150 ms easily (about 2 ms on the 12 MP photo fixture, `engine/tests/benchmark.rs`). A fast lossless result is on the clipboard within 150 ms of the copy. The final result of the preset's search is on the clipboard within 1 s. If nothing fast is smaller, the original stays until the final result is ready. The final result replaces the first one only when it is smaller and the clipboard did not change after the first write.
 - **Idle uses about 0% CPU.** The clipboard check compares only the pasteboard change count, every 300 ms. It reads nothing else unless the count changed.
 - **No engine work or pasteboard I/O on the main thread.** The one exception is a paste that asks for a promised format (#7). That paste waits at most 300 ms, then gets the best result already made, or the original.
 - **Each feature brief states its own budget.** A brief without a budget is not ready for an agent.
@@ -33,9 +33,11 @@ The maintainer rule (2026-11-28) is "no user info ever".
 - Sparkle update checks (#19, not built yet) will be the only exception. They will be opt-in and will send no user data.
 - Local data (settings, statistics, history) stays in the sandbox container.
 - Local data never records source apps, file names, paths or image contents, except what Restore needs.
+- Amendment (2026-11-30): the XMP of an **HDR image** JPEG keeps all but its **Location**, even when **Keep other metadata** is off, because the gain map's own settings are in the XMP. This matches `GLOSSARY.md`.
+- Amendment (2026-11-30): for the same reason, the EXIF maker note of an **HDR image** JPEG with an Apple gain map is kept too, because the gain map's headroom is in it (iOS 14 to 17). It holds no **Location**: GPS data is in the GPS IFD, which still goes.
 
 ## Consequences
 
-- The 150 ms tier uses a fast lossless step only. The SSIMULACRA2 search runs in the 1 s tier, in the decoder helper.
+- The 150 ms tier uses a fast lossless step only: for a JPEG, only the removal of metadata. The SSIMULACRA2 search runs in the 1 s tier, in the decoder helper.
 - The Advanced pane gets long. The presets must cover what most users need, so that most users never open Advanced.
 - No crash reports means that bugs come only from users who report them.

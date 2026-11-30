@@ -32,7 +32,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func optimize(
-        _ image: Data, quality: String, budgetMilliseconds: Int, reply: @escaping @Sendable (Data?, String?, String?) -> Void
+        _ image: Data, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
+        reply: @escaping @Sendable (Data?, String?, String?) -> Void
     ) {
         watched {
             guard let preset = QualityPreset(rawValue: quality) else {
@@ -43,7 +44,10 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 // Never more than the watchdog allows for.
                 let most = Int(DecoderHelper.optimizerBudget / .milliseconds(1))
                 let budget = UInt64(min(max(budgetMilliseconds, 0), most))
-                let options = OptimizeOptions(quality: preset.engineQuality, timeBudgetMs: budget)
+                let options = OptimizeOptions(
+                    quality: preset.engineQuality, timeBudgetMs: budget,
+                    metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
+                )
                 let cancellation = Cancellation()
                 let id = ObjectIdentifier(cancellation)
                 searches.withLock { $0[id] = cancellation }
@@ -60,27 +64,38 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         reply()
     }
 
-    public func optimizeFast(_ image: Data, reply: @escaping @Sendable (Data?, String?, String?) -> Void) {
+    public func optimizeFast(
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, String?, String?) -> Void
+    ) {
         watched {
             do {
-                Self.reply(try ScrunchEngine.optimizeFast(input: image), reply)
+                let metadata = Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
+                Self.reply(try ScrunchEngine.optimizeFast(input: image, metadata: metadata), reply)
             } catch {
                 reply(nil, nil, Self.message(error))
             }
         }
     }
 
-    /// Replies with the smaller image, or with why the image stays as it is.
+    private static func metadata(removeLocation: Bool, keepOther: Bool) -> ScrunchEngine.MetadataPolicy {
+        ScrunchEngine.MetadataPolicy(removeLocation: removeLocation, keepOther: keepOther)
+    }
+
+    /// Replies with the changed image, or with why the image stays as it is. An HDR JPEG whose
+    /// metadata was blanked comes with both: the image and the `hdr` or `hdrFlattened` reason.
     private static func reply(_ result: OptimizeResult, _ reply: @Sendable (Data?, String?, String?) -> Void) {
+        let reason = ScrunchDecoderProtocol.UnchangedReason(result.report.unchangedReason)
         if result.report.changed {
-            reply(result.bytes, nil, nil)
+            reply(result.bytes, [.hdr, .hdrFlattened].contains(reason) ? reason.rawValue : nil, nil)
         } else {
-            let reason = ScrunchDecoderProtocol.UnchangedReason(result.report.unchangedReason)
             reply(nil, reason.rawValue, nil)
         }
     }
 
-    public func convert(_ image: Data, format: String, quality: String, reply: @escaping @Sendable (Data?, String?) -> Void) {
+    public func convert(
+        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
+        reply: @escaping @Sendable (Data?, String?) -> Void
+    ) {
         watched {
             guard let preset = QualityPreset(rawValue: quality) else {
                 reply(nil, "unknown quality preset \(quality)")
@@ -96,7 +111,10 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             }
             do {
                 let budget = UInt64(DecoderHelper.optimizerBudget / .milliseconds(1))
-                let options = OptimizeOptions(quality: preset.engineQuality, timeBudgetMs: budget)
+                let options = OptimizeOptions(
+                    quality: preset.engineQuality, timeBudgetMs: budget,
+                    metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
+                )
                 reply(try ScrunchEngine.convert(input: image, format: target, options: options), nil)
             } catch {
                 reply(nil, Self.message(error))
@@ -179,6 +197,8 @@ extension ScrunchDecoderProtocol.UnchangedReason {
         switch engine {
         case .outOfTime: self = .outOfTime
         case .encodeFailed: self = .encodeFailed
+        case .hdr: self = .hdr
+        case .hdrFlattened: self = .hdrFlattened
         case .alreadyOptimal, nil: self = .alreadyOptimal
         }
     }

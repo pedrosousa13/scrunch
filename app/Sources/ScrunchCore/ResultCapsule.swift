@@ -9,20 +9,32 @@ public enum ResultCapsule: Equatable, Sendable {
     case alreadyOptimal(size: String)
     /// Smaller and quieter: "Skipped: Figma rule". No buttons.
     case skipped(reason: String)
+    /// Quiet, like Skipped: "HDR image: metadata removed, HDR lost". No buttons.
+    case hdrLost
+
+    /// What the HDR lost capsule shows and VoiceOver reads.
+    public static let hdrLostText = "HDR image: metadata removed, HDR lost"
 
     /// Nil when the outcome shows no capsule.
     public init?(_ outcome: ClipboardOutcome) {
         switch outcome {
+        case let .replaced(before, after) where after == before:
+            // No size change to show; the status line says metadata was removed.
+            return nil
         case let .replaced(before, after):
             self = .shrunk(
                 before: FileSize.string(before), after: FileSize.string(after), change: FileSize.change(from: before, to: after)
             )
         case let .unchanged(size, .alreadyOptimal):
             self = .alreadyOptimal(size: FileSize.string(size))
+        case .unchanged(_, .hdr):
+            self = .skipped(reason: "HDR image")
         case let .skipped(reason):
             if reason.isQuiet { return nil }
             self = .skipped(reason: reason.capsuleLabel)
-        case .unchanged, .noImage, .cancelled, .clipboardChanged, .failed, .accessDenied:
+        case .hdrFlattened:
+            self = .hdrLost
+        case .unchanged, .hdrMetadataRemoved, .noImage, .cancelled, .clipboardChanged, .failed, .accessDenied:
             return nil
         }
     }
@@ -37,6 +49,8 @@ public enum ResultCapsule: Equatable, Sendable {
             return "Already optimal, \(Self.spoken(size)), no change"
         case let .skipped(reason):
             return "Skipped: \(reason)"
+        case .hdrLost:
+            return Self.hdrLostText
         }
     }
 

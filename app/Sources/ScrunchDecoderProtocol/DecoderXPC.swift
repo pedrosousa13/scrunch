@@ -3,21 +3,31 @@ import Foundation
 /// What the app asks the decoder helper over XPC. Every reply carries either a result or a
 /// readable error message, never both.
 @objc public protocol DecoderXPC {
-    /// Replies with a smaller image in the same format; or with no data, an `UnchangedReason`
-    /// raw value and no error when the image stays as it is; or with an error alone.
+    /// Replies with a changed image in the same format, never larger; or with no data, an
+    /// `UnchangedReason` raw value and no error when the image stays as it is; or with an error
+    /// alone. An HDR JPEG whose location was blanked comes with both the image and `hdr`.
     /// `quality` is a `QualityPreset` raw value. The search stops after `budgetMilliseconds`, at
-    /// most `DecoderHelper.optimizerBudget`.
-    func optimize(_ image: Data, quality: String, budgetMilliseconds: Int, reply: @escaping @Sendable (Data?, String?, String?) -> Void)
+    /// most `DecoderHelper.optimizerBudget`. `removeLocation` and `keepOtherMetadata` are the
+    /// two halves of a `MetadataPolicy`, here and in `optimizeFast` and `convert`.
+    func optimize(
+        _ image: Data, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
+        reply: @escaping @Sendable (Data?, String?, String?) -> Void
+    )
     /// Ends every `optimize` search running in the helper process when it arrives, as if its
     /// budget ran out, then replies. Later requests and `optimizeFast` are not affected. The
     /// helper answers one connection's requests in order, so send this on another connection
     /// than the search's (#28).
     func cancelOptimize(reply: @escaping @Sendable () -> Void)
     /// Like `optimize`, for the first tier (#28): one fast lossless step, with no quality search.
-    func optimizeFast(_ image: Data, reply: @escaping @Sendable (Data?, String?, String?) -> Void)
+    func optimizeFast(
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, String?, String?) -> Void
+    )
     /// Replies with the smallest image in `format` (an `ImageType` raw value) that meets
     /// `quality`, converting when the input is in the other format; or with an error alone.
-    func convert(_ image: Data, format: String, quality: String, reply: @escaping @Sendable (Data?, String?) -> Void)
+    func convert(
+        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
+        reply: @escaping @Sendable (Data?, String?) -> Void
+    )
     /// Replies whether every pixel is opaque (JPEGs always are), or with an error.
     func isOpaque(_ image: Data, reply: @escaping @Sendable (Bool, String?) -> Void)
     /// Replies with RGBA8 pixels and the image width and height.
@@ -77,6 +87,29 @@ public enum UnchangedReason: String, Sendable {
     case outOfTime
     /// The encoder failed before anything smaller was found.
     case encodeFailed
+    /// An HDR JPEG: making it smaller or removing its metadata would lose its gain map. Only its
+    /// location can go, blanked where it is.
+    case hdr
+    /// An HDR JPEG whose metadata, blanked where it was, took with it what makes the image HDR:
+    /// the image that comes back, at the same size, shows as SDR.
+    case hdrFlattened
+}
+
+/// What optimized and converted images keep of the original's metadata, from Settings >
+/// Advanced. The EXIF orientation and the color profile are always kept.
+public struct MetadataPolicy: Equatable, Sendable {
+    /// Remove where the photo was taken: GPS data in EXIF and XMP. On by default.
+    public var removeLocation: Bool
+    /// Keep every other kind of metadata, such as the camera, the date and comments. Off by default.
+    public var keepOther: Bool
+
+    public init(removeLocation: Bool = true, keepOther: Bool = false) {
+        self.removeLocation = removeLocation
+        self.keepOther = keepOther
+    }
+
+    /// The policy keeps every metadata, so there is nothing to remove.
+    public var keepsEverything: Bool { !removeLocation && keepOther }
 }
 
 /// How small the user wants images, from Settings > Quality. Each preset maps to an engine

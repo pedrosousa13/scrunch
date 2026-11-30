@@ -105,6 +105,7 @@ After each shrink, automatic or from the hotkey, a capsule drops from under the 
 - **Shrunk.** "2.4 MB → **380 KB** −84%", then Undo and Compare. Undo puts the original back on the clipboard.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
+- **HDR lost.** The same form as Skipped, with a warning symbol: "HDR image: metadata removed, HDR lost". Removing the metadata also removed what makes the image HDR (#10).
 
 When the menu bar icon is hidden (#23), the capsule shows at the top-right of the screen with the menu bar, just below the menu bar, where the icon would be. The "Show result capsule" setting still turns it off.
 

@@ -2,9 +2,16 @@ import Foundation
 import ScrunchDecoderProtocol
 
 public enum ClipboardOutcome: Equatable, Sendable {
-    /// The clipboard holds a smaller image. `before` is the size of the original copy and `after`
-    /// the size at the end of the run: with two tiers (#28), the final result, never both.
+    /// The clipboard holds a changed image: smaller, or the same size with metadata blanked.
+    /// `before` is the size of the original copy and `after` the size at the end of the run:
+    /// with two tiers (#28), the final result, never both.
     case replaced(before: Int, after: Int)
+    /// The clipboard holds the HDR image with the metadata the policy removes blanked where it
+    /// was, the same size, every other byte as it was.
+    case hdrMetadataRemoved(size: Int)
+    /// The clipboard holds the HDR image with the metadata the policy removes blanked where it
+    /// was, the same size, but what made it HDR went with that metadata: it shows as SDR.
+    case hdrFlattened(size: Int)
     /// The engine left the image as it was, for this reason; the pasteboard is untouched.
     case unchanged(size: Int, reason: UnchangedReason)
     case noImage
@@ -28,6 +35,7 @@ public struct ClipboardOptimizer: Sendable {
     private let pasteContext: PasteContext?
     private let clock: RunClock
     private let original: OriginalKeeper?
+    private let metadata: MetadataPolicy
     private let history: HistoryStore?
 
     /// How often the final search checks for a new copy, which cancels it.
@@ -40,17 +48,21 @@ public struct ClipboardOptimizer: Sendable {
     ///     the app that pastes them (`PromisedFormats`).
     ///   - clock: times the run's budget and the checks for a new copy.
     ///   - original: when set, keeps the original of each image this run shrinks, for Restore Original.
+    ///   - metadata: what every image this run writes keeps of the original's metadata, the
+    ///     promised formats included.
     ///   - history: when set, records each run that shrinks the clipboard: the original and the
     ///     image the clipboard holds at the end, with the preset. Never the source app.
     public init(
         pasteboard: any Pasteboard, engine: any Engine, pasteContext: PasteContext? = nil,
-        clock: some Clock<Duration> = ContinuousClock(), original: OriginalKeeper? = nil, history: HistoryStore? = nil
+        clock: some Clock<Duration> = ContinuousClock(), original: OriginalKeeper? = nil,
+        metadata: MetadataPolicy, history: HistoryStore? = nil
     ) {
         self.pasteboard = pasteboard
         self.engine = engine
         self.pasteContext = pasteContext
         self.clock = RunClock(clock)
         self.original = original
+        self.metadata = metadata
         self.history = history
     }
 
@@ -66,7 +78,7 @@ public struct ClipboardOptimizer: Sendable {
     }
 
     /// Optimizes the image on the pasteboard in two tiers (#28). First a fast lossless result
-    /// goes on the clipboard, when one is smaller. Then the full search for `quality` runs on the
+    /// goes on the clipboard, when one is smaller or has metadata removed. Then the full search for `quality` runs on the
     /// original with what is left of `DecoderHelper.optimizerBudget` since the run started, and
     /// its result replaces the fast one only when it is smaller. A new copy cancels the search.
     /// The outcome counts the run once, from the original to what the clipboard holds at the
@@ -87,7 +99,7 @@ public struct ClipboardOptimizer: Sendable {
             if opaque == nil { opaque = await isOpaque(image) }
             return PromisedFormats(
                 original: input, copied: image.type, optimized: optimized, opaque: opaque ?? false,
-                quality: quality, engine: engine, context: pasteContext
+                quality: quality, metadata: metadata, engine: engine, context: pasteContext
             )
         }
         /// The run ends with `written` on the clipboard: records it in History, without waiting
@@ -99,61 +111,84 @@ public struct ClipboardOptimizer: Sendable {
             return .replaced(before: input.count, after: written.count)
         }
 
+        /// Writes `data` over what the clipboard holds now; returns the new change count, or nil
+        /// when the clipboard changed.
+        func write(_ data: Data, over changeCount: Int) async -> Int? {
+            let promise = await promise(data)
+            let kept = await original?.original(before: changeCount)
+            guard let written = await pasteboard.replaceImage(data, type: image.type, promising: promise, ifChangeCountIs: changeCount) else {
+                return nil
+            }
+            if let kept { original?.keep(kept, wroteAt: written) }
+            return written
+        }
+
         // Tier 1: what the clipboard holds after it, and the change count to write over. A JPEG
-        // has no fast step. A failed fast step leaves the final search to try.
+        // has no fast lossless step, but when the policy removes metadata the fast step removes
+        // it, so the copy does not keep it if the final search fails or has no time. A failed
+        // fast step leaves the final search to try.
         var current = (size: input.count, changeCount: image.changeCount)
-        var fastWritten: Data?
-        if image.type == .png {
-            switch await outcome(of: { () async throws(EngineFailure) in try await engine.optimizeFast(input) }) {
+        // What the run ends with when tier 1's write is the last; evaluated only then, so History
+        // records the run once.
+        var firstWrite: (() -> ClipboardOutcome)?
+        if image.type == .png || !metadata.keepsEverything {
+            switch await outcome(of: { () async throws(EngineFailure) in try await engine.optimizeFast(input, metadata: metadata) }) {
             case .cancelled: return .cancelled
             case .failed, .unchanged: break
-            case let .smaller(fast):
-                let promise = await promise(fast)
-                let kept = await original?.original(before: current.changeCount)
-                guard let written = await pasteboard.replaceImage(fast, type: image.type, promising: promise, ifChangeCountIs: current.changeCount) else {
-                    return .clipboardChanged
-                }
+            case let .changed(fast):
+                guard let written = await write(fast, over: current.changeCount) else { return .clipboardChanged }
                 current = (fast.count, written)
-                fastWritten = fast
-                if let kept { original?.keep(kept, wroteAt: written) }
+                firstWrite = { replaced(by: fast) }
+            case let .hdrMetadataRemoved(blanked):
+                guard let written = await write(blanked, over: current.changeCount) else { return .clipboardChanged }
+                current = (blanked.count, written)
+                firstWrite = { .hdrMetadataRemoved(size: input.count) }
+            case let .hdrFlattened(blanked):
+                guard let written = await write(blanked, over: current.changeCount) else { return .clipboardChanged }
+                current = (blanked.count, written)
+                firstWrite = { .hdrFlattened(size: input.count) }
             }
         }
 
-        // Tier 2: the full search, on the original, with the time left since the run started. Its
-        // result is dropped when it is not smaller than what tier 1 left; a new copy cancels it.
-        // The helper takes whole milliseconds, so less than 1 ms left is no time left.
+        // Tier 2: the full search, on the original, with the time left since the run started.
+        // Its result replaces tier 1's only when it is smaller; when tier 1 wrote nothing, any
+        // changed image goes on the clipboard, even at the same size (metadata blanked
+        // where it is). A new copy cancels the search. The helper takes whole milliseconds, so
+        // less than 1 ms left is no time left.
         let left = DecoderHelper.optimizerBudget - (clock.elapsed() - start)
-        guard left >= .milliseconds(1) else {
-            if let fastWritten { return replaced(by: fastWritten) }
-            return .unchanged(size: input.count, reason: .outOfTime)
-        }
+        guard left >= .milliseconds(1) else { return firstWrite?() ?? .unchanged(size: input.count, reason: .outOfTime) }
         let final = await cancellingOnNewCopy(since: current.changeCount) { () async throws(EngineFailure) in
-            try await engine.optimize(input, quality: quality, budget: left)
+            try await engine.optimize(input, quality: quality, metadata: metadata, budget: left)
         }
-        if case let .smaller(optimized)? = final, optimized.count < current.size {
-            let promise = await promise(optimized)
-            let kept = await original?.original(before: current.changeCount)
-            if let written = await pasteboard.replaceImage(optimized, type: image.type, promising: promise, ifChangeCountIs: current.changeCount) {
-                if let kept { original?.keep(kept, wroteAt: written) }
-                return replaced(by: optimized)
-            }
-            if let fastWritten { return replaced(by: fastWritten) }
-            return .clipboardChanged
+        switch final {
+        case let .changed(optimized)? where firstWrite == nil || optimized.count < current.size:
+            guard await write(optimized, over: current.changeCount) != nil else { return firstWrite?() ?? .clipboardChanged }
+            return replaced(by: optimized)
+        case let .hdrMetadataRemoved(blanked)? where firstWrite == nil:
+            guard await write(blanked, over: current.changeCount) != nil else { return .clipboardChanged }
+            return .hdrMetadataRemoved(size: input.count)
+        case let .hdrFlattened(blanked)? where firstWrite == nil:
+            guard await write(blanked, over: current.changeCount) != nil else { return .clipboardChanged }
+            return .hdrFlattened(size: input.count)
+        default:
+            break
         }
-        if let fastWritten { return replaced(by: fastWritten) }
+        if let firstWrite { return firstWrite() }
         switch final {
         case nil: return .clipboardChanged
         case .cancelled: return .cancelled
         case let .failed(reason): return .failed(reason: reason)
         case let .unchanged(reason): return .unchanged(size: input.count, reason: reason)
-        // The engine never returns an image that is not smaller than the input.
-        case .smaller: return .unchanged(size: input.count, reason: .alreadyOptimal)
+        // Written above: with no tier 1 write, every changed image goes on the clipboard.
+        case .changed, .hdrMetadataRemoved, .hdrFlattened: return .clipboardChanged
         }
     }
 
     /// What one engine request gave, with a cancelled calling task taking precedence.
     private enum RequestOutcome {
-        case smaller(Data)
+        case changed(Data)
+        case hdrMetadataRemoved(Data)
+        case hdrFlattened(Data)
         case unchanged(UnchangedReason)
         case failed(String)
         case cancelled
@@ -170,7 +205,9 @@ public struct ClipboardOptimizer: Sendable {
         switch result {
         case let .failure(failure): return .failed(failure.reason)
         case let .success(.unchanged(reason)): return .unchanged(reason)
-        case let .success(.smaller(data)): return .smaller(data)
+        case let .success(.changed(data)): return .changed(data)
+        case let .success(.hdrMetadataRemoved(data)): return .hdrMetadataRemoved(data)
+        case let .success(.hdrFlattened(data)): return .hdrFlattened(data)
         }
     }
 

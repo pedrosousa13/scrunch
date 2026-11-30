@@ -270,3 +270,315 @@ pub fn encode_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     }
     out
 }
+
+/// An EXIF block (a TIFF file, little-endian) like a phone camera writes: in the first IFD the
+/// camera make and, when given, the orientation; an EXIF IFD with the capture date; and a GPS IFD
+/// with a latitude and longitude. Values longer than four bytes sit after the IFDs, as cameras
+/// write them.
+pub fn camera_exif(orientation: Option<u16>) -> Vec<u8> {
+    // (tag, type, count, value bytes); a pointer to a sub-IFD is a LONG patched in below.
+    type Entry = (u16, u16, u32, Vec<u8>);
+    let rational = |n: u32, d: u32| [n.to_le_bytes(), d.to_le_bytes()].concat();
+    let mut ifd0: Vec<Entry> = vec![(0x010F, 2, 5, b"Acme\0".to_vec())];
+    if let Some(orientation) = orientation {
+        ifd0.push((0x0112, 3, 1, orientation.to_le_bytes().to_vec()));
+    }
+    ifd0.push((0x8769, 4, 1, vec![0; 4]));
+    ifd0.push((0x8825, 4, 1, vec![0; 4]));
+    let exif_ifd: Vec<Entry> = vec![(0x9003, 2, 20, b"2026:11:29 10:00:00\0".to_vec())];
+    let gps_ifd: Vec<Entry> = vec![
+        (0x0001, 2, 2, b"N\0".to_vec()),
+        (
+            0x0002,
+            5,
+            3,
+            [rational(38, 1), rational(43, 1), rational(1234, 100)].concat(),
+        ),
+        (0x0003, 2, 2, b"W\0".to_vec()),
+        (
+            0x0004,
+            5,
+            3,
+            [rational(9, 1), rational(8, 1), rational(5678, 100)].concat(),
+        ),
+    ];
+    let ifd_size = |ifd: &[Entry]| 2 + 12 * ifd.len() + 4;
+    let ifd0_at = 8;
+    let exif_at = ifd0_at + ifd_size(&ifd0);
+    let gps_at = exif_at + ifd_size(&exif_ifd);
+    let mut data_at = gps_at + ifd_size(&gps_ifd);
+    for (tag, _, _, value) in &mut ifd0 {
+        match tag {
+            0x8769 => *value = (exif_at as u32).to_le_bytes().to_vec(),
+            0x8825 => *value = (gps_at as u32).to_le_bytes().to_vec(),
+            _ => {}
+        }
+    }
+    let mut out = b"II\x2a\x00".to_vec();
+    out.extend_from_slice(&(ifd0_at as u32).to_le_bytes());
+    let mut data = Vec::new();
+    for ifd in [&ifd0, &exif_ifd, &gps_ifd] {
+        out.extend_from_slice(&(ifd.len() as u16).to_le_bytes());
+        for (tag, kind, count, value) in ifd {
+            out.extend_from_slice(&tag.to_le_bytes());
+            out.extend_from_slice(&kind.to_le_bytes());
+            out.extend_from_slice(&count.to_le_bytes());
+            if value.len() <= 4 {
+                let mut inline = value.clone();
+                inline.resize(4, 0);
+                out.extend_from_slice(&inline);
+            } else {
+                out.extend_from_slice(&(data_at as u32).to_le_bytes());
+                data.extend_from_slice(value);
+                data_at += value.len();
+            }
+        }
+        out.extend_from_slice(&0u32.to_le_bytes());
+    }
+    out.extend_from_slice(&data);
+    out
+}
+
+/// An XMP packet with a creator tool and, when `gps` is set, a GPS position in the EXIF
+/// namespace, as Lightroom and phones write it.
+pub fn xmp(gps: bool) -> Vec<u8> {
+    let position = if gps {
+        r#" exif:GPSLatitude="38,43.2057N" exif:GPSLongitude="9,8.9463W""#
+    } else {
+        ""
+    };
+    format!(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:exif="http://ns.adobe.com/exif/1.0/" xmp:CreatorTool="Acme Camera"{position}/></rdf:RDF></x:xmpmeta>"#
+    )
+    .into_bytes()
+}
+
+/// A JPEG segment: marker, 16-bit length, data.
+pub fn jpeg_segment(marker: u8, data: &[u8]) -> Vec<u8> {
+    let len = u16::try_from(data.len() + 2).unwrap();
+    [&[0xFF, marker][..], &len.to_be_bytes(), data].concat()
+}
+
+/// `jpeg` with `segments` inserted right after its start-of-image marker.
+pub fn jpeg_with_segments(jpeg: &[u8], segments: &[Vec<u8>]) -> Vec<u8> {
+    assert!(jpeg.starts_with(&[0xFF, 0xD8]));
+    [&jpeg[..2], &segments.concat(), &jpeg[2..]].concat()
+}
+
+/// The metadata a phone photo carries, as JPEG segments: EXIF with an orientation of 6 and a
+/// GPS position, XMP with a GPS position, IPTC and a comment.
+pub fn camera_jpeg_segments() -> Vec<Vec<u8>> {
+    vec![
+        jpeg_segment(
+            0xE1,
+            &[b"Exif\0\0".as_slice(), &camera_exif(Some(6))].concat(),
+        ),
+        jpeg_segment(
+            0xE1,
+            &[b"http://ns.adobe.com/xap/1.0/\0".as_slice(), &xmp(true)].concat(),
+        ),
+        jpeg_segment(
+            0xED,
+            b"Photoshop 3.0\08BIM\x04\x04\0\0\0\0\0\x05\x1c\x02\x5a\0\x00",
+        ),
+        jpeg_segment(0xFE, b"Shot on an Acme Camera"),
+    ]
+}
+
+/// A PNG chunk: length, name, data, CRC.
+pub fn png_chunk(name: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut crc = crc32fast::Hasher::new();
+    crc.update(name);
+    crc.update(data);
+    [
+        &u32::try_from(data.len()).unwrap().to_be_bytes()[..],
+        name,
+        data,
+        &crc.finalize().to_be_bytes(),
+    ]
+    .concat()
+}
+
+/// `png` with `chunks` inserted right after its IHDR chunk.
+pub fn png_with_chunks(png: &[u8], chunks: &[Vec<u8>]) -> Vec<u8> {
+    // Signature (8), then IHDR: length (4), name (4), 13 bytes of data, CRC (4).
+    let at = 8 + 4 + 4 + 13 + 4;
+    assert_eq!(&png[12..16], b"IHDR");
+    [&png[..at], &chunks.concat(), &png[at..]].concat()
+}
+
+/// The metadata a PNG from a phone or an editor carries: eXIf with an orientation of 6 and a GPS
+/// position, XMP with a GPS position in iTXt, a comment in tEXt and a tIME.
+pub fn camera_png_chunks() -> Vec<Vec<u8>> {
+    vec![
+        png_chunk(b"eXIf", &camera_exif(Some(6))),
+        png_chunk(
+            b"iTXt",
+            &[b"XML:com.adobe.xmp\0\0\0\0\0".as_slice(), &xmp(true)].concat(),
+        ),
+        png_chunk(b"tEXt", b"Comment\0Shot on an Acme Camera"),
+        png_chunk(b"tIME", &[0x07, 0xEA, 11, 29, 10, 0, 0]),
+    ]
+}
+
+/// The EXIF tags in a JPEG, PNG or WebP, read with kamadak-exif, not the engine; empty when it
+/// has no EXIF.
+pub fn exif_tags(bytes: &[u8]) -> Vec<exif::Tag> {
+    exif::Reader::new()
+        .read_from_container(&mut std::io::Cursor::new(bytes))
+        .map(|exif| exif.fields().map(|f| f.tag).collect())
+        .unwrap_or_default()
+}
+
+/// The EXIF orientation in a JPEG or PNG, read with kamadak-exif; None when it has none.
+pub fn exif_orientation(bytes: &[u8]) -> Option<u32> {
+    let exif = exif::Reader::new()
+        .read_from_container(&mut std::io::Cursor::new(bytes))
+        .ok()?;
+    exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)?
+        .value
+        .get_uint(0)
+}
+
+/// True when any GPS tag is in the EXIF of a JPEG, PNG or WebP.
+pub fn has_gps_exif(bytes: &[u8]) -> bool {
+    exif_tags(bytes)
+        .iter()
+        .any(|tag| tag.context() == exif::Context::Gps)
+}
+
+/// True when the bytes contain `needle` anywhere: for checking that no trace of a text is left.
+pub fn contains(bytes: &[u8], needle: &[u8]) -> bool {
+    bytes.windows(needle.len()).any(|w| w == needle)
+}
+
+/// A Multi-Picture Format index (APP2 data) listing one image for each (size, offset) entry,
+/// big-endian. The offsets count from the index's TIFF header, just after "MPF\0"; the first
+/// image, the primary, is at offset 0.
+pub fn mpf_index(entries: &[(u32, u32)]) -> Vec<u8> {
+    let typed: Vec<_> = entries
+        .iter()
+        .map(|&(size, offset)| (0, size, offset))
+        .collect();
+    typed_mpf_index(&typed)
+}
+
+/// [`mpf_index`] with each entry's type code, such as [`MPF_LARGE_THUMBNAIL`], before its size
+/// and offset.
+pub fn typed_mpf_index(entries: &[(u32, u32, u32)]) -> Vec<u8> {
+    let images = entries.len() as u32;
+    let mut tiff = b"MPF\0MM\0\x2a\0\0\0\x08".to_vec();
+    tiff.extend_from_slice(&3u16.to_be_bytes());
+    // MPFVersion "0100", NumberOfImages, MPEntry (16 bytes per image, after the IFD).
+    tiff.extend_from_slice(&[0xB0, 0x00, 0, 7, 0, 0, 0, 4]);
+    tiff.extend_from_slice(b"0100");
+    tiff.extend_from_slice(&[0xB0, 0x01, 0, 4, 0, 0, 0, 1]);
+    tiff.extend_from_slice(&images.to_be_bytes());
+    tiff.extend_from_slice(&[0xB0, 0x02, 0, 7]);
+    tiff.extend_from_slice(&(16 * images).to_be_bytes());
+    tiff.extend_from_slice(&(8 + 2 + 3 * 12 + 4u32).to_be_bytes());
+    tiff.extend_from_slice(&0u32.to_be_bytes());
+    for &(kind, size, offset) in entries {
+        // Attributes (the type code in the low 24 bits), size, offset, and two dependent image
+        // entries.
+        tiff.extend_from_slice(&kind.to_be_bytes());
+        tiff.extend_from_slice(&size.to_be_bytes());
+        tiff.extend_from_slice(&offset.to_be_bytes());
+        tiff.extend_from_slice(&[0; 4]);
+    }
+    tiff
+}
+
+/// `primary` with `segments` and a Multi-Picture Format index after its start of image, then
+/// `others` appended after its end of image, each listed in the index where it is, as cameras
+/// and phones write it.
+pub fn with_mpf(primary: &[u8], segments: &[Vec<u8>], others: &[&[u8]]) -> Vec<u8> {
+    let typed: Vec<_> = others.iter().map(|&other| (0, other)).collect();
+    with_typed_mpf(primary, segments, &typed)
+}
+
+/// The MPF type code of a large thumbnail (VGA), as cameras list a preview.
+pub const MPF_LARGE_THUMBNAIL: u32 = 0x01_0001;
+
+/// The MPF type code of a baseline MP primary image, as the index lists the primary.
+pub const MPF_BASELINE_PRIMARY: u32 = 0x03_0000;
+
+/// [`with_mpf`] with each other image's MPF type code; 0 is undefined, as Ultra HDR lists its
+/// gain map.
+pub fn with_typed_mpf(primary: &[u8], segments: &[Vec<u8>], others: &[(u32, &[u8])]) -> Vec<u8> {
+    let build = |entries: &[(u32, u32, u32)]| {
+        let index = jpeg_segment(0xE2, &typed_mpf_index(entries));
+        jpeg_with_segments(primary, &[segments, &[index]].concat())
+    };
+    let placeholder = vec![(0, 0, 0); others.len() + 1];
+    let first = build(&placeholder);
+    let tiff_at = first.windows(4).position(|w| w == b"MPF\0").unwrap() + 4;
+    let mut entries = vec![(MPF_BASELINE_PRIMARY, first.len() as u32, 0)];
+    let mut at = first.len();
+    for &(kind, other) in others {
+        entries.push((kind, other.len() as u32, (at - tiff_at) as u32));
+        at += other.len();
+    }
+    [
+        build(&entries),
+        others.iter().map(|&(_, o)| o).collect::<Vec<_>>().concat(),
+    ]
+    .concat()
+}
+
+/// An XMP packet in the hdrgm namespace, as APP1 data, that marks an Ultra HDR primary image.
+pub fn hdrgm_xmp() -> Vec<u8> {
+    let xmp = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0"/></rdf:RDF></x:xmpmeta>"#;
+    [b"http://ns.adobe.com/xap/1.0/\0".as_slice(), xmp].concat()
+}
+
+/// A synthetic gain-map HDR JPEG in the Ultra HDR layout: `primary` with XMP in the hdrgm
+/// namespace and a Multi-Picture Format index listing it and the gain map, which is appended
+/// after the primary's end of image.
+pub fn gain_map_jpeg(primary: &[u8], gain_map: &[u8]) -> Vec<u8> {
+    with_mpf(primary, &[jpeg_segment(0xE1, &hdrgm_xmp())], &[gain_map])
+}
+
+/// A cICP chunk: BT.2020 primaries, PQ (16) or HLG (18) transfer, full range.
+pub fn cicp_chunk(transfer: u8) -> Vec<u8> {
+    png_chunk(b"cICP", &[9, transfer, 0, 1])
+}
+
+/// The start of an ISO 21496-1 gain map metadata segment (APP2 data): the namespace, then a
+/// version.
+pub const ISO_GAIN_MAP: &[u8] = b"urn:iso:std:iso:ts:21496:-1\0\0\0\0\0";
+
+/// A camera JPEG with a preview: `primary` with a Multi-Picture Format index listing both,
+/// then `preview` appended after the primary's end of image, as cameras write it. Not HDR.
+pub fn preview_jpeg(primary: &[u8], preview: &[u8]) -> Vec<u8> {
+    with_mpf(primary, &[], &[preview])
+}
+
+/// An EXIF block whose GPS IFD ends right after its last entry's value, a two-byte string,
+/// short of the four bytes an entry's value field takes. Found in review: rebuilding it read
+/// past the end.
+pub fn exif_with_short_last_entry() -> Vec<u8> {
+    let mut tiff = b"II\x2a\0\x08\0\0\0".to_vec();
+    // The first IFD: one entry, the GPS IFD at offset 26.
+    tiff.extend_from_slice(&[1, 0, 0x25, 0x88, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0]);
+    // The GPS IFD: one entry, GPSLatitudeRef, "N".
+    tiff.extend_from_slice(&[1, 0, 1, 0, 2, 0, 2, 0, 0, 0, b'N', 0]);
+    tiff
+}
+
+/// An EXIF block whose GPS IFD has `entries` entries that all point to the same `size` bytes.
+pub fn exif_with_shared_gps_values(entries: u16, size: u32) -> Vec<u8> {
+    let mut tiff = b"II\x2a\0\x08\0\0\0".to_vec();
+    tiff.extend_from_slice(&[1, 0, 0x25, 0x88, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0]);
+    let values_at = 26 + 2 + 12 * u32::from(entries) + 4;
+    tiff.extend_from_slice(&entries.to_le_bytes());
+    for tag in 1..=entries {
+        tiff.extend_from_slice(&tag.to_le_bytes());
+        tiff.extend_from_slice(&7u16.to_le_bytes());
+        tiff.extend_from_slice(&size.to_le_bytes());
+        tiff.extend_from_slice(&values_at.to_le_bytes());
+    }
+    tiff.extend_from_slice(&[0; 4]);
+    tiff.extend(std::iter::repeat_n(7, size as usize));
+    tiff
+}

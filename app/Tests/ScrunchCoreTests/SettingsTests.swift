@@ -16,6 +16,25 @@ import Testing
         }
     }
 
+    @Test func locationIsRemovedAndOtherMetadataDroppedByDefault() {
+        withPrivateDefaults { defaults in
+            let settings = Settings(defaults: defaults)
+
+            #expect(settings.removeLocation)
+            #expect(!settings.keepOtherMetadata)
+            #expect(settings.metadata == MetadataPolicy(removeLocation: true, keepOther: false))
+        }
+    }
+
+    @Test func theMetadataSettingsAreRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).removeLocation = false
+            Settings(defaults: defaults).keepOtherMetadata = true
+
+            #expect(Settings(defaults: defaults).metadata == MetadataPolicy(removeLocation: false, keepOther: true))
+        }
+    }
+
     @Test func qualityIsBalancedByDefault() {
         withPrivateDefaults { defaults in
             #expect(Settings(defaults: defaults).quality == .balanced)

@@ -9,6 +9,7 @@ fn options(quality: Quality) -> OptimizeOptions {
     OptimizeOptions {
         quality,
         time_budget_ms: None,
+        metadata: Default::default(),
     }
 }
 

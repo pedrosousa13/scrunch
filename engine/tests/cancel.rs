@@ -21,6 +21,7 @@ fn a_cancelled_search_returns_promptly_with_the_input_unchanged() {
     let options = OptimizeOptions {
         quality: Quality::Smallest,
         time_budget_ms: Some(LONG_BUDGET_MS),
+        metadata: Default::default(),
     };
 
     let search = {
@@ -49,6 +50,7 @@ fn a_search_that_is_not_cancelled_finds_the_same_result_as_before() {
     let options = OptimizeOptions {
         quality: Quality::Balanced,
         time_budget_ms: None,
+        metadata: Default::default(),
     };
 
     let result = optimize_cancellable(input.clone(), options.clone(), Cancellation::new()).unwrap();

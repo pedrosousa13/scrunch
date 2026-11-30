@@ -56,6 +56,7 @@ fn scrunch_once(preset: &str, budget: &str, input: &str, output: &str) {
         OptimizeOptions {
             quality,
             time_budget_ms,
+            metadata: Default::default(),
         },
     )
     .expect("optimize");

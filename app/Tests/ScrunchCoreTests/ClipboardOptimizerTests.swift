@@ -109,15 +109,19 @@ actor FakePasteboard: Pasteboard {
 struct Unchanged: Engine {
     let reason: UnchangedReason
 
-    func optimize(_ image: Data, quality: QualityPreset, budget: Duration) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+    ) async throws(EngineFailure) -> OptimizeOutcome {
         .unchanged(reason)
     }
 
-    func optimizeFast(_ image: Data) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
         .unchanged(reason)
     }
 
-    func convert(_ image: Data, to format: ImageType, quality: QualityPreset) async throws(EngineFailure) -> Data {
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> Data {
         fatalError("not used")
     }
 
@@ -134,16 +138,20 @@ struct Unchanged: Engine {
 actor QualitySpy: Engine {
     private(set) var qualities: [QualityPreset] = []
 
-    func optimize(_ image: Data, quality: QualityPreset, budget: Duration) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+    ) async throws(EngineFailure) -> OptimizeOutcome {
         qualities.append(quality)
-        return try await LocalEngine().optimize(image, quality: quality)
+        return try await LocalEngine().optimize(image, quality: quality, metadata: metadata)
     }
 
-    nonisolated func optimizeFast(_ image: Data) async throws(EngineFailure) -> OptimizeOutcome {
-        try await LocalEngine().optimizeFast(image)
+    nonisolated func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
+        try await LocalEngine().optimizeFast(image, metadata: metadata)
     }
 
-    nonisolated func convert(_ image: Data, to format: ImageType, quality: QualityPreset) async throws(EngineFailure) -> Data {
+    nonisolated func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> Data {
         fatalError("not used")
     }
 
@@ -171,6 +179,8 @@ actor TwoTierEngine: Engine {
     private(set) var finalBudgets: [Duration] = []
     private(set) var finalSawCancellation = false
     private(set) var opaqueChecks = 0
+    /// The metadata policy of every request: fast, final and conversions, in order.
+    private(set) var metadata: [MetadataPolicy] = []
 
     init(
         fast: OptimizeOutcome, fastFails: EngineFailure? = nil, final: OptimizeOutcome,
@@ -184,23 +194,30 @@ actor TwoTierEngine: Engine {
         self.beforeFinal = beforeFinal
     }
 
-    func optimizeFast(_ image: Data) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
         fastCalls += 1
+        self.metadata.append(metadata)
         await duringFast()
         if let fastFails { throw fastFails }
         return fast
     }
 
-    func optimize(_ image: Data, quality: QualityPreset, budget: Duration) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+    ) async throws(EngineFailure) -> OptimizeOutcome {
         finalInputs.append(image)
         finalBudgets.append(budget)
+        self.metadata.append(metadata)
         await beforeFinal()
         if Task.isCancelled { finalSawCancellation = true }
         return final
     }
 
-    nonisolated func convert(_ image: Data, to format: ImageType, quality: QualityPreset) async throws(EngineFailure) -> Data {
-        image
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> Data {
+        self.metadata.append(metadata)
+        return image
     }
 
     func isOpaque(_ image: Data) async throws(EngineFailure) -> Bool {
@@ -220,7 +237,7 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
     @Test func pngIsReplacedWhenTheEngineShrinksIt() async throws {
         let pasteboard = FakePasteboard(png: Fixture.compressible)
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine()).run(quality: .balanced)
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), metadata: MetadataPolicy()).run(quality: .balanced)
 
         let written = try #require(await pasteboard.png)
         #expect(written.count < Fixture.compressible.count)
@@ -232,7 +249,7 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         let pasteboard = FakePasteboard(png: Fixture.compressible)
         let context = PasteContext { nil }
 
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), pasteContext: context).run(quality: .balanced)
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), pasteContext: context, metadata: MetadataPolicy()).run(quality: .balanced)
 
         let promise = try #require(await pasteboard.promise)
         #expect(promise.copied == .png)
@@ -245,7 +262,7 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
     @Test func nothingIsPromisedWithoutAPasteContext() async {
         let pasteboard = FakePasteboard(png: Fixture.compressible)
 
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine()).run(quality: .balanced)
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), metadata: MetadataPolicy()).run(quality: .balanced)
 
         #expect(await pasteboard.writeCount == 1)
         #expect(await pasteboard.promise == nil)
@@ -254,7 +271,7 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
     @Test func pngIsLeftUntouchedWhenItDoesNotGetSmaller() async {
         let pasteboard = FakePasteboard(png: Fixture.minimal)
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine()).run(quality: .balanced)
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), metadata: MetadataPolicy()).run(quality: .balanced)
 
         #expect(await pasteboard.png == Fixture.minimal)
         #expect(await pasteboard.writeCount == 0)
@@ -264,7 +281,7 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
     @Test func nothingHappensWhenThereIsNoPNG() async {
         let pasteboard = FakePasteboard(png: nil)
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine()).run(quality: .balanced)
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), metadata: MetadataPolicy()).run(quality: .balanced)
 
         #expect(await pasteboard.png == nil)
         #expect(await pasteboard.writeCount == 0)
@@ -275,7 +292,7 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         let corrupt = Data("not really a png".utf8)
         let pasteboard = FakePasteboard(png: corrupt)
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine()).run(quality: .balanced)
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), metadata: MetadataPolicy()).run(quality: .balanced)
 
         #expect(await pasteboard.png == corrupt)
         #expect(await pasteboard.writeCount == 0)
@@ -290,7 +307,7 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         let pasteboard = FakePasteboard(png: Fixture.compressible)
         await pasteboard.copyAfterRead(Fixture.minimal)
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine()).run(quality: .balanced)
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), metadata: MetadataPolicy()).run(quality: .balanced)
 
         #expect(await pasteboard.png == Fixture.minimal)
         #expect(await pasteboard.writeCount == 0)
@@ -302,7 +319,7 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
             png: Fixture.compressible, types: [["public.png", "org.nspasteboard.ConcealedType"]]
         )
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine())
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), metadata: MetadataPolicy())
             .runAutomatic(sourceApp: "com.example.Passwords", rules: ClipboardRules(), quality: .balanced)
 
         #expect(outcome == .skipped(.concealed))
@@ -313,7 +330,7 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
     @Test func automaticRunOptimizesWhatThePolicyAllows() async throws {
         let pasteboard = FakePasteboard(png: Fixture.compressible)
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine())
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), metadata: MetadataPolicy())
             .runAutomatic(sourceApp: "com.apple.Preview", rules: ClipboardRules(), quality: .balanced)
 
         let written = try #require(await pasteboard.png)
@@ -324,7 +341,7 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         let pasteboard = FakePasteboard(png: Fixture.minimal)
         await pasteboard.copyAfterTypes(Fixture.compressible)
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine())
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), metadata: MetadataPolicy())
             .runAutomatic(sourceApp: "com.apple.Preview", rules: ClipboardRules(), quality: .balanced)
 
         #expect(outcome == .clipboardChanged)
@@ -333,10 +350,10 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
     }
 
     @Test func theEnginesReasonForLeavingTheImageIsKept() async {
-        for reason in [UnchangedReason.alreadyOptimal, .outOfTime, .encodeFailed] {
+        for reason in [UnchangedReason.alreadyOptimal, .outOfTime, .encodeFailed, .hdr] {
             let pasteboard = FakePasteboard(png: Fixture.compressible)
 
-            let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: Unchanged(reason: reason))
+            let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: Unchanged(reason: reason), metadata: MetadataPolicy())
                 .run(quality: .balanced)
 
             #expect(outcome == .unchanged(size: Fixture.compressible.count, reason: reason))
@@ -357,12 +374,16 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
             == "Ran out of time; clipboard left as is")
         #expect(ClipboardOutcome.unchanged(size: 1, reason: .encodeFailed).summary
             == "Could not encode a smaller image; clipboard left as is")
+        #expect(ClipboardOutcome.unchanged(size: 1, reason: .hdr).summary == "HDR image; clipboard left as is")
+        #expect(ClipboardOutcome.hdrMetadataRemoved(size: 1).summary == "HDR image; metadata removed")
+        #expect(ClipboardOutcome.hdrFlattened(size: 1).summary == "HDR image; metadata removed, HDR lost")
+        #expect(ClipboardOutcome.replaced(before: 1_000, after: 1_000).summary == "Metadata removed; same size")
     }
 
     @Test func aJPEGIsReplacedWithASmallerJPEG() async throws {
         let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine())
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), metadata: MetadataPolicy())
             .runAutomatic(sourceApp: "com.apple.Preview", rules: ClipboardRules(), quality: .smallest)
 
         let written = try #require(await pasteboard.image)
@@ -374,9 +395,9 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
     @Test func theChosenQualityReachesTheEngine() async {
         let engine = QualitySpy()
 
-        _ = await ClipboardOptimizer(pasteboard: FakePasteboard(png: Fixture.compressible), engine: engine)
+        _ = await ClipboardOptimizer(pasteboard: FakePasteboard(png: Fixture.compressible), engine: engine, metadata: MetadataPolicy())
             .run(quality: .lossless)
-        _ = await ClipboardOptimizer(pasteboard: FakePasteboard(png: Fixture.compressible), engine: engine)
+        _ = await ClipboardOptimizer(pasteboard: FakePasteboard(png: Fixture.compressible), engine: engine, metadata: MetadataPolicy())
             .runAutomatic(sourceApp: nil, rules: ClipboardRules(), quality: .smallest)
 
         #expect(await engine.qualities == [.lossless, .smallest])
@@ -386,7 +407,7 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         let engine = QualitySpy()
         let rules = ClipboardRules(apps: [AppRule(bundleID: "com.example.Design", name: "Design", action: .preset(.lossless))])
 
-        _ = await ClipboardOptimizer(pasteboard: FakePasteboard(png: Fixture.compressible), engine: engine)
+        _ = await ClipboardOptimizer(pasteboard: FakePasteboard(png: Fixture.compressible), engine: engine, metadata: MetadataPolicy())
             .runAutomatic(sourceApp: "com.example.Design", rules: rules, quality: .smallest)
 
         #expect(await engine.qualities == [.lossless])
@@ -396,7 +417,7 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         let pasteboard = FakePasteboard(png: Fixture.compressible)
         let rules = ClipboardRules(apps: [AppRule(bundleID: "com.example.Design", name: "Design", action: .skip)])
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine())
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), metadata: MetadataPolicy())
             .runAutomatic(sourceApp: "com.example.Design", rules: rules, quality: .balanced)
 
         #expect(outcome == .skipped(.ignoredSourceApp("Design")))
@@ -408,7 +429,7 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
     @Test func aCancelledRunWritesNothing() async {
         let pasteboard = FakePasteboard(png: Fixture.compressible)
 
-        let task = Task { await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine()).run(quality: .balanced) }
+        let task = Task { await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), metadata: MetadataPolicy()).run(quality: .balanced) }
         task.cancel()
         let outcome = await task.value
 
@@ -422,9 +443,9 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
     @Test func theFastResultGoesFirstAndASmallerFinalResultReplacesIt() async {
         let original = pngBytes(100)
         let pasteboard = FakePasteboard(png: original)
-        let engine = TwoTierEngine(fast: .smaller(pngBytes(60)), final: .smaller(pngBytes(30)))
+        let engine = TwoTierEngine(fast: .changed(pngBytes(60)), final: .changed(pngBytes(30)))
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine).run(quality: .balanced)
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy()).run(quality: .balanced)
 
         #expect(await pasteboard.writes == [pngBytes(60), pngBytes(30)])
         #expect(await engine.finalInputs == [original])
@@ -433,11 +454,11 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
 
     @Test func aCopyMadeBetweenTheTiersIsNotOverwritten() async {
         let pasteboard = FakePasteboard(png: pngBytes(100))
-        let engine = TwoTierEngine(fast: .smaller(pngBytes(60)), final: .smaller(pngBytes(30)), beforeFinal: {
+        let engine = TwoTierEngine(fast: .changed(pngBytes(60)), final: .changed(pngBytes(30)), beforeFinal: {
             await pasteboard.copy(Fixture.minimal)
         })
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine).run(quality: .balanced)
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy()).run(quality: .balanced)
 
         #expect(await pasteboard.png == Fixture.minimal)
         #expect(await pasteboard.writes == [pngBytes(60)])
@@ -447,13 +468,13 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
     @Test func pausingDuringTheFinalSearchWritesNothingMore() async {
         let pasteboard = FakePasteboard(png: pngBytes(100))
         let (searching, started) = AsyncStream.makeStream(of: Void.self)
-        let engine = TwoTierEngine(fast: .smaller(pngBytes(60)), final: .smaller(pngBytes(30)), beforeFinal: {
+        let engine = TwoTierEngine(fast: .changed(pngBytes(60)), final: .changed(pngBytes(30)), beforeFinal: {
             started.yield()
             // Like a helper whose answer arrives after the pause.
             try? await Task.sleep(for: .seconds(60))
         })
 
-        let task = Task { await ClipboardOptimizer(pasteboard: pasteboard, engine: engine).run(quality: .balanced) }
+        let task = Task { await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy()).run(quality: .balanced) }
         for await _ in searching { break }
         task.cancel()
         let outcome = await task.value
@@ -464,9 +485,9 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
 
     @Test func aFinalResultNoSmallerThanTheFastOneIsDropped() async {
         let pasteboard = FakePasteboard(png: pngBytes(100))
-        let engine = TwoTierEngine(fast: .smaller(pngBytes(60)), final: .smaller(pngBytes(70)))
+        let engine = TwoTierEngine(fast: .changed(pngBytes(60)), final: .changed(pngBytes(70)))
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine).run(quality: .balanced)
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy()).run(quality: .balanced)
 
         #expect(await pasteboard.writes == [pngBytes(60)])
         #expect(outcome == .replaced(before: 100, after: 60))
@@ -474,9 +495,9 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
 
     @Test func whenNothingFastIsSmallerOnlyTheFinalResultIsWritten() async {
         let pasteboard = FakePasteboard(png: pngBytes(100))
-        let engine = TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: .smaller(pngBytes(30)))
+        let engine = TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: .changed(pngBytes(30)))
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine).run(quality: .balanced)
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy()).run(quality: .balanced)
 
         #expect(await pasteboard.writes == [pngBytes(30)])
         #expect(outcome == .replaced(before: 100, after: 30))
@@ -485,9 +506,9 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
     @Test func theFinalWritePromisesEveryFormatFromTheOriginal() async throws {
         let original = pngBytes(100)
         let pasteboard = FakePasteboard(png: original)
-        let engine = TwoTierEngine(fast: .smaller(pngBytes(60)), final: .smaller(pngBytes(30)))
+        let engine = TwoTierEngine(fast: .changed(pngBytes(60)), final: .changed(pngBytes(30)))
 
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, pasteContext: PasteContext { nil })
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, pasteContext: PasteContext { nil }, metadata: MetadataPolicy())
             .run(quality: .balanced)
 
         let promise = try #require(await pasteboard.promise)
@@ -497,11 +518,11 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
 
     @Test func theFinalSearchGetsOnlyTheTimeLeftSinceTheCopy() async {
         let clock = TestClock()
-        let engine = TwoTierEngine(fast: .smaller(pngBytes(60)), final: .smaller(pngBytes(30)), duringFast: {
+        let engine = TwoTierEngine(fast: .changed(pngBytes(60)), final: .changed(pngBytes(30)), duringFast: {
             clock.advance(by: .milliseconds(400))
         })
 
-        _ = await ClipboardOptimizer(pasteboard: FakePasteboard(png: pngBytes(100)), engine: engine, clock: clock)
+        _ = await ClipboardOptimizer(pasteboard: FakePasteboard(png: pngBytes(100)), engine: engine, clock: clock, metadata: MetadataPolicy())
             .run(quality: .balanced)
 
         #expect(await engine.finalBudgets == [.milliseconds(600)])
@@ -510,11 +531,11 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
     @Test func withNoTimeLeftTheFastResultStands() async {
         let clock = TestClock()
         let pasteboard = FakePasteboard(png: pngBytes(100))
-        let engine = TwoTierEngine(fast: .smaller(pngBytes(60)), final: .smaller(pngBytes(30)), duringFast: {
+        let engine = TwoTierEngine(fast: .changed(pngBytes(60)), final: .changed(pngBytes(30)), duringFast: {
             clock.advance(by: .seconds(1))
         })
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, clock: clock).run(quality: .balanced)
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, clock: clock, metadata: MetadataPolicy()).run(quality: .balanced)
 
         #expect(await engine.finalInputs.isEmpty)
         #expect(await pasteboard.writes == [pngBytes(60)])
@@ -523,11 +544,11 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
 
     @Test func lessThanAMillisecondLeftIsNoTimeLeft() async {
         let clock = TestClock()
-        let engine = TwoTierEngine(fast: .smaller(pngBytes(60)), final: .smaller(pngBytes(30)), duringFast: {
+        let engine = TwoTierEngine(fast: .changed(pngBytes(60)), final: .changed(pngBytes(30)), duringFast: {
             clock.advance(by: .seconds(1) - .microseconds(500))
         })
 
-        let outcome = await ClipboardOptimizer(pasteboard: FakePasteboard(png: pngBytes(100)), engine: engine, clock: clock)
+        let outcome = await ClipboardOptimizer(pasteboard: FakePasteboard(png: pngBytes(100)), engine: engine, clock: clock, metadata: MetadataPolicy())
             .run(quality: .balanced)
 
         #expect(await engine.finalInputs.isEmpty)
@@ -538,12 +559,12 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         let clock = TestClock()
         let pasteboard = FakePasteboard(png: pngBytes(100))
         let (searching, started) = AsyncStream.makeStream(of: Void.self)
-        let engine = TwoTierEngine(fast: .smaller(pngBytes(60)), final: .smaller(pngBytes(30)), beforeFinal: {
+        let engine = TwoTierEngine(fast: .changed(pngBytes(60)), final: .changed(pngBytes(30)), beforeFinal: {
             started.yield()
             try? await Task.sleep(for: .seconds(60))
         })
 
-        let task = Task { await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, clock: clock).run(quality: .balanced) }
+        let task = Task { await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, clock: clock, metadata: MetadataPolicy()).run(quality: .balanced) }
         for await _ in searching { break }
         await pasteboard.copy(Fixture.minimal)
         await clock.untilSomethingSleeps()
@@ -558,29 +579,124 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
 
     @Test func aFailedFastTierStillRunsTheFinalSearch() async {
         let pasteboard = FakePasteboard(png: pngBytes(100))
-        let engine = TwoTierEngine(fast: .unchanged(.alreadyOptimal), fastFails: .timedOut, final: .smaller(pngBytes(30)))
+        let engine = TwoTierEngine(fast: .unchanged(.alreadyOptimal), fastFails: .timedOut, final: .changed(pngBytes(30)))
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine).run(quality: .balanced)
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy()).run(quality: .balanced)
 
         #expect(await pasteboard.writes == [pngBytes(30)])
         #expect(outcome == .replaced(before: 100, after: 30))
     }
 
-    @Test func aJPEGSkipsTheFastTier() async {
-        let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
-        let engine = TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: .smaller(pngBytes(30)))
+    /// Settings > Advanced reaches every engine request: the fast tier, the final search and the
+    /// formats made for a paste.
+    @Test func everyRequestTakesTheMetadataSettings() async throws {
+        let pasteboard = FakePasteboard(png: pngBytes(100))
+        let engine = TwoTierEngine(fast: .changed(pngBytes(60)), final: .changed(pngBytes(30)))
+        let policy = MetadataPolicy(removeLocation: false, keepOther: true)
 
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine).run(quality: .balanced)
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, pasteContext: PasteContext { nil }, metadata: policy)
+            .run(quality: .balanced)
+        let promise = try #require(await pasteboard.promise)
+        _ = promise.data(for: .jpeg)
+
+        #expect(await engine.metadata == [policy, policy, policy])
+    }
+
+    /// With other metadata kept, the engine blanks the GPS data where it is: a changed image of
+    /// the same size, which must still reach the clipboard.
+    @Test func aSameSizeResultIsWritten() async {
+        let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
+        var blanked = Fixture.photoJPEG
+        blanked[blanked.count - 3] ^= 0xFF
+        let engine = TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: .changed(blanked))
+
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy())
+            .run(quality: .balanced)
+
+        #expect(await pasteboard.writes == [blanked])
+        #expect(outcome == .replaced(before: Fixture.photoJPEG.count, after: Fixture.photoJPEG.count))
+    }
+
+    @Test func anHDRImageWithItsLocationRemovedIsWritten() async {
+        let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
+        var blanked = Fixture.photoJPEG
+        blanked[blanked.count - 3] ^= 0xFF
+        let engine = TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: .hdrMetadataRemoved(blanked))
+
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy())
+            .run(quality: .balanced)
+
+        #expect(await pasteboard.writes == [blanked])
+        #expect(outcome == .hdrMetadataRemoved(size: Fixture.photoJPEG.count))
+    }
+
+    /// Removing the metadata took the gain map with it: the image is written, and the outcome
+    /// says it is no longer HDR.
+    @Test func anHDRImageThatLostItsGainMapIsWrittenAndSaysSo() async {
+        let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
+        var blanked = Fixture.photoJPEG
+        blanked[blanked.count - 3] ^= 0xFF
+        let engine = TwoTierEngine(fast: .hdrFlattened(blanked), final: .hdrFlattened(blanked))
+
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy())
+            .run(quality: .balanced)
+
+        #expect(await pasteboard.writes == [blanked])
+        #expect(outcome == .hdrFlattened(size: Fixture.photoJPEG.count))
+    }
+
+    /// A JPEG has no fast lossless step, so with every metadata kept the fast tier has nothing to do.
+    @Test func aJPEGSkipsTheFastTierWhenEveryMetadataIsKept() async {
+        let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
+        let engine = TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: .changed(pngBytes(30)))
+
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy(removeLocation: false, keepOther: true))
+            .run(quality: .balanced)
 
         #expect(await engine.fastCalls == 0)
         #expect(await pasteboard.writes == [pngBytes(30)])
     }
 
+    /// The fast tier removes a JPEG's metadata, so the copy never keeps its location while the
+    /// final search runs, or when the search finds nothing or has no time.
+    @Test func aJPEGGetsItsMetadataRemovedInTheFastTier() async {
+        var stripped = Fixture.photoJPEG
+        stripped.removeLast(10)
+        for final in [OptimizeOutcome.unchanged(.encodeFailed), .changed(Fixture.photoJPEG)] {
+            let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
+            let engine = TwoTierEngine(fast: .changed(stripped), final: final)
+
+            let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy())
+                .run(quality: .balanced)
+
+            #expect(await engine.fastCalls == 1)
+            #expect(await pasteboard.writes == [stripped])
+            #expect(outcome == .replaced(before: Fixture.photoJPEG.count, after: stripped.count))
+        }
+    }
+
+    @Test func anHDRJPEGGetsItsLocationRemovedInTheFastTierWhenNoTimeIsLeft() async {
+        let clock = TestClock()
+        let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
+        var blanked = Fixture.photoJPEG
+        blanked[blanked.count - 3] ^= 0xFF
+        let engine = TwoTierEngine(fast: .hdrMetadataRemoved(blanked), final: .hdrMetadataRemoved(blanked), duringFast: {
+            clock.advance(by: .seconds(1))
+        })
+
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, clock: clock, metadata: MetadataPolicy())
+            .run(quality: .balanced)
+
+        #expect(await engine.finalInputs.isEmpty)
+        #expect(await pasteboard.writes == [blanked])
+        #expect(outcome == .hdrMetadataRemoved(size: Fixture.photoJPEG.count))
+    }
+
     @Test func opacityIsCheckedOnceForBothWrites() async {
         let pasteboard = FakePasteboard(png: pngBytes(100))
-        let engine = TwoTierEngine(fast: .smaller(pngBytes(60)), final: .smaller(pngBytes(30)))
+        let engine = TwoTierEngine(fast: .changed(pngBytes(60)), final: .changed(pngBytes(30)))
 
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, pasteContext: PasteContext { nil })
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, pasteContext: PasteContext { nil }, metadata: MetadataPolicy())
             .run(quality: .balanced)
 
         #expect(await pasteboard.writes.count == 2)

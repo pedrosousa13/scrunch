@@ -13,7 +13,7 @@ import Testing
         try await withHistory { history in
             let pasteboard = FakePasteboard(png: Fixture.compressible)
 
-            let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), history: history)
+            let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), metadata: MetadataPolicy(), history: history)
                 .run(quality: .smallest)
             await history.finishWrites()
 
@@ -37,7 +37,7 @@ import Testing
         try await withHistory { history in
             let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
 
-            _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), history: history).run(quality: .balanced)
+            _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), metadata: MetadataPolicy(), history: history).run(quality: .balanced)
             await history.finishWrites()
 
             let entry = try #require(await history.pruneAndList().first)
@@ -51,9 +51,9 @@ import Testing
         try await withHistory { history in
             let pasteboard = FakePasteboard(png: Fixture.compressible)
             let fast = Data(repeating: 1, count: 20)
-            let engine = TwoTierEngine(fast: .smaller(fast), final: .unchanged(.alreadyOptimal))
+            let engine = TwoTierEngine(fast: .changed(fast), final: .unchanged(.alreadyOptimal))
 
-            _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, history: history).run(quality: .balanced)
+            _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy(), history: history).run(quality: .balanced)
             await history.finishWrites()
 
             let entry = try #require(await history.pruneAndList().first)
@@ -66,7 +66,7 @@ import Testing
         await withHistory { history in
             let pasteboard = FakePasteboard(png: Fixture.minimal)
 
-            let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), history: history)
+            let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), metadata: MetadataPolicy(), history: history)
                 .run(quality: .balanced)
             await history.finishWrites()
 

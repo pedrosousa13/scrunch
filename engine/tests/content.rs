@@ -25,6 +25,7 @@ fn content(input: Vec<u8>) -> Option<ContentKind> {
     let options = OptimizeOptions {
         quality: Quality::Balanced,
         time_budget_ms: Some(0),
+        metadata: Default::default(),
     };
     optimize(input, options).unwrap().report.content
 }
@@ -67,6 +68,7 @@ fn a_screenshot_saved_as_jpeg_is_a_graphic() {
         let options = OptimizeOptions {
             quality: Quality::Balanced,
             time_budget_ms: None,
+            metadata: Default::default(),
         };
         let jpeg = convert(png, ImageFormat::Jpeg, options).unwrap();
 

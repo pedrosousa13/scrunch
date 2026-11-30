@@ -18,6 +18,8 @@ const QUALITY_MIN: u8 = 30;
 pub(crate) const QUALITY_MAX: u8 = 95;
 
 pub(crate) const JPEG_SIGNATURE: &[u8] = &[0xFF, 0xD8, 0xFF];
+/// APP2 segments start with this, then a sequence number and a count (ICC.1, annex B.4).
+pub(crate) const ICC_TAG: &[u8] = b"ICC_PROFILE\0";
 
 /// Decoded JPEG pixels: RGB8, rows top to bottom with no padding.
 pub(crate) struct Jpeg {
@@ -89,13 +91,16 @@ pub(crate) fn optimize(
             });
         }
     };
+    let segments = crate::metadata::jpeg_metadata_segments(input);
+    let profile = icc_profile(&segments);
     let found = match target {
         Some(target) => search(
             &jpeg.rgb,
             jpeg.width,
             jpeg.height,
             gray,
-            &metadata_segments(input),
+            &segments,
+            profile.as_deref(),
             target,
             input.len(),
             deadline,
@@ -106,8 +111,9 @@ pub(crate) fn optimize(
 }
 
 /// Searches jpegli quality settings for the smallest encoding of these RGB8 pixels that meets
-/// `target`. `gray` encodes one channel only. A failing output of `size_limit` bytes or more ends
-/// the search: lower quality fails the target, and higher quality is no smaller.
+/// `target`. `gray` encodes one channel only. `profile` is the image's ICC profile, which the
+/// scores take into account. A failing output of `size_limit` bytes or more ends the search:
+/// lower quality fails the target, and higher quality is no smaller.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn search(
     rgb: &[u8],
@@ -115,6 +121,7 @@ pub(crate) fn search(
     height: u32,
     gray: bool,
     markers: &[(u8, Vec<u8>)],
+    profile: Option<&[u8]>,
     target: f64,
     size_limit: usize,
     deadline: &Deadline,
@@ -142,7 +149,7 @@ pub(crate) fn search(
         size_limit,
         deadline,
         |quality| encode(&image, quality, markers).ok(),
-        || Scorer::new(rgb, Layout::Rgb, width, height, deadline),
+        || Scorer::new(rgb, Layout::Rgb, width, height, profile, deadline),
         |scorer, bytes| {
             let decoded = decode_jpeg(bytes).ok()?;
             scorer.score(&decoded.rgb, deadline)
@@ -151,48 +158,42 @@ pub(crate) fn search(
     .0
 }
 
-/// The input's metadata segments, to copy into the output: APP1 to APP13 and APP15 (EXIF with
-/// the orientation, ICC profile, XMP, IPTC) and comments. Leaves out APP0 (JFIF), which jpegli
-/// writes itself, and APP14 (Adobe), whose color transform flag would not match the new data.
-/// Only called on input zune-jpeg decoded; every length is still checked.
-pub(crate) fn metadata_segments(input: &[u8]) -> Vec<(u8, Vec<u8>)> {
-    let mut segments = Vec::new();
-    let mut rest = input.get(2..).unwrap_or_default();
-    // Each marker is one or more 0xFF fill bytes, then the marker code.
-    while let Some(start) = rest.iter().position(|&b| b != 0xFF) {
-        if start == 0 {
-            break;
-        }
-        let marker = rest[start];
-        rest = &rest[start + 1..];
-        // Start of scan or end of image: no more metadata.
-        if marker == 0xDA || marker == 0xD9 {
-            break;
-        }
-        // Markers with no length.
-        if marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
-            continue;
-        }
-        let Some(&[hi, lo]) = rest.first_chunk::<2>() else {
-            break;
-        };
-        let len = usize::from(u16::from_be_bytes([hi, lo]));
-        let Some(data) = rest.get(2..len.max(2)) else {
-            break;
-        };
-        let keep = matches!(marker, 0xE1..=0xED | 0xEF | 0xFE);
-        if keep {
-            segments.push((marker, data.to_vec()));
-        }
-        rest = &rest[len.max(2)..];
-    }
-    segments
+/// The ICC profile from APP2 segments, in sequence order; None when it is missing or incomplete.
+pub(crate) fn icc_profile(segments: &[(u8, Vec<u8>)]) -> Option<Vec<u8>> {
+    let mut parts: Vec<(u8, u8, &[u8])> = segments
+        .iter()
+        .filter(|(marker, _)| *marker == 0xE2)
+        .filter_map(|(_, data)| {
+            let rest = data.strip_prefix(ICC_TAG)?;
+            let (&[seq, count], chunk) = rest.split_first_chunk::<2>()?;
+            Some((seq, count, chunk))
+        })
+        .collect();
+    parts.sort_by_key(|(seq, _, _)| *seq);
+    let count = parts.first()?.1;
+    let complete = usize::from(count) == parts.len()
+        && parts
+            .iter()
+            .zip(1..)
+            .all(|((seq, c, _), n)| *seq == n && *c == count);
+    complete.then(|| {
+        parts
+            .into_iter()
+            .flat_map(|(_, _, chunk)| chunk.to_vec())
+            .collect()
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use crate::jpeg_encode::{Encoder, hooks};
-    use crate::{OptimizeOptions, Quality, UnchangedReason, optimize};
+    use crate::{MetadataPolicy, OptimizeOptions, Quality, UnchangedReason, optimize};
+
+    /// The photo keeps all its metadata, so only the encoders decide whether it changes.
+    const KEEP_ALL: MetadataPolicy = MetadataPolicy {
+        remove_location: false,
+        keep_other: true,
+    };
 
     fn photo() -> Vec<u8> {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/photo-12mp.jpg");
@@ -206,6 +207,7 @@ mod tests {
         let options = OptimizeOptions {
             quality: Quality::Smallest,
             time_budget_ms: None,
+            metadata: KEEP_ALL,
         };
         let result = optimize(photo(), options);
         let counts = (
@@ -247,6 +249,7 @@ mod tests {
         let options = OptimizeOptions {
             quality: Quality::Target { score: 90.0 },
             time_budget_ms: None,
+            metadata: KEEP_ALL,
         };
 
         let result = optimize(photo(), options).unwrap();

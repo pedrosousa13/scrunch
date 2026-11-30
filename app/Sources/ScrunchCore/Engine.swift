@@ -5,11 +5,21 @@ import ScrunchDecoderProtocol
 public typealias QualityPreset = ScrunchDecoderProtocol.QualityPreset
 /// Why an image was left as it was; see `ScrunchDecoderProtocol.UnchangedReason`.
 public typealias UnchangedReason = ScrunchDecoderProtocol.UnchangedReason
+/// What images keep of their metadata; see `ScrunchDecoderProtocol.MetadataPolicy`.
+public typealias MetadataPolicy = ScrunchDecoderProtocol.MetadataPolicy
 
 /// What optimizing one image gave.
 public enum OptimizeOutcome: Equatable, Sendable {
-    /// A smaller image in the same format.
-    case smaller(Data)
+    /// A changed image in the same format, never larger: smaller, or the same size when only
+    /// metadata was blanked where it was.
+    case changed(Data)
+    /// An HDR JPEG with the metadata the policy removes blanked where it was, every other byte
+    /// as it was. An HDR JPEG with nothing to remove comes back as `unchanged(.hdr)`.
+    case hdrMetadataRemoved(Data)
+    /// An HDR JPEG whose metadata, blanked where it was, took what makes it HDR with it: a gain
+    /// map that could not be read, or gain map settings that had to be blanked. The same size,
+    /// shown as SDR.
+    case hdrFlattened(Data)
     /// The image stays as it is.
     case unchanged(UnchangedReason)
 }
@@ -58,14 +68,20 @@ public enum EngineFailure: Error, Equatable, Sendable {
 /// The image engine as the app sees it. The app's implementation is `XPCEngine`, so untrusted
 /// bytes are only ever parsed in the sandboxed decoder helper, never in the app process.
 public protocol Engine: Sendable {
-    /// Shrinks a PNG or JPEG as far as `quality` allows within `budget`, keeping its format.
-    func optimize(_ image: Data, quality: QualityPreset, budget: Duration) async throws(EngineFailure) -> OptimizeOutcome
+    /// Shrinks a PNG or JPEG as far as `quality` allows within `budget`, keeping its format and
+    /// the metadata `metadata` keeps.
+    func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+    ) async throws(EngineFailure) -> OptimizeOutcome
     /// The first tier (#28): a fast, lossless result, whatever the preset, with no quality search.
-    /// A JPEG stays as it is.
-    func optimizeFast(_ image: Data) async throws(EngineFailure) -> OptimizeOutcome
+    /// A JPEG only loses the metadata `metadata` removes.
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome
     /// The smallest image in `format` that meets `quality`, converted from the other format when
-    /// needed. Unlike `optimize`, the result may be larger than the input.
-    func convert(_ image: Data, to format: ImageType, quality: QualityPreset) async throws(EngineFailure) -> Data
+    /// needed, with the metadata `metadata` keeps. Unlike `optimize`, the result may be larger
+    /// than the input.
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> Data
     /// Whether every pixel is opaque, so the image can become a JPEG without losing anything.
     func isOpaque(_ image: Data) async throws(EngineFailure) -> Bool
     /// Decodes the first frame of an image to RGBA8.
@@ -74,7 +90,9 @@ public protocol Engine: Sendable {
 
 extension Engine {
     /// With the whole budget, `DecoderHelper.optimizerBudget`.
-    public func optimize(_ image: Data, quality: QualityPreset) async throws(EngineFailure) -> OptimizeOutcome {
-        try await optimize(image, quality: quality, budget: DecoderHelper.optimizerBudget)
+    public func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> OptimizeOutcome {
+        try await optimize(image, quality: quality, metadata: metadata, budget: DecoderHelper.optimizerBudget)
     }
 }

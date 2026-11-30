@@ -183,7 +183,8 @@ impl Trials {
             rgba,
         } = decoded;
         let has_clear_pixels = rgba.as_chunks::<4>().0.iter().any(|p| p[3] == 0);
-        let scorer = Scorer::for_rgba(&rgba, width, height, deadline)?;
+        let scorer =
+            Scorer::for_rgba(&rgba, width, height, facts.icc_profile.as_deref(), deadline)?;
         Some(Self {
             rgba,
             has_clear_pixels,
@@ -635,6 +636,7 @@ mod tests {
             crate::OptimizeOptions {
                 quality: crate::Quality::Lossless,
                 time_budget_ms: None,
+                metadata: Default::default(),
             },
         )
         .unwrap();
@@ -653,6 +655,7 @@ mod tests {
             crate::OptimizeOptions {
                 quality: crate::Quality::Balanced,
                 time_budget_ms: Some(HOUR.as_millis() as u64),
+                metadata: Default::default(),
             },
         )
         .unwrap();

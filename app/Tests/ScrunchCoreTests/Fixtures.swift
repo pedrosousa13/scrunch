@@ -15,6 +15,29 @@ enum Fixture {
     /// short enough to stop between (#28).
     static let screenshot = drawScreenshot(width: 2880, height: 1800)
 
+    /// `image` saved again by ImageIO as `type`, with a GPS location.
+    static func withLocation(_ image: Data, as type: UTType) -> Data {
+        let source = CGImageSourceCreateWithData(image as CFData, nil)!
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil)!
+        let gps: [CFString: Any] = [
+            kCGImagePropertyGPSLatitude: 38.7, kCGImagePropertyGPSLatitudeRef: "N",
+            kCGImagePropertyGPSLongitude: 9.1, kCGImagePropertyGPSLongitudeRef: "W",
+        ]
+        let properties: [CFString: Any] = [kCGImagePropertyGPSDictionary: gps]
+        CGImageDestinationAddImageFromSource(destination, source, 0, properties as CFDictionary)
+        precondition(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    /// Whether ImageIO finds a GPS location in `image`.
+    static func hasLocation(_ image: Data) -> Bool {
+        guard let source = CGImageSourceCreateWithData(image as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        else { return false }
+        return properties[kCGImagePropertyGPSDictionary] != nil
+    }
+
     private static func load(_ name: String, _ ext: String = "png") -> Data {
         let url = Bundle.module.url(forResource: name, withExtension: ext, subdirectory: "Fixtures")!
         return try! Data(contentsOf: url)

@@ -4,11 +4,16 @@ extension ClipboardOutcome {
     /// The menu's status line for this outcome.
     public var summary: String {
         switch self {
+        case let .replaced(before, after) where after == before:
+            return "Metadata removed; same size"
         case let .replaced(before, after):
             return "Shrunk \(FileSize.string(before)) → \(FileSize.string(after)) (\(FileSize.change(from: before, to: after)))"
         case .unchanged(_, .alreadyOptimal): return "Already optimal; clipboard left as is"
         case .unchanged(_, .outOfTime): return "Ran out of time; clipboard left as is"
         case .unchanged(_, .encodeFailed): return "Could not encode a smaller image; clipboard left as is"
+        case .unchanged(_, .hdr), .unchanged(_, .hdrFlattened): return "HDR image; clipboard left as is"
+        case .hdrMetadataRemoved: return "HDR image; metadata removed"
+        case .hdrFlattened: return "HDR image; metadata removed, HDR lost"
         case .noImage: return "No PNG or JPEG on the clipboard"
         case let .skipped(reason): return "Skipped: \(reason.summary)"
         case .cancelled: return "Paused; clipboard left as is"

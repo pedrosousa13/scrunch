@@ -64,6 +64,14 @@ final class AppModel {
     var showResultCapsule: Bool {
         didSet { settings.showResultCapsule = showResultCapsule }
     }
+    /// Settings > Advanced: remove where a photo was taken. Applies from the next copy.
+    var removeLocation: Bool {
+        didSet { settings.removeLocation = removeLocation }
+    }
+    /// Settings > Advanced: keep the rest of the metadata. Applies from the next copy.
+    var keepOtherMetadata: Bool {
+        didSet { settings.keepOtherMetadata = keepOtherMetadata }
+    }
     /// Whether Restore Original can put the last original back: only until the next copy.
     /// Checked after each run and when the menu opens.
     private(set) var canRestore = false
@@ -114,6 +122,8 @@ final class AppModel {
         pasteTargetFormats = settings.pasteTargetFormats
         appRules = settings.appRules
         showResultCapsule = settings.showResultCapsule
+        removeLocation = settings.removeLocation
+        keepOtherMetadata = settings.keepOtherMetadata
         historyRetention = settings.historyRetention
         historyMaximumSize = settings.historyMaximumSize
         history = HistoryStore(
@@ -210,7 +220,7 @@ final class AppModel {
         let context = PasteContext { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
         return ClipboardOptimizer(
             pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil, original: original,
-            history: history
+            metadata: settings.metadata, history: history
         )
     }
 

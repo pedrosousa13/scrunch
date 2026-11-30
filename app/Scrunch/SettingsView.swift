@@ -1,8 +1,9 @@
 import ScrunchCore
 import SwiftUI
 
-/// The Settings window. Clipboard access in General, Quality, the paste switch of Formats, and
-/// Apps, for now; the rest of docs/design/README.md comes in later issues.
+/// The Settings window. Clipboard access in General, Quality, the paste switch of Formats, Apps,
+/// and the metadata switches and History of Advanced, for now; the rest of docs/design/README.md
+/// comes in later issues.
 struct SettingsView: View {
     @Bindable var model: AppModel
 
@@ -306,13 +307,19 @@ struct AppsPane: View {
     }
 }
 
-/// Settings > Advanced: History limits only, for now (#24); the other rows come in later issues.
+/// Settings > Advanced: the metadata switches (#10) and History limits (#24); the other rows come in later issues.
 struct AdvancedPane: View {
     @Bindable var model: AppModel
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Form {
+            Section {
+                Toggle("Remove location", isOn: $model.removeLocation)
+                Toggle("Keep other metadata", isOn: $model.keepOtherMetadata)
+            } header: {
+                Text("Metadata")
+            }
             Section {
                 Picker(selection: $model.historyRetention) {
                     ForEach(HistoryRetention.allCases.filter { $0 != .off }, id: \.self) { Text($0.title).tag($0) }

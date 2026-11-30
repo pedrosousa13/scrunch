@@ -1,24 +1,21 @@
 //! Converting between formats, for apps that ask the clipboard for a format other than the one
 //! copied (#7): PNG and JPEG both ways, with the color profile and EXIF (orientation), and from
-//! either to WebP and AVIF (#6).
+//! either to WebP and AVIF (#6), with the color profile and EXIF, the pixels turned upright.
 
 use std::borrow::Cow;
 
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 
 use crate::budget::Deadline;
-use crate::jpeg::{self, JPEG_SIGNATURE, QUALITY_MAX};
+use crate::jpeg::{self, ICC_TAG, QUALITY_MAX, icc_profile};
 use crate::jpeg_encode::{Image, encode};
+use crate::metadata::EXIF_TAG;
 use crate::score::Scorer;
 use crate::{
-    ContentKind, DecodedImage, EngineError, ImageFormat, OptimizeOptions, PNG_SIGNATURE, PngFacts,
-    avif, content, decode_png, optimize, png_search, quality_search, rgb_to_rgba, webp,
+    ContentKind, DecodedImage, EngineError, ImageFormat, OptimizeOptions, PngFacts, avif, content,
+    decode_png, input_format, metadata, optimize, png_search, quality_search, rgb_to_rgba, webp,
 };
 
-/// APP2 segments start with this, then a sequence number and a count (ICC.1, annex B.4).
-const ICC_TAG: &[u8] = b"ICC_PROFILE\0";
-/// APP1 segments with EXIF start with this.
-const EXIF_TAG: &[u8] = b"Exif\0\0";
 /// The most data one JPEG segment holds: its 16-bit length counts itself.
 const SEGMENT_MAX: usize = 65_533;
 
@@ -41,45 +38,123 @@ const SEGMENT_MAX: usize = 65_533;
 /// AVIF has no practical lossless mode, so it is encoded at 95, as JPEG is at its top. WebP and
 /// AVIF keep transparency. WebP is at most 16383 pixels wide and high; a larger image is
 /// refused.
+///
+/// The output keeps the metadata `options.metadata` keeps: every format carries the EXIF that is
+/// left. WebP and AVIF viewers do not all apply the EXIF orientation (AVIF's are meant to ignore
+/// it), so their pixels are turned upright and the EXIF orientation set to 1. HDR images are refused across formats rather than flattened: an HDR PNG has more range
+/// than an 8-bit JPEG, WebP or AVIF holds, and an HDR JPEG's gain map would be lost.
 #[uniffi::export]
 pub fn convert(
     input: Vec<u8>,
     format: ImageFormat,
     options: OptimizeOptions,
 ) -> Result<Vec<u8>, EngineError> {
-    let source = if input.starts_with(PNG_SIGNATURE) {
-        ImageFormat::Png
-    } else if input.starts_with(JPEG_SIGNATURE) {
-        ImageFormat::Jpeg
-    } else {
-        return Err(EngineError::UnsupportedFormat);
-    };
+    let source = input_format(&input)?;
     if source == format {
         return optimize(input, options).map(|result| result.bytes);
     }
+    if metadata::is_hdr(source, &input) {
+        return Err(cannot(
+            "it is an HDR image, which the asked format would flatten",
+        ));
+    }
+    let input = metadata::strip(source, &input, options.metadata)?.unwrap_or(input);
     let deadline = Deadline::new(options.time_budget_ms.map(std::time::Duration::from_millis));
     let target = options.quality.min_score();
     match format {
         ImageFormat::Jpeg => png_to_jpeg(&input, target, &deadline),
         ImageFormat::Png => jpeg_to_png(&input, target, &deadline),
         ImageFormat::WebP => {
-            let image = rgba(&input, source)?;
+            let (image, icc, exif) = upright_rgba(&input, source)?;
             if image.width.max(image.height) > webp::MAX_DIMENSION {
                 return Err(cannot(&format!(
                     "WebP images are at most {} pixels wide and high",
                     webp::MAX_DIMENSION
                 )));
             }
-            to_webp(&image, target, &deadline)
+            let output = to_webp(&image, icc.as_deref(), target, &deadline)?;
+            if icc.is_none() && exif.is_none() {
+                return Ok(output);
+            }
+            let alpha = image.rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 255);
+            let (width, height) = (image.width, image.height);
+            webp::with_metadata(
+                &output,
+                icc.as_deref(),
+                exif.as_deref(),
+                width,
+                height,
+                alpha,
+            )
+            .ok_or_else(|| cannot("the color profile or EXIF could not be added to the WebP"))
         }
-        ImageFormat::Avif => to_avif(&rgba(&input, source)?, target, &deadline),
+        ImageFormat::Avif => {
+            let (image, icc, exif) = upright_rgba(&input, source)?;
+            let output = to_avif(&image, icc.as_deref(), exif.as_deref(), target, &deadline)?;
+            match icc {
+                Some(icc) => avif::with_icc(&output, &icc)
+                    .ok_or_else(|| cannot("the color profile could not be added to the AVIF")),
+                None => Ok(output),
+            }
+        }
     }
 }
 
-/// The pixels of a PNG or JPEG as RGBA8.
-fn rgba(input: &[u8], source: ImageFormat) -> Result<DecodedImage, EngineError> {
+/// Pixels as RGBA8, an ICC profile and an EXIF block.
+type Upright = (DecodedImage, Option<Vec<u8>>, Option<Vec<u8>>);
+
+/// The pixels of a PNG or JPEG as RGBA8 turned upright by its EXIF orientation, its ICC profile
+/// when it describes color pixels, and its EXIF with the orientation set to 1
+/// ([`metadata::upright_exif`]), for WebP and AVIF output to carry.
+fn upright_rgba(input: &[u8], source: ImageFormat) -> Result<Upright, EngineError> {
+    let (image, icc, exif) = rgba(input, source)?;
+    let orientation = exif.as_deref().and_then(metadata::exif_orientation);
+    let image = match orientation {
+        Some(orientation) => turn_upright(image, orientation),
+        None => image,
+    };
+    Ok((image, icc, exif.as_deref().and_then(metadata::upright_exif)))
+}
+
+/// Turns pixels by an EXIF orientation (2 to 8), so they show as they are meant to with no
+/// orientation: the inverse of what the orientation tells a viewer to do.
+fn turn_upright(image: DecodedImage, orientation: u16) -> DecodedImage {
+    let (w, h) = (image.width as usize, image.height as usize);
+    let swaps = orientation >= 5;
+    let (out_w, out_h) = if swaps { (h, w) } else { (w, h) };
+    // For each pixel of the upright image, the pixel of the stored one it shows.
+    let source = |x: usize, y: usize| match orientation {
+        2 => (w - 1 - x, y),
+        3 => (w - 1 - x, h - 1 - y),
+        4 => (x, h - 1 - y),
+        5 => (y, x),
+        6 => (y, h - 1 - x),
+        7 => (w - 1 - y, h - 1 - x),
+        8 => (w - 1 - y, x),
+        _ => (x, y),
+    };
+    let pixels = image.rgba.as_chunks::<4>().0;
+    let mut rgba = Vec::with_capacity(image.rgba.len());
+    for y in 0..out_h {
+        for x in 0..out_w {
+            let (sx, sy) = source(x, y);
+            rgba.extend_from_slice(&pixels[sy * w + sx]);
+        }
+    }
+    DecodedImage {
+        width: out_w as u32,
+        height: out_h as u32,
+        rgba,
+    }
+}
+
+/// The pixels of a PNG or JPEG as RGBA8, its ICC profile when it describes color pixels, and
+/// its EXIF block (a TIFF file), as the stripped input has them.
+fn rgba(input: &[u8], source: ImageFormat) -> Result<Upright, EngineError> {
+    let color = |profile: &Vec<u8>| profile_fits(profile, false);
     if source == ImageFormat::Png {
-        return Ok(decode_png(input)?.0);
+        let (image, facts) = decode_png(input)?;
+        return Ok((image, facts.icc_profile.filter(color), facts.exif));
     }
     let decoded = jpeg::decode_jpeg(input)?;
     // The decoder's RGB for CMYK and YCCK is only approximate, as in `jpeg::optimize`.
@@ -89,11 +164,19 @@ fn rgba(input: &[u8], source: ImageFormat) -> Result<DecodedImage, EngineError> 
     ) {
         return Err(cannot("CMYK JPEGs are not converted"));
     }
-    Ok(DecodedImage {
+    let image = DecodedImage {
         width: decoded.width,
         height: decoded.height,
         rgba: rgb_to_rgba(&decoded.rgb),
-    })
+    };
+    let segments = metadata::jpeg_metadata_segments(input);
+    let exif = segments.iter().find_map(|(marker, data)| {
+        (*marker == 0xE1)
+            .then(|| data.strip_prefix(EXIF_TAG))
+            .flatten()
+            .map(<[u8]>::to_vec)
+    });
+    Ok((image, icc_profile(&segments).filter(color), exif))
 }
 
 /// What a lossy search for WebP or AVIF found.
@@ -104,9 +187,12 @@ struct Lossy {
     highest: Option<Vec<u8>>,
 }
 
-/// The lossy search for an encoder that takes RGBA8 and a quality, scored with alpha.
+/// The lossy search for an encoder that takes RGBA8 and a quality, scored with alpha, in sRGB
+/// when `profile` is another color space.
+#[allow(clippy::too_many_arguments)]
 fn lossy_search(
     image: &DecodedImage,
+    profile: Option<&[u8]>,
     range: std::ops::RangeInclusive<u8>,
     last_resort: Option<u8>,
     target: f64,
@@ -130,7 +216,7 @@ fn lossy_search(
         usize::MAX,
         deadline,
         |quality| encode(rgba, *width, *height, quality),
-        || Scorer::for_rgba(rgba, *width, *height, deadline),
+        || Scorer::for_rgba(rgba, *width, *height, profile, deadline),
         |scorer, bytes| scorer.score_rgba(&decode(bytes)?, deadline),
     );
     let passed = search
@@ -145,6 +231,7 @@ fn lossy_search(
 /// rather than a lossless file many times larger that also takes time to make.
 fn to_webp(
     image: &DecodedImage,
+    profile: Option<&[u8]>,
     target: Option<f64>,
     deadline: &Deadline,
 ) -> Result<Vec<u8>, EngineError> {
@@ -155,6 +242,7 @@ fn to_webp(
         };
         let found = lossy_search(
             image,
+            profile,
             webp::LOSSY_QUALITIES,
             None,
             target,
@@ -175,17 +263,22 @@ fn to_webp(
 
 fn to_avif(
     image: &DecodedImage,
+    profile: Option<&[u8]>,
+    exif: Option<&[u8]>,
     target: Option<f64>,
     deadline: &Deadline,
 ) -> Result<Vec<u8>, EngineError> {
+    let encode =
+        |rgba: &[u8], width, height, quality| avif::encode(rgba, width, height, quality, exif);
     let found = target.map(|target| {
         lossy_search(
             image,
+            profile,
             avif::QUALITIES,
             Some(avif::QUALITY_TOP),
             target,
             deadline,
-            avif::encode,
+            encode,
             avif::decode,
         )
     });
@@ -199,7 +292,7 @@ fn to_avif(
             ..
         }) => Some(output),
         // Lossless, or the search made nothing at all.
-        _ => avif::encode(
+        _ => encode(
             &image.rgba,
             image.width,
             image.height,
@@ -213,13 +306,12 @@ fn to_avif(
 /// JPEGs are always opaque.
 #[uniffi::export]
 pub fn is_opaque(input: Vec<u8>) -> Result<bool, EngineError> {
-    if input.starts_with(PNG_SIGNATURE) {
-        let (decoded, _) = decode_png(&input)?;
-        Ok(decoded.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255))
-    } else if input.starts_with(JPEG_SIGNATURE) {
-        Ok(true)
-    } else {
-        Err(EngineError::UnsupportedFormat)
+    match input_format(&input)? {
+        ImageFormat::Png => {
+            let (decoded, _) = decode_png(&input)?;
+            Ok(decoded.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255))
+        }
+        _ => Ok(true),
     }
 }
 
@@ -268,6 +360,7 @@ fn png_to_jpeg(
             height,
             gray,
             &markers,
+            facts.icc_profile.as_deref(),
             target,
             usize::MAX,
             deadline,
@@ -328,7 +421,7 @@ fn jpeg_to_png(
         return Err(cannot("CMYK JPEGs are not converted"));
     }
     let gray = decoded.input_colorspace == ColorSpace::Luma;
-    let segments = jpeg::metadata_segments(input);
+    let segments = metadata::jpeg_metadata_segments(input);
     let mut info = png::Info::with_size(decoded.width, decoded.height);
     info.color_type = if gray {
         png::ColorType::Grayscale
@@ -376,31 +469,5 @@ fn jpeg_to_png(
     Ok(match best {
         Some(best) if best.len() < plain.len() => best,
         _ => plain,
-    })
-}
-
-/// The ICC profile from APP2 segments, in sequence order; None when it is missing or incomplete.
-fn icc_profile(segments: &[(u8, Vec<u8>)]) -> Option<Vec<u8>> {
-    let mut parts: Vec<(u8, u8, &[u8])> = segments
-        .iter()
-        .filter(|(marker, _)| *marker == 0xE2)
-        .filter_map(|(_, data)| {
-            let rest = data.strip_prefix(ICC_TAG)?;
-            let (&[seq, count], chunk) = rest.split_first_chunk::<2>()?;
-            Some((seq, count, chunk))
-        })
-        .collect();
-    parts.sort_by_key(|(seq, _, _)| *seq);
-    let count = parts.first()?.1;
-    let complete = usize::from(count) == parts.len()
-        && parts
-            .iter()
-            .zip(1..)
-            .all(|((seq, c, _), n)| *seq == n && *c == count);
-    complete.then(|| {
-        parts
-            .into_iter()
-            .flat_map(|(_, _, chunk)| chunk.to_vec())
-            .collect()
     })
 }

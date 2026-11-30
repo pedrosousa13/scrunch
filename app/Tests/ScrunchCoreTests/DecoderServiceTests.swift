@@ -1,6 +1,7 @@
 import Foundation
 import ScrunchDecoderProtocol
 import ScrunchDecoderService
+import ScrunchEngine
 import Synchronization
 import Testing
 
@@ -39,7 +40,10 @@ import Testing
         await withCheckedContinuation { done in
             DispatchQueue.global().async {
                 let budget = Int(DecoderHelper.optimizerBudget / .milliseconds(1))
-                service.optimize(image, quality: QualityPreset.smallest.rawValue, budgetMilliseconds: budget) {
+                service.optimize(
+                    image, quality: QualityPreset.smallest.rawValue, budgetMilliseconds: budget,
+                    removeLocation: true, keepOtherMetadata: false
+                ) {
                     done.resume(returning: ($0, $1, $2))
                 }
             }
@@ -61,5 +65,9 @@ import Testing
         #expect(reason == UnchangedReason.outOfTime.rawValue)
         let (later, _, _) = await Self.optimize(Fixture.compressible, on: service)
         #expect(later.map { $0.count < Fixture.compressible.count } == true)
+    }
+
+    @Test func anHDRImageKeepsItsReasonOverXPC() {
+        #expect(ScrunchDecoderProtocol.UnchangedReason(ScrunchEngine.UnchangedReason.hdr) == .hdr)
     }
 }

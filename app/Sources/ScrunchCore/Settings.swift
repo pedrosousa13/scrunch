@@ -8,6 +8,8 @@ public struct Settings: @unchecked Sendable {
     private static let pasteTargetFormatsKey = "pasteTargetFormats"
     private static let appRulesKey = "appRules"
     private static let showResultCapsuleKey = "showResultCapsule"
+    private static let removeLocationKey = "removeLocation"
+    private static let keepOtherMetadataKey = "keepOtherMetadata"
     private static let hotkeyKey = "hotkey"
     private static let historyRetentionKey = "historyRetention"
     private static let historyMaximumSizeKey = "historyMaximumSize"
@@ -50,6 +52,24 @@ public struct Settings: @unchecked Sendable {
     public var showResultCapsule: Bool {
         get { defaults.object(forKey: Self.showResultCapsuleKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.showResultCapsuleKey) }
+    }
+
+    /// Settings > Advanced: remove where a photo was taken (GPS data). On unless the user turned it off.
+    public var removeLocation: Bool {
+        get { defaults.object(forKey: Self.removeLocationKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.removeLocationKey) }
+    }
+
+    /// Settings > Advanced: keep the rest of the metadata, such as the camera and the date. Off
+    /// unless the user turned it on.
+    public var keepOtherMetadata: Bool {
+        get { defaults.object(forKey: Self.keepOtherMetadataKey) as? Bool ?? false }
+        nonmutating set { defaults.set(newValue, forKey: Self.keepOtherMetadataKey) }
+    }
+
+    /// The two metadata settings, as every engine request takes them.
+    public var metadata: MetadataPolicy {
+        MetadataPolicy(removeLocation: removeLocation, keepOther: keepOtherMetadata)
     }
 
     /// Settings > General: the Optimize Clipboard hotkey, as JSON. ⌃⇧C unless the user recorded
