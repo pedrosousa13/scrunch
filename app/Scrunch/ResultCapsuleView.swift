@@ -144,19 +144,11 @@ private struct ResultCapsuleView: View {
             HStack(spacing: 6) {
                 switch content {
                 case let .shrunk(before, after, change):
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("\(before) →").font(.callout).foregroundStyle(.secondary)
-                        Text(after).font(.title3.bold())
-                        Text(change).font(.callout).foregroundStyle(.secondary)
-                    }
-                    .monospacedDigit()
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(content.accessibilityLabel)
-                    .accessibilityFocused($focused, equals: .result)
-                    Button("Undo", action: undo)
-                        .font(.callout.weight(.medium))
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.capsule)
+                    ShrunkSizes(before: before, after: after, change: change)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(content.accessibilityLabel)
+                        .accessibilityFocused($focused, equals: .result)
+                    CapsuleButton(title: "Undo", action: undo)
                         .accessibilityFocused($focused, equals: .undo)
                 case let .alreadyOptimal(size):
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -177,10 +169,7 @@ private struct ResultCapsuleView: View {
                     )
                 }
             }
-            .padding(.leading, content.isCompact ? 10 : 14)
-            .padding(.trailing, content.hasButtons ? 5 : content.isCompact ? 12 : 14)
-            .frame(height: content.isCompact ? 28 : 38)
-            .glassEffect(.regular, in: .capsule)
+            .resultCapsuleShape(content)
         }
     }
 
@@ -209,5 +198,56 @@ private extension ResultCapsule {
         case .skipped, .hdrLost: return true
         case .shrunk, .alreadyOptimal: return false
         }
+    }
+}
+
+/// The sizes in the Shrunk capsule: "2.4 MB → **380 KB** −84%". Onboarding's preview uses it too.
+struct ShrunkSizes: View {
+    let before: String
+    let after: String
+    let change: String
+
+    init(before: String, after: String, change: String) {
+        self.before = before
+        self.after = after
+        self.change = change
+    }
+
+    /// The sizes of a Shrunk capsule; nil for any other capsule.
+    init?(_ capsule: ResultCapsule) {
+        guard case let .shrunk(before, after, change) = capsule else { return nil }
+        self.init(before: before, after: after, change: change)
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text("\(before) →").font(.callout).foregroundStyle(.secondary)
+            Text(after).font(.title3.bold())
+            Text(change).font(.callout).foregroundStyle(.secondary)
+        }
+        .monospacedDigit()
+    }
+}
+
+/// A button in the capsule: Undo.
+struct CapsuleButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(title, action: action)
+            .font(.callout.weight(.medium))
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
+    }
+}
+
+extension View {
+    /// The capsule's padding, height and glass for `content` (docs/design/README.md).
+    func resultCapsuleShape(_ content: ResultCapsule) -> some View {
+        padding(.leading, content.isCompact ? 10 : 14)
+            .padding(.trailing, content.hasButtons ? 5 : content.isCompact ? 12 : 14)
+            .frame(height: content.isCompact ? 28 : 38)
+            .glassEffect(.regular, in: .capsule)
     }
 }
