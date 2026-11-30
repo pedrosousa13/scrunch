@@ -14,9 +14,11 @@ import ScrunchDecoderProtocol
 /// `DecoderHelper.watchdogTimeout`. XPC runs one helper process per app, so after a timeout or a
 /// cancellation the next request waits until that helper has answered everything sent to it,
 /// or has exited and a fresh one starts. A cancelled `optimize` also asks the helper to end its
-/// search, so that wait is short (#28). launchd relaunches a service no sooner than 10 s after
-/// its previous launch, so that can add a few seconds when the helper got stuck soon after it
-/// started.
+/// search, which the helper answers at once, so that wait is short (#28, #42). The search's last
+/// step may run on in the helper after that answer; the helper keeps it from delaying the next
+/// first tier, and holds the next `optimize` until it ends. launchd relaunches a service no
+/// sooner than 10 s after its previous launch, so that can add a few seconds when the helper got
+/// stuck soon after it started.
 public final class XPCEngine: Engine, @unchecked Sendable {
     public static let defaultTimeout = DecoderHelper.requestTimeout
 
@@ -58,9 +60,10 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
     ) async throws(EngineFailure) -> OptimizeOutcome {
         let milliseconds = Int(budget / .milliseconds(1))
-        return try await call(endsSearchWhenCancelled: true) { helper, finish in
+        let id = UUID()
+        return try await call(endsSearchWhenCancelled: id) { helper, finish in
             helper.optimize(
-                image, quality: quality.rawValue, budgetMilliseconds: milliseconds,
+                image, id: id, quality: quality.rawValue, budgetMilliseconds: milliseconds,
                 removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther
             ) { Self.finish(finish, $0, $1, $2, $3) }
         }
@@ -151,17 +154,25 @@ public final class XPCEngine: Engine, @unchecked Sendable {
             helper.stallsInProgressForTesting { finish(.success($0)) }
         }
     }
+
+    /// How many oxipng compressions of `optimize` searches run in the helper process, on any
+    /// connection, including those of cancelled searches.
+    public func helperCompressionsRunningForTesting() async throws(EngineFailure) -> Int {
+        try await call { helper, finish in
+            helper.compressionsRunningForTesting { finish(.success($0)) }
+        }
+    }
     #endif
 
     private typealias Finish<T> = @Sendable (Result<T, EngineFailure>) -> Void
 
     /// Sends one request and waits for its reply, a connection error, the timeout or the
     /// cancellation of the calling task, whichever comes first.
-    /// - Parameter endsSearchWhenCancelled: on cancellation, also ask the helper to end its
-    ///   `optimize` search, so it is idle again in a moment rather than when the budget runs
-    ///   out (#28).
+    /// - Parameter endsSearchWhenCancelled: the ID of the `optimize` request sent; on
+    ///   cancellation, also ask the helper to end that search, so it answers at once rather
+    ///   than when the budget runs out (#28, #42).
     private func call<T: Sendable>(
-        endsSearchWhenCancelled: Bool = false,
+        endsSearchWhenCancelled search: UUID? = nil,
         _ send: (DecoderXPC, @escaping Finish<T>) -> Void
     ) async throws(EngineFailure) -> T {
         let connection = try await connection()
@@ -190,7 +201,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         } onCancel: { [weak self] in
             guard once.resume(.failure(.cancelled)) else { return }
             self?.retire(id, requestStart: start)
-            if endsSearchWhenCancelled { self?.cancelSearches() }
+            if let search { self?.cancelSearch(search) }
         }
         return try result.get()
     }
@@ -244,8 +255,9 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     /// The request on this connection timed out or was cancelled, so its helper may still be
     /// working on it. The helper's watchdog makes it exit; until then the next request waits
     /// rather than queue behind that work and fail when the watchdog ends it.
-    /// When the helper answers every request on the connection first, it is no longer busy,
-    /// and the next request goes ahead.
+    /// When the helper answers every request on the connection first, the next request goes
+    /// ahead, as it no longer queues behind them. A cancelled `optimize` is answered before its
+    /// last step ends; the helper keeps that step from delaying what comes next (#42).
     private func retire(_ id: ObjectIdentifier, requestStart: ContinuousClock.Instant) {
         let replaced: Stuck? = lock.withLock {
             guard let current, ObjectIdentifier(current) == id, unanswered[id] != nil else { return nil }
@@ -257,18 +269,20 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         replaced?.connection.invalidate()
     }
 
-    /// Asks the helper to end its `optimize` searches. The retired connection stays the safety
-    /// net: the next request still waits until its helper is idle, which this only hastens.
-    /// Sent on a connection of its own, because the helper answers one connection's requests
-    /// in order, so on the busy one it would wait for the search (#28).
-    private func cancelSearches() {
+    /// Asks the helper to end the `optimize` search with this ID, which it answers at once. The
+    /// retired connection stays the safety net: the next request still waits until the helper
+    /// has answered every request on it, or the watchdog's time is up. Sent on a connection of
+    /// its own, because the helper answers one connection's requests in order, so on the busy one
+    /// it would wait for the search (#28). It can reach the helper before the search does; the
+    /// helper then ends the search when it arrives (#42).
+    private func cancelSearch(_ id: UUID) {
         // NSXPCConnection is thread-safe; it is only invalidated from the reply handlers.
         nonisolated(unsafe) let connection = makeConnection()
         connection.remoteObjectInterface = NSXPCInterface(with: DecoderXPC.self)
         connection.resume()
         let proxy = connection.remoteObjectProxyWithErrorHandler { _ in connection.invalidate() }
         guard let helper = proxy as? DecoderXPC else { return connection.invalidate() }
-        helper.cancelOptimize { connection.invalidate() }
+        helper.cancelOptimize(id: id) { connection.invalidate() }
     }
 
     /// The helper answered a request on this connection, or the connection failed.

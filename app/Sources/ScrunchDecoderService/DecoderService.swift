@@ -12,8 +12,9 @@ import Synchronization
 public final class DecoderService: NSObject, DecoderXPC, Sendable {
     private let watchdog: Duration
     private let onOverrun: @Sendable () -> Void
-    /// The `optimize` searches running now, for `cancelOptimize` to end (#28).
-    private let searches = Mutex<[ObjectIdentifier: Cancellation]>([:])
+    /// The `optimize` searches running now, and the cancels that came first, for
+    /// `cancelOptimize` (#28, #42).
+    private let searches = Searches()
 
     /// - Parameter onOverrun: called when a request runs past `watchdog`; exits the helper.
     public init(
@@ -32,35 +33,42 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func optimize(
-        _ image: Data, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
+        _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
+        guard let preset = QualityPreset(rawValue: quality) else {
+            return reply(nil, false, nil, "unknown quality preset \(quality)")
+        }
+        let reply = OptimizeReply(reply)
+        // Waits while a cancelled search is still in the engine, before this request's watchdog
+        // starts: that search's own watchdog bounds the wait (#42).
+        let arrived = ContinuousClock.now
+        guard let cancellation = searches.start(id, reply) else { return reply.outOfTime() }
+        defer { searches.end(id) }
+        // The app's timeout runs from when it sent the request, so the wait comes off the
+        // budget, and the request still ends within the budget plus the last step. With nothing
+        // left the engine searches nothing, but still removes the metadata the policy removes.
+        let waited = Int((ContinuousClock.now - arrived) / .milliseconds(1))
         watched {
-            guard let preset = QualityPreset(rawValue: quality) else {
-                reply(nil, false, nil, "unknown quality preset \(quality)")
-                return
-            }
             do {
                 // Never more than the watchdog allows for.
                 let most = Int(DecoderHelper.optimizerBudget / .milliseconds(1))
-                let budget = UInt64(min(max(budgetMilliseconds, 0), most))
+                let budget = UInt64(max(min(budgetMilliseconds, most) - waited, 0))
                 let options = OptimizeOptions(
                     quality: preset.engineQuality, timeBudgetMs: budget,
                     metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
                 )
-                let cancellation = Cancellation()
-                let id = ObjectIdentifier(cancellation)
-                searches.withLock { $0[id] = cancellation }
-                defer { _ = searches.withLock { $0.removeValue(forKey: id) } }
-                Self.reply(try optimizeCancellable(input: image, options: options, cancellation: cancellation), reply)
+                Self.reply(try optimizeCancellable(input: image, options: options, cancellation: cancellation), reply.send)
             } catch {
-                reply(nil, false, nil, Self.message(error))
+                reply.send(nil, false, nil, Self.message(error))
             }
         }
     }
 
-    public func cancelOptimize(reply: @escaping @Sendable () -> Void) {
-        searches.withLock { $0.values.forEach { $0.cancel() } }
+    public func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) {
+        // Answered now: the engine returns only after the step it is in, which can take a second.
+        // Until then the search stays under the watchdog, in `optimize` (#42).
+        searches.cancel(id)?.outOfTime()
         reply()
     }
 
@@ -158,6 +166,10 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     public func processIDForTesting(reply: @escaping @Sendable (Int32) -> Void) {
         reply(getpid())
     }
+
+    public func compressionsRunningForTesting(reply: @escaping @Sendable (Int) -> Void) {
+        reply(Int(compressionsRunning()))
+    }
     #endif
 
     /// Runs `work` on the calling thread, calling `onOverrun` if it is still running after
@@ -179,6 +191,99 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         case let EngineError.CannotConvert(reason): return "cannot convert: \(reason)"
         default: return "engine error: \(error.localizedDescription)"
         }
+    }
+}
+
+/// The `optimize` searches of one helper process, by request ID.
+///
+/// A cancelled search is answered at once, but its engine call ends only after the step it is
+/// in, up to a second or more later. So that cancelled steps never pile up when copies come fast,
+/// a search does not enter the engine while a cancelled one is still there (#42). The fast tier
+/// never waits here.
+private final class Searches: @unchecked Sendable {
+    /// How many cancels to keep for requests that have not arrived. A cancel is kept until its
+    /// request arrives, so this holds only the cancels that came after their request ended or
+    /// whose request never came, such as when its connection failed.
+    static let earlyCancelsKept = 64
+
+    private struct Search {
+        let cancellation: Cancellation
+        let reply: OptimizeReply
+        /// Its engine call has started.
+        var inEngine = false
+    }
+
+    /// Guards everything below, and wakes searches waiting for cancelled ones to leave the engine.
+    private let condition = NSCondition()
+    private var running: [UUID: Search] = [:]
+    /// Cancels for requests not seen yet, oldest first.
+    private var earlyCancels: [UUID] = []
+    /// Cancelled searches whose engine call has not returned yet.
+    private var leaving: Set<UUID> = []
+
+    /// A request starts: waits until no cancelled search is in the engine, then returns the
+    /// cancellation for its engine call; or nil when it was cancelled first, before it arrived
+    /// or while it waited.
+    func start(_ id: UUID, _ reply: OptimizeReply) -> Cancellation? {
+        condition.withLock {
+            if let index = earlyCancels.firstIndex(of: id) {
+                earlyCancels.remove(at: index)
+                return nil
+            }
+            let cancellation = Cancellation()
+            running[id] = Search(cancellation: cancellation, reply: reply)
+            while !leaving.isEmpty, running[id] != nil { condition.wait() }
+            guard running[id] != nil else { return nil }
+            running[id]?.inEngine = true
+            return cancellation
+        }
+    }
+
+    /// The request's engine call returned, or it never started one.
+    func end(_ id: UUID) {
+        condition.withLock {
+            running[id] = nil
+            if leaving.remove(id) != nil { condition.broadcast() }
+        }
+    }
+
+    /// Ends the request's search, and returns its reply to send; or keeps the cancel for when
+    /// the request arrives.
+    func cancel(_ id: UUID) -> OptimizeReply? {
+        condition.withLock {
+            guard let search = running.removeValue(forKey: id) else {
+                earlyCancels.append(id)
+                if earlyCancels.count > Self.earlyCancelsKept { earlyCancels.removeFirst() }
+                return nil
+            }
+            search.cancellation.cancel()
+            if search.inEngine { leaving.insert(id) }
+            // A search waiting to enter the engine wakes and returns.
+            condition.broadcast()
+            return search.reply
+        }
+    }
+}
+
+/// An `optimize` reply that goes out once: with the engine's result, or out of time when the
+/// request is cancelled first (#42).
+private final class OptimizeReply: Sendable {
+    private let reply: Mutex<(@Sendable (Data?, Bool, String?, String?) -> Void)?>
+
+    init(_ reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void) {
+        self.reply = Mutex(reply)
+    }
+
+    @Sendable func send(_ data: Data?, _ transparent: Bool, _ reason: String?, _ error: String?) {
+        let reply = self.reply.withLock { reply in
+            defer { reply = nil }
+            return reply
+        }
+        reply?(data, transparent, reason, error)
+    }
+
+    func outOfTime() {
+        send(nil, false, ScrunchDecoderProtocol.UnchangedReason.outOfTime.rawValue, nil)
     }
 }
 

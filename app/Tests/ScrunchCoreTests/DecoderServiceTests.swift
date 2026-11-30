@@ -36,12 +36,15 @@ import Testing
     }
 
     /// Runs `optimize` on `service` with the whole budget, and returns its reply.
-    static func optimize(_ image: Data, on service: DecoderService) async -> (Data?, String?, String?) {
+    static func optimize(
+        _ image: Data, id: UUID = UUID(), quality: QualityPreset = .smallest,
+        budget: Duration = DecoderHelper.optimizerBudget, on service: DecoderService
+    ) async -> (Data?, String?, String?) {
         await withCheckedContinuation { done in
             DispatchQueue.global().async {
-                let budget = Int(DecoderHelper.optimizerBudget / .milliseconds(1))
+                let budget = Int(budget / .milliseconds(1))
                 service.optimize(
-                    image, quality: QualityPreset.smallest.rawValue, budgetMilliseconds: budget,
+                    image, id: id, quality: quality.rawValue, budgetMilliseconds: budget,
                     removeLocation: true, keepOtherMetadata: false
                 ) {
                     done.resume(returning: ($0, $2, $3))
@@ -53,10 +56,11 @@ import Testing
     @Test func cancelOptimizeEndsTheSearchInFlightButNoLaterOne() async throws {
         let service = DecoderService()
         let start = ContinuousClock.now
-        async let search = Self.optimize(Fixture.screenshot, on: service)
+        let id = UUID()
+        async let search = Self.optimize(Fixture.screenshot, id: id, on: service)
         try await Task.sleep(for: .milliseconds(100))
 
-        await withCheckedContinuation { done in service.cancelOptimize { done.resume() } }
+        await Self.cancel(id, on: service)
         let (data, reason, error) = await search
 
         // Uncancelled, the search runs the whole budget.
@@ -65,6 +69,114 @@ import Testing
         #expect(reason == UnchangedReason.outOfTime.rawValue)
         let (later, _, _) = await Self.optimize(Fixture.compressible, on: service)
         #expect(later.map { $0.count < Fixture.compressible.count } == true)
+    }
+
+    static func cancel(_ id: UUID, on service: DecoderService) async {
+        await withCheckedContinuation { done in service.cancelOptimize(id: id) { done.resume() } }
+    }
+
+    /// The cancel can reach the helper before its search, on its own connection (#42).
+    @Test func aCancelThatArrivesBeforeItsSearchEndsItWithoutSearching() async {
+        let service = DecoderService()
+        let id = UUID()
+        let image = Fixture.screenshot
+        await Self.cancel(id, on: service)
+
+        let start = ContinuousClock.now
+        let (data, reason, error) = await Self.optimize(image, id: id, on: service)
+
+        // Uncancelled, the search runs the whole budget; this one does not start.
+        #expect(ContinuousClock.now - start < DecoderHelper.optimizerBudget / 2)
+        #expect(data == nil && error == nil)
+        #expect(reason == UnchangedReason.outOfTime.rawValue)
+    }
+
+    @Test func aCancelDuringASearchLeavesAnotherSearchRunning() async throws {
+        let service = DecoderService()
+        let (cancelled, other) = (UUID(), UUID())
+        let image = Fixture.screenshot
+        async let first = Self.optimize(image, id: cancelled, on: service)
+        async let second = Self.optimize(image, id: other, on: service)
+        try await Task.sleep(for: .milliseconds(100))
+
+        await Self.cancel(cancelled, on: service)
+
+        #expect(await first.1 == UnchangedReason.outOfTime.rawValue)
+        let (data, _, error) = await second
+        #expect(error == nil)
+        #expect(data.map { $0.count < image.count } == true)
+    }
+
+    @Test func aCancelBeforeItsSearchLeavesAnotherSearchAlone() async {
+        let service = DecoderService()
+        let cancelled = UUID()
+        await Self.cancel(cancelled, on: service)
+
+        let (data, _, error) = await Self.optimize(Fixture.compressible, on: service)
+        #expect(error == nil)
+        #expect(data.map { $0.count < Fixture.compressible.count } == true)
+        // The cancel is still kept for its own search.
+        #expect(await Self.optimize(Fixture.compressible, id: cancelled, on: service).1 == UnchangedReason.outOfTime.rawValue)
+    }
+
+    /// A cancelled search is answered at once, but its last step runs on in the helper; the
+    /// watchdog still ends the helper if that step runs too long (#42).
+    @Test func theWatchdogStillWatchesACancelledSearchUntilItsStepEnds() async throws {
+        let overruns = Overruns()
+        let service = DecoderService(watchdog: .milliseconds(400), onOverrun: overruns.record)
+        let (image, id) = (Fixture.noise, UUID())
+        async let search = Self.optimize(image, id: id, quality: .lossless, on: service)
+        // Decoding takes about 0.1 s; the compression runs past the watchdog.
+        try await Task.sleep(for: .milliseconds(250))
+
+        await Self.cancel(id, on: service)
+        #expect(await search.1 == UnchangedReason.outOfTime.rawValue)
+        try await Task.sleep(for: .milliseconds(1000))
+
+        #expect(overruns.value == 1)
+    }
+
+    /// At most one cancelled step runs on at a time, however fast copies come: a new search
+    /// waits until the cancelled one has left the engine (#42).
+    @Test func aSearchWaitsUntilACancelledSearchHasLeftTheEngine() async throws {
+        let service = DecoderService()
+        let (image, id) = (Fixture.noise, UUID())
+        let left = Overruns()  // Counts the cancelled search's `optimize` call returning.
+        DispatchQueue.global().async {
+            service.optimize(
+                image, id: id, quality: QualityPreset.lossless.rawValue, budgetMilliseconds: 1000,
+                removeLocation: true, keepOtherMetadata: false
+            ) { _, _, _, _ in }
+            left.record()
+        }
+        // Decoding takes about 0.1 s, then one compression about 1.2 s.
+        try await Task.sleep(for: .milliseconds(250))
+        await Self.cancel(id, on: service)
+        #expect(left.value == 0)
+
+        let (later, _, _) = await Self.optimize(Fixture.compressible, on: service)
+
+        #expect(left.value == 1)
+        #expect(later.map { $0.count < Fixture.compressible.count } == true)
+    }
+
+    /// The wait for a cancelled search counts against the waiting search's budget, as the app's
+    /// request timeout does, so the request still ends within the budget plus the last step
+    /// (#42). Here the wait, about a second, outlasts the whole budget.
+    @Test func theWaitForACancelledSearchComesOffTheBudget() async throws {
+        let service = DecoderService()
+        let (image, id) = (Fixture.noise, UUID())
+        async let cancelled = Self.optimize(image, id: id, quality: .lossless, on: service)
+        // Decoding takes about 0.1 s, then one compression about 1.2 s.
+        try await Task.sleep(for: .milliseconds(250))
+        await Self.cancel(id, on: service)
+        _ = await cancelled
+
+        let (data, reason, error) = await Self.optimize(
+            Fixture.compressible, quality: .lossless, budget: .milliseconds(300), on: service)
+
+        #expect(data == nil && error == nil)
+        #expect(reason == UnchangedReason.outOfTime.rawValue)
     }
 
     /// The engine lets the first step of a kind end up to its slack past the budget (#40); the

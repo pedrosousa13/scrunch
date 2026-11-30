@@ -18,6 +18,10 @@ enum Fixture {
     /// short enough to stop between (#28).
     static let screenshot = drawScreenshot(width: 2880, height: 1800)
 
+    /// 4000x3000 PNG of opaque noise: one Lossless oxipng compression of it takes about 1.2 s
+    /// on an M3 Pro, longer than the search can be stopped in (#42).
+    static let noise = drawNoise(width: 4000, height: 3000)
+
     /// `image` saved again by ImageIO as `type`, with a GPS location.
     static func withLocation(_ image: Data, as type: UTType) -> Data {
         let source = CGImageSourceCreateWithData(image as CFData, nil)!
@@ -53,6 +57,27 @@ enum Fixture {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
         context.fill(CGRect(x: 16, y: 16, width: 32, height: 32))
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        precondition(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    /// Opaque random pixels, which nothing compresses.
+    private static func drawNoise(width: Int, height: Int) -> Data {
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let words = context.data!.bindMemory(to: UInt64.self, capacity: width * height / 2)
+        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
+        for i in 0..<(width * height / 2) {
+            state ^= state << 13
+            state ^= state >> 7
+            state ^= state << 17
+            words[i] = state
+        }
         let data = NSMutableData()
         let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)!
         CGImageDestinationAddImage(destination, context.makeImage()!, nil)

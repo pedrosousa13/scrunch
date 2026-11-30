@@ -3,6 +3,8 @@
 //! Palettes carry alpha, so transparent images get the lossy search too. On opaque images,
 //! quantette searches as well while the budget has room, and the smaller output is kept.
 
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use imagequant::RGBA;
@@ -93,7 +95,7 @@ pub(crate) fn fast(input: &[u8]) -> Result<Search, EngineError> {
         transparent,
         ..Search::default()
     };
-    match oxipng::optimize_from_memory(input, &opts) {
+    match FAST_POOL.install(|| oxipng::optimize_from_memory(input, &opts)) {
         Ok(bytes) => search.candidates.push(Candidate {
             bytes,
             score: 100.0,
@@ -101,6 +103,27 @@ pub(crate) fn fast(input: &[u8]) -> Result<Search, EngineError> {
         Err(_) => search.encode_failed = true,
     }
     Ok(search)
+}
+
+/// The fast tier's own threads, for all of its oxipng work. Everything else in the engine uses
+/// rayon's global pool, where a cancelled search's work can run on for a second after the next
+/// copy's fast tier starts (#42). With a pool of its own, the fast tier never queues behind that
+/// work, and at the user-interactive quality of service its threads get the cores first.
+static FAST_POOL: LazyLock<rayon::ThreadPool> = LazyLock::new(|| {
+    rayon::ThreadPoolBuilder::new()
+        .thread_name(|i| format!("scrunch-fast-{i}"))
+        .start_handler(|_| user_interactive())
+        .build()
+        .expect("the fast tier's thread pool starts")
+});
+
+/// Gives the calling thread the user-interactive quality of service, the first to get a core.
+fn user_interactive() {
+    #[cfg(target_vendor = "apple")]
+    // SAFETY: sets the calling thread's own quality of service; there are no pointers.
+    unsafe {
+        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0);
+    }
 }
 
 /// oxipng or libimagequant failed on input the decoder accepted.
@@ -133,6 +156,10 @@ fn compress(
     first: Duration,
     run: impl Fn(&oxipng::Options) -> Option<Vec<u8>>,
 ) -> Result<Option<Vec<u8>>, EncodeFailed> {
+    let run = |opts: &oxipng::Options| {
+        let _running = Running::start();
+        run(opts)
+    };
     let mut opts = oxipng::Options::from_preset(OXIPNG_LEVEL);
     if deadline.remaining().is_none() {
         return run(&opts).map(Some).ok_or(EncodeFailed);
@@ -164,6 +191,33 @@ fn compress(
         return Err(EncodeFailed);
     }
     Ok(best)
+}
+
+/// How many oxipng compressions of the final tier ([`compress`]) run now, in this process.
+static COMPRESSIONS_RUNNING: AtomicU32 = AtomicU32::new(0);
+
+/// How many oxipng compressions of the final tier run now, in this process, including those of
+/// cancelled searches. For tests, to cancel a search while it compresses (#42), not for the app.
+#[doc(hidden)]
+#[uniffi::export]
+pub fn compressions_running() -> u32 {
+    COMPRESSIONS_RUNNING.load(Ordering::SeqCst)
+}
+
+/// Counts one compression in [`COMPRESSIONS_RUNNING`] while it lives.
+struct Running;
+
+impl Running {
+    fn start() -> Self {
+        COMPRESSIONS_RUNNING.fetch_add(1, Ordering::SeqCst);
+        Running
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        COMPRESSIONS_RUNNING.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// The palette quantizers the lossy search runs.

@@ -8,17 +8,21 @@ import Foundation
     /// alone. An HDR JPEG whose location was blanked comes with both the image and `hdr`. The
     /// `Bool` is true when the image has a pixel that is not fully opaque (never for a JPEG).
     /// `quality` is a `QualityPreset` raw value. The search stops after `budgetMilliseconds`, at
-    /// most `DecoderHelper.optimizerBudget`. `removeLocation` and `keepOtherMetadata` are the
-    /// two halves of a `MetadataPolicy`, here and in `optimizeFast` and `convert`.
+    /// most `DecoderHelper.optimizerBudget`, from when the request reaches the helper: a wait for
+    /// a cancelled search to end comes off it (#42). `removeLocation` and `keepOtherMetadata` are the
+    /// two halves of a `MetadataPolicy`, here and in `optimizeFast` and `convert`. `id` names
+    /// the request for `cancelOptimize`; send a new one with each request.
     func optimize(
-        _ image: Data, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
+        _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     )
-    /// Ends every `optimize` search running in the helper process when it arrives, as if its
-    /// budget ran out, then replies. Later requests and `optimizeFast` are not affected. The
-    /// helper answers one connection's requests in order, so send this on another connection
-    /// than the search's (#28).
-    func cancelOptimize(reply: @escaping @Sendable () -> Void)
+    /// Ends the `optimize` request with this `id`, as if its budget ran out, then replies. The
+    /// request returns at once, unchanged, even in a step the engine cannot interrupt (#42). That
+    /// step runs on in the helper, and a later `optimize` starts only once it ends.
+    /// When it has not reached the helper yet, it returns so without searching when it does.
+    /// Other requests and `optimizeFast` are not affected. The helper answers one connection's
+    /// requests in order, so send this on another connection than the search's (#28).
+    func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void)
     /// Like `optimize`, for the first tier (#28): one fast lossless step, with no quality search.
     func optimizeFast(
         _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
@@ -41,6 +45,9 @@ import Foundation
     func processIDForTesting(reply: @escaping @Sendable (Int32) -> Void)
     /// Replies with how many `stallForTesting` requests the helper process is blocked in.
     func stallsInProgressForTesting(reply: @escaping @Sendable (Int) -> Void)
+    /// Replies with how many oxipng compressions of `optimize` searches run in the helper
+    /// process, including those of cancelled searches.
+    func compressionsRunningForTesting(reply: @escaping @Sendable (Int) -> Void)
     #endif
 }
 
