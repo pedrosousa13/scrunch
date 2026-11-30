@@ -124,6 +124,9 @@ final class AppModel {
     /// Settings > General: the menu bar icon and the Dock icon. Changes apply at once; automatic
     /// mode and the hotkey need neither icon.
     let icons: PresenceController
+    /// Settings > General: open Scrunch at login. Shows the real login item status, read again
+    /// when the pane appears.
+    let launchAtLogin: LaunchAtLoginSetting
     /// Settings > Advanced: remove where a photo was taken. Applies from the next copy.
     var removeLocation: Bool {
         didSet { settings.removeLocation = removeLocation }
@@ -184,7 +187,7 @@ final class AppModel {
     @ObservationIgnored private var accessMonitor: PasteAccessMonitor?
     /// Makes `accessMonitor` at launch; done once the first read of the permission is back.
     @ObservationIgnored private var accessMonitorSetup: Task<Void, Never>?
-    @ObservationIgnored private let onboarding = Onboarding(launchAtLogin: SystemLaunchAtLogin())
+    @ObservationIgnored private let onboarding: Onboarding
     @ObservationIgnored private var onboardingWindow: NSWindow?
     @ObservationIgnored private var onboardingCloseObserver: (any NSObjectProtocol)?
 
@@ -194,6 +197,10 @@ final class AppModel {
         pasteTargetFormats = settings.pasteTargetFormats
         appRules = settings.appRules
         showResultCapsule = settings.showResultCapsule
+        // One login item, for onboarding and Settings.
+        let loginItem = SystemLaunchAtLogin()
+        onboarding = Onboarding(launchAtLogin: loginItem)
+        launchAtLogin = LaunchAtLoginSetting(launchAtLogin: loginItem)
         // The one place the activation policy is set.
         icons = PresenceController(settings: settings) { policy in
             if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
@@ -258,14 +265,17 @@ final class AppModel {
             pasteAccess = accessMonitor.state
             updateWatcher()
         }
-        // The app becoming active, and any of its windows becoming key: the menu's window
-        // becomes key each time it opens, which `onAppear` does not promise. These observers
-        // live as long as the app, so their tokens are not kept.
+        // The app becoming active, and any of its windows becoming key: the menu's window and
+        // Settings become key each time they open, which `onAppear` does not promise. These
+        // observers live as long as the app, so their tokens are not kept.
         for name in [NSApplication.didBecomeActiveNotification, NSWindow.didBecomeKeyNotification] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.refreshPasteAccess()
                     self?.refreshRestore()
+                    // A change in System Settings > General > Login Items shows when Scrunch
+                    // comes back.
+                    self?.launchAtLogin.refresh()
                 }
             }
         }
