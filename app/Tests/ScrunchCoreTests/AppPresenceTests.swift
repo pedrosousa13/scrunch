@@ -21,6 +21,13 @@ import Testing
         #expect(presence.activationPolicy(settingsOpen: true) == .regular)
     }
 
+    @Test func theDockIconShowsWhileOnboardingIsOpen() {
+        let presence = AppPresence(showInMenuBar: true, showInDock: false)
+
+        #expect(presence.activationPolicy(settingsOpen: false, onboardingOpen: true) == .regular)
+        #expect(presence.activationPolicy(settingsOpen: false, onboardingOpen: false) == .accessory)
+    }
+
     @Test func openingScrunchAgainWithTheMenuBarIconHiddenOpensSettings() {
         #expect(AppPresence(showInMenuBar: false, showInDock: false).reopenOpensSettings)
     }

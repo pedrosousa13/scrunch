@@ -15,9 +15,11 @@ public final class PresenceController {
     /// While Settings is open the Dock icon shows, even with Show in Dock off. From the window
     /// showing until it closes; minimized or app-hidden still counts as open.
     public private(set) var isSettingsOpen = false
+    /// While the onboarding window is open the Dock icon shows too, as for Settings.
+    public private(set) var isOnboardingOpen = false
     /// The activation policy for the current icons: regular gives a Dock icon.
     public var activationPolicy: NSApplication.ActivationPolicy {
-        presence.activationPolicy(settingsOpen: isSettingsOpen)
+        presence.activationPolicy(settingsOpen: isSettingsOpen, onboardingOpen: isOnboardingOpen)
     }
     @ObservationIgnored private let settings: Settings
     @ObservationIgnored private let applyPolicy: (NSApplication.ActivationPolicy) -> Void
@@ -60,6 +62,20 @@ public final class PresenceController {
         guard isSettingsOpen else { return }
         cancel()
         isSettingsOpen = false
+        applyPolicy(activationPolicy)
+    }
+
+    /// The onboarding window is on screen.
+    public func onboardingWindowShown() {
+        guard !isOnboardingOpen else { return }
+        isOnboardingOpen = true
+        applyPolicy(activationPolicy)
+    }
+
+    /// The onboarding window closed.
+    public func onboardingWindowClosed() {
+        guard isOnboardingOpen else { return }
+        isOnboardingOpen = false
         applyPolicy(activationPolicy)
     }
 

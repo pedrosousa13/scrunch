@@ -12,10 +12,10 @@ public struct AppPresence: Equatable, Sendable {
     }
 
     /// Regular (a Dock icon) with Show in Dock on; accessory (a menu bar app) otherwise. With it
-    /// off, the Dock icon shows only while Settings is open (docs/design/README.md), so the
-    /// Settings window can be found again.
-    public func activationPolicy(settingsOpen: Bool) -> NSApplication.ActivationPolicy {
-        showInDock || settingsOpen ? .regular : .accessory
+    /// off, the Dock icon shows only while onboarding or Settings is open (docs/design/README.md),
+    /// so their window can be found again.
+    public func activationPolicy(settingsOpen: Bool, onboardingOpen: Bool = false) -> NSApplication.ActivationPolicy {
+        showInDock || settingsOpen || onboardingOpen ? .regular : .accessory
     }
 
     /// Whether opening Scrunch again (Finder, Spotlight, Launchpad, `open -a`, a Dock click)

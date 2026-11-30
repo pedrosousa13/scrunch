@@ -138,6 +138,30 @@ import Testing
         #expect(policies == [.regular, .accessory, .regular, .accessory])
     }
 
+    @Test func theDockIconShowsFromOnboardingShownUntilClosed() {
+        defer { cleanUp() }
+        var policies: [NSApplication.ActivationPolicy] = []
+        let controller = PresenceController(settings: settings) { policies.append($0) }
+
+        controller.onboardingWindowShown()
+        #expect(controller.activationPolicy == .regular)
+
+        controller.onboardingWindowClosed()
+        #expect(controller.activationPolicy == .accessory)
+        #expect(policies == [.regular, .accessory])
+    }
+
+    @Test func closingOnboardingKeepsTheDockIconWhileSettingsIsOpen() {
+        defer { cleanUp() }
+        let controller = PresenceController(settings: settings)
+        controller.onboardingWindowShown()
+        controller.settingsWindowShown()
+
+        controller.onboardingWindowClosed()
+
+        #expect(controller.activationPolicy == .regular)
+    }
+
     @Test func applyingThePolicyAtLaunchAppliesTheStoredOne() {
         defer { cleanUp() }
         settings.showInDock = true

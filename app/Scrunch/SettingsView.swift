@@ -82,7 +82,6 @@ private struct WindowReader: NSViewRepresentable {
 
 /// Settings > General: the hotkey, the result capsule, the menu bar and Dock icons (#23), clipboard
 /// access (#22) and the totals, for now.
-/// Onboarding is not built yet, so its line about Always Allow (docs/design/README.md) lives here.
 struct GeneralPane: View {
     @Bindable var model: AppModel
 
@@ -91,18 +90,12 @@ struct GeneralPane: View {
             Section {
                 LabeledContent("Optimize Clipboard") {
                     HStack {
-                        HotkeyRecorder(shortcut: model.hotkey.shortcut, onStart: model.hotkey.dismissRefusal) {
-                            model.hotkey.change(to: $0)
-                        }
+                        HotkeyRecorder(hotkey: model.hotkey)
                         Button("Restore Default") { model.hotkey.restoreDefault() }
                             .disabled(model.hotkey.isDefault)
                     }
                 }
-                if let refused = model.hotkey.refused {
-                    WarningRow(notice: refused.notice)
-                } else if let unavailable = model.hotkey.unavailable {
-                    WarningRow(notice: unavailable.notice)
-                }
+                HotkeyWarning(hotkey: model.hotkey)
                 Toggle("Show result capsule", isOn: $model.showResultCapsule)
                 Toggle(isOn: icon(\.showInMenuBar)) {
                     Text("Show in menu bar")
@@ -204,6 +197,27 @@ struct HotkeyRecorder: View {
     private func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+    }
+}
+
+extension HotkeyRecorder {
+    /// Records into `hotkey`, the Optimize Clipboard hotkey, as Settings and onboarding do.
+    init(hotkey: HotkeyController) {
+        self.init(shortcut: hotkey.shortcut, onStart: hotkey.dismissRefusal) { hotkey.change(to: $0) }
+    }
+}
+
+/// Why the hotkey does not work: the last recorded shortcut that was refused, or else the
+/// current hotkey being unavailable. Nothing when it works.
+struct HotkeyWarning: View {
+    let hotkey: HotkeyController
+
+    var body: some View {
+        if let refused = hotkey.refused {
+            WarningRow(notice: refused.notice)
+        } else if let unavailable = hotkey.unavailable {
+            WarningRow(notice: unavailable.notice)
+        }
     }
 }
 

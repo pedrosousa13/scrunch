@@ -6,12 +6,14 @@ struct ScrunchApp: App {
     /// Owns the model, so opening Scrunch again can reach it.
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     private var model: AppModel { delegate.model }
+    /// The menu bar glyph's symbol. Onboarding's finish screen shows it too.
+    static let menuBarGlyph = "arrow.down.right.and.arrow.up.left"
 
     var body: some Scene {
         // Bound to Show in menu bar: off removes the status item at once (#23). ⌘-dragging the
         // icon out asks first when it is the last icon.
         MenuBarExtra(
-            "Scrunch", systemImage: "arrow.down.right.and.arrow.up.left",
+            "Scrunch", systemImage: Self.menuBarGlyph,
             isInserted: Binding(get: { model.icons.showsMenuBarIcon }, set: { model.setIcon(\.showInMenuBar, to: $0, draggedOut: true) })
         ) {
             MenuView(model: model)
@@ -34,8 +36,8 @@ struct ScrunchApp: App {
     }
 }
 
-/// Applies Show in Dock at launch, and opens Settings when the user opens Scrunch again or
-/// launches it with both icons hidden; not at login (#23).
+/// Applies Show in Dock at launch, opens onboarding on first launch (#38), and opens Settings
+/// when the user opens Scrunch again or launches it with both icons hidden; not at login (#23).
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
@@ -44,11 +46,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.icons.applyActivationPolicy()
         // The open-application event is the current one while launching finishes.
         let atLogin = AppPresence.launchedAtLogin(NSAppleEventManager.shared().currentAppleEvent)
-        if model.icons.presence.launchOpensSettings(launchedAtLogin: atLogin) { model.showSettings() }
+        if model.shouldShowOnboarding {
+            model.showOnboarding()
+        } else if model.icons.presence.launchOpensSettings(launchedAtLogin: atLogin) {
+            model.showSettings()
+        }
     }
 
     /// Finder, Spotlight, Launchpad, `open -a` and a Dock click all land here.
+    /// While onboarding is open, its Dock icon brings onboarding to the front, not Settings.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if model.icons.isOnboardingOpen {
+            model.showOnboarding()
+            return false
+        }
         guard model.icons.reopenOpensSettings else { return true }
         model.showSettings()
         return false
@@ -92,6 +103,9 @@ final class AppModel {
     var showResultCapsule: Bool {
         didSet { settings.showResultCapsule = showResultCapsule }
     }
+    /// Onboarding's "Open Scrunch at login": checked unless the user unchecks it. Applies when the
+    /// onboarding window closes, by any route.
+    var onboardingOpensAtLogin = Onboarding.defaultOpenAtLogin
     /// Settings > General: the menu bar icon and the Dock icon. Changes apply at once; automatic
     /// mode and the hotkey need neither icon.
     let icons: PresenceController
@@ -148,6 +162,9 @@ final class AppModel {
     @ObservationIgnored private weak var settingsWindow: NSWindow?
     @ObservationIgnored private var settingsWindowObservers: [any NSObjectProtocol] = []
     @ObservationIgnored private var accessMonitor: PasteAccessMonitor?
+    @ObservationIgnored private let onboarding = Onboarding(launchAtLogin: SystemLaunchAtLogin())
+    @ObservationIgnored private var onboardingWindow: NSWindow?
+    @ObservationIgnored private var onboardingCloseObserver: (any NSObjectProtocol)?
 
     init() {
         automaticMode = settings.automaticMode
@@ -291,6 +308,40 @@ final class AppModel {
             return
         }
         menu.performActionForItem(at: index)
+    }
+
+    /// True until the onboarding window has closed once: on first launch, and after a crash
+    /// while it was open.
+    var shouldShowOnboarding: Bool { onboarding.shouldShow }
+
+    /// Opens the onboarding window, with a Dock icon while it is open.
+    func showOnboarding() {
+        let window = onboardingWindow ?? makeOnboardingWindow()
+        // Regular before activating, as for Settings, so the window does not go behind.
+        icons.onboardingWindowShown()
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func makeOnboardingWindow() -> NSWindow {
+        let window = OnboardingView.makeWindow(model: self)
+        onboardingWindow = window
+        onboardingCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.onboardingClosed() }
+        }
+        return window
+    }
+
+    /// Done or the close button: the preset and hotkey are already saved; apply open at login.
+    /// A refused login item does not stop onboarding from finishing.
+    private func onboardingClosed() {
+        onboarding.finish(openAtLogin: onboardingOpensAtLogin)
+        icons.onboardingWindowClosed()
+        onboardingCloseObserver.map(NotificationCenter.default.removeObserver)
+        onboardingCloseObserver = nil
+        onboardingWindow = nil
     }
 
     /// Reads the paste permission again. With Always Deny, automatic mode stops polling
