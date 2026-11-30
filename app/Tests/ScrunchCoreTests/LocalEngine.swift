@@ -17,7 +17,7 @@ struct LocalEngine: Engine {
             guard result.report.changed else {
                 return .unchanged(ScrunchDecoderProtocol.UnchangedReason(result.report.unchangedReason))
             }
-            return .changed(result.bytes)
+            return .changed(result.bytes, transparent: result.transparent)
         } catch {
             throw .rejected("\(error)")
         }
@@ -29,7 +29,7 @@ struct LocalEngine: Engine {
             guard result.report.changed else {
                 return .unchanged(ScrunchDecoderProtocol.UnchangedReason(result.report.unchangedReason))
             }
-            return .changed(result.bytes)
+            return .changed(result.bytes, transparent: result.transparent)
         } catch {
             throw .rejected("\(error)")
         }
@@ -42,14 +42,6 @@ struct LocalEngine: Engine {
         do {
             let options = OptimizeOptions(quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata))
             return try ScrunchEngine.convert(input: image, format: target, options: options)
-        } catch {
-            throw .rejected("\(error)")
-        }
-    }
-
-    func isOpaque(_ image: Data) async throws(EngineFailure) -> Bool {
-        do {
-            return try ScrunchEngine.isOpaque(input: image)
         } catch {
             throw .rejected("\(error)")
         }

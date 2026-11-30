@@ -134,6 +134,10 @@ A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped ro
   - With Show in Dock off, the Dock icon shows only while onboarding or Settings is open.
 - **Quality.** Three preset cards: Lossless, Balanced (selected), Smallest. Each shows its result for the same screenshot, measured on the `dark@2x.png` fixture (291 KB as drawn): Lossless 181 KB, Balanced 79 KB, Smallest 66 KB (#29, with libimagequant since #31; Balanced at its current threshold of 85, see [the calibration benchmark](../benchmarks/2026-11-29-balanced-calibration.md)). The selected card has an accent ring and a light accent fill. Below: "How Scrunch picks the size" in plain words, the "Text in screenshots stays sharp" switch, and Open Advanced.
 - **Formats.** "When you copy": a format popup per kind of image. "When you paste": "Give each app the best format it accepts" and the format per app.
+  - Scrunch puts a promise on the clipboard for every image type, the copied type too. It makes the image when an app pastes. This has limits that the UI must not hide (#33):
+    - A crash or a force-quit before the first paste loses the image types. The text and other types stay. A normal quit puts the images on the clipboard first.
+    - A clipboard manager that reads the clipboard right after the copy gets the formats for the app that is in front at that time. macOS keeps those bytes, so later pastes get the same format.
+    - Each image type that is not ready yet can make a reading app wait up to 300 ms. Scrunch starts the likely formats before it writes the clipboard, so most reads do not wait.
 - **Apps.** Per-app rules: Optimize, Skip, or another preset. Add and remove buttons. Note: "Password managers and content marked private are always skipped."
 - **Advanced.** Visual target (85), Maximum size (No limit), Remove location (on), Keep other metadata (off), Keep history, Maximum stored, Check for updates (off). Technical names, such as SSIMULACRA2, appear only here.
   - Keep history: 1 day, 7 days (default), 30 days, Until I clear it, Off. One control for History and Restore (#24).

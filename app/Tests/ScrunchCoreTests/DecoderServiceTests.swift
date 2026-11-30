@@ -44,7 +44,7 @@ import Testing
                     image, quality: QualityPreset.smallest.rawValue, budgetMilliseconds: budget,
                     removeLocation: true, keepOtherMetadata: false
                 ) {
-                    done.resume(returning: ($0, $1, $2))
+                    done.resume(returning: ($0, $2, $3))
                 }
             }
         }

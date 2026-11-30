@@ -122,7 +122,7 @@ final class ProvidesNothing: NSObject, NSPasteboardItemDataProvider {
             let copied = nsPasteboard.pasteboardItems![0].types.map { ($0, nsPasteboard.pasteboardItems![0].data(forType: $0)) }
             let pasteboard = SystemPasteboard(name: nsPasteboard.name)
             let original = OriginalKeeper(pasteboard: pasteboard)
-            let shrinks = TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: .changed(Fixture.minimal))
+            let shrinks = TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: .changed(Fixture.minimal, transparent: false))
             _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, original: original, metadata: MetadataPolicy()).run(quality: .balanced)
 
             #expect(await original.restore())
@@ -143,7 +143,7 @@ final class ProvidesNothing: NSObject, NSPasteboardItemDataProvider {
             copy([item], to: nsPasteboard)
             let pasteboard = SystemPasteboard(name: nsPasteboard.name)
             let original = OriginalKeeper(pasteboard: pasteboard)
-            let shrinks = TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: .changed(Fixture.minimal))
+            let shrinks = TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: .changed(Fixture.minimal, transparent: false))
 
             let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, original: original, metadata: MetadataPolicy()).run(quality: .balanced)
 

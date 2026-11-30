@@ -44,8 +44,6 @@ final class FakeConverter: Engine, Sendable {
         fatalError("not used")
     }
 
-    func isOpaque(_ image: Data) async throws(EngineFailure) -> Bool { true }
-
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
         fatalError("not used")
     }
@@ -90,6 +88,7 @@ final class Frontmost: Sendable {
             opaque: opaque, quality: .balanced, metadata: metadata, engine: engine, context: context
         )
         let pasteboard = SystemPasteboard(name: nsPasteboard.name)
+        promise.prepare()  // As the optimizer does, before the write.
         let written = await pasteboard.replaceImage(
             optimized ?? FakeConverter.image(type, .balanced), type: type, promising: promise,
             ifChangeCountIs: nsPasteboard.changeCount
@@ -336,6 +335,37 @@ final class Frontmost: Sendable {
             let item = try item(nsPasteboard)
             #expect(item.data(forType: .png) == optimized)
             #expect(item.data(forType: .init("public.jpeg")) == nil)
+        }
+    }
+
+    /// NSPasteboard is safe from one thread at a time only. Quitting while a write is under way
+    /// on the pasteboard's queue waits for that write, then resolves what it promised.
+    @Test func quittingDuringAWriteWaitsForItAndResolvesItsPromises() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            let (_, pasteboard) = await copyAndWrite(Fixture.compressible, type: .png, engine: FakeConverter(), to: nsPasteboard)
+            let writing = Mutex<(started: Bool, done: Bool)>((false, false))
+            await pasteboard.afterClearingForTesting {
+                writing.withLock { $0.started = true }
+                Thread.sleep(forTimeInterval: 0.3)
+                writing.withLock { $0.done = true }
+            }
+            let optimized = Data(pngSignature) + Data("second".utf8)
+            let promise = PromisedFormats(
+                original: Fixture.compressible, copied: .png, optimized: optimized, opaque: true, quality: .balanced,
+                metadata: MetadataPolicy(), engine: FakeConverter(delay: .seconds(3)), context: PasteContext { nil }
+            )
+            let changeCount = nsPasteboard.changeCount
+            let write = Task { await pasteboard.replaceImage(optimized, type: .png, promising: promise, ifChangeCountIs: changeCount) }
+            while !writing.withLock({ $0.started }) { try await Task.sleep(for: .milliseconds(5)) }
+
+            pasteboard.resolvePromises()
+
+            #expect(writing.withLock { $0.done })
+            #expect(await write.value != nil)
+            let item = try item(nsPasteboard)
+            let (jpeg, elapsed) = timed { item.data(forType: .init("public.jpeg")) }
+            #expect(jpeg == nil)
+            #expect(elapsed < .milliseconds(100))
         }
     }
 

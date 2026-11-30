@@ -5,13 +5,14 @@ import Foundation
 @objc public protocol DecoderXPC {
     /// Replies with a changed image in the same format, never larger; or with no data, an
     /// `UnchangedReason` raw value and no error when the image stays as it is; or with an error
-    /// alone. An HDR JPEG whose location was blanked comes with both the image and `hdr`.
+    /// alone. An HDR JPEG whose location was blanked comes with both the image and `hdr`. The
+    /// `Bool` is true when the image has a pixel that is not fully opaque (never for a JPEG).
     /// `quality` is a `QualityPreset` raw value. The search stops after `budgetMilliseconds`, at
     /// most `DecoderHelper.optimizerBudget`. `removeLocation` and `keepOtherMetadata` are the
     /// two halves of a `MetadataPolicy`, here and in `optimizeFast` and `convert`.
     func optimize(
         _ image: Data, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        reply: @escaping @Sendable (Data?, String?, String?) -> Void
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     )
     /// Ends every `optimize` search running in the helper process when it arrives, as if its
     /// budget ran out, then replies. Later requests and `optimizeFast` are not affected. The
@@ -20,7 +21,7 @@ import Foundation
     func cancelOptimize(reply: @escaping @Sendable () -> Void)
     /// Like `optimize`, for the first tier (#28): one fast lossless step, with no quality search.
     func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, String?, String?) -> Void
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     )
     /// Replies with the smallest image in `format` (an `ImageType` raw value) that meets
     /// `quality`, converting when the input is in the other format; or with an error alone.
@@ -28,8 +29,6 @@ import Foundation
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
         reply: @escaping @Sendable (Data?, String?) -> Void
     )
-    /// Replies whether every pixel is opaque (JPEGs always are), or with an error.
-    func isOpaque(_ image: Data, reply: @escaping @Sendable (Bool, String?) -> Void)
     /// Replies with RGBA8 pixels and the image width and height.
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void)
     #if DEBUG

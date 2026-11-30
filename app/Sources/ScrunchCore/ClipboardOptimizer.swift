@@ -93,12 +93,11 @@ public struct ClipboardOptimizer: Sendable {
         guard let image = await pasteboard.readImage() else { return .noImage }
         let input = image.data
         if let expected, image.changeCount != expected { return .clipboardChanged }
-        var opaque: Bool?
-        func promise(_ optimized: Data) async -> PromisedFormats? {
+        /// `transparent` comes with the engine's result, read from pixels it decoded anyway.
+        func promise(_ optimized: Data, transparent: Bool) -> PromisedFormats? {
             guard let pasteContext else { return nil }
-            if opaque == nil { opaque = await isOpaque(image) }
             return PromisedFormats(
-                original: input, copied: image.type, optimized: optimized, opaque: opaque ?? false,
+                original: input, copied: image.type, optimized: optimized, opaque: !transparent,
                 quality: quality, metadata: metadata, engine: engine, context: pasteContext
             )
         }
@@ -112,11 +111,16 @@ public struct ClipboardOptimizer: Sendable {
         }
 
         /// Writes `data` over what the clipboard holds now; returns the new change count, or nil
-        /// when the clipboard changed.
-        func write(_ data: Data, over changeCount: Int) async -> Int? {
-            let promise = await promise(data)
+        /// when the clipboard changed. `transparent` is from the engine's result; HDR results are
+        /// JPEGs, so never transparent.
+        func write(_ data: Data, transparent: Bool = false, over changeCount: Int) async -> Int? {
+            let promise = promise(data, transparent: transparent)
+            // Warming starts before the write, so a clipboard manager that reads every type right
+            // after it finds more of them ready.
+            promise?.prepare()
             let kept = await original?.original(before: changeCount)
             guard let written = await pasteboard.replaceImage(data, type: image.type, promising: promise, ifChangeCountIs: changeCount) else {
+                promise?.finish()
                 return nil
             }
             if let kept { original?.keep(kept, wroteAt: written) }
@@ -135,8 +139,10 @@ public struct ClipboardOptimizer: Sendable {
             switch await outcome(of: { () async throws(EngineFailure) in try await engine.optimizeFast(input, metadata: metadata) }) {
             case .cancelled: return .cancelled
             case .failed, .unchanged: break
-            case let .changed(fast):
-                guard let written = await write(fast, over: current.changeCount) else { return .clipboardChanged }
+            case let .changed(fast, transparent):
+                guard let written = await write(fast, transparent: transparent, over: current.changeCount) else {
+                    return .clipboardChanged
+                }
                 current = (fast.count, written)
                 firstWrite = { replaced(by: fast) }
             case let .hdrMetadataRemoved(blanked):
@@ -161,8 +167,10 @@ public struct ClipboardOptimizer: Sendable {
             try await engine.optimize(input, quality: quality, metadata: metadata, budget: left)
         }
         switch final {
-        case let .changed(optimized)? where firstWrite == nil || optimized.count < current.size:
-            guard await write(optimized, over: current.changeCount) != nil else { return firstWrite?() ?? .clipboardChanged }
+        case let .changed(optimized, transparent)? where firstWrite == nil || optimized.count < current.size:
+            guard await write(optimized, transparent: transparent, over: current.changeCount) != nil else {
+                return firstWrite?() ?? .clipboardChanged
+            }
             return replaced(by: optimized)
         case let .hdrMetadataRemoved(blanked)? where firstWrite == nil:
             guard await write(blanked, over: current.changeCount) != nil else { return .clipboardChanged }
@@ -186,7 +194,7 @@ public struct ClipboardOptimizer: Sendable {
 
     /// What one engine request gave, with a cancelled calling task taking precedence.
     private enum RequestOutcome {
-        case changed(Data)
+        case changed(Data, transparent: Bool)
         case hdrMetadataRemoved(Data)
         case hdrFlattened(Data)
         case unchanged(UnchangedReason)
@@ -205,7 +213,7 @@ public struct ClipboardOptimizer: Sendable {
         switch result {
         case let .failure(failure): return .failed(failure.reason)
         case let .success(.unchanged(reason)): return .unchanged(reason)
-        case let .success(.changed(data)): return .changed(data)
+        case let .success(.changed(data, transparent)): return .changed(data, transparent: transparent)
         case let .success(.hdrMetadataRemoved(data)): return .hdrMetadataRemoved(data)
         case let .success(.hdrFlattened(data)): return .hdrFlattened(data)
         }
@@ -229,12 +237,6 @@ public struct ClipboardOptimizer: Sendable {
             group.cancelAll()
             return first
         }
-    }
-
-    /// Whether every pixel is opaque, so the image can be promised as a JPEG. A PNG whose
-    /// transparency is unknown is taken as not opaque.
-    private func isOpaque(_ image: ClipboardImage) async -> Bool {
-        image.type == .jpeg ? true : ((try? await engine.isOpaque(image.data)) ?? false)
     }
 }
 

@@ -31,7 +31,7 @@ use std::sync::Arc;
 
 pub use budget::Cancellation;
 use budget::Deadline;
-pub use convert::{convert, is_opaque};
+pub use convert::convert;
 #[doc(hidden)]
 pub use png_search::palette_trial;
 
@@ -180,6 +180,10 @@ pub struct OptimizeReport {
 pub struct OptimizeResult {
     pub bytes: Vec<u8>,
     pub report: OptimizeReport,
+    /// The input has a pixel that is not fully opaque, so it cannot become a JPEG. Read from the
+    /// pixels the optimization decodes anyway, so the app needs no decode of its own. Always
+    /// false for a JPEG.
+    pub transparent: bool,
 }
 
 /// An encoded candidate and its score against the input. Public only for
@@ -198,6 +202,8 @@ pub(crate) struct Search {
     pub encode_failed: bool,
     /// What the input shows, when the search decoded it.
     pub content: Option<ContentKind>,
+    /// The input has a pixel that is not fully opaque.
+    pub transparent: bool,
 }
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -432,7 +438,7 @@ fn hdr_jpeg(input: Vec<u8>, policy: MetadataPolicy) -> OptimizeResult {
         100.0,
         changed,
         Some(reason),
-        None,
+        &Search::default(),
     )
 }
 
@@ -471,14 +477,13 @@ fn smallest(
     input: Vec<u8>,
     stripped: Option<Vec<u8>>,
     format: ImageFormat,
-    search: Search,
+    mut search: Search,
     deadline: &Deadline,
 ) -> OptimizeResult {
     let input_size = input.len() as u64;
     // The stripped input is never larger than the input. It can be the same size, when the GPS
     // data is blanked where it is, and is still a result: the location is gone.
-    let best = search
-        .candidates
+    let best = std::mem::take(&mut search.candidates)
         .into_iter()
         .filter(|c| c.bytes.len() < input.len())
         .chain(stripped.map(|bytes| Candidate {
@@ -490,13 +495,7 @@ fn smallest(
         .min_by_key(|c| c.bytes.len());
     match best {
         Some(best) => result(
-            input_size,
-            best.bytes,
-            format,
-            best.score,
-            true,
-            None,
-            search.content,
+            input_size, best.bytes, format, best.score, true, None, &search,
         ),
         None => {
             let reason = if search.encode_failed {
@@ -513,7 +512,7 @@ fn smallest(
                 100.0,
                 false,
                 Some(reason),
-                search.content,
+                &search,
             )
         }
     }
@@ -527,7 +526,7 @@ fn result(
     score: f64,
     changed: bool,
     unchanged_reason: Option<UnchangedReason>,
-    content: Option<ContentKind>,
+    search: &Search,
 ) -> OptimizeResult {
     OptimizeResult {
         report: OptimizeReport {
@@ -537,8 +536,14 @@ fn result(
             score,
             changed,
             unchanged_reason,
-            content,
+            content: search.content,
         },
         bytes,
+        transparent: search.transparent,
     }
+}
+
+/// Whether any RGBA8 pixel is not fully opaque.
+pub(crate) fn has_transparency(rgba: &[u8]) -> bool {
+    rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 255)
 }
