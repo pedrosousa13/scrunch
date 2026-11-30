@@ -22,6 +22,19 @@ public final class OriginalKeeper: Sendable {
         get async { await current() != nil }
     }
 
+    /// Whether an original is still kept: false once the clipboard moved past Scrunch's write,
+    /// which drops it. Unlike `canRestore`, a change count read before Scrunch's last write
+    /// answers true, so a slow read never hides Restore for an original kept since.
+    public var holdsOriginal: Bool {
+        get async {
+            let changeCount = await pasteboard.changeCount
+            return kept.withLock { kept in
+                Self.drop(&kept, ifMovedPast: changeCount)
+                return kept != nil
+            }
+        }
+    }
+
     /// Puts the original clipboard back exactly as copied: every item, every type, the same
     /// bytes. The one deliberate difference is Scrunch's marker type, added so automatic mode
     /// does not optimize the restored clipboard again. Returns false, and writes nothing, after
@@ -46,21 +59,22 @@ public final class OriginalKeeper: Sendable {
         kept.withLock { $0 = Kept(items: items, changeCount: changeCount) }
     }
 
-    /// Cheap enough to poll: whether an original is still kept with the clipboard at
-    /// `changeCount`. Drops it, and frees its memory, as soon as the count moves past Scrunch's write.
-    public func keepsOriginal(atChangeCount changeCount: Int) -> Bool {
-        kept(at: changeCount) != nil
-    }
-
     /// The kept original while the clipboard holds Scrunch's write; forgotten after a new copy.
     private func current() async -> Kept? {
         kept(at: await pasteboard.changeCount)
     }
 
+    /// The kept original when the clipboard is at `changeCount`. Drops it, and frees its memory,
+    /// once the count moved past Scrunch's write. A count from before that write was read before
+    /// `keep` ran, so it finds nothing but drops nothing: the change count only goes up.
     private func kept(at changeCount: Int) -> Kept? {
         kept.withLock { kept in
-            if let current = kept, current.changeCount != changeCount { kept = nil }
-            return kept
+            Self.drop(&kept, ifMovedPast: changeCount)
+            return kept?.changeCount == changeCount ? kept : nil
         }
+    }
+
+    private static func drop(_ kept: inout Kept?, ifMovedPast changeCount: Int) {
+        if let current = kept, changeCount > current.changeCount { kept = nil }
     }
 }

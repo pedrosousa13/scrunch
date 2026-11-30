@@ -5,7 +5,9 @@ import Synchronization
 /// Reads and writes run on a serial queue of their own, never on the main thread: reading an
 /// item can wait on the source app's lazy data provider.
 public actor SystemPasteboard: Pasteboard {
-    private let queue = DispatchSerialQueue(label: "me.pedrosousa.scrunch.pasteboard", qos: .userInitiated)
+    /// This actor's executor. A poll timer ticks here, so it reads the change count without
+    /// waking another thread (`changeCountOnQueue()`). Run nothing slow on it.
+    public nonisolated let queue = DispatchSerialQueue(label: "me.pedrosousa.scrunch.pasteboard", qos: .userInitiated)
     private nonisolated(unsafe) let pasteboard: NSPasteboard
     /// The promises Scrunch last wrote, while they are still on the clipboard. Behind a lock,
     /// so `resolvePromises()` can run on the main thread as the app quits.
@@ -34,11 +36,19 @@ public actor SystemPasteboard: Pasteboard {
         queue.asUnownedSerialExecutor()
     }
 
-    /// Cheap enough to poll from any thread.
-    public nonisolated var changeCount: Int { pasteboard.changeCount }
+    /// Cheap enough to poll. Read on this actor's queue, like every other use of the pasteboard,
+    /// so a poll during a write waits for that write instead of reading from a second thread.
+    public var changeCount: Int { pasteboard.changeCount }
+
+    /// `changeCount`, for code already running on `queue`, such as a tick of a timer on it.
+    /// Traps on any other thread.
+    public nonisolated func changeCountOnQueue() -> Int {
+        assumeIsolated { $0.pasteboard.changeCount }
+    }
 
     /// Whether macOS asks, allows or denies reading this pasteboard. Reading it never alerts.
-    public nonisolated var accessBehavior: NSPasteboard.AccessBehavior { pasteboard.accessBehavior }
+    /// Read on this actor's queue, like `changeCount`.
+    public var accessBehavior: NSPasteboard.AccessBehavior { pasteboard.accessBehavior }
 
     public func itemTypes() -> (types: [[String]], changeCount: Int) {
         let changeCount = pasteboard.changeCount
@@ -166,8 +176,10 @@ public actor SystemPasteboard: Pasteboard {
         }
     }
 
-    /// The last write, while the clipboard still holds it; forgotten once it moves on.
+    /// The last write, while the clipboard still holds it; forgotten once it moves on. Runs only
+    /// on this actor's queue: from the actor, or inside `resolvePromises()`'s `queue.sync`.
     private nonisolated func currentWrite() -> LastWrite? {
+        dispatchPrecondition(condition: .onQueue(queue))
         let changeCount = pasteboard.changeCount
         return lastWrite.withLock { last in
             if let current = last, current.changeCount != changeCount { last = nil }
