@@ -185,8 +185,8 @@ The approved mockups came before these changes. Build from this note, not from t
 - The pinch must read at 32 px. At 16 px only the tile and the pane outline show. That is expected.
 - The icon is provisional until the branding pass at the end of the roadmap.
 - **Menu bar glyph.** The pinched-rectangle outline from `icon/menubar-glyph.svg`. It is a template image (`isTemplate = true`, or "Render As: Template Image" in the asset catalog). macOS colors it. Do not add color.
-- Default size 18 pt. The path is drawn on a 36-unit grid with a 2.8-unit stroke, so the stroke is 1.4 pt at 18 pt.
-- States: normal; highlighted while the menu is open (system draws this); dimmed when automatic mode is paused (`button.appearsDisabled = true`).
+- An 18 pt canvas. The SVG draws the pane on a 36-unit grid with a 2.8-unit stroke (1.4 pt at 18 pt). The app scales the pane to 14 pt across, stroke included, the optical size of the system menu bar symbols. It redraws the glyph for each backing scale and snaps the stroke and the straight edges to whole pixels: 1 px at 1x, 3 px at 2x. A 1.4 pt stroke falls between pixels and blurs at 1x; 2 px at 1x is too heavy and closes the pinch.
+- States: normal; highlighted while the menu is open (system draws this); dimmed when automatic mode is paused. `MenuBarExtra` gives no status bar button, so `appearsDisabled` is not available: the glyph is drawn at 50% opacity, or 70% with Increase Contrast, and redrawn when that setting changes. The glyph stays normal when the hotkey is unavailable.
 
 ## Accessibility
 
