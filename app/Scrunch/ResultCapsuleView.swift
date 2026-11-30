@@ -21,10 +21,11 @@ final class ResultCapsulePresenter {
         self.undo = undo
     }
 
-    func show(_ content: ResultCapsule) {
+    /// With the menu bar icon hidden (#23), the capsule shows where the icon would be.
+    func show(_ content: ResultCapsule, underMenuBarIcon: Bool) {
         let panel = panel ?? makePanel()
         self.panel = panel
-        panel.setFrameOrigin(Self.origin())
+        panel.setFrameOrigin(Self.origin(underMenuBarIcon: underMenuBarIcon))
         panel.orderFrontRegardless()
         state.content = content
         withAnimation { state.isShown = true }
@@ -88,12 +89,12 @@ final class ResultCapsulePresenter {
         return panel
     }
 
-    /// Centered under the menu bar icon; at the top right of the screen when the icon's
-    /// window is not found.
-    private static func origin() -> CGPoint {
+    /// Centered under the menu bar icon; at the top right of the screen with the menu bar when
+    /// the icon is hidden or its window is not found. A hidden icon's window stays visible.
+    private static func origin(underMenuBarIcon: Bool) -> CGPoint {
         let size = panelSize
-        let icon = NSApp.windows.first { $0.className == "NSStatusBarWindow" }
-        guard let screen = icon?.screen ?? NSScreen.main else { return .zero }
+        let icon = underMenuBarIcon ? NSApp.windows.first { $0.className == "NSStatusBarWindow" } : nil
+        guard let screen = icon?.screen ?? NSScreen.screens.first else { return .zero }
         let visible = screen.visibleFrame
         let midX = icon?.frame.midX ?? (visible.maxX - size.width / 2)
         let top = icon?.frame.minY ?? visible.maxY

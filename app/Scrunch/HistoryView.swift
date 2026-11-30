@@ -15,7 +15,6 @@ struct HistoryView: View {
     static let windowID = "history"
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.openSettings) private var openSettings
     @State private var selection: HistoryEntry.ID?
     @State private var confirmsClear = false
 
@@ -43,8 +42,7 @@ struct HistoryView: View {
             } actions: {
                 Button("Open Advanced Settings…") {
                     model.settingsPane = .advanced
-                    NSApplication.shared.activate()
-                    openSettings()
+                    model.showSettings()
                 }
             }
         } else if model.historyEntries.isEmpty {

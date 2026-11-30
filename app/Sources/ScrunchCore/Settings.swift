@@ -11,6 +11,8 @@ public struct Settings: @unchecked Sendable {
     private static let removeLocationKey = "removeLocation"
     private static let keepOtherMetadataKey = "keepOtherMetadata"
     private static let hotkeyKey = "hotkey"
+    private static let showInMenuBarKey = "showInMenuBar"
+    private static let showInDockKey = "showInDock"
     private static let historyRetentionKey = "historyRetention"
     private static let historyMaximumSizeKey = "historyMaximumSize"
     private let defaults: UserDefaults
@@ -80,6 +82,19 @@ public struct Settings: @unchecked Sendable {
             return (try? JSONDecoder().decode(Shortcut.self, from: data)) ?? .optimizeClipboard
         }
         nonmutating set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.hotkeyKey) }
+    }
+
+    /// Settings > General: show the menu bar icon. On unless the user hid it.
+    public var showInMenuBar: Bool {
+        get { defaults.object(forKey: Self.showInMenuBarKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.showInMenuBarKey) }
+    }
+
+    /// Settings > General: show a Dock icon. Off unless the user turned it on: Scrunch is a
+    /// menu bar app.
+    public var showInDock: Bool {
+        get { defaults.object(forKey: Self.showInDockKey) as? Bool ?? false }
+        nonmutating set { defaults.set(newValue, forKey: Self.showInDockKey) }
     }
 
     /// Settings > Advanced: how long History keeps an entry. 7 days unless the user chose another.
