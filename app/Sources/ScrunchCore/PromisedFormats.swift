@@ -48,8 +48,9 @@ public struct PasteContext: Sendable {
 /// The paste target's bundle ID is used only in memory, to choose the format; it is never
 /// stored or logged.
 public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unchecked Sendable {
-    /// Above this many bytes, a JPEG copy's lossless PNG is made only when an app asks for it,
-    /// not warmed after the copy: it is slow to make, and the one decoder helper is shared.
+    /// Above this many bytes, a copy's lossless PNG is not warmed after the copy: it is slow to
+    /// make, and the one decoder helper is shared. A JPEG copy's is made when an app asks for it;
+    /// a PNG copy with all metadata kept goes out as the original.
     public static let losslessWarmLimit = 1_000_000
 
     /// What the engine is asked to make.
@@ -131,13 +132,15 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     public var isFinished: Bool { original == nil }
 
     /// Starts making, in the background, what an unknown app would get for each promised type,
-    /// then the lossless PNG when it is small enough and has to be made.
+    /// then the lossless PNG when the copy is small enough. A PNG copy's lossless PNG is warmed
+    /// even when the original could go out as itself: the lossless PNG has the same pixels and
+    /// is usually smaller.
     public func prepare() {
         for type in promisedTypes {
             _ = job(for: request(for: type, target: nil))
         }
         // Measured in docs/benchmarks/2026-11-30-promised-formats.md: no other warming is needed.
-        if !originalIsLosslessPNG, promisedTypes.contains(.png), (original?.count ?? .max) <= Self.losslessWarmLimit {
+        if promisedTypes.contains(.png), (original?.count ?? .max) <= Self.losslessWarmLimit {
             _ = job(for: Request(type: .png, quality: .lossless))
         }
     }
@@ -170,8 +173,11 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
         } else {
             let target = context.frontmostApp()
             if originalIsLosslessPNG, context.formats.format(for: type, copied: copied, target: target) == .losslessPNG {
-                // A PNG copy is lossless already: no conversion to wait for.
-                made = original
+                // A PNG copy is lossless already. Its lossless PNG, warmed only when the copy is
+                // small, is served instead when it is ready in time and smaller.
+                let warmed = lock.withLock { jobs[Request(type: .png, quality: .lossless)] }
+                let lossless = warmed?.wait(context.waitBudget)
+                made = lossless.map { $0.count < original.count ? $0 : original } ?? original
             } else {
                 made = job(for: request(for: type, target: target)).wait(context.waitBudget)
             }
@@ -199,8 +205,8 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
         dropped.forEach { $0.cancel() }
     }
 
-    /// A PNG copy can go out as itself, as its lossless PNG, only when the policy keeps all of
-    /// its metadata.
+    /// True when a PNG copy is already a valid lossless PNG: the policy keeps all of its
+    /// metadata, so the original can go out to a lossless target when nothing smaller is ready.
     private var originalIsLosslessPNG: Bool {
         copied == .png && metadata.keepsEverything
     }

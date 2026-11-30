@@ -53,6 +53,6 @@ The times have no budget. In the app, the helper stops each conversion after 1 s
 
 ## What this means for warming
 
-- The lossless PNG is a different file from the original, so it must be made; the original cannot stand in for it. `PromisedFormats.prepare()` already warms it for PNG copies of 1 MB or less whenever the metadata policy removes something.
-- When the policy keeps all metadata, the original goes to lossless targets at once. It has the same pixels, so it is not warmed.
+- The lossless PNG is a different file from the original, so it must be made; the original cannot stand in for it. When this was measured (#33), `PromisedFormats.prepare()` warmed it for PNG copies of 1 MB or less only when the metadata policy removed something, and a copy with all metadata kept went to lossless targets as the original at once.
+- Since #57, `prepare()` warms it for every PNG copy of 1 MB or less. When all metadata is kept, a lossless target gets it if it is ready within the paste wait and smaller than the original, and gets the original otherwise.
 - Above 1 MB the lossless PNG is made only when an app asks for it. Most take longer than the 300 ms a paste waits, so such a paste gets the copied type's optimized bytes.

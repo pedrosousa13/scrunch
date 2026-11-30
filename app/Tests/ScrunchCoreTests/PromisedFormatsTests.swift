@@ -163,17 +163,63 @@ final class Frontmost: Sendable {
 
     static let keepEverything = MetadataPolicy(removeLocation: false, keepOther: true)
 
-    @Test func aLosslessPNGOfAPNGCopyIsTheOriginalAtOnceWhenEveryMetadataIsKept() async throws {
+    @Test func aSmallPNGCopyWithEveryMetadataKeptGetsItsLosslessPNGWhenReadyAndSmaller() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.figma)
+            let engine = FakeConverter()
+            await copyAndWrite(Fixture.compressible, type: .png, engine: engine, metadata: Self.keepEverything, to: nsPasteboard)
+
+            let item = try item(nsPasteboard)
+
+            #expect(item.data(forType: .png) == FakeConverter.image(.png, .lossless))
+        }
+    }
+
+    @Test func aSmallPNGCopyWithEveryMetadataKeptGetsTheOriginalWhenItsLosslessPNGIsLarger() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.figma)
+            let original = Data(pngSignature) + Data("x".utf8)  // Smaller than any fake result.
+            await copyAndWrite(original, type: .png, engine: FakeConverter(), metadata: Self.keepEverything, to: nsPasteboard)
+
+            let item = try item(nsPasteboard)
+
+            #expect(item.data(forType: .png) == original)
+        }
+    }
+
+    @Test func aSmallPNGCopyWithEveryMetadataKeptGetsTheOriginalWhenItsLosslessPNGIsLate() async throws {
         try await withPrivatePasteboard { nsPasteboard in
             frontmost.set(Self.figma)
             let engine = FakeConverter(delay: .seconds(3))
-            await copyAndWrite(Fixture.compressible, type: .png, engine: engine, metadata: Self.keepEverything, to: nsPasteboard)
+            await copyAndWrite(
+                Fixture.compressible, type: .png, engine: engine, waitBudget: .milliseconds(100),
+                metadata: Self.keepEverything, to: nsPasteboard
+            )
 
             let item = try item(nsPasteboard)
             let (png, elapsed) = timed { item.data(forType: .png) }
 
             #expect(png == Fixture.compressible)
+            #expect(elapsed < .seconds(1))
+        }
+    }
+
+    @Test func aLargePNGCopyWithEveryMetadataKeptIsNotWarmedAndGetsTheOriginalAtOnce() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.figma)
+            let engine = FakeConverter(delay: .milliseconds(200))
+            let original = Data(pngSignature) + Data(count: PromisedFormats.losslessWarmLimit)
+            let (promise, _) = await copyAndWrite(original, type: .png, engine: engine, metadata: Self.keepEverything, to: nsPasteboard)
+
+            let item = try item(nsPasteboard)
+            let (png, elapsed) = timed { item.data(forType: .png) }
+
+            #expect(png == original)
             #expect(elapsed < .milliseconds(50))
+            // Every started conversion has recorded its request once these have all ended.
+            await promise.prepared()
+            #expect(!engine.recorded.contains("png lossless"))
+            promise.finish()
         }
     }
 
