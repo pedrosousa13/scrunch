@@ -304,6 +304,71 @@ private let optimized = Data(repeating: 3, count: 200)
         }
     }
 
+    /// Compare in the capsule (#51) opens the run's entry, even when clicked before the write lands.
+    @Test func aRunsEntryIsFoundRightAfterItsWriteIsHandedOff() async throws {
+        try await withHistoryDirectory { directory in
+            let history = store(directory)
+            let id = try #require(
+                history.recordLater(original: original, originalType: .png, optimized: optimized, optimizedType: .png, preset: .smallest)
+            )
+
+            let entry = try #require(await history.entry(id))
+
+            #expect(entry.id == id)
+            #expect(entry.preset == .smallest)
+            #expect(await history.pruneAndList() == [entry])
+        }
+    }
+
+    @Test func aRunsEntryIsNotFoundOnceDeletedClearedOrPruned() async throws {
+        try await withHistoryDirectory { directory in
+            let history = store(directory, retention: .oneDay)
+            func recordRun() throws -> HistoryEntry.ID {
+                try #require(
+                    history.recordLater(original: original, originalType: .png, optimized: optimized, optimizedType: .png, preset: .balanced)
+                )
+            }
+
+            let deleted = try recordRun()
+            await history.delete(try #require(await history.entry(deleted)))
+            #expect(await history.entry(deleted) == nil)
+
+            let pruned = try recordRun()
+            #expect(await history.entry(pruned) != nil)
+            date.advance(by: 25 * 3_600)
+            _ = await history.pruneAndList()
+            #expect(await history.entry(pruned) == nil)
+
+            let cleared = try recordRun()
+            #expect(await history.entry(cleared) != nil)
+            await history.clear()
+            #expect(await history.entry(cleared) == nil)
+        }
+    }
+
+    /// The capsule looks its run up on show and on click; only a prune deletes from disk.
+    @Test func aLookupDeletesNothingFromDisk() async throws {
+        try await withHistoryDirectory { directory in
+            let history = store(directory, retention: .oneDay)
+            let old = try #require(await record(history))
+            date.advance(by: 25 * 3_600)
+
+            _ = await history.entry(old.id)
+
+            #expect(files(in: directory) == ["index.json", "\(old.id).original", "\(old.id).optimized"])
+        }
+    }
+
+    @Test func withHistoryOffARunHasNoEntry() async {
+        await withHistoryDirectory { directory in
+            let history = store(directory, retention: .off)
+
+            let id = history.recordLater(original: original, originalType: .png, optimized: optimized, optimizedType: .png, preset: .balanced)
+
+            #expect(id == nil)
+        }
+    }
+
     @Test func aStrayImageFileNoEntryNamesIsDeletedOnLoadAndOnPrune() async throws {
         try await withHistoryDirectory { directory in
             let history = store(directory)

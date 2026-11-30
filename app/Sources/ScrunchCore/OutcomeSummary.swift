@@ -4,9 +4,9 @@ extension ClipboardOutcome {
     /// The menu's status line for this outcome.
     public var summary: String {
         switch self {
-        case let .replaced(before, after) where after == before:
+        case let .replaced(before, after, _) where after == before:
             return "Metadata removed; same size"
-        case let .replaced(before, after):
+        case let .replaced(before, after, _):
             return "Shrunk \(FileSize.string(before)) → \(FileSize.string(after)) (\(FileSize.change(from: before, to: after)))"
         case .unchanged(_, .alreadyOptimal): return "Already optimal; clipboard left as is"
         case .unchanged(_, .outOfTime): return "Ran out of time; clipboard left as is"

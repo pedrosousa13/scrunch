@@ -18,10 +18,10 @@ public enum ResultCapsule: Equatable, Sendable {
     /// Nil when the outcome shows no capsule.
     public init?(_ outcome: ClipboardOutcome) {
         switch outcome {
-        case let .replaced(before, after) where after == before:
+        case let .replaced(before, after, _) where after == before:
             // No size change to show; the status line says metadata was removed.
             return nil
-        case let .replaced(before, after):
+        case let .replaced(before, after, _):
             self = .shrunk(
                 before: FileSize.string(before), after: FileSize.string(after), change: FileSize.change(from: before, to: after)
             )
@@ -52,6 +52,13 @@ public enum ResultCapsule: Equatable, Sendable {
         case .hdrLost:
             return Self.hdrLostText
         }
+    }
+
+    /// Compare in the Shrunk capsule (#51): the History entry it opens, or nil for no Compare.
+    /// Waits for the run's write; nil when its entry is not in `history`.
+    public static func compare(_ outcome: ClipboardOutcome, in history: HistoryStore) async -> HistoryEntry.ID? {
+        guard case .shrunk = ResultCapsule(outcome), let run = outcome.historyEntry else { return nil }
+        return await history.entry(run)?.id
     }
 
     /// "2.4 MB" as "2.4 megabytes".

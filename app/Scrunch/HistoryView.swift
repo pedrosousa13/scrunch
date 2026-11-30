@@ -9,6 +9,12 @@ extension OpenWindowAction {
         NSApplication.shared.activate()
         self(id: HistoryView.windowID)
     }
+
+    /// Opens Compare for `entry` in front, from the result capsule (#51).
+    @MainActor func compare(_ entry: HistoryEntry.ID) {
+        NSApplication.shared.activate()
+        self(id: CompareView.windowID, value: entry)
+    }
 }
 
 struct HistoryView: View {
