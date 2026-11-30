@@ -12,6 +12,13 @@ import Testing
         #expect(result.report.outputSize == UInt64(result.bytes.count))
     }
 
+    /// Callers that leave out the metadata policy get the engine's default: no location, no other metadata.
+    @Test func optionsRemoveLocationAndOtherMetadataByDefault() {
+        let options = OptimizeOptions(quality: .balanced)
+
+        #expect(options.metadata == MetadataPolicy(removeLocation: true, keepOther: false))
+    }
+
     @Test func invalidInputThrowsAnEngineError() {
         #expect(throws: EngineError.self) {
             try optimize(input: Data("not a png".utf8), options: OptimizeOptions(quality: .lossless, timeBudgetMs: nil))

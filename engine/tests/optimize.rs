@@ -1,13 +1,15 @@
 mod common;
 
 use scrunch_engine::{
-    EngineError, ImageFormat, OptimizeOptions, Quality, UnchangedReason, optimize, optimize_fast,
+    EngineError, ImageFormat, MetadataPolicy, OptimizeOptions, Quality, UnchangedReason, optimize,
+    optimize_fast,
 };
 
 fn lossless() -> OptimizeOptions {
     OptimizeOptions {
         quality: Quality::Lossless,
         time_budget_ms: None,
+        metadata: Default::default(),
     }
 }
 
@@ -200,7 +202,7 @@ fn input_the_pure_rust_decoder_rejects_never_reaches_oxipng() {
 fn fast_tier_png_comes_back_smaller_and_pixel_identical() {
     let (input, rgba) = uncompressed_png(64, 64);
 
-    let result = optimize_fast(input.clone()).unwrap();
+    let result = optimize_fast(input.clone(), Default::default()).unwrap();
 
     assert!(result.bytes.len() < input.len());
     assert!(result.report.changed);
@@ -214,7 +216,7 @@ fn fast_tier_png_comes_back_smaller_and_pixel_identical() {
 fn fast_tier_keeps_every_pixel_of_the_screenshot() {
     let input = common::fixture("screenshot.png");
 
-    let result = optimize_fast(input.clone()).unwrap();
+    let result = optimize_fast(input.clone(), Default::default()).unwrap();
 
     assert!(result.bytes.len() < input.len());
     assert_eq!(decode_rgba(&result.bytes), decode_rgba(&input));
@@ -222,7 +224,7 @@ fn fast_tier_keeps_every_pixel_of_the_screenshot() {
 
 #[test]
 fn fast_tier_returns_a_png_that_does_not_get_smaller_byte_identical() {
-    let result = optimize_fast(ALREADY_MINIMAL_PNG.to_vec()).unwrap();
+    let result = optimize_fast(ALREADY_MINIMAL_PNG.to_vec(), Default::default()).unwrap();
 
     assert_eq!(result.bytes, ALREADY_MINIMAL_PNG);
     assert!(!result.report.changed);
@@ -232,11 +234,16 @@ fn fast_tier_returns_a_png_that_does_not_get_smaller_byte_identical() {
     );
 }
 
+/// The fast tier has no lossless JPEG step: with all metadata kept, there is nothing to do.
 #[test]
-fn fast_tier_leaves_a_jpeg_as_it_is() {
+fn fast_tier_leaves_a_jpeg_with_nothing_to_remove_as_it_is() {
     let input = common::fixture("photo-12mp.jpg");
+    let keep_all = MetadataPolicy {
+        remove_location: false,
+        keep_other: true,
+    };
 
-    let result = optimize_fast(input.clone()).unwrap();
+    let result = optimize_fast(input.clone(), keep_all).unwrap();
 
     assert_eq!(result.bytes, input);
     assert!(!result.report.changed);
@@ -245,14 +252,14 @@ fn fast_tier_leaves_a_jpeg_as_it_is() {
 
 #[test]
 fn fast_tier_rejects_what_the_pure_rust_decoder_rejects() {
-    let result = optimize_fast(rgb_png_with_13_byte_palette());
+    let result = optimize_fast(rgb_png_with_13_byte_palette(), Default::default());
 
     assert!(
         matches!(result, Err(EngineError::InvalidPng { .. })),
         "got {result:?}"
     );
     assert!(matches!(
-        optimize_fast(b"hello, not an image".to_vec()),
+        optimize_fast(b"hello, not an image".to_vec(), Default::default()),
         Err(EngineError::UnsupportedFormat)
     ));
 }

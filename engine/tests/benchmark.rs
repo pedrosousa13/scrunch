@@ -15,31 +15,56 @@ use scrunch_engine::{
 /// ADR-0002: the first result is on the clipboard within 150 ms of the copy.
 const FIRST_RESULT_BUDGET: Duration = Duration::from_millis(150);
 
-#[test]
-#[ignore = "benchmark; run in release mode with --ignored --nocapture"]
-fn first_tier_is_within_150_ms_on_the_screenshot() {
-    let input = fixture("screenshot.png");
-    // The decoder helper stays warm between copies, so the first, cold call is not counted.
+/// Times the first tier on `input` 7 times, after one cold call that is not counted (the
+/// decoder helper stays warm between copies), checking each result changed. Prints the median,
+/// the slowest and the cold time under `label`, with `sizes`, and returns the median.
+fn median_first_tier(label: &str, sizes: &str, input: &[u8]) -> Duration {
     let cold = Instant::now();
-    optimize_fast(input.clone()).unwrap();
+    optimize_fast(input.to_vec(), Default::default()).unwrap();
     let cold = cold.elapsed();
     let mut times: Vec<Duration> = (0..7)
         .map(|_| {
             let start = Instant::now();
-            let result = optimize_fast(input.clone()).unwrap();
+            let result = optimize_fast(input.to_vec(), Default::default()).unwrap();
             assert!(result.report.changed);
             start.elapsed()
         })
         .collect();
     times.sort();
     let median = times[times.len() / 2];
-    let output = optimize_fast(input.clone()).unwrap().report.output_size;
     println!(
-        "first tier, screenshot.png: {} KB -> {} KB; median {median:?}, max {:?}, cold {cold:?}",
-        input.len() / 1000,
-        output / 1000,
+        "first tier, {label}: {sizes}; median {median:?}, max {:?}, cold {cold:?}",
         times[times.len() - 1],
     );
+    median
+}
+
+#[test]
+#[ignore = "benchmark; run in release mode with --ignored --nocapture"]
+fn first_tier_is_within_150_ms_on_the_screenshot() {
+    let input = fixture("screenshot.png");
+    let output = optimize_fast(input.clone(), Default::default())
+        .unwrap()
+        .report
+        .output_size;
+    let sizes = format!("{} KB -> {} KB", input.len() / 1000, output / 1000);
+
+    let median = median_first_tier("screenshot.png", &sizes, &input);
+
+    assert!(median <= FIRST_RESULT_BUDGET, "first tier took {median:?}");
+}
+
+/// ADR-0002: a JPEG gets a first tier only to remove metadata, within the same 150 ms. The
+/// 12 MP photo with a phone's metadata, as the largest JPEG a Mac user copies often.
+#[test]
+#[ignore = "benchmark; run in release mode with --ignored --nocapture"]
+fn first_tier_removes_a_large_jpegs_metadata_within_150_ms() {
+    let input =
+        common::jpeg_with_segments(&fixture("photo-12mp.jpg"), &common::camera_jpeg_segments());
+    let sizes = format!("{} KB", input.len() / 1000);
+
+    let median = median_first_tier("photo-12mp.jpg with metadata", &sizes, &input);
+
     assert!(median <= FIRST_RESULT_BUDGET, "first tier took {median:?}");
 }
 
@@ -59,6 +84,7 @@ fn fixture_set_benchmark() {
                 OptimizeOptions {
                     quality,
                     time_budget_ms: budget,
+                    metadata: Default::default(),
                 },
             )
             .unwrap();
@@ -97,6 +123,7 @@ fn screenshot_calibration() {
                     OptimizeOptions {
                         quality,
                         time_budget_ms: None,
+                        metadata: Default::default(),
                     },
                 )
                 .unwrap()
@@ -144,6 +171,7 @@ fn screenshot_calibration() {
                     OptimizeOptions {
                         quality,
                         time_budget_ms: None,
+                        metadata: Default::default(),
                     },
                 )
                 .unwrap()
@@ -198,6 +226,7 @@ fn lossy_png_search() {
                     OptimizeOptions {
                         quality: Quality::Target { score: target },
                         time_budget_ms: None,
+                        metadata: Default::default(),
                     },
                 )
                 .unwrap();
@@ -255,6 +284,7 @@ fn webp_avif_benchmark() {
             let options = OptimizeOptions {
                 quality,
                 time_budget_ms: budget,
+                metadata: Default::default(),
             };
             let content = optimize(input.clone(), options.clone())
                 .unwrap()

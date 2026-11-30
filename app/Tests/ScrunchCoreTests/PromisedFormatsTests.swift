@@ -25,18 +25,22 @@ final class FakeConverter: Engine, Sendable {
         Data(format == .png ? pngSignature : jpegSignature) + Data(quality.rawValue.utf8)
     }
 
-    func convert(_ image: Data, to format: ImageType, quality: QualityPreset) async throws(EngineFailure) -> Data {
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> Data {
         requests.withLock { $0.append("\(format.rawValue) \(quality.rawValue)") }
         try? await Task.sleep(for: delay)
         if fails || Task.isCancelled { throw .rejected("cannot convert") }
         return Self.image(format, quality)
     }
 
-    func optimize(_ image: Data, quality: QualityPreset, budget: Duration) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+    ) async throws(EngineFailure) -> OptimizeOutcome {
         fatalError("not used")
     }
 
-    func optimizeFast(_ image: Data) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
         fatalError("not used")
     }
 
@@ -71,7 +75,8 @@ final class Frontmost: Sendable {
     @discardableResult
     private func copyAndWrite(
         _ original: Data, type: ImageType, optimized: Data? = nil, opaque: Bool = true, engine: any Engine,
-        waitBudget: Duration = PasteContext.defaultWaitBudget, to nsPasteboard: NSPasteboard
+        waitBudget: Duration = PasteContext.defaultWaitBudget, metadata: MetadataPolicy = MetadataPolicy(),
+        to nsPasteboard: NSPasteboard
     ) async -> (PromisedFormats, SystemPasteboard) {
         let item = NSPasteboardItem()
         item.setData(original, forType: .init(type.rawValue))
@@ -82,7 +87,7 @@ final class Frontmost: Sendable {
         let context = PasteContext(waitBudget: waitBudget) { frontmost() }
         let promise = PromisedFormats(
             original: original, copied: type, optimized: optimized ?? FakeConverter.image(type, .balanced),
-            opaque: opaque, quality: .balanced, engine: engine, context: context
+            opaque: opaque, quality: .balanced, metadata: metadata, engine: engine, context: context
         )
         let pasteboard = SystemPasteboard(name: nsPasteboard.name)
         let written = await pasteboard.replaceImage(
@@ -152,22 +157,66 @@ final class Frontmost: Sendable {
             frontmost.set(nil)
             let second = item.data(forType: .png)
 
-            #expect(first == Fixture.compressible)
+            #expect(first == FakeConverter.image(.png, .lossless))
             #expect(second == first)
         }
     }
 
-    @Test func aLosslessPNGOfAPNGCopyIsTheOriginalAtOnce() async throws {
+    static let keepEverything = MetadataPolicy(removeLocation: false, keepOther: true)
+
+    @Test func aLosslessPNGOfAPNGCopyIsTheOriginalAtOnceWhenEveryMetadataIsKept() async throws {
         try await withPrivatePasteboard { nsPasteboard in
             frontmost.set(Self.figma)
             let engine = FakeConverter(delay: .seconds(3))
-            await copyAndWrite(Fixture.compressible, type: .png, engine: engine, to: nsPasteboard)
+            await copyAndWrite(Fixture.compressible, type: .png, engine: engine, metadata: Self.keepEverything, to: nsPasteboard)
 
             let item = try item(nsPasteboard)
             let (png, elapsed) = timed { item.data(forType: .png) }
 
             #expect(png == Fixture.compressible)
             #expect(elapsed < .milliseconds(50))
+        }
+    }
+
+    @Test func aLosslessPNGOfAPNGCopyIsConvertedWhenMetadataIsRemoved() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.figma)
+            let engine = FakeConverter()
+            await copyAndWrite(Fixture.compressible, type: .png, engine: engine, to: nsPasteboard)
+
+            let item = try item(nsPasteboard)
+
+            #expect(item.data(forType: .png) == FakeConverter.image(.png, .lossless))
+        }
+    }
+
+    @Test func theCopiedTypeFallsBackToTheOptimizedBytesWhenItsConversionFails() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.figma)
+            let optimized = Data(pngSignature) + Data("optimized".utf8)
+            await copyAndWrite(
+                Fixture.compressible, type: .png, optimized: optimized, engine: FakeConverter(fails: true),
+                metadata: MetadataPolicy(removeLocation: true, keepOther: true), to: nsPasteboard
+            )
+
+            let item = try item(nsPasteboard)
+
+            #expect(item.data(forType: .png) == optimized)
+        }
+    }
+
+    @Test func theCopiedTypeFallsBackToTheOptimizedBytesWhenItsConversionIsLate() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.figma)
+            let optimized = Data(pngSignature) + Data("optimized".utf8)
+            await copyAndWrite(
+                Fixture.compressible, type: .png, optimized: optimized, engine: FakeConverter(delay: .seconds(3)),
+                waitBudget: .milliseconds(100), to: nsPasteboard
+            )
+
+            let item = try item(nsPasteboard)
+
+            #expect(item.data(forType: .png) == optimized)
         }
     }
 
@@ -210,6 +259,30 @@ final class Frontmost: Sendable {
                 for type in ImageType.allCases {
                     guard let data = item.data(forType: .init(type.rawValue)) else { continue }
                     #expect(data.starts(with: type == .png ? pngSignature : jpegSignature), "\(type) for \(target ?? "unknown")")
+                }
+            }
+        }
+    }
+
+    /// Remove location is on by default: no paste, into any app, gets the copy's GPS location.
+    @Test(arguments: [ImageType.png, .jpeg])
+    func noPasteCarriesTheLocation(copied: ImageType) async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            let image = copied == .png ? Fixture.compressible : Fixture.photoJPEG
+            let original = Fixture.withLocation(image, as: copied == .png ? .png : .jpeg)
+            #expect(Fixture.hasLocation(original))
+            let engine = InProcessHelper().engine()
+            let optimized = try await engine.convert(original, to: copied, quality: .balanced, metadata: MetadataPolicy())
+            for metadata in [MetadataPolicy(), MetadataPolicy(removeLocation: true, keepOther: true)] {
+                for target in [nil, Self.figma, "com.tinyspeck.slackmacgap"] {
+                    frontmost.set(target)
+                    await copyAndWrite(original, type: copied, optimized: optimized, engine: engine, metadata: metadata, to: nsPasteboard)
+                    let item = try item(nsPasteboard)
+
+                    for type in ImageType.allCases {
+                        guard let data = item.data(forType: .init(type.rawValue)) else { continue }
+                        #expect(!Fixture.hasLocation(data), "\(type) for \(target ?? "unknown"), \(metadata)")
+                    }
                 }
             }
         }
@@ -282,7 +355,7 @@ final class Frontmost: Sendable {
             let context = PasteContext { nil }
             let promise = PromisedFormats(
                 original: Fixture.compressible, copied: .png, optimized: FakeConverter.image(.png, .balanced),
-                opaque: true, quality: .balanced, engine: FakeConverter(), context: context
+                opaque: true, quality: .balanced, metadata: MetadataPolicy(), engine: FakeConverter(), context: context
             )
 
             _ = await pasteboard.replaceImage(Data(), type: .png, promising: promise, ifChangeCountIs: nsPasteboard.changeCount)

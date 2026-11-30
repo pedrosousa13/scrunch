@@ -24,11 +24,26 @@ import Testing
         let outcomes: [ClipboardOutcome] = [
             .unchanged(size: 1, reason: .outOfTime),
             .unchanged(size: 1, reason: .encodeFailed),
+            // Same size: there is no size change to show; the status line says what changed.
+            .replaced(before: 1_000, after: 1_000), .hdrMetadataRemoved(size: 1_000),
             .noImage, .cancelled, .clipboardChanged, .failed(reason: "bad"), .accessDenied,
         ]
         for outcome in outcomes {
             #expect(ResultCapsule(outcome) == nil, "\(outcome)")
         }
+    }
+
+    /// An HDR JPEG is left as it is so its gain map survives: shown as a skip.
+    @Test func anHDRImageShowsAsSkipped() {
+        #expect(ResultCapsule(.unchanged(size: 1, reason: .hdr)) == .skipped(reason: "HDR image"))
+    }
+
+    /// Removing the metadata took the HDR with it: the capsule says so.
+    @Test func anHDRImageThatLostItsHDRShowsIt() {
+        let capsule = ResultCapsule(.hdrFlattened(size: 1_000))
+
+        #expect(capsule == .hdrLost)
+        #expect(capsule?.accessibilityLabel == "HDR image: metadata removed, HDR lost")
     }
 
     @Test func aSkippedCopyShowsTheReason() {

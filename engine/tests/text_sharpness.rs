@@ -31,6 +31,7 @@ fn webp_and_avif_outputs_of_text_meet_the_target() {
                 let options = OptimizeOptions {
                     quality,
                     time_budget_ms: None,
+                    metadata: Default::default(),
                 };
                 let output = convert(input.clone(), format, options).unwrap();
                 // A different SSIMULACRA2 implementation from the engine's: allow a little

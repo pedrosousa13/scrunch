@@ -54,16 +54,23 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         stuck?.connection.invalidate()
     }
 
-    public func optimize(_ image: Data, quality: QualityPreset, budget: Duration) async throws(EngineFailure) -> OptimizeOutcome {
+    public func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+    ) async throws(EngineFailure) -> OptimizeOutcome {
         let milliseconds = Int(budget / .milliseconds(1))
         return try await call(endsSearchWhenCancelled: true) { helper, finish in
-            helper.optimize(image, quality: quality.rawValue, budgetMilliseconds: milliseconds) { Self.finish(finish, $0, $1, $2) }
+            helper.optimize(
+                image, quality: quality.rawValue, budgetMilliseconds: milliseconds,
+                removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther
+            ) { Self.finish(finish, $0, $1, $2) }
         }
     }
 
-    public func optimizeFast(_ image: Data) async throws(EngineFailure) -> OptimizeOutcome {
+    public func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
         try await call { helper, finish in
-            helper.optimizeFast(image) { Self.finish(finish, $0, $1, $2) }
+            helper.optimizeFast(image, removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther) {
+                Self.finish(finish, $0, $1, $2)
+            }
         }
     }
 
@@ -71,8 +78,12 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     private static func finish(_ finish: Finish<OptimizeOutcome>, _ data: Data?, _ reason: String?, _ error: String?) {
         if let error {
             finish(.failure(.rejected(error)))
+        } else if let data, reason == UnchangedReason.hdr.rawValue {
+            finish(.success(.hdrMetadataRemoved(data)))
+        } else if let data, reason == UnchangedReason.hdrFlattened.rawValue {
+            finish(.success(.hdrFlattened(data)))
         } else if let data {
-            finish(.success(.smaller(data)))
+            finish(.success(.changed(data)))
         } else if let reason = reason.flatMap(UnchangedReason.init(rawValue:)) {
             finish(.success(.unchanged(reason)))
         } else {
@@ -80,9 +91,14 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         }
     }
 
-    public func convert(_ image: Data, to format: ImageType, quality: QualityPreset) async throws(EngineFailure) -> Data {
+    public func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> Data {
         try await call { helper, finish in
-            helper.convert(image, format: format.rawValue, quality: quality.rawValue) { data, error in
+            helper.convert(
+                image, format: format.rawValue, quality: quality.rawValue,
+                removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther
+            ) { data, error in
                 if let data, error == nil {
                     finish(.success(data))
                 } else {

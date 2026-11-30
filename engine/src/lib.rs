@@ -12,10 +12,12 @@ pub const MAX_PIXELS: u64 = 100_000_000;
 
 mod avif;
 mod budget;
+mod color;
 mod content;
 mod convert;
 mod jpeg;
 mod jpeg_encode;
+mod metadata;
 mod png_search;
 mod quality_search;
 mod score;
@@ -65,6 +67,29 @@ impl Quality {
     }
 }
 
+/// What the output keeps of the input's metadata (#10). Color data (ICC profiles, and the PNG
+/// sRGB, gAMA, cHRM, cICP, mDCV and cLLI chunks) is not metadata and is always kept, and so is
+/// the EXIF orientation, without which a photo would show rotated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct MetadataPolicy {
+    /// Removes where the image was made: the EXIF GPS data, and XMP that holds GPS data.
+    #[uniffi(default = true)]
+    pub remove_location: bool,
+    /// Keeps every other kind of metadata: the rest of EXIF, XMP, IPTC, comments and PNG text
+    /// and time chunks.
+    #[uniffi(default = false)]
+    pub keep_other: bool,
+}
+
+impl Default for MetadataPolicy {
+    fn default() -> Self {
+        Self {
+            remove_location: true,
+            keep_other: false,
+        }
+    }
+}
+
 /// Options for [`optimize`].
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct OptimizeOptions {
@@ -75,6 +100,9 @@ pub struct OptimizeOptions {
     /// call can overrun by about one step. None means no budget.
     #[uniffi(default = None)]
     pub time_budget_ms: Option<u64>,
+    /// What the output keeps of the input's metadata.
+    #[uniffi(default)]
+    pub metadata: MetadataPolicy,
 }
 
 impl Default for OptimizeOptions {
@@ -82,6 +110,7 @@ impl Default for OptimizeOptions {
         Self {
             quality: Quality::Balanced,
             time_budget_ms: None,
+            metadata: MetadataPolicy::default(),
         }
     }
 }
@@ -117,6 +146,15 @@ pub enum UnchangedReason {
     /// The encoder failed (for JPEG, jpegli and the mozjpeg fallback both) before anything
     /// smaller was found.
     EncodeFailed,
+    /// An HDR JPEG: it carries a gain map after the image, which re-encoding would drop, and
+    /// offsets to it, which removing segments would break. Only its location can go, blanked
+    /// where it is.
+    Hdr,
+    /// An HDR JPEG whose metadata the policy removes took with it what makes the image HDR: a
+    /// gain map that cannot be read, which was zeroed whole, or gain map metadata in a block
+    /// that had to be blanked whole. The output, at the same size, shows as SDR. Set with
+    /// `changed` true.
+    HdrFlattened,
 }
 
 /// What [`optimize`] did.
@@ -130,7 +168,9 @@ pub struct OptimizeReport {
     pub score: f64,
     /// False when the output is the input, byte for byte.
     pub changed: bool,
-    /// Set when `changed` is false.
+    /// Why the output is not a smaller image: set when `changed` is false. [`UnchangedReason::Hdr`]
+    /// is set even when `changed` is true: the HDR JPEG's metadata was blanked, at the same size.
+    /// [`UnchangedReason::HdrFlattened`] is set only then: the blanking also took the HDR.
     pub unchanged_reason: Option<UnchangedReason>,
     /// What the input shows. Set by [`optimize`]; the fast tier does not classify.
     pub content: Option<ContentKind>,
@@ -262,7 +302,8 @@ pub(crate) struct PngFacts {
     pub animated: bool,
     /// More than 8 bits per channel: quantizing to 8-bit palettes would lose them unmeasured.
     pub sixteen_bit: bool,
-    /// The ICC profile, decompressed, to carry into another format.
+    /// The ICC profile for the image's colors, to carry into another format and to score in
+    /// sRGB: the iCCP chunk's, or one made from cICP or gAMA and cHRM ([`color::png_profile`]).
     pub icc_profile: Option<Vec<u8>>,
     /// The eXIf chunk (orientation among others), to carry into another format.
     pub exif: Option<Vec<u8>>,
@@ -279,7 +320,7 @@ pub(crate) fn decode_png(input: &[u8]) -> Result<(DecodedImage, PngFacts), Engin
     let facts = PngFacts {
         animated: reader.info().animation_control.is_some(),
         sixteen_bit: reader.info().bit_depth == png::BitDepth::Sixteen,
-        icc_profile: reader.info().icc_profile.as_ref().map(|p| p.to_vec()),
+        icc_profile: color::png_profile(reader.info()),
         exif: reader.info().exif_metadata.as_ref().map(|e| e.to_vec()),
     };
     let size = reader
@@ -319,9 +360,14 @@ pub(crate) fn decode_png(input: &[u8]) -> Result<(DecodedImage, PngFacts), Engin
     Ok((image, facts))
 }
 
-/// Finds the smallest output, in the input's format, that meets `options.quality`. Never
-/// returns anything larger than the input: when nothing smaller passes, the output is the input
-/// and the report says why.
+/// Finds the smallest output, in the input's format, that meets `options.quality`, keeping the
+/// metadata `options.metadata` keeps. Never returns anything larger than the input: when nothing
+/// smaller passes, the output is the input, without the metadata the policy removes, and when
+/// the policy removes nothing either, the report says why the input stays.
+///
+/// An HDR PNG gets lossless compression only. An HDR JPEG stays as it is, but for its location
+/// when the policy removes it ([`UnchangedReason::Hdr`]). An error when the policy removes
+/// metadata and the file's structure cannot be read to remove it.
 #[uniffi::export]
 pub fn optimize(input: Vec<u8>, options: OptimizeOptions) -> Result<OptimizeResult, EngineError> {
     optimize_cancellable(input, options, Cancellation::new())
@@ -341,68 +387,117 @@ pub fn optimize_cancellable(
         cancellation,
     );
     let target = options.quality.min_score();
-    let (format, search) = if input.starts_with(PNG_SIGNATURE) {
-        (
-            ImageFormat::Png,
-            png_search::optimize(&input, target, &deadline)?,
-        )
-    } else if input.starts_with(jpeg::JPEG_SIGNATURE) {
-        (
-            ImageFormat::Jpeg,
-            jpeg::optimize(&input, target, &deadline)?,
-        )
-    } else {
-        return Err(EngineError::UnsupportedFormat);
+    let format = input_format(&input)?;
+    let hdr = metadata::is_hdr(format, &input);
+    if hdr && format == ImageFormat::Jpeg {
+        return Ok(hdr_jpeg(input, options.metadata));
+    }
+    let stripped = metadata::strip(format, &input, options.metadata)?;
+    let source = stripped.as_deref().unwrap_or(&input);
+    let search = match format {
+        // Palettes are 8-bit: an HDR PNG is only compressed losslessly.
+        ImageFormat::Png => png_search::optimize(source, target.filter(|_| !hdr), &deadline)?,
+        _ => jpeg::optimize(source, target, &deadline)?,
     };
-    Ok(smallest(input, format, search, &deadline))
+    Ok(smallest(input, stripped, format, search, &deadline))
+}
+
+/// PNG or JPEG, from the first bytes; the engine decodes nothing else.
+fn input_format(input: &[u8]) -> Result<ImageFormat, EngineError> {
+    if input.starts_with(PNG_SIGNATURE) {
+        Ok(ImageFormat::Png)
+    } else if input.starts_with(jpeg::JPEG_SIGNATURE) {
+        Ok(ImageFormat::Jpeg)
+    } else {
+        Err(EngineError::UnsupportedFormat)
+    }
+}
+
+/// An HDR JPEG stays as it is ([`UnchangedReason::Hdr`]), except that the metadata the policy
+/// removes is blanked where it is ([`metadata::blank_metadata`]): the location, and with other
+/// metadata off, as by default, the other metadata but XMP, which can hold the gain map's own.
+/// Then the report says the output changed, at the same size, and whether the image is still
+/// HDR ([`UnchangedReason::HdrFlattened`]).
+fn hdr_jpeg(input: Vec<u8>, policy: MetadataPolicy) -> OptimizeResult {
+    let input_size = input.len() as u64;
+    let (bytes, changed, reason) = match metadata::blank_metadata(&input, policy) {
+        Some(blanked) if blanked.flattened => (blanked.bytes, true, UnchangedReason::HdrFlattened),
+        Some(blanked) => (blanked.bytes, true, UnchangedReason::Hdr),
+        None => (input, false, UnchangedReason::Hdr),
+    };
+    result(
+        input_size,
+        bytes,
+        ImageFormat::Jpeg,
+        100.0,
+        changed,
+        Some(reason),
+        None,
+    )
 }
 
 /// The first tier of a clipboard optimization (#28): a fast, lossless result, whatever the
 /// quality preset, with no SSIMULACRA2 search; [`optimize`] is the second tier. A PNG gets one
-/// fast oxipng compression. A JPEG has no fast lossless step, so it comes back unchanged.
-/// Never returns anything larger than the input.
+/// fast oxipng compression. A JPEG has no fast lossless step, so it only loses the metadata
+/// `metadata` removes. The first result is what is pasted first, so it follows the metadata
+/// policy as [`optimize`] does. Never returns anything larger than the input.
 #[uniffi::export]
-pub fn optimize_fast(input: Vec<u8>) -> Result<OptimizeResult, EngineError> {
-    let (format, search) = if input.starts_with(PNG_SIGNATURE) {
-        (ImageFormat::Png, png_search::fast(&input)?)
-    } else if input.starts_with(jpeg::JPEG_SIGNATURE) {
-        (ImageFormat::Jpeg, Search::default())
-    } else {
-        return Err(EngineError::UnsupportedFormat);
+pub fn optimize_fast(
+    input: Vec<u8>,
+    metadata: MetadataPolicy,
+) -> Result<OptimizeResult, EngineError> {
+    let format = input_format(&input)?;
+    if format == ImageFormat::Jpeg && metadata::is_hdr(format, &input) {
+        return Ok(hdr_jpeg(input, metadata));
+    }
+    let stripped = metadata::strip(format, &input, metadata)?;
+    let search = match format {
+        ImageFormat::Png => png_search::fast(stripped.as_deref().unwrap_or(&input))?,
+        _ => Search::default(),
     };
     // No budget: the fast tier is never cut short.
-    Ok(smallest(input, format, search, &Deadline::new(None)))
+    Ok(smallest(
+        input,
+        stripped,
+        format,
+        search,
+        &Deadline::new(None),
+    ))
 }
 
-/// The smallest candidate that is smaller than the input, or the input and why it stays.
+/// The smallest candidate that is smaller than the input without its removed metadata
+/// (`stripped`); else that stripped input; else the input and why it stays.
 fn smallest(
     input: Vec<u8>,
+    stripped: Option<Vec<u8>>,
     format: ImageFormat,
     search: Search,
     deadline: &Deadline,
 ) -> OptimizeResult {
     let input_size = input.len() as u64;
-    // A cancelled search's result is no longer wanted.
+    // The stripped input is never larger than the input. It can be the same size, when the GPS
+    // data is blanked where it is, and is still a result: the location is gone.
     let best = search
         .candidates
         .into_iter()
-        .filter(|c| c.bytes.len() < input.len() && !deadline.cancelled())
+        .filter(|c| c.bytes.len() < input.len())
+        .chain(stripped.map(|bytes| Candidate {
+            bytes,
+            score: 100.0,
+        }))
+        // A cancelled search's result is no longer wanted.
+        .filter(|_| !deadline.cancelled())
         .min_by_key(|c| c.bytes.len());
-    let report =
-        |output_size: u64, score: f64, unchanged_reason: Option<UnchangedReason>| OptimizeReport {
-            input_size,
-            output_size,
-            format,
-            score,
-            changed: unchanged_reason.is_none(),
-            unchanged_reason,
-            content: search.content,
-        };
     match best {
-        Some(best) => OptimizeResult {
-            report: report(best.bytes.len() as u64, best.score, None),
-            bytes: best.bytes,
-        },
+        Some(best) => result(
+            input_size,
+            best.bytes,
+            format,
+            best.score,
+            true,
+            None,
+            search.content,
+        ),
         None => {
             let reason = if search.encode_failed {
                 UnchangedReason::EncodeFailed
@@ -411,10 +506,39 @@ fn smallest(
             } else {
                 UnchangedReason::AlreadyOptimal
             };
-            OptimizeResult {
-                bytes: input,
-                report: report(input_size, 100.0, Some(reason)),
-            }
+            result(
+                input_size,
+                input,
+                format,
+                100.0,
+                false,
+                Some(reason),
+                search.content,
+            )
         }
+    }
+}
+
+/// An optimization's output and its report.
+fn result(
+    input_size: u64,
+    bytes: Vec<u8>,
+    format: ImageFormat,
+    score: f64,
+    changed: bool,
+    unchanged_reason: Option<UnchangedReason>,
+    content: Option<ContentKind>,
+) -> OptimizeResult {
+    OptimizeResult {
+        report: OptimizeReport {
+            input_size,
+            output_size: bytes.len() as u64,
+            format,
+            score,
+            changed,
+            unchanged_reason,
+            content,
+        },
+        bytes,
     }
 }

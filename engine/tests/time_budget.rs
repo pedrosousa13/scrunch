@@ -5,7 +5,9 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{decode_rgb, fixture, window_with_shadow, window_with_shadow_sized};
-use scrunch_engine::{ImageFormat, OptimizeOptions, Quality, UnchangedReason, convert, optimize};
+use scrunch_engine::{
+    ImageFormat, MetadataPolicy, OptimizeOptions, Quality, UnchangedReason, convert, optimize,
+};
 
 const BUDGET: Duration = Duration::from_millis(1000);
 /// The longest step the search does not interrupt: one jpegli encode of the 12 MP fixture
@@ -56,6 +58,7 @@ fn every_preset_returns_within_the_budget_on_the_fixture_set() {
                 OptimizeOptions {
                     quality,
                     time_budget_ms: Some(budget.as_millis() as u64),
+                    metadata: Default::default(),
                 },
             )
             .unwrap();
@@ -113,6 +116,7 @@ fn webp_and_avif_conversions_return_within_the_budget_up_to_6k() {
                     OptimizeOptions {
                         quality,
                         time_budget_ms: Some(BUDGET.as_millis() as u64),
+                        metadata: Default::default(),
                     },
                 )
                 .unwrap();
@@ -128,6 +132,7 @@ fn webp_and_avif_conversions_return_within_the_budget_up_to_6k() {
     assert!(slow.is_empty(), "over the budget: {slow:#?}");
 }
 
+/// With all metadata kept: removing metadata needs no time, so it would still be a result.
 #[test]
 fn with_no_time_left_the_input_comes_back_out_of_time() {
     let input = fixture("screenshot.png");
@@ -137,6 +142,10 @@ fn with_no_time_left_the_input_comes_back_out_of_time() {
         OptimizeOptions {
             quality: Quality::Balanced,
             time_budget_ms: Some(0),
+            metadata: MetadataPolicy {
+                remove_location: false,
+                keep_other: true,
+            },
         },
     )
     .unwrap();

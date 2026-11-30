@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import ScrunchCore
 import ScrunchDecoderProtocol
 import ScrunchDecoderService
@@ -42,7 +43,7 @@ final class InProcessHelper: NSObject, NSXPCListenerDelegate, @unchecked Sendabl
     @Test func convertsAJPEGToAPNGWithTheSamePixels() async throws {
         let engine = InProcessHelper().engine()
 
-        let png = try await engine.convert(Fixture.photoJPEG, to: .png, quality: .lossless)
+        let png = try await engine.convert(Fixture.photoJPEG, to: .png, quality: .lossless, metadata: MetadataPolicy())
 
         #expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47]))
         #expect(try await engine.decode(png) == engine.decode(Fixture.photoJPEG))
@@ -58,7 +59,9 @@ final class InProcessHelper: NSObject, NSXPCListenerDelegate, @unchecked Sendabl
 
     @Test func aConversionTheEngineRefusesFails() async {
         await #expect(throws: EngineFailure.self) {
-            try await InProcessHelper().engine().convert(Data("not an image".utf8), to: .jpeg, quality: .balanced)
+            try await InProcessHelper().engine().convert(
+                Data("not an image".utf8), to: .jpeg, quality: .balanced, metadata: MetadataPolicy()
+            )
         }
     }
 }
@@ -90,20 +93,40 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
         }
     }
 
-    func optimize(_ image: Data, quality: String, budgetMilliseconds: Int, reply: @escaping @Sendable (Data?, String?, String?) -> Void) {
-        answer(reply) { self.real.optimize(image, quality: quality, budgetMilliseconds: budgetMilliseconds, reply: reply) }
+    func optimize(
+        _ image: Data, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
+        reply: @escaping @Sendable (Data?, String?, String?) -> Void
+    ) {
+        answer(reply) {
+            self.real.optimize(
+                image, quality: quality, budgetMilliseconds: budgetMilliseconds, removeLocation: removeLocation,
+                keepOtherMetadata: keepOtherMetadata, reply: reply
+            )
+        }
     }
 
     func cancelOptimize(reply: @escaping @Sendable () -> Void) {
         real.cancelOptimize(reply: reply)
     }
 
-    func optimizeFast(_ image: Data, reply: @escaping @Sendable (Data?, String?, String?) -> Void) {
-        answer(reply) { self.real.optimizeFast(image, reply: reply) }
+    func optimizeFast(
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, String?, String?) -> Void
+    ) {
+        answer(reply) {
+            self.real.optimizeFast(image, removeLocation: removeLocation, keepOtherMetadata: keepOtherMetadata, reply: reply)
+        }
     }
 
-    func convert(_ image: Data, format: String, quality: String, reply: @escaping @Sendable (Data?, String?) -> Void) {
-        answer(reply) { self.real.convert(image, format: format, quality: quality, reply: reply) }
+    func convert(
+        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
+        reply: @escaping @Sendable (Data?, String?) -> Void
+    ) {
+        answer(reply) {
+            self.real.convert(
+                image, format: format, quality: quality, removeLocation: removeLocation,
+                keepOtherMetadata: keepOtherMetadata, reply: reply
+            )
+        }
     }
 
     func isOpaque(_ image: Data, reply: @escaping @Sendable (Bool, String?) -> Void) {
@@ -140,44 +163,133 @@ extension XPCEngineTests {
         await #expect(throws: EngineFailure.rejected("not an image format Scrunch decodes")) {
             try await engine.decode(Data("not an image".utf8))
         }
-        await #expect(throws: EngineFailure.self) { try await engine.optimize(Data("x".utf8), quality: .balanced) }
+        await #expect(throws: EngineFailure.self) { try await engine.optimize(Data("x".utf8), quality: .balanced, metadata: MetadataPolicy()) }
     }
 
     @Test func optimizeReturnsTheSmallerImageOrNilWhenItDoesNotShrink() async throws {
         let engine = InProcessHelper().engine()
 
-        guard case let .smaller(smaller) = try await engine.optimize(Fixture.compressible, quality: .lossless) else {
+        guard case let .changed(smaller) = try await engine.optimize(Fixture.compressible, quality: .lossless, metadata: MetadataPolicy()) else {
             Issue.record("expected a smaller PNG")
             return
         }
         #expect(smaller.count < Fixture.compressible.count)
-        #expect(try await engine.optimize(Fixture.minimal, quality: .balanced) == .unchanged(.alreadyOptimal))
+        #expect(try await engine.optimize(Fixture.minimal, quality: .balanced, metadata: MetadataPolicy()) == .unchanged(.alreadyOptimal))
     }
 
     @Test func theBudgetReachesTheEngine() async throws {
         let engine = InProcessHelper().engine()
 
-        let outcome = try await engine.optimize(Fixture.compressible, quality: .lossless, budget: .zero)
+        let outcome = try await engine.optimize(Fixture.compressible, quality: .lossless, metadata: MetadataPolicy(), budget: .zero)
 
         #expect(outcome == .unchanged(.outOfTime))
     }
 
+    /// A JPEG has no fast lossless step: with all its metadata kept, the fast tier leaves it.
     @Test func theFastTierShrinksAPNGLosslesslyAndLeavesAJPEG() async throws {
         let engine = InProcessHelper().engine()
 
-        guard case let .smaller(smaller) = try await engine.optimizeFast(Fixture.compressible) else {
+        guard case let .changed(smaller) = try await engine.optimizeFast(Fixture.compressible, metadata: MetadataPolicy()) else {
             Issue.record("expected a smaller PNG")
             return
         }
         #expect(try await engine.decode(smaller) == engine.decode(Fixture.compressible))
-        #expect(try await engine.optimizeFast(Fixture.photoJPEG) == .unchanged(.alreadyOptimal))
+        #expect(try await engine.optimizeFast(Fixture.photoJPEG, metadata: Self.keepAll) == .unchanged(.alreadyOptimal))
+    }
+
+    /// The photo's EXIF (its camera, among others) goes by default, in every request, and stays
+    /// when the settings keep it.
+    @Test func theMetadataSettingsReachTheEngine() async throws {
+        let engine = InProcessHelper().engine()
+
+        guard case let .changed(fast) = try await engine.optimizeFast(Fixture.photoJPEG, metadata: MetadataPolicy()),
+              case let .changed(final) = try await engine.optimize(Fixture.photoJPEG, quality: .lossless, metadata: MetadataPolicy())
+        else {
+            Issue.record("expected the EXIF to go")
+            return
+        }
+        let png = try await engine.convert(Fixture.photoJPEG, to: .png, quality: .lossless, metadata: MetadataPolicy())
+        let kept = try await engine.convert(Fixture.photoJPEG, to: .png, quality: .lossless, metadata: Self.keepAll)
+
+        for image in [fast, final, png] {
+            #expect(Self.cameraMake(image) == nil)
+        }
+        #expect(Self.cameraMake(Fixture.photoJPEG) != nil)
+        #expect(Self.cameraMake(kept) == Self.cameraMake(Fixture.photoJPEG))
+    }
+
+    static let keepAll = MetadataPolicy(removeLocation: false, keepOther: true)
+
+    /// The photo marked as a gain-map HDR JPEG by XMP in the hdrgm namespace, with a GPS
+    /// position in the same XMP.
+    static var hdrPhoto: Data {
+        let xmp = Data("http://ns.adobe.com/xap/1.0/\0".utf8) + Data("""
+            <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\
+            <rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" \
+            xmlns:exif="http://ns.adobe.com/exif/1.0/" hdrgm:Version="1.0" exif:GPSLatitude="38,43.2057N"/>\
+            </rdf:RDF></x:xmpmeta>
+            """.utf8)
+        let length = UInt16(xmp.count + 2)
+        let segment = Data([0xFF, 0xE1, UInt8(length >> 8), UInt8(length & 0xFF)]) + xmp
+        let jpeg = Fixture.photoJPEG
+        return jpeg.prefix(2) + segment + jpeg.dropFirst(2)
+    }
+
+    /// The HDR photo keeps its size, with the metadata the default policy removes blanked
+    /// where it is, the location among it.
+    @Test func anHDRPhotoComesBackWithItsMetadataRemoved() async throws {
+        let engine = InProcessHelper().engine()
+        let input = Self.hdrPhoto
+
+        guard case let .hdrMetadataRemoved(blanked) = try await engine.optimize(input, quality: .smallest, metadata: MetadataPolicy())
+        else {
+            Issue.record("expected the metadata to go, blanked where it is")
+            return
+        }
+        let kept = try await engine.optimize(input, quality: .smallest, metadata: Self.keepAll)
+
+        #expect(blanked.count == input.count)
+        #expect(blanked.range(of: Data("38,43.2057N".utf8)) == nil)
+        #expect(kept == .unchanged(.hdr))
+    }
+
+    /// A GPS position inside the gain map's settings, in a layout that is not blanked on its
+    /// own, takes the settings with it: the helper says the image is no longer HDR.
+    @Test func anHDRPhotoThatLosesItsGainMapSettingsSaysSo() async throws {
+        let xmp = Data("http://ns.adobe.com/xap/1.0/\0".utf8) + Data("""
+            <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\
+            <rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" \
+            xmlns:exif="http://ns.adobe.com/exif/1.0/" hdrgm:Version="1.0" exif:GPSLatitude = "38,43.2057N"/>\
+            </rdf:RDF></x:xmpmeta>
+            """.utf8)
+        let length = UInt16(xmp.count + 2)
+        let segment = Data([0xFF, 0xE1, UInt8(length >> 8), UInt8(length & 0xFF)]) + xmp
+        let input = Fixture.photoJPEG.prefix(2) + segment + Fixture.photoJPEG.dropFirst(2)
+
+        let outcome = try await InProcessHelper().engine().optimize(input, quality: .smallest, metadata: MetadataPolicy())
+
+        guard case let .hdrFlattened(blanked) = outcome else {
+            Issue.record("expected the HDR loss to be reported, got \(outcome)")
+            return
+        }
+        #expect(blanked.count == input.count)
+        #expect(blanked.range(of: Data("38,43.2057N".utf8)) == nil)
+    }
+
+    /// The camera make in the image's EXIF, read with ImageIO.
+    static func cameraMake(_ image: Data) -> String? {
+        guard let source = CGImageSourceCreateWithData(image as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
+              let tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
+        else { return nil }
+        return tiff[kCGImagePropertyTIFFMake as String] as? String
     }
 
     @Test func theQualityPresetReachesTheEngine() async throws {
         let engine = InProcessHelper().engine()
 
-        let lossless = try await engine.optimize(Fixture.photoJPEG, quality: .lossless)
-        guard case let .smaller(smallest) = try await engine.optimize(Fixture.photoJPEG, quality: .smallest) else {
+        let lossless = try await engine.optimize(Fixture.photoJPEG, quality: .lossless, metadata: Self.keepAll)
+        guard case let .changed(smallest) = try await engine.optimize(Fixture.photoJPEG, quality: .smallest, metadata: MetadataPolicy()) else {
             Issue.record("expected a smaller JPEG")
             return
         }
@@ -193,7 +305,7 @@ extension XPCEngineTests {
         let engine = InProcessHelper(StallsOnce()).engine(timeout: .seconds(30))
 
         let start = ContinuousClock.now
-        let task = Task { try await engine.optimize(Fixture.compressible, quality: .balanced) }
+        let task = Task { try await engine.optimize(Fixture.compressible, quality: .balanced, metadata: MetadataPolicy()) }
         try? await Task.sleep(for: .milliseconds(50))
         task.cancel()
 
@@ -236,13 +348,13 @@ extension XPCEngineTests {
         // the search has used its budget.
         let engine = InProcessHelper().engine(helperWatchdog: .seconds(30))
         let image = Fixture.screenshot
-        let task = Task { try await engine.optimize(image, quality: .smallest) }
+        let task = Task { try await engine.optimize(image, quality: .smallest, metadata: MetadataPolicy()) }
         try await Task.sleep(for: .milliseconds(100))
         task.cancel()
         await #expect(throws: EngineFailure.cancelled) { try await task.value }
 
         let start = ContinuousClock.now
-        _ = try await engine.optimizeFast(Fixture.compressible)
+        _ = try await engine.optimizeFast(Fixture.compressible, metadata: MetadataPolicy())
         #expect(ContinuousClock.now - start < .milliseconds(400))
     }
 }
@@ -270,7 +382,10 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
         return connection
     }
 
-    func convert(_ image: Data, format: String, quality: String, reply: @escaping @Sendable (Data?, String?) -> Void) {
+    func convert(
+        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
+        reply: @escaping @Sendable (Data?, String?) -> Void
+    ) {
         let connection = arrive()
         lock.withLock { stalling[connection, default: 0] += 1 }
         let (seconds, attoseconds) = stall.components
@@ -280,7 +395,10 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
         }
     }
 
-    func optimize(_ image: Data, quality: String, budgetMilliseconds: Int, reply: @escaping @Sendable (Data?, String?, String?) -> Void) {
+    func optimize(
+        _ image: Data, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
+        reply: @escaping @Sendable (Data?, String?, String?) -> Void
+    ) {
         _ = arrive()
         reply(nil, UnchangedReason.alreadyOptimal.rawValue, nil)
     }
@@ -289,7 +407,9 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
         reply()
     }
 
-    func optimizeFast(_ image: Data, reply: @escaping @Sendable (Data?, String?, String?) -> Void) {
+    func optimizeFast(
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, String?, String?) -> Void
+    ) {
         _ = arrive()
         reply(nil, UnchangedReason.alreadyOptimal.rawValue, nil)
     }
@@ -326,9 +446,9 @@ extension XPCEngineTests {
                 group.addTask {
                     for round in 0..<4 {
                         if (worker + round) % 3 == 0 {
-                            _ = try? await engine.convert(Fixture.minimal, to: .png, quality: .balanced)
+                            _ = try? await engine.convert(Fixture.minimal, to: .png, quality: .balanced, metadata: MetadataPolicy())
                         } else {
-                            _ = try? await engine.optimize(Fixture.minimal, quality: .balanced)
+                            _ = try? await engine.optimize(Fixture.minimal, quality: .balanced, metadata: MetadataPolicy())
                         }
                     }
                 }

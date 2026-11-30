@@ -30,6 +30,17 @@ import Testing
         }
     }
 
+    /// Removing the location where it is changes the image but not its size.
+    @Test func anImageReplacedAtTheSameSizeCountsWithNothingSaved() {
+        withPrivateDefaults { defaults in
+            Statistics(defaults: defaults).record(.replaced(before: 1_000, after: 1_000))
+
+            let statistics = Statistics(defaults: defaults)
+            #expect(statistics.imagesOptimized == 1)
+            #expect(statistics.bytesSaved == 0)
+        }
+    }
+
     @Test func runsThatDidNotShrinkTheImageCountNothing() {
         withPrivateDefaults { defaults in
             let statistics = Statistics(defaults: defaults)

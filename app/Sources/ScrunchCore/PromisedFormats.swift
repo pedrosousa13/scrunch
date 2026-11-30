@@ -26,14 +26,15 @@ public struct PasteContext: Sendable {
 
 /// Makes every image type Scrunch promises on the clipboard when an app pastes it, in the
 /// format the paste target prefers (`PasteTargetFormats`). Each is made from the original copy
-/// in the decoder helper.
+/// in the decoder helper, and keeps of its metadata only what the metadata policy keeps: the
+/// original bytes never go out unless the policy keeps all of it.
 ///
 /// First paste wins: AppKit keeps the bytes a provider gives for a type and never asks for that
 /// type again, so later pastes of the same copy, into any app, get what the first target got.
 /// This is a platform limit.
 ///
 /// Bytes always match their type. When a format is not ready within the wait budget, or fails,
-/// the copied type gets the original bytes, and any other type gets nothing, so the pasting app
+/// the copied type gets the optimized bytes, and any other type gets nothing, so the pasting app
 /// falls back to another type on the clipboard. A transparent PNG is never promised as a JPEG.
 ///
 /// `prepare()` starts the likely formats right after the copy, so most pastes are served from
@@ -91,11 +92,13 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     /// transparency.
     public let promisedTypes: [ImageType]
     private let quality: QualityPreset
+    private let metadata: MetadataPolicy
     private let engine: any Engine
     private let context: PasteContext
     private let lock = NSLock()
     /// Nil once the clipboard has moved on.
     private var originalData: Data?
+    private var optimizedData: Data?
     private var jobs: [Request: Job] = [:]
     /// Quitting: answer with what is ready, and start nothing.
     private var resolving = false
@@ -105,14 +108,17 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     ///   - optimized: the copied image optimized at `quality`.
     ///   - opaque: false when the image has transparency, so it is not promised as a JPEG.
     ///   - quality: the user's preset, for formats the target takes at the preset.
+    ///   - metadata: what every format keeps of the original's metadata.
     public init(
         original: Data, copied: ImageType, optimized: Data, opaque: Bool,
-        quality: QualityPreset, engine: any Engine, context: PasteContext
+        quality: QualityPreset, metadata: MetadataPolicy, engine: any Engine, context: PasteContext
     ) {
         originalData = original
+        optimizedData = optimized
         self.copied = copied
         promisedTypes = [copied] + ImageType.allCases.filter { $0 != copied && ($0 != .jpeg || opaque) }
         self.quality = quality
+        self.metadata = metadata
         self.engine = engine
         self.context = context
         jobs[Request(type: copied, quality: quality)] = Job(finished: optimized)
@@ -125,12 +131,12 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     public var isFinished: Bool { original == nil }
 
     /// Starts making, in the background, what an unknown app would get for each promised type,
-    /// then a JPEG copy's lossless PNG when it is small enough.
+    /// then the lossless PNG when it is small enough and has to be made.
     public func prepare() {
         for type in promisedTypes {
             _ = job(for: request(for: type, target: nil))
         }
-        if copied == .jpeg, promisedTypes.contains(.png), (original?.count ?? .max) <= Self.losslessWarmLimit {
+        if !originalIsLosslessPNG, promisedTypes.contains(.png), (original?.count ?? .max) <= Self.losslessWarmLimit {
             _ = job(for: Request(type: .png, quality: .lossless))
         }
     }
@@ -151,7 +157,7 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     /// The bytes for `type`, in the format the frontmost app prefers. Waits up to the budget.
     /// Nil only for a type other than the copied one: bytes never carry another type's label.
     public func data(for type: ImageType) -> Data? {
-        let (original, resolving) = lock.withLock { (originalData, self.resolving) }
+        let (original, optimized, resolving) = lock.withLock { (originalData, optimizedData, self.resolving) }
         guard let original else { return nil }
         let made: Data?
         if resolving {
@@ -162,14 +168,14 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
             }
         } else {
             let target = context.frontmostApp()
-            if copied == .png, context.formats.format(for: type, copied: copied, target: target) == .losslessPNG {
+            if originalIsLosslessPNG, context.formats.format(for: type, copied: copied, target: target) == .losslessPNG {
                 // A PNG copy is lossless already: no conversion to wait for.
                 made = original
             } else {
                 made = job(for: request(for: type, target: target)).wait(context.waitBudget)
             }
         }
-        return made ?? (type == copied ? original : nil)
+        return made ?? (type == copied ? optimized : nil)
     }
 
     public func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
@@ -180,10 +186,16 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     /// The clipboard moved on: stop conversions nobody will ask for, and free the images.
     public func pasteboardFinishedWithDataProvider(_ pasteboard: NSPasteboard) {
         let dropped = lock.withLock {
-            defer { jobs = [:]; originalData = nil }
+            defer { jobs = [:]; originalData = nil; optimizedData = nil }
             return jobs.values.compactMap(\.task)
         }
         dropped.forEach { $0.cancel() }
+    }
+
+    /// A PNG copy can go out as itself, as its lossless PNG, only when the policy keeps all of
+    /// its metadata.
+    private var originalIsLosslessPNG: Bool {
+        copied == .png && metadata.keepsEverything
     }
 
     private func request(for type: ImageType, target: String?) -> Request {
@@ -202,10 +214,10 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
                 job.finish(nil)
                 return job
             }
-            let engine = engine
+            let (engine, metadata) = (engine, metadata)
             // Detached, so it never runs on the main actor that a paste may be blocking.
             job.task = Task.detached(priority: .userInitiated) {
-                job.finish(try? await engine.convert(original, to: request.type, quality: request.quality))
+                job.finish(try? await engine.convert(original, to: request.type, quality: request.quality, metadata: metadata))
             }
             jobs[request] = job
             return job

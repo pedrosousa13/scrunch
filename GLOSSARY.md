@@ -1,0 +1,41 @@
+# Scrunch
+
+Scrunch makes images on the clipboard smaller, keeping how they look and removing metadata that the user did not choose to keep.
+
+## Language
+
+### Metadata
+
+**Metadata**:
+Data in an image file that is not its pixels or its **Color profile**, such as EXIF, XMP, IPTC, comments and content credentials.
+_Avoid_: Tags, properties
+
+**Location**:
+The **Metadata** that tells where an image was made: GPS data, in EXIF, XMP or any other block.
+_Avoid_: GPS, geotag, position
+
+**Orientation**:
+The EXIF value that tells how to turn the stored pixels to show the image upright. It is always kept, whatever the **Metadata policy**.
+_Avoid_: Rotation
+
+**Metadata policy**:
+The two settings that decide which **Metadata** an output keeps: **Remove location** and **Keep other metadata**.
+_Avoid_: Privacy settings, strip mode
+
+**Remove location**:
+The **Metadata policy** setting that removes the **Location**. On by default. When on, a block that may hold a **Location** goes too. A block that Scrunch does not read, such as C2PA content credentials or a PNG chunk it does not know, counts as such a block. A JPEG comment or a PNG text chunk counts as such a block only when its text contains "GPS".
+_Avoid_: Strip GPS
+
+**Keep other metadata**:
+The **Metadata policy** setting that keeps all **Metadata** except the **Location** and the **Orientation**, which follow their own rules. Off by default. One exception: the XMP of an **HDR image** JPEG keeps all but its **Location** even when this setting is off, because the gain map's own settings are in the XMP. For the same reason, the EXIF maker note of an **HDR image** JPEG with an Apple gain map is kept too: it holds the gain map's headroom.
+_Avoid_: Keep EXIF, keep all
+
+### Color
+
+**Color profile**:
+The data that tells what colors the pixel values stand for: an ICC profile, or the PNG color chunks. It is not **Metadata** and is always kept.
+_Avoid_: Color space, ICC
+
+**HDR image**:
+An image with more brightness range than SDR: a JPEG with a gain map, or a PNG whose **Color profile** has a PQ or HLG transfer or states its light levels. Scrunch never flattens one to SDR without saying so. An HDR JPEG keeps its size and every byte of its images: the **Metadata** that the **Metadata policy** removes is overwritten with zeros or spaces where it is. When that **Metadata** takes the gain map or its settings with it, Scrunch reports that the image lost its HDR.
+_Avoid_: Wide-range image

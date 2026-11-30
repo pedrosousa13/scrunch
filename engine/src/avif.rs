@@ -27,9 +27,16 @@ pub(crate) const QUALITIES: RangeInclusive<u8> = 30..=95;
 /// The top of ravif's quality range: the search's last resort when nothing up to 95 passes.
 pub(crate) const QUALITY_TOP: u8 = 100;
 
-/// Encodes RGBA8 pixels, rows with no padding, at a ravif quality from 1 to 100. Opaque images
-/// get no alpha channel. Always 10-bit, 4:4:4, BT.601 full range.
-pub(crate) fn encode(rgba: &[u8], width: u32, height: u32, quality: u8) -> Option<Vec<u8>> {
+/// Encodes RGBA8 pixels, rows with no padding, at a ravif quality from 1 to 100, with `exif` (a
+/// TIFF file) as an Exif item. Opaque images get no alpha channel. Always 10-bit, 4:4:4, BT.601
+/// full range.
+pub(crate) fn encode(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    quality: u8,
+    exif: Option<&[u8]>,
+) -> Option<Vec<u8>> {
     let quality = f32::from(quality.clamp(1, 100));
     let (chunks, []) = rgba.as_chunks::<4>() else {
         return None;
@@ -43,7 +50,11 @@ pub(crate) fn encode(rgba: &[u8], width: u32, height: u32, quality: u8) -> Optio
     let pixels =
         unsafe { std::slice::from_raw_parts(chunks.as_ptr().cast::<RGBA8>(), chunks.len()) };
     let image = Img::new(pixels, width as usize, height as usize);
-    Encoder::new()
+    let encoder = match exif {
+        Some(exif) => Encoder::new().with_exif(exif),
+        None => Encoder::new(),
+    };
+    encoder
         .with_quality(quality)
         .with_alpha_quality(quality)
         .with_speed(SPEED)
@@ -185,4 +196,120 @@ unsafe fn read_planes(picture: &Dav1dPicture) -> Option<Frame> {
         layout,
         planes,
     })
+}
+
+/// Adds an ICC profile to an AVIF that ravif wrote, so the colors show as in the input: a `colr`
+/// box of type `prof` among the item properties, associated with the primary (color) item. The
+/// `nclx` box ravif writes stays: with both, the profile gives the colors and `nclx` the matrix.
+///
+/// Handles exactly the layout avif-serialize writes: `ftyp`, `meta`, then `mdat`; in `meta`,
+/// `pitm` and `iloc` version 0 with 4-byte offsets and no base offset, then `iprp` last, with
+/// `ipco` and `ipma` version 0. The new box makes `meta` longer, so every `iloc` offset into
+/// `mdat` moves by as much. None when the file has another layout.
+pub(crate) fn with_icc(avif: &[u8], icc: &[u8]) -> Option<Vec<u8>> {
+    let top = boxes(avif, 0, avif.len())?;
+    let [(ftyp, ..), (meta, meta_at, meta_end), (mdat, ..)] = top[..] else {
+        return None;
+    };
+    if (&ftyp, &meta, &mdat) != (b"ftyp", b"meta", b"mdat") {
+        return None;
+    }
+    // `meta` is a full box: 4 bytes of version and flags before its children.
+    let children = boxes(avif, meta_at + 12, meta_end)?;
+    let find = |list: &[([u8; 4], usize, usize)], name: &[u8; 4]| {
+        list.iter()
+            .find(|(n, ..)| n == name)
+            .map(|&(_, at, end)| (at, end))
+    };
+    let (pitm_at, _) = find(&children, b"pitm")?;
+    let (iloc_at, iloc_end) = find(&children, b"iloc")?;
+    let (iprp_at, iprp_end) = find(&children, b"iprp")?;
+    if iprp_end != meta_end {
+        return None;
+    }
+    let props = boxes(avif, iprp_at + 8, iprp_end)?;
+    let (ipco_at, ipco_end) = find(&props, b"ipco")?;
+    let (ipma_at, ipma_end) = find(&props, b"ipma")?;
+    let u16_at = |at: usize| Some(u16::from_be_bytes(*avif.get(at..)?.first_chunk()?));
+    let u32_at = |at: usize| Some(u32::from_be_bytes(*avif.get(at..)?.first_chunk()?));
+    if u32_at(pitm_at + 8)? != 0 || u32_at(iloc_at + 8)? != 0 || u32_at(ipma_at + 8)? != 0 {
+        return None;
+    }
+    let primary = u16_at(pitm_at + 12)?;
+    // The new property's index, counted from 1, must fit in ipma's 7 bits.
+    let index = u8::try_from(boxes(avif, ipco_at + 8, ipco_end)?.len() + 1)
+        .ok()
+        .filter(|&i| i < 0x80)?;
+
+    // The primary item's association list in ipma: item ID, count, one byte per property.
+    let mut at = ipma_at + 16;
+    let mut count_at = None;
+    for _ in 0..u32_at(ipma_at + 12)? {
+        let count = usize::from(*avif.get(at + 2)?);
+        if u16_at(at)? == primary {
+            count_at = Some(at + 2);
+        }
+        at += 3 + count;
+    }
+    if at != ipma_end {
+        return None;
+    }
+    let count_at = count_at?;
+    let insert_at = count_at + 1 + usize::from(avif[count_at]);
+
+    let colr = [
+        &u32::try_from(12 + icc.len()).ok()?.to_be_bytes()[..],
+        b"colrprof",
+        icc,
+    ]
+    .concat();
+    let grow = colr.len() + 1;
+    let mut out = avif.to_vec();
+    out[count_at] = out[count_at].checked_add(1)?;
+    for (box_at, by) in [
+        (meta_at, grow),
+        (iprp_at, grow),
+        (ipco_at, colr.len()),
+        (ipma_at, 1),
+    ] {
+        let size = usize::try_from(u32_at(box_at)?).ok()? + by;
+        out[box_at..box_at + 4].copy_from_slice(&u32::try_from(size).ok()?.to_be_bytes());
+    }
+    // iloc: sizes byte 0x44 (4-byte offsets and lengths), no base offset, then the items.
+    if avif.get(iloc_at + 12..iloc_at + 14)? != [0x44, 0x00] {
+        return None;
+    }
+    let mut at = iloc_at + 16;
+    for _ in 0..u16_at(iloc_at + 14)? {
+        let extents = u16_at(at + 4)?;
+        at += 6;
+        for _ in 0..extents {
+            let offset = usize::try_from(u32_at(at)?).ok()? + grow;
+            out[at..at + 4].copy_from_slice(&u32::try_from(offset).ok()?.to_be_bytes());
+            at += 8;
+        }
+    }
+    if at != iloc_end {
+        return None;
+    }
+    // Insert the later position first, so the earlier one stays where it is.
+    out.insert(insert_at, index);
+    out.splice(ipco_end..ipco_end, colr);
+    Some(out)
+}
+
+/// The boxes from `at` to `end`: name, start and end of each. None when one runs past `end`, or
+/// uses a 64-bit or open-ended size, which ravif never writes.
+fn boxes(data: &[u8], mut at: usize, end: usize) -> Option<Vec<([u8; 4], usize, usize)>> {
+    let mut list = Vec::new();
+    while at < end {
+        let size = usize::try_from(u32::from_be_bytes(*data.get(at..)?.first_chunk()?)).ok()?;
+        let name = *data.get(at + 4..)?.first_chunk::<4>()?;
+        if size < 8 || at + size > end {
+            return None;
+        }
+        list.push((name, at, at + size));
+        at += size;
+    }
+    Some(list)
 }

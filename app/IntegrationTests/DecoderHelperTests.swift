@@ -34,7 +34,7 @@ import UniformTypeIdentifiers
     @Test func aJPEGShrinksInTheHelperAndStaysAJPEG() async throws {
         let input = try Self.resource("Fixtures", "photo.jpg")
 
-        guard case let .smaller(output) = try await engine.optimize(input, quality: .smallest) else {
+        guard case let .changed(output) = try await engine.optimize(input, quality: .smallest, metadata: ScrunchDecoderProtocol.MetadataPolicy()) else {
             Issue.record("expected a smaller JPEG")
             return
         }
@@ -50,7 +50,7 @@ import UniformTypeIdentifiers
         let input = try Self.resource("untrusted_input", name)
         await withinTimeout {
             await #expect(throws: EngineFailure.self) { try await engine.decode(input) }
-            await #expect(throws: EngineFailure.self) { try await engine.optimize(input, quality: .balanced) }
+            await #expect(throws: EngineFailure.self) { try await engine.optimize(input, quality: .balanced, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }
         }
     }
 
@@ -74,7 +74,7 @@ import UniformTypeIdentifiers
                 if case .timedOut? = await failure(of: { try await engine.decode(input) }) {
                     Issue.record("\(url.lastPathComponent): decode timed out")
                 }
-                if case .timedOut? = await failure(of: { try await engine.optimize(input, quality: .smallest) }) {
+                if case .timedOut? = await failure(of: { try await engine.optimize(input, quality: .smallest, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }) {
                     Issue.record("\(url.lastPathComponent): optimize timed out")
                 }
             }
@@ -143,13 +143,13 @@ import UniformTypeIdentifiers
         let png = try Self.screenshotLikePNG(width: 2880, height: 1800)
         let next = try Self.resource("Fixtures", "compressible.png")
         let helper = try await engine.helperProcessIDForTesting()
-        let task = Task { try await engine.optimize(png, quality: .smallest) }
+        let task = Task { try await engine.optimize(png, quality: .smallest, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }
         try await Task.sleep(for: .milliseconds(200))
         task.cancel()
         #expect(await failure(of: { try await task.value }) == .cancelled)
 
         let start = ContinuousClock.now
-        _ = try await engine.optimizeFast(next)
+        _ = try await engine.optimizeFast(next, metadata: ScrunchDecoderProtocol.MetadataPolicy())
         let waited = ContinuousClock.now - start
         // Measured: about 30 ms; 0.5 s when the search runs on to the end of its budget.
         #expect(waited < .milliseconds(250))
@@ -175,8 +175,8 @@ import UniformTypeIdentifiers
             print("6016x3384 noisy PNG (\(png.count) bytes), \(name): \(elapsed)")
         }
         for quality in QualityPreset.allCases {
-            try await measure("optimize \(quality)") { _ = try await engine.optimize(png, quality: quality) }
-            try await measure("convert to JPEG \(quality)") { _ = try await engine.convert(png, to: .jpeg, quality: quality) }
+            try await measure("optimize \(quality)") { _ = try await engine.optimize(png, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }
+            try await measure("convert to JPEG \(quality)") { _ = try await engine.convert(png, to: .jpeg, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }
         }
         try await measure("isOpaque") { _ = try await engine.isOpaque(png) }
         try await measure("decode") { _ = try await engine.decode(png) }
@@ -199,7 +199,7 @@ import UniformTypeIdentifiers
         let tiny = try Self.resource("Fixtures", "minimal.png")
         var tinyOverXPC: [Duration] = []
         for _ in 0..<runs {
-            tinyOverXPC.append(try await ContinuousClock().measure { _ = try await engine.optimize(tiny, quality: .lossless) })
+            tinyOverXPC.append(try await ContinuousClock().measure { _ = try await engine.optimize(tiny, quality: .lossless, metadata: ScrunchDecoderProtocol.MetadataPolicy()) })
         }
         let median = { (d: [Duration]) in d.sorted()[d.count / 2] }
         print("""

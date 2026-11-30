@@ -5,7 +5,7 @@ mod common;
 use common::{
     decode_rgb, decode_rgba, fixture, ssimulacra2, ssimulacra2_alpha, window_with_shadow,
 };
-use scrunch_engine::{OptimizeOptions, Quality, optimize};
+use scrunch_engine::{MetadataPolicy, OptimizeOptions, Quality, optimize};
 
 /// The scores come from two implementations; allow for rounding differences between them.
 const TOLERANCE: f64 = 0.5;
@@ -17,6 +17,7 @@ fn check_meets_target(name: &str, quality: Quality, target: f64) -> usize {
         OptimizeOptions {
             quality,
             time_budget_ms: None,
+            metadata: Default::default(),
         },
     )
     .unwrap();
@@ -47,6 +48,7 @@ fn lossless_keeps_every_fixture_pixel_identical() {
             OptimizeOptions {
                 quality: Quality::Lossless,
                 time_budget_ms: None,
+                metadata: Default::default(),
             },
         )
         .unwrap();
@@ -117,6 +119,7 @@ fn lossy_png_keeps_the_pixel_density_so_it_pastes_at_the_same_size() {
         OptimizeOptions {
             quality: Quality::Smallest,
             time_budget_ms: None,
+            metadata: Default::default(),
         },
     )
     .unwrap();
@@ -169,6 +172,7 @@ fn check_meets_target_rgba(input: &[u8], quality: Quality, target: f64) -> Vec<u
         OptimizeOptions {
             quality,
             time_budget_ms: None,
+            metadata: Default::default(),
         },
     )
     .unwrap();
@@ -203,27 +207,33 @@ fn jpeg_fixture_meets_balanced_and_smallest_targets() {
     assert!(smallest < fixture("photo-12mp.jpg").len());
 }
 
+/// The color profile is always kept; the EXIF only when the metadata policy keeps it all.
 #[test]
 fn lossy_jpeg_keeps_the_color_profile_and_exif() {
     let input = fixture("photo-12mp.jpg");
-    let result = optimize(
-        input.clone(),
-        OptimizeOptions {
-            quality: Quality::Smallest,
-            time_budget_ms: None,
-        },
-    )
-    .unwrap();
-    assert!(result.report.changed);
-
     let metadata = |bytes: &[u8]| {
         let mut decoder =
             zune_jpeg::JpegDecoder::new(zune_jpeg::zune_core::bytestream::ZCursor::new(bytes));
         decoder.decode_headers().unwrap();
         (decoder.icc_profile(), decoder.exif().cloned())
     };
-    let (icc, exif) = metadata(&result.bytes);
-    assert!(icc.is_some(), "ICC profile kept");
-    assert!(exif.is_some(), "EXIF kept");
-    assert_eq!((icc, exif), metadata(&input));
+    let (input_icc, input_exif) = metadata(&input);
+    assert!(input_icc.is_some() && input_exif.is_some());
+    for (keep_other, exif_kept) in [(true, true), (false, false)] {
+        let options = OptimizeOptions {
+            quality: Quality::Smallest,
+            time_budget_ms: None,
+            metadata: MetadataPolicy {
+                remove_location: !keep_other,
+                keep_other,
+            },
+        };
+
+        let result = optimize(input.clone(), options).unwrap();
+
+        assert!(result.report.changed);
+        let (icc, exif) = metadata(&result.bytes);
+        assert_eq!(icc, input_icc, "ICC profile kept");
+        assert_eq!(exif == input_exif, exif_kept, "EXIF kept: {exif_kept}");
+    }
 }

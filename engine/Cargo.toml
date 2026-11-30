@@ -35,6 +35,10 @@ imagequant = "=4.4.1"
 # (docs/benchmarks/2026-11-29-libimagequant.md). Pinned exactly, like imagequant: a new
 # release can change lossy PNG sizes and scores.
 quantette = { version = "=0.6.0", default-features = false, features = ["kmeans", "threads"] }
+# Pure-Rust color management, so the quality search scores images with a color profile in sRGB
+# (#10). It parses the input's ICC profile, which is untrusted; a profile it rejects is scored as
+# before. Pinned exactly: a new release can change the scores.
+moxcms = "=0.8.1"
 # Pure-Rust AV1 decoder (a port of dav1d), to score the engine's own AVIF output (never input).
 # ravif writes 10-bit AVIF, so only the 16-bit pixel path is built. No assembly: the published
 # 1.1.0 crate leaves out a header its Arm assembly needs.
@@ -44,6 +48,11 @@ ravif = { version = "=0.13.0", default-features = false, features = ["threading"
 thiserror = "2"
 zune-jpeg = "0.5.15"
 uniffi.workspace = true
+# The CRC of a PNG chunk the metadata policy rewrites (#10).
+crc32fast = "1.5.6"
+# Inflates compressed PNG text chunks, to look for a location in them (#10). The png crate
+# already depends on it.
+miniz_oxide = "0.8.9"
 
 # ravif is declared a second time here to turn on rav1e's assembly on Apple Silicon only, where
 # it builds with the C compiler; on x86-64 it would need nasm. Cargo merges the two declarations.
@@ -55,5 +64,7 @@ cc = "1"
 cmake = "0.1.58"
 
 [dev-dependencies]
+# An EXIF reader independent of the engine's, to check what metadata the output keeps (#10).
+kamadak-exif = "0.6.2"
 # A second SSIMULACRA2 implementation, so tests check scores independently of the engine.
 ssimulacra2 = "0.5.1"

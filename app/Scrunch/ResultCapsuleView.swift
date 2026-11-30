@@ -167,21 +167,33 @@ private struct ResultCapsuleView: View {
                     .accessibilityLabel(content.accessibilityLabel)
                     .accessibilityFocused($focused, equals: .result)
                 case let .skipped(reason):
-                    HStack(spacing: 6) {
-                        Image(systemName: "nosign").font(.system(size: 14))
-                        Text("Skipped: \(reason)").font(.callout)
-                    }
-                    .foregroundStyle(.secondary)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(content.accessibilityLabel)
-                    .accessibilityFocused($focused, equals: .result)
+                    quiet(content, symbol: "nosign", symbolStyle: .secondary, text: "Skipped: \(reason)")
+                case .hdrLost:
+                    // A warning: the system orange with a filled warning symbol.
+                    quiet(
+                        content, symbol: "exclamationmark.triangle.fill", symbolStyle: .orange,
+                        text: ResultCapsule.hdrLostText
+                    )
                 }
             }
-            .padding(.leading, content.isSkipped ? 10 : 14)
-            .padding(.trailing, content.hasButtons ? 5 : content.isSkipped ? 12 : 14)
-            .frame(height: content.isSkipped ? 28 : 38)
+            .padding(.leading, content.isCompact ? 10 : 14)
+            .padding(.trailing, content.hasButtons ? 5 : content.isCompact ? 12 : 14)
+            .frame(height: content.isCompact ? 28 : 38)
             .glassEffect(.regular, in: .capsule)
         }
+    }
+
+    /// The smaller, quieter capsule's content: a symbol and one line.
+    private func quiet(
+        _ content: ResultCapsule, symbol: String, symbolStyle: some ShapeStyle, text: String
+    ) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol).font(.system(size: 14)).foregroundStyle(symbolStyle)
+            Text(text).font(.callout).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(content.accessibilityLabel)
+        .accessibilityFocused($focused, equals: .result)
     }
 }
 
@@ -191,7 +203,10 @@ private extension ResultCapsule {
     }
 
     /// The smaller, quieter capsule.
-    var isSkipped: Bool {
-        if case .skipped = self { return true } else { return false }
+    var isCompact: Bool {
+        switch self {
+        case .skipped, .hdrLost: return true
+        case .shrunk, .alreadyOptimal: return false
+        }
     }
 }
