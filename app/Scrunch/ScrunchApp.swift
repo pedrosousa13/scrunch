@@ -6,17 +6,16 @@ struct ScrunchApp: App {
     /// Owns the model, so opening Scrunch again can reach it.
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     private var model: AppModel { delegate.model }
-    /// The menu bar glyph's symbol. Onboarding's finish screen shows it too.
-    static let menuBarGlyph = "arrow.down.right.and.arrow.up.left"
 
     var body: some Scene {
         // Bound to Show in menu bar: off removes the status item at once (#23). ⌘-dragging the
         // icon out asks first when it is the last icon.
         MenuBarExtra(
-            "Scrunch", systemImage: Self.menuBarGlyph,
             isInserted: Binding(get: { model.icons.showsMenuBarIcon }, set: { model.setIcon(\.showInMenuBar, to: $0, draggedOut: true) })
         ) {
             MenuView(model: model)
+        } label: {
+            MenuBarLabel(model: model)
         }
         .menuBarExtraStyle(.window)
 
@@ -33,6 +32,22 @@ struct ScrunchApp: App {
             CompareView(model: model, entryID: id)
         }
         .windowResizability(.contentSize)
+    }
+}
+
+/// The menu bar glyph, dimmed while automatic mode is paused, less so with Increase Contrast.
+private struct MenuBarLabel: View {
+    let model: AppModel
+    @State private var increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+
+    var body: some View {
+        Image(nsImage: MenuBarGlyph.image(.init(automaticMode: model.automaticMode), increaseContrast: increaseContrast))
+            .accessibilityLabel("Scrunch")
+            .onReceive(
+                NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
+            ) { _ in
+                increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            }
     }
 }
 

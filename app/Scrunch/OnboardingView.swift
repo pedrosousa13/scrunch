@@ -225,7 +225,7 @@ struct OnboardingView: View {
                 // The menu bar, with Scrunch's glyph.
                 HStack {
                     Spacer()
-                    Image(systemName: ScrunchApp.menuBarGlyph)
+                    Image(nsImage: MenuBarGlyph.image(.normal))
                         .padding(.trailing, 10)
                 }
                 .frame(height: 24)
