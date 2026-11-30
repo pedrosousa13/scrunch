@@ -33,7 +33,7 @@ pub use budget::Cancellation;
 use budget::Deadline;
 pub use convert::convert;
 #[doc(hidden)]
-pub use png_search::palette_trial;
+pub use png_search::{compressions_running, palette_trial};
 
 /// The SSIMULACRA2 score [`Quality::Balanced`] must reach: no visible difference on screenshots, per the #29 calibration.
 pub const BALANCED_SCORE: f64 = 85.0;

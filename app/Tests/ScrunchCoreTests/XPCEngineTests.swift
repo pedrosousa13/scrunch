@@ -103,19 +103,19 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func optimize(
-        _ image: Data, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
+        _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         answer(reply) {
             self.real.optimize(
-                image, quality: quality, budgetMilliseconds: budgetMilliseconds, removeLocation: removeLocation,
+                image, id: id, quality: quality, budgetMilliseconds: budgetMilliseconds, removeLocation: removeLocation,
                 keepOtherMetadata: keepOtherMetadata, reply: reply
             )
         }
     }
 
-    func cancelOptimize(reply: @escaping @Sendable () -> Void) {
-        real.cancelOptimize(reply: reply)
+    func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) {
+        real.cancelOptimize(id: id, reply: reply)
     }
 
     func optimizeFast(
@@ -147,6 +147,7 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
     func stallForTesting(seconds: Double, reply: @escaping @Sendable () -> Void) {}
     func processIDForTesting(reply: @escaping @Sendable (Int32) -> Void) {}
     func stallsInProgressForTesting(reply: @escaping @Sendable (Int) -> Void) {}
+    func compressionsRunningForTesting(reply: @escaping @Sendable (Int) -> Void) {}
     #endif
 }
 
@@ -367,6 +368,95 @@ extension XPCEngineTests {
     }
 }
 
+/// Holds each `optimize` until a `cancelOptimize` names its ID, then answers it out of time.
+/// Records the IDs of both, in the order they arrive.
+final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending: [UUID: @Sendable (Data?, Bool, String?, String?) -> Void] = [:]
+    private var searched: [UUID] = []
+    private var cancelled: [UUID] = []
+    var searches: [UUID] { lock.withLock { searched } }
+    var cancels: [UUID] { lock.withLock { cancelled } }
+
+    func optimize(
+        _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+    ) {
+        lock.withLock {
+            searched.append(id)
+            pending[id] = reply
+        }
+    }
+
+    func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) {
+        let search = lock.withLock {
+            cancelled.append(id)
+            return pending.removeValue(forKey: id)
+        }
+        search?(nil, false, UnchangedReason.outOfTime.rawValue, nil)
+        reply()
+    }
+
+    func optimizeFast(
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+    ) {
+        reply(nil, false, UnchangedReason.alreadyOptimal.rawValue, nil)
+    }
+
+    func convert(
+        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
+        reply: @escaping @Sendable (Data?, String?) -> Void
+    ) {
+        reply(nil, "unused")
+    }
+
+    func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
+        reply(nil, 0, 0, "unused")
+    }
+
+    #if DEBUG
+    func crashForTesting(reply: @escaping @Sendable () -> Void) {}
+    func stallForTesting(seconds: Double, reply: @escaping @Sendable () -> Void) {}
+    func processIDForTesting(reply: @escaping @Sendable (Int32) -> Void) {}
+    func stallsInProgressForTesting(reply: @escaping @Sendable (Int) -> Void) {}
+    func compressionsRunningForTesting(reply: @escaping @Sendable (Int) -> Void) {}
+    #endif
+}
+
+extension XPCEngineTests {
+    /// Waits until `condition` holds, for at most 5 s.
+    static func eventually(_ condition: () -> Bool) async throws {
+        let giveUp = ContinuousClock.now + .seconds(5)
+        while !condition() {
+            try #require(ContinuousClock.now < giveUp, "timed out")
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    /// Each `optimize` carries an ID of its own, and a cancelled one asks the helper to end that
+    /// search alone (#42).
+    @Test func cancellingASearchAsksTheHelperToEndThatSearchAlone() async throws {
+        let helper = AnswersWhenCancelled()
+        let engine = InProcessHelper(helper).engine(helperWatchdog: .seconds(30))
+        let first = Task { try await engine.optimize(Fixture.minimal, quality: .smallest, metadata: MetadataPolicy()) }
+        try await Self.eventually { helper.searches.count == 1 }
+        let second = Task { try await engine.optimize(Fixture.minimal, quality: .smallest, metadata: MetadataPolicy()) }
+        try await Self.eventually { helper.searches.count == 2 }
+        let ids = helper.searches
+        #expect(ids[0] != ids[1])
+
+        second.cancel()
+        await #expect(throws: EngineFailure.cancelled) { try await second.value }
+        try await Self.eventually { helper.cancels.count == 1 }
+        #expect(helper.cancels == [ids[1]])
+
+        first.cancel()
+        await #expect(throws: EngineFailure.cancelled) { try await first.value }
+        try await Self.eventually { helper.cancels.count == 2 }
+        #expect(helper.cancels == [ids[1], ids[0]])
+    }
+}
+
 /// Stands in for the helper process, which serves every connection: a conversion stalls for
 /// `stall`, anything else answers at once. Records each request that reaches it on another
 /// connection while a stalled conversion is still running, which in the real helper would queue
@@ -404,14 +494,14 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func optimize(
-        _ image: Data, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
+        _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         _ = arrive()
         reply(nil, false, UnchangedReason.alreadyOptimal.rawValue, nil)
     }
 
-    func cancelOptimize(reply: @escaping @Sendable () -> Void) {
+    func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) {
         reply()
     }
 
@@ -432,6 +522,7 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
     func stallForTesting(seconds: Double, reply: @escaping @Sendable () -> Void) {}
     func processIDForTesting(reply: @escaping @Sendable (Int32) -> Void) {}
     func stallsInProgressForTesting(reply: @escaping @Sendable (Int) -> Void) {}
+    func compressionsRunningForTesting(reply: @escaping @Sendable (Int) -> Void) {}
     #endif
 }
 

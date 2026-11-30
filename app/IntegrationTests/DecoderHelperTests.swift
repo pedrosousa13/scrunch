@@ -158,6 +158,79 @@ import UniformTypeIdentifiers
         print("After a cancelled search, the next request took \(waited)")
     }
 
+    /// ADR-0002: the first result is on the clipboard within 150 ms of the copy.
+    static let firstResultBudget: Duration = .milliseconds(150)
+
+    /// Starts a second-tier search that spends over a second in one oxipng compression, and
+    /// returns once that compression runs: Lossless runs oxipng alone, and on a 12 MP PNG of
+    /// noise one compression takes about 1.2 s on an M3 Pro. Watched on a second connection to
+    /// the same helper process, since the search's own connection is busy.
+    func searchInOxipng(_ quality: QualityPreset = .lossless) async throws -> Task<OptimizeOutcome, any Error> {
+        let png = try Self.noisyPNG(width: 4000, height: 3000)
+        let observer = XPCEngine()
+        #expect(try await observer.helperCompressionsRunningForTesting() == 0)
+        let task = Task { try await engine.optimize(png, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }
+        let giveUp = ContinuousClock.now + .seconds(5)
+        while try await observer.helperCompressionsRunningForTesting() == 0 {
+            try #require(ContinuousClock.now < giveUp, "the search never reached oxipng")
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return task
+    }
+
+    /// Waits until no compression of a cancelled search runs any more in the helper, so the
+    /// next test starts with an idle helper.
+    func untilCompressionsEnd() async throws {
+        let giveUp = ContinuousClock.now + .seconds(5)
+        while try await engine.helperCompressionsRunningForTesting() > 0 {
+            try #require(ContinuousClock.now < giveUp, "the cancelled compression never ended")
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    /// The helper answers a cancel that arrives while oxipng compresses within 50 ms, though
+    /// the compression runs on (#42). This measures the reply, not the end of the search.
+    @Test func aCancelWhileOxipngCompressesIsAnsweredWithin50Milliseconds() async throws {
+        let helper = try await engine.helperProcessIDForTesting()
+        let task = try await searchInOxipng()
+
+        let cancelled = ContinuousClock.now
+        task.cancel()
+        #expect(await failure(of: { try await task.value }) == .cancelled)
+        // The engine sends this only once the helper has answered the cancelled search.
+        // Measured from the cancel, so it includes the cancel's own XPC connection, the
+        // search's reply and this request's round trip, with no margin added: about 0.5 ms
+        // (load average 7). Before #42: 0.76 s, the rest of the oxipng step.
+        _ = try await engine.helperProcessIDForTesting()
+        let answered = ContinuousClock.now - cancelled
+        #expect(answered < .milliseconds(50))
+        #expect(try await engine.helperProcessIDForTesting() == helper)
+        print("A cancel during oxipng was answered after \(answered)")
+        try await untilCompressionsEnd()
+    }
+
+    /// The next copy's first tier meets its 150 ms while the cancelled search's oxipng
+    /// compression still runs in the helper (#42). Balanced, the default, also runs the lossy
+    /// search, whose cancelled work fills rayon's global pool for a while. Measured on an M3 Pro
+    /// at load average 66: 65 to 92 ms. Before the fast tier had threads of its own, 3 runs in 5
+    /// took 0.87 to 1.16 s.
+    @Test func theNextFirstTierMeetsItsBudgetWhileACancelledCompressionRuns() async throws {
+        let copy = try Self.screenshotLikePNG(width: 2880, height: 1800)
+        let task = try await searchInOxipng(.balanced)
+        task.cancel()
+        #expect(await failure(of: { try await task.value }) == .cancelled)
+
+        let start = ContinuousClock.now
+        _ = try await engine.optimizeFast(copy, metadata: ScrunchDecoderProtocol.MetadataPolicy())
+        let firstTier = ContinuousClock.now - start
+        // Else the cancelled compression did not overlap the first tier, and this tests nothing.
+        #expect(try await engine.helperCompressionsRunningForTesting() > 0)
+        // On a Mac much busier than that, this can run long, like the other timings here.
+        #expect(firstTier < Self.firstResultBudget)
+        print("While a cancelled compression ran, the first tier took \(firstTier)")
+        try await untilCompressionsEnd()
+    }
+
     /// The engine's budget covers validation and the search, and may overrun by the one step it
     /// cannot interrupt; the helper's watchdog allows for both. Noise is the worst case for every
     /// step, and 6016 × 3384 (a 6K display) is the largest screenshot a Mac makes.
