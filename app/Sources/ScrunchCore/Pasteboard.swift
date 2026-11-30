@@ -51,7 +51,8 @@ public protocol Pasteboard: Sendable {
     func readImage() async -> ClipboardImage?
     /// Replaces every image type of that item with this image, keeps every non-image type,
     /// and adds `ClipboardPolicy.markerType`. With `promising`, the image types are promised
-    /// instead, made when an app pastes them, and `data` is not written. Returns the change count right after the
+    /// instead, made when an app pastes them, and `data` is not written; the caller starts the promise's warming
+    /// (`PromisedFormats.prepare()`) before it calls this. Returns the change count right after the
     /// write, so a later write can refuse anything copied since. Writes nothing and returns nil when the
     /// change count is no longer `changeCount`, so a newer copy is never overwritten.
     func replaceImage(_ data: Data, type: ImageType, promising: PromisedFormats?, ifChangeCountIs changeCount: Int) async -> Int?

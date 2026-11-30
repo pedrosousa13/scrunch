@@ -263,3 +263,30 @@ fn fast_tier_rejects_what_the_pure_rust_decoder_rejects() {
         Err(EngineError::UnsupportedFormat)
     ));
 }
+
+/// 4 × 4 RGBA, every pixel opaque but, when `transparent`, one half transparent pixel.
+fn rgba_png(transparent: bool) -> Vec<u8> {
+    let mut rgba: Vec<u8> = (0..16u8)
+        .flat_map(|i| [i * 16, 255 - i * 16, 128, 255])
+        .collect();
+    if transparent {
+        rgba[4 * 5 + 3] = 128;
+    }
+    common::encode_rgba(4, 4, &rgba)
+}
+
+#[test]
+fn both_tiers_report_whether_the_image_has_transparent_pixels() {
+    let policy = MetadataPolicy::default();
+    for (input, transparent) in [
+        (rgba_png(true), true),
+        (rgba_png(false), false),
+        (common::fixture("photo-12mp.jpg"), false),
+    ] {
+        let fast = optimize_fast(input.clone(), policy).unwrap();
+        let full = optimize(input, lossless()).unwrap();
+
+        assert_eq!(fast.transparent, transparent);
+        assert_eq!(full.transparent, transparent);
+    }
+}

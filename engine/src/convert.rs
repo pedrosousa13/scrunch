@@ -302,19 +302,6 @@ fn to_avif(
     .ok_or_else(|| cannot("the AVIF encoder failed"))
 }
 
-/// False when the image has a pixel that is not fully opaque, so it cannot become a JPEG.
-/// JPEGs are always opaque.
-#[uniffi::export]
-pub fn is_opaque(input: Vec<u8>) -> Result<bool, EngineError> {
-    match input_format(&input)? {
-        ImageFormat::Png => {
-            let (decoded, _) = decode_png(&input)?;
-            Ok(decoded.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255))
-        }
-        _ => Ok(true),
-    }
-}
-
 /// An ICC profile's colour space (header bytes 16 to 19) must match the pixels: a GRAY profile
 /// goes only with grayscale pixels, and any other only with colour ones.
 fn profile_fits(profile: &[u8], gray: bool) -> bool {

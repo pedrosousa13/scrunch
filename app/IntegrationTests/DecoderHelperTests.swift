@@ -34,7 +34,7 @@ import UniformTypeIdentifiers
     @Test func aJPEGShrinksInTheHelperAndStaysAJPEG() async throws {
         let input = try Self.resource("Fixtures", "photo.jpg")
 
-        guard case let .changed(output) = try await engine.optimize(input, quality: .smallest, metadata: ScrunchDecoderProtocol.MetadataPolicy()) else {
+        guard case let .changed(output, _) = try await engine.optimize(input, quality: .smallest, metadata: ScrunchDecoderProtocol.MetadataPolicy()) else {
             Issue.record("expected a smaller JPEG")
             return
         }
@@ -178,7 +178,6 @@ import UniformTypeIdentifiers
             try await measure("optimize \(quality)") { _ = try await engine.optimize(png, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }
             try await measure("convert to JPEG \(quality)") { _ = try await engine.convert(png, to: .jpeg, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }
         }
-        try await measure("isOpaque") { _ = try await engine.isOpaque(png) }
         try await measure("decode") { _ = try await engine.decode(png) }
 
         #expect(try await engine.helperProcessIDForTesting() == helper)

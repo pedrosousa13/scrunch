@@ -4,7 +4,7 @@ import Testing
 
 @Suite struct RestoreOriginalTests {
     /// Shrinks any image to 10 bytes in the full search.
-    private let shrinks = TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: .changed(Data(repeating: 1, count: 10)))
+    private let shrinks = TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: .changed(Data(repeating: 1, count: 10), transparent: false))
 
     @Test func restorePutsTheExactOriginalBackOnTheClipboard() async {
         let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
@@ -126,7 +126,7 @@ import Testing
     @Test func restoreAlsoWorksWhenOnlyTheFastResultWasWritten() async {
         let pasteboard = FakePasteboard(png: Fixture.compressible)
         let original = OriginalKeeper(pasteboard: pasteboard)
-        let fastOnly = TwoTierEngine(fast: .changed(Data(repeating: 1, count: 20)), final: .unchanged(.alreadyOptimal))
+        let fastOnly = TwoTierEngine(fast: .changed(Data(repeating: 1, count: 20), transparent: false), final: .unchanged(.alreadyOptimal))
         _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: fastOnly, original: original, metadata: MetadataPolicy()).run(quality: .balanced)
 
         #expect(await original.restore())

@@ -11,8 +11,10 @@ public typealias MetadataPolicy = ScrunchDecoderProtocol.MetadataPolicy
 /// What optimizing one image gave.
 public enum OptimizeOutcome: Equatable, Sendable {
     /// A changed image in the same format, never larger: smaller, or the same size when only
-    /// metadata was blanked where it was.
-    case changed(Data)
+    /// metadata was blanked where it was. `transparent` when the image has a pixel that is not
+    /// fully opaque, so it cannot become a JPEG; never for a JPEG. The engine reads it from the
+    /// pixels it decodes anyway, so the app needs no decode of its own.
+    case changed(Data, transparent: Bool)
     /// An HDR JPEG with the metadata the policy removes blanked where it was, every other byte
     /// as it was. An HDR JPEG with nothing to remove comes back as `unchanged(.hdr)`.
     case hdrMetadataRemoved(Data)
@@ -82,8 +84,6 @@ public protocol Engine: Sendable {
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy
     ) async throws(EngineFailure) -> Data
-    /// Whether every pixel is opaque, so the image can become a JPEG without losing anything.
-    func isOpaque(_ image: Data) async throws(EngineFailure) -> Bool
     /// Decodes the first frame of an image to RGBA8.
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage
 }

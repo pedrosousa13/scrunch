@@ -1,9 +1,7 @@
 mod common;
 
 use common::{decode_rgb, fixture, ssimulacra2};
-use scrunch_engine::{
-    EngineError, ImageFormat, MetadataPolicy, OptimizeOptions, Quality, convert, is_opaque,
-};
+use scrunch_engine::{EngineError, ImageFormat, MetadataPolicy, OptimizeOptions, Quality, convert};
 
 fn options(quality: Quality) -> OptimizeOptions {
     OptimizeOptions {
@@ -163,23 +161,6 @@ fn a_gray_profile_on_colour_pixels_is_dropped() {
 
     assert_eq!(jpeg_components(&jpeg), 3);
     assert_eq!(jpeg_icc(&jpeg), None);
-}
-
-#[test]
-fn opacity_is_reported_without_converting() {
-    let transparent = png_with(png::ColorType::Rgba, &[255, 0, 0, 255, 0, 0, 0, 0], 2, None);
-    let opaque_rgba = png_with(
-        png::ColorType::Rgba,
-        &[255, 0, 0, 255, 0, 0, 0, 255],
-        2,
-        None,
-    );
-
-    assert!(!is_opaque(transparent).unwrap());
-    assert!(is_opaque(opaque_rgba).unwrap());
-    assert!(is_opaque(fixture("photo.png")).unwrap());
-    assert!(is_opaque(fixture("photo-12mp.jpg")).unwrap());
-    assert!(is_opaque(b"not an image".to_vec()).is_err());
 }
 
 /// A 16 × 8 PNG, red on the left and blue on the right, with a camera's EXIF that says to show it

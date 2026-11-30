@@ -51,7 +51,7 @@ import Testing
         try await withHistory { history in
             let pasteboard = FakePasteboard(png: Fixture.compressible)
             let fast = Data(repeating: 1, count: 20)
-            let engine = TwoTierEngine(fast: .changed(fast), final: .unchanged(.alreadyOptimal))
+            let engine = TwoTierEngine(fast: .changed(fast, transparent: false), final: .unchanged(.alreadyOptimal))
 
             _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy(), history: history).run(quality: .balanced)
             await history.finishWrites()

@@ -4,13 +4,12 @@
 
 use libfuzzer_sys::fuzz_target;
 use scrunch_engine::{
-    ImageFormat, MetadataPolicy, OptimizeOptions, Quality, convert, decode, is_opaque, optimize,
+    ImageFormat, MetadataPolicy, OptimizeOptions, Quality, convert, decode, optimize,
     optimize_fast,
 };
 
 fuzz_target!(|data: &[u8]| {
     let _ = decode(data.to_vec());
-    let _ = is_opaque(data.to_vec());
     // Smallest runs every path: validation, lossless, and the lossy search with its decoders.
     let options = OptimizeOptions {
         quality: Quality::Smallest,

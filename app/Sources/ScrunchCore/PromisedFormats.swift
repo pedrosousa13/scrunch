@@ -37,8 +37,8 @@ public struct PasteContext: Sendable {
 /// the copied type gets the optimized bytes, and any other type gets nothing, so the pasting app
 /// falls back to another type on the clipboard. A transparent PNG is never promised as a JPEG.
 ///
-/// `prepare()` starts the likely formats right after the copy, so most pastes are served from
-/// memory.
+/// `prepare()` starts the likely formats before the promise goes on the clipboard, so most
+/// pastes are served from memory.
 ///
 /// No deadlock: a paste blocks the thread AppKit calls in, often the main thread, but nothing
 /// that finishes a conversion needs that thread. Conversions run in detached tasks on the
@@ -136,6 +136,7 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
         for type in promisedTypes {
             _ = job(for: request(for: type, target: nil))
         }
+        // Measured in docs/benchmarks/2026-11-30-promised-formats.md: no other warming is needed.
         if !originalIsLosslessPNG, promisedTypes.contains(.png), (original?.count ?? .max) <= Self.losslessWarmLimit {
             _ = job(for: Request(type: .png, quality: .lossless))
         }
@@ -185,6 +186,12 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
 
     /// The clipboard moved on: stop conversions nobody will ask for, and free the images.
     public func pasteboardFinishedWithDataProvider(_ pasteboard: NSPasteboard) {
+        finish()
+    }
+
+    /// Stops every conversion and frees the images: the clipboard moved on, or the promise never
+    /// went on it.
+    public func finish() {
         let dropped = lock.withLock {
             defer { jobs = [:]; originalData = nil; optimizedData = nil }
             return jobs.values.compactMap(\.task)

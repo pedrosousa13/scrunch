@@ -73,6 +73,13 @@ public actor SystemPasteboard: Pasteboard {
                 if let value = item.data(forType: itemType) { copy.setData(value, forType: itemType) }
             }
             if isTarget {
+                // Every image type is promised, the copied type too, so its data lives only in
+                // this process until an app pastes. A crash or a force-quit before the first
+                // paste loses the image types; a normal quit resolves them (`resolvePromises`).
+                // A clipboard manager that reads every type right after this write locks in the
+                // formats for the app that is frontmost then: AppKit keeps the first bytes it
+                // gets. Each type that is not ready can block the reader up to
+                // `PasteContext.defaultWaitBudget`; warming starts before this write.
                 if let promise {
                     copy.setDataProvider(promise, forTypes: promise.promisedTypes.map { .init($0.rawValue) })
                 } else {
@@ -84,7 +91,6 @@ public actor SystemPasteboard: Pasteboard {
         }
         // Reading the items can run the source app's lazy data providers; check again.
         guard pasteboard.changeCount == changeCount, !Task.isCancelled else { return nil }
-        promise?.prepare()
         let written = pasteboard.clearContents()
         #if DEBUG
         afterClearing()
@@ -131,15 +137,31 @@ public actor SystemPasteboard: Pasteboard {
     }
 
     /// For quitting: puts every type Scrunch promised on the clipboard, with what is ready and
-    /// without waiting (the original bytes for the copied type at worst), so nothing is lost
+    /// without waiting (the optimized bytes for the copied type at worst), so nothing is lost
     /// when the app exits. Reading a promised type in this process makes AppKit ask the
     /// provider now and keep its answer.
+    ///
+    /// Called on the main thread, but it touches the pasteboard only on this actor's queue.
+    /// `NSPasteboard` is not documented as thread-safe: Apple's guidance for such objects is one
+    /// thread at a time, and a run of the optimizer can be writing on the queue as the app
+    /// quits. So this waits for whatever runs on the queue, then resolves what was promised.
+    /// That wait is usually short, but not always: `readImage` and `replaceImage` read the
+    /// source app's items, and an app that makes its data lazily can keep the queue waiting for
+    /// as long as it takes to answer, so quitting waits too. That is acceptable: a slow quit
+    /// only happens when another app is slow, and it is better than using the pasteboard from
+    /// two threads at once or exiting with the image types still promised. It cannot deadlock:
+    /// nothing that runs on the queue waits for the main thread. A promised type read on the
+    /// queue waits only on conversions in detached tasks, and Scrunch never reads its own
+    /// promises there (`readImage` and `readContents` check `currentWrite()`).
     public nonisolated func resolvePromises() {
-        guard let current = currentWrite() else { return }
-        current.promise.resolveWithWhatIsReady()
-        for item in pasteboard.pasteboardItems ?? [] where item.types.contains(.init(ClipboardPolicy.markerType)) {
-            for type in current.promise.promisedTypes {
-                _ = item.data(forType: .init(type.rawValue))
+        dispatchPrecondition(condition: .notOnQueue(queue))
+        queue.sync {
+            guard let current = currentWrite() else { return }
+            current.promise.resolveWithWhatIsReady()
+            for item in pasteboard.pasteboardItems ?? [] where item.types.contains(.init(ClipboardPolicy.markerType)) {
+                for type in current.promise.promisedTypes {
+                    _ = item.data(forType: .init(type.rawValue))
+                }
             }
         }
     }

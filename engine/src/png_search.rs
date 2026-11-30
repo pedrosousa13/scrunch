@@ -12,7 +12,9 @@ use quantette::{ImageRef, PaletteSize, Pipeline, QuantizeMethod};
 
 use crate::budget::{Deadline, timed};
 use crate::score::Scorer;
-use crate::{Candidate, DecodedImage, EngineError, PngFacts, Search, content, decode_png};
+use crate::{
+    Candidate, DecodedImage, EngineError, PngFacts, Search, content, decode_png, has_transparency,
+};
 
 /// oxipng preset for every output. Level 2 is oxipng's default balance of size and speed.
 const OXIPNG_LEVEL: u8 = 2;
@@ -54,6 +56,7 @@ pub(crate) fn optimize(
 ) -> Result<Search, EngineError> {
     let (decoded, facts) = decode_png(input)?;
     let content = content::classify(&decoded.rgba, 4, decoded.width, decoded.height);
+    let transparent = has_transparency(&decoded.rgba);
     let (lossless, lossy) = std::thread::scope(|scope| {
         let lossless = scope.spawn(|| lossless(input, deadline));
         let lossy = target.map(|target| lossy(input, decoded, &facts, target, deadline));
@@ -64,6 +67,7 @@ pub(crate) fn optimize(
     });
     let mut search = Search {
         content: Some(content),
+        transparent,
         ..Search::default()
     };
     for result in [lossless, lossy.unwrap_or(Ok(None))] {
@@ -78,12 +82,16 @@ pub(crate) fn optimize(
 /// The fast tier: one fast oxipng compression, lossless, with no quality search. Like
 /// [`optimize`], oxipng only sees bytes the pure-Rust decoder accepted.
 pub(crate) fn fast(input: &[u8]) -> Result<Search, EngineError> {
-    decode_png(input)?;
+    // The pixels are freed before oxipng runs.
+    let transparent = has_transparency(&decode_png(input)?.0.rgba);
     let mut opts = oxipng::Options::from_preset(FAST_OXIPNG_LEVEL);
     opts.deflater = oxipng::Deflater::Libdeflater {
         compression: FAST_DEFLATE_LEVEL,
     };
-    let mut search = Search::default();
+    let mut search = Search {
+        transparent,
+        ..Search::default()
+    };
     match oxipng::optimize_from_memory(input, &opts) {
         Ok(bytes) => search.candidates.push(Candidate {
             bytes,

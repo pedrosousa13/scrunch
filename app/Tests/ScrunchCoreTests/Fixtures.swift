@@ -11,6 +11,9 @@ enum Fixture {
     /// 256x192 JPEG saved at quality 100, with EXIF: shrinks at every lossy preset.
     static let photoJPEG = load("photo", "jpg")
 
+    /// 64x64 PNG saved by ImageIO, transparent but for a red square in the middle.
+    static let transparentPNG = drawTransparent()
+
     /// 2880x1800 screenshot-like PNG: its quality search runs the whole 1 s budget, in steps
     /// short enough to stop between (#28).
     static let screenshot = drawScreenshot(width: 2880, height: 1800)
@@ -41,6 +44,20 @@ enum Fixture {
     private static func load(_ name: String, _ ext: String = "png") -> Data {
         let url = Bundle.module.url(forResource: name, withExtension: ext, subdirectory: "Fixtures")!
         return try! Data(contentsOf: url)
+    }
+
+    private static func drawTransparent() -> Data {
+        let context = CGContext(
+            data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 16, y: 16, width: 32, height: 32))
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        precondition(CGImageDestinationFinalize(destination))
+        return data as Data
     }
 
     /// Text-like rows over a flat background with a gradient strip.

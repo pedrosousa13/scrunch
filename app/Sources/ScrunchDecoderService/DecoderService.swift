@@ -33,11 +33,11 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     public func optimize(
         _ image: Data, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        reply: @escaping @Sendable (Data?, String?, String?) -> Void
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         watched {
             guard let preset = QualityPreset(rawValue: quality) else {
-                reply(nil, nil, "unknown quality preset \(quality)")
+                reply(nil, false, nil, "unknown quality preset \(quality)")
                 return
             }
             do {
@@ -54,7 +54,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 defer { _ = searches.withLock { $0.removeValue(forKey: id) } }
                 Self.reply(try optimizeCancellable(input: image, options: options, cancellation: cancellation), reply)
             } catch {
-                reply(nil, nil, Self.message(error))
+                reply(nil, false, nil, Self.message(error))
             }
         }
     }
@@ -65,14 +65,14 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, String?, String?) -> Void
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         watched {
             do {
                 let metadata = Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
                 Self.reply(try ScrunchEngine.optimizeFast(input: image, metadata: metadata), reply)
             } catch {
-                reply(nil, nil, Self.message(error))
+                reply(nil, false, nil, Self.message(error))
             }
         }
     }
@@ -81,14 +81,15 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         ScrunchEngine.MetadataPolicy(removeLocation: removeLocation, keepOther: keepOther)
     }
 
-    /// Replies with the changed image, or with why the image stays as it is. An HDR JPEG whose
+    /// Replies with the changed image and whether it has transparent pixels, or with why the
+    /// image stays as it is (and `false`, as on errors: no image goes out). An HDR JPEG whose
     /// metadata was blanked comes with both: the image and the `hdr` or `hdrFlattened` reason.
-    private static func reply(_ result: OptimizeResult, _ reply: @Sendable (Data?, String?, String?) -> Void) {
+    private static func reply(_ result: OptimizeResult, _ reply: @Sendable (Data?, Bool, String?, String?) -> Void) {
         let reason = ScrunchDecoderProtocol.UnchangedReason(result.report.unchangedReason)
         if result.report.changed {
-            reply(result.bytes, [.hdr, .hdrFlattened].contains(reason) ? reason.rawValue : nil, nil)
+            reply(result.bytes, result.transparent, [.hdr, .hdrFlattened].contains(reason) ? reason.rawValue : nil, nil)
         } else {
-            reply(nil, reason.rawValue, nil)
+            reply(nil, false, reason.rawValue, nil)
         }
     }
 
@@ -118,16 +119,6 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 reply(try ScrunchEngine.convert(input: image, format: target, options: options), nil)
             } catch {
                 reply(nil, Self.message(error))
-            }
-        }
-    }
-
-    public func isOpaque(_ image: Data, reply: @escaping @Sendable (Bool, String?) -> Void) {
-        watched {
-            do {
-                reply(try ScrunchEngine.isOpaque(input: image), nil)
-            } catch {
-                reply(false, Self.message(error))
             }
         }
     }

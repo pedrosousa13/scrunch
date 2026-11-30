@@ -49,12 +49,21 @@ final class InProcessHelper: NSObject, NSXPCListenerDelegate, @unchecked Sendabl
         #expect(try await engine.decode(png) == engine.decode(Fixture.photoJPEG))
     }
 
-    @Test func reportsWhetherAnImageIsOpaque() async throws {
+    @Test func bothTiersReportWhetherAnImageHasTransparentPixels() async throws {
         let engine = InProcessHelper().engine()
 
-        #expect(try await engine.isOpaque(Fixture.compressible))
-        #expect(try await engine.isOpaque(Fixture.photoJPEG))
-        await #expect(throws: EngineFailure.self) { try await engine.isOpaque(Data("x".utf8)) }
+        for (png, transparent) in [(Fixture.transparentPNG, true), (Fixture.compressible, false)] {
+            let fast = try await engine.optimizeFast(png, metadata: MetadataPolicy())
+            let final = try await engine.optimize(png, quality: .lossless, metadata: MetadataPolicy())
+
+            for outcome in [fast, final] {
+                guard case let .changed(_, reported) = outcome else {
+                    Issue.record("expected a smaller PNG")
+                    continue
+                }
+                #expect(reported == transparent)
+            }
+        }
     }
 
     @Test func aConversionTheEngineRefusesFails() async {
@@ -95,7 +104,7 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimize(
         _ image: Data, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        reply: @escaping @Sendable (Data?, String?, String?) -> Void
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         answer(reply) {
             self.real.optimize(
@@ -110,7 +119,7 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, String?, String?) -> Void
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         answer(reply) {
             self.real.optimizeFast(image, removeLocation: removeLocation, keepOtherMetadata: keepOtherMetadata, reply: reply)
@@ -127,10 +136,6 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
                 keepOtherMetadata: keepOtherMetadata, reply: reply
             )
         }
-    }
-
-    func isOpaque(_ image: Data, reply: @escaping @Sendable (Bool, String?) -> Void) {
-        answer(reply) { self.real.isOpaque(image, reply: reply) }
     }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
@@ -169,7 +174,7 @@ extension XPCEngineTests {
     @Test func optimizeReturnsTheSmallerImageOrNilWhenItDoesNotShrink() async throws {
         let engine = InProcessHelper().engine()
 
-        guard case let .changed(smaller) = try await engine.optimize(Fixture.compressible, quality: .lossless, metadata: MetadataPolicy()) else {
+        guard case let .changed(smaller, _) = try await engine.optimize(Fixture.compressible, quality: .lossless, metadata: MetadataPolicy()) else {
             Issue.record("expected a smaller PNG")
             return
         }
@@ -189,7 +194,7 @@ extension XPCEngineTests {
     @Test func theFastTierShrinksAPNGLosslesslyAndLeavesAJPEG() async throws {
         let engine = InProcessHelper().engine()
 
-        guard case let .changed(smaller) = try await engine.optimizeFast(Fixture.compressible, metadata: MetadataPolicy()) else {
+        guard case let .changed(smaller, _) = try await engine.optimizeFast(Fixture.compressible, metadata: MetadataPolicy()) else {
             Issue.record("expected a smaller PNG")
             return
         }
@@ -202,8 +207,8 @@ extension XPCEngineTests {
     @Test func theMetadataSettingsReachTheEngine() async throws {
         let engine = InProcessHelper().engine()
 
-        guard case let .changed(fast) = try await engine.optimizeFast(Fixture.photoJPEG, metadata: MetadataPolicy()),
-              case let .changed(final) = try await engine.optimize(Fixture.photoJPEG, quality: .lossless, metadata: MetadataPolicy())
+        guard case let .changed(fast, _) = try await engine.optimizeFast(Fixture.photoJPEG, metadata: MetadataPolicy()),
+              case let .changed(final, _) = try await engine.optimize(Fixture.photoJPEG, quality: .lossless, metadata: MetadataPolicy())
         else {
             Issue.record("expected the EXIF to go")
             return
@@ -288,8 +293,8 @@ extension XPCEngineTests {
     @Test func theQualityPresetReachesTheEngine() async throws {
         let engine = InProcessHelper().engine()
 
-        guard case let .changed(lossless) = try await engine.optimize(Fixture.photoJPEG, quality: .lossless, metadata: Self.keepAll),
-              case let .changed(smallest) = try await engine.optimize(Fixture.photoJPEG, quality: .smallest, metadata: MetadataPolicy())
+        guard case let .changed(lossless, _) = try await engine.optimize(Fixture.photoJPEG, quality: .lossless, metadata: Self.keepAll),
+              case let .changed(smallest, _) = try await engine.optimize(Fixture.photoJPEG, quality: .smallest, metadata: MetadataPolicy())
         else {
             Issue.record("expected smaller JPEGs")
             return
@@ -400,10 +405,10 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimize(
         _ image: Data, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        reply: @escaping @Sendable (Data?, String?, String?) -> Void
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         _ = arrive()
-        reply(nil, UnchangedReason.alreadyOptimal.rawValue, nil)
+        reply(nil, false, UnchangedReason.alreadyOptimal.rawValue, nil)
     }
 
     func cancelOptimize(reply: @escaping @Sendable () -> Void) {
@@ -411,15 +416,10 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, String?, String?) -> Void
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         _ = arrive()
-        reply(nil, UnchangedReason.alreadyOptimal.rawValue, nil)
-    }
-
-    func isOpaque(_ image: Data, reply: @escaping @Sendable (Bool, String?) -> Void) {
-        _ = arrive()
-        reply(true, nil)
+        reply(nil, false, UnchangedReason.alreadyOptimal.rawValue, nil)
     }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
