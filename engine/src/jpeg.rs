@@ -1,16 +1,19 @@
-//! JPEG: decoding with the pure-Rust zune-jpeg, and re-encoding (jpegli, mozjpeg as fallback)
-//! at the lowest quality setting whose output meets the SSIMULACRA2 target.
+//! JPEG: decoding with the pure-Rust zune-jpeg, a lossless rewrite of the coefficients (mozjpeg),
+//! and re-encoding (jpegli, mozjpeg as fallback) at the lowest quality setting whose output
+//! meets the SSIMULACRA2 target.
 
 use zune_jpeg::JpegDecoder;
 use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 
+use std::time::Duration;
+
 use crate::budget::Deadline;
-use crate::jpeg_encode::{Image, encode};
+use crate::jpeg_encode::{Image, encode, transcode};
 use crate::quality_search;
 use crate::score::{Layout, Scorer};
-use crate::{EngineError, MAX_DIMENSION, Search, check_size, content};
+use crate::{Candidate, EngineError, MAX_DIMENSION, Search, check_size, content};
 
 /// The quality settings the search covers (libjpeg scale). Above 95 the files grow fast for
 /// little gain.
@@ -26,7 +29,8 @@ pub(crate) struct Jpeg {
     pub width: u32,
     pub height: u32,
     pub rgb: Vec<u8>,
-    /// The color model of the input. Gray, YCbCr and RGB re-encode; CMYK and YCCK do not.
+    /// The color model of the input. Gray, YCbCr and RGB re-encode; CMYK and YCCK are only
+    /// rewritten losslessly.
     pub input_colorspace: ColorSpace,
 }
 
@@ -66,14 +70,18 @@ pub(crate) fn decode_jpeg(input: &[u8]) -> Result<Jpeg, EngineError> {
     })
 }
 
-/// Searches jpegli quality settings for the smallest output that meets `target`.
+/// The smallest JPEG this input can become: the lossless rewrite, and the smallest output of
+/// the quality search that meets `target`.
+///
+/// The rewrite ([`transcode`]) keeps the DCT coefficients, so its pixels are identical and it
+/// is a candidate at every preset, Lossless included. A rewrite that fails is left out; the
+/// input then stays as it is unless the search finds something.
 ///
 /// The search bisects for the lowest quality that passes; lower quality means a smaller file.
-/// When the top of the range fails, nothing passes and the JPEG is already optimal. An encode
-/// that fails in both jpegli and mozjpeg stops the search and is reported.
+/// When the top of the range fails, nothing passes. An encode that fails in both jpegli and
+/// mozjpeg stops the search and is reported.
 ///
-/// Lossless returns nothing: rewriting a JPEG without decoding it (jpegtran-style) is #30.
-/// CMYK and YCCK input returns nothing too: re-encoding them as RGB would change their colors.
+/// CMYK and YCCK input gets the rewrite only: re-encoding them as RGB would change their colors.
 pub(crate) fn optimize(
     input: &[u8],
     target: Option<f64>,
@@ -81,32 +89,40 @@ pub(crate) fn optimize(
 ) -> Result<Search, EngineError> {
     let jpeg = decode_jpeg(input)?;
     let content = Some(content::classify(&jpeg.rgb, 3, jpeg.width, jpeg.height));
-    let gray = match jpeg.input_colorspace {
-        ColorSpace::Luma => true,
-        ColorSpace::YCbCr | ColorSpace::RGB => false,
-        _ => {
-            return Ok(Search {
-                content,
-                ..Search::default()
-            });
-        }
-    };
     let segments = crate::metadata::jpeg_metadata_segments(input);
-    let profile = icc_profile(&segments);
-    let found = match target {
-        Some(target) => search(
-            &jpeg.rgb,
-            jpeg.width,
-            jpeg.height,
-            gray,
-            &segments,
-            profile.as_deref(),
-            target,
-            input.len(),
-            deadline,
-        ),
-        None => Search::default(),
+    let rewrite = deadline
+        .allows(Duration::ZERO)
+        .then(|| transcode(input, &segments))
+        .and_then(Result::ok)
+        .map(|bytes| Candidate {
+            bytes,
+            score: 100.0,
+        });
+    let gray = match jpeg.input_colorspace {
+        ColorSpace::Luma => Some(true),
+        ColorSpace::YCbCr | ColorSpace::RGB => Some(false),
+        _ => None,
     };
+    let mut found = match (gray, target) {
+        (Some(gray), Some(target)) => {
+            let profile = icc_profile(&segments);
+            // A lossy output no smaller than the rewrite is of no use.
+            let size_limit = rewrite.as_ref().map_or(input.len(), |c| c.bytes.len());
+            search(
+                &jpeg.rgb,
+                jpeg.width,
+                jpeg.height,
+                gray,
+                &segments,
+                profile.as_deref(),
+                target,
+                size_limit,
+                deadline,
+            )
+        }
+        _ => Search::default(),
+    };
+    found.candidates.extend(rewrite);
     Ok(Search { content, ..found })
 }
 
@@ -200,10 +216,16 @@ mod tests {
         std::fs::read(path).unwrap()
     }
 
-    /// Runs `optimize` on the photo at Smallest with the given encoders failing.
-    fn optimize_with_failing(jpegli: bool, mozjpeg: bool) -> (crate::OptimizeResult, usize, usize) {
+    /// Runs `optimize` on the photo at Smallest with the given encoders failing, and the
+    /// lossless rewrite when `rewrite` fails.
+    fn optimize_with_failing(
+        jpegli: bool,
+        mozjpeg: bool,
+        rewrite: bool,
+    ) -> (crate::OptimizeResult, usize, usize) {
         let _lock = hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner());
         hooks::set_failing(jpegli, mozjpeg);
+        hooks::set_transcode_failing(rewrite);
         let options = OptimizeOptions {
             quality: Quality::Smallest,
             time_budget_ms: None,
@@ -220,7 +242,7 @@ mod tests {
 
     #[test]
     fn when_jpegli_fails_mozjpeg_encodes_an_output_that_meets_the_target() {
-        let (result, jpegli, mozjpeg) = optimize_with_failing(true, false);
+        let (result, jpegli, mozjpeg) = optimize_with_failing(true, false, false);
 
         assert!(result.report.changed);
         assert!(result.report.score >= crate::SMALLEST_SCORE);
@@ -232,18 +254,18 @@ mod tests {
 
     #[test]
     fn jpegli_is_used_while_it_works() {
-        let (result, jpegli, mozjpeg) = optimize_with_failing(false, false);
+        let (result, jpegli, mozjpeg) = optimize_with_failing(false, false, false);
 
         assert!(result.report.changed);
         assert!(jpegli > 0);
         assert_eq!(mozjpeg, 0);
     }
 
-    /// At a target of 90 the photo only passes at qualities whose output is larger than the input.
-    /// The search stops at the first failing quality that is no smaller than the input (91,
-    /// after 95, 63, 79 and 87) instead of bisecting on to 93.
+    /// At a target of 90 the photo only passes at qualities whose output is larger than the
+    /// lossless rewrite. The search stops at the first failing quality that is no smaller than
+    /// the rewrite (87, after 95, 63 and 79) instead of bisecting on, and the rewrite wins.
     #[test]
-    fn the_search_stops_once_a_failing_output_is_no_smaller_than_the_input() {
+    fn the_search_stops_once_a_failing_output_is_no_smaller_than_the_rewrite() {
         let _lock = hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner());
         hooks::set_failing(false, false);
         let options = OptimizeOptions {
@@ -254,21 +276,120 @@ mod tests {
 
         let result = optimize(photo(), options).unwrap();
 
-        assert_eq!(
-            result.report.unchanged_reason,
-            Some(UnchangedReason::AlreadyOptimal)
-        );
-        assert_eq!(hooks::encodes(Encoder::Jpegli), 5);
+        assert!(result.report.changed);
+        assert_eq!(result.report.score, 100.0);
+        assert!(pixels(&result.bytes) == pixels(&photo()));
+        assert_eq!(hooks::encodes(Encoder::Jpegli), 4);
     }
 
     #[test]
-    fn when_both_encoders_fail_the_input_comes_back_and_says_so() {
-        let (result, _, _) = optimize_with_failing(true, true);
+    fn when_both_encoders_and_the_rewrite_fail_the_input_comes_back_and_says_so() {
+        let (result, _, _) = optimize_with_failing(true, true, true);
 
         assert_eq!(result.bytes, photo());
         assert_eq!(
             result.report.unchanged_reason,
             Some(UnchangedReason::EncodeFailed)
         );
+    }
+
+    fn at(quality: Quality) -> crate::OptimizeResult {
+        let options = OptimizeOptions {
+            quality,
+            time_budget_ms: None,
+            metadata: KEEP_ALL,
+        };
+        optimize(photo(), options).unwrap()
+    }
+
+    fn pixels(jpeg: &[u8]) -> Vec<u8> {
+        super::decode_jpeg(jpeg).unwrap().rgb
+    }
+
+    #[test]
+    fn lossless_rewrites_the_photo_smaller_with_the_same_pixels() {
+        let _lock = hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        hooks::set_failing(false, false);
+
+        let result = at(Quality::Lossless);
+
+        assert!(result.report.changed);
+        assert!(result.bytes.len() < photo().len());
+        assert_eq!(result.report.score, 100.0);
+        assert!(pixels(&result.bytes) == pixels(&photo()));
+        assert_eq!(hooks::encodes(Encoder::Jpegli), 0);
+    }
+
+    /// The rewrite keeps the metadata segments the lossy encoders copy.
+    #[test]
+    fn the_rewrite_keeps_the_metadata_the_lossy_output_keeps() {
+        let _lock = hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        hooks::set_failing(false, false);
+        let segments = crate::metadata::jpeg_metadata_segments;
+
+        let lossless = at(Quality::Lossless);
+        let lossy = at(Quality::Smallest);
+
+        assert!(!segments(&lossless.bytes).is_empty());
+        assert_eq!(segments(&lossless.bytes), segments(&lossy.bytes));
+    }
+
+    #[test]
+    fn when_the_rewrite_fails_lossless_returns_the_input_as_before() {
+        let _lock = hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        hooks::set_failing(false, false);
+        hooks::set_transcode_failing(true);
+
+        let result = at(Quality::Lossless);
+        hooks::set_failing(false, false);
+
+        assert_eq!(result.bytes, photo());
+        assert_eq!(
+            result.report.unchanged_reason,
+            Some(UnchangedReason::AlreadyOptimal)
+        );
+    }
+
+    /// The presets keep the smaller of the rewrite and the search's output. On the photo,
+    /// Balanced only passes at outputs larger than the rewrite, so the rewrite wins; Smallest
+    /// finds a smaller one.
+    #[test]
+    fn balanced_and_smallest_keep_the_smaller_of_the_rewrite_and_the_search() {
+        let _lock = hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        hooks::set_failing(false, false);
+        let rewrite = at(Quality::Lossless).bytes;
+
+        let balanced = at(Quality::Balanced);
+        let smallest = at(Quality::Smallest);
+
+        assert_eq!(balanced.bytes, rewrite);
+        assert_eq!(balanced.report.score, 100.0);
+        assert!(smallest.bytes.len() < rewrite.len());
+        assert!(smallest.report.score < 100.0);
+    }
+
+    /// A CMYK JPEG is not re-encoded (its colors would change) but is rewritten: the same
+    /// coefficients decode to the same colors, at every preset.
+    #[test]
+    fn a_cmyk_jpeg_gets_only_the_rewrite() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/cmyk.jpg");
+        let input = std::fs::read(path).unwrap();
+        let _lock = hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        hooks::set_failing(false, false);
+
+        for quality in [Quality::Lossless, Quality::Smallest] {
+            let options = OptimizeOptions {
+                quality,
+                time_budget_ms: None,
+                metadata: KEEP_ALL,
+            };
+            let result = optimize(input.clone(), options).unwrap();
+
+            assert!(result.report.changed, "{quality:?}");
+            assert!(result.bytes.len() < input.len(), "{quality:?}");
+            assert_eq!(result.report.score, 100.0, "{quality:?}");
+            assert!(pixels(&result.bytes) == pixels(&input), "{quality:?}");
+        }
+        assert_eq!(hooks::encodes(Encoder::Jpegli), 0);
     }
 }

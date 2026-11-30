@@ -288,14 +288,17 @@ extension XPCEngineTests {
     @Test func theQualityPresetReachesTheEngine() async throws {
         let engine = InProcessHelper().engine()
 
-        let lossless = try await engine.optimize(Fixture.photoJPEG, quality: .lossless, metadata: Self.keepAll)
-        guard case let .changed(smallest) = try await engine.optimize(Fixture.photoJPEG, quality: .smallest, metadata: MetadataPolicy()) else {
-            Issue.record("expected a smaller JPEG")
+        guard case let .changed(lossless) = try await engine.optimize(Fixture.photoJPEG, quality: .lossless, metadata: Self.keepAll),
+              case let .changed(smallest) = try await engine.optimize(Fixture.photoJPEG, quality: .smallest, metadata: MetadataPolicy())
+        else {
+            Issue.record("expected smaller JPEGs")
             return
         }
 
-        #expect(lossless == .unchanged(.alreadyOptimal))  // JPEG has no lossless path yet (#30).
-        #expect(smallest.count < Fixture.photoJPEG.count)
+        // Lossless rewrites the JPEG with the same pixels (#30); Smallest re-encodes it smaller.
+        #expect(lossless.count < Fixture.photoJPEG.count)
+        #expect(try await engine.decode(lossless) == engine.decode(Fixture.photoJPEG))
+        #expect(smallest.count < lossless.count)
         #expect(smallest.starts(with: [0xFF, 0xD8, 0xFF]))
     }
 }

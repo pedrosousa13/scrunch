@@ -22,8 +22,9 @@ fast-ssim2 = { version = "0.9.1", features = ["rayon"] }
 image-webp = "=0.2.4"
 # The WebP encoder (ADR-0001). libwebp is only used to encode: nothing it decodes reaches it.
 libwebp-sys = "=0.14.4"
-# Builds libjpeg (mozjpeg) for the fallback encoder. Rust never calls it: csrc/mozjpeg_shim.c
-# does. No unwinding: the shim handles errors with setjmp/longjmp.
+# Builds libjpeg (mozjpeg) for the fallback encoder and the lossless JPEG rewrite (#30). Rust
+# never calls it: csrc/mozjpeg_shim.c does. No unwinding: the shim handles errors with
+# setjmp/longjmp.
 mozjpeg-sys = { version = "2.2.3", default-features = false, features = ["with_simd"] }
 oxipng = { version = "10.2.1", default-features = false, features = ["parallel"] }
 png = "0.18.1"
