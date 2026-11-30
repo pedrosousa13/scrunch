@@ -29,6 +29,9 @@ public actor HistoryStore {
     private var loaded: [HistoryEntry]?
     /// The last write `recordLater` started; each one waits for the one before.
     private let writes = Mutex<Task<Void, Never>?>(nil)
+    /// Retention is Off, so `recordLater` hands out no id. Mirrors `limits.retention == .off`
+    /// because `recordLater` is nonisolated and cannot read `limits`.
+    private let isOff: Mutex<Bool>
 
     /// Cheap: reads nothing. The first use reads the index and applies retention, so retention
     /// also applies at launch.
@@ -38,6 +41,7 @@ public actor HistoryStore {
         self.directory = directory
         self.limits = limits
         self.now = now
+        isOff = Mutex(limits.retention == .off)
     }
 
     /// Deletes, from disk, what expired since the last call, then lists every kept entry,
@@ -50,18 +54,24 @@ public actor HistoryStore {
 
     /// Stores a run that shrank the clipboard without making the caller wait for the disk, so a
     /// run's result shows at once (ADR-0002). Writes happen in order; `finishWrites` waits for them.
+    /// Returns the id the entry will have, for `entry(_:)`; nil with retention Off.
+    @discardableResult
     public nonisolated func recordLater(
         original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset
-    ) {
+    ) -> HistoryEntry.ID? {
+        guard !isOff.withLock({ $0 }) else { return nil }
+        let id = UUID()
         writes.withLock { last in
             let previous = last
             last = Task {
                 await previous?.value
                 await self.record(
-                    original: original, originalType: originalType, optimized: optimized, optimizedType: optimizedType, preset: preset
+                    original: original, originalType: originalType, optimized: optimized, optimizedType: optimizedType, preset: preset,
+                    id: id
                 )
             }
         }
+        return id
     }
 
     /// Returns once every write `recordLater` started so far is on disk.
@@ -69,15 +79,27 @@ public actor HistoryStore {
         await writes.withLock { $0 }?.value
     }
 
+    /// The entry `recordLater` returned `id` for, once its write is on disk; nil when it is not in
+    /// History: never written, deleted, cleared or pruned. Deletes nothing: only a prune does.
+    public nonisolated func entry(_ id: HistoryEntry.ID) async -> HistoryEntry? {
+        await finishWrites()
+        return await listed(id)
+    }
+
+    private func listed(_ id: HistoryEntry.ID) -> HistoryEntry? {
+        load().first { $0.id == id }
+    }
+
     /// Stores a run that shrank the clipboard. With retention Off, writes nothing and returns nil.
     @discardableResult
     public func record(
-        original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset
+        original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
+        id: HistoryEntry.ID = UUID()
     ) -> HistoryEntry? {
         var entries = load()
         guard limits.retention != .off else { return nil }
         let entry = HistoryEntry(
-            id: UUID(), date: now(), preset: preset, originalType: originalType, originalSize: original.count,
+            id: id, date: now(), preset: preset, originalType: originalType, originalSize: original.count,
             optimizedType: optimizedType, optimizedSize: optimized.count
         )
         do {
@@ -108,6 +130,7 @@ public actor HistoryStore {
     @discardableResult
     public func apply(_ limits: HistoryLimits) -> [HistoryEntry] {
         self.limits = limits
+        isOff.withLock { $0 = limits.retention == .off }
         return pruneAndList()
     }
 

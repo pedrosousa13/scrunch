@@ -4,8 +4,9 @@ import ScrunchDecoderProtocol
 public enum ClipboardOutcome: Equatable, Sendable {
     /// The clipboard holds a changed image: smaller, or the same size with metadata blanked.
     /// `before` is the size of the original copy and `after` the size at the end of the run:
-    /// with two tiers (#28), the final result, never both.
-    case replaced(before: Int, after: Int)
+    /// with two tiers (#28), the final result, never both. `historyEntry` is the id of the
+    /// History entry the run records; nil without History or with History Off.
+    case replaced(before: Int, after: Int, historyEntry: HistoryEntry.ID? = nil)
     /// The clipboard holds the HDR image with the metadata the policy removes blanked where it
     /// was, the same size, every other byte as it was.
     case hdrMetadataRemoved(size: Int)
@@ -25,6 +26,13 @@ public enum ClipboardOutcome: Equatable, Sendable {
     case failed(reason: String)
     /// macOS denies Scrunch clipboard access (Always Deny); nothing was read.
     case accessDenied
+}
+
+extension ClipboardOutcome {
+    /// The History entry the run records; nil when it records none.
+    public var historyEntry: HistoryEntry.ID? {
+        if case let .replaced(_, _, entry) = self { entry } else { nil }
+    }
 }
 
 /// Optimizes the PNG or JPEG on a pasteboard in place, keeping its format. Neither the pasteboard work nor the engine runs
@@ -104,10 +112,10 @@ public struct ClipboardOptimizer: Sendable {
         /// The run ends with `written` on the clipboard: records it in History, without waiting
         /// for the disk.
         func replaced(by written: Data) -> ClipboardOutcome {
-            history?.recordLater(
+            let entry = history?.recordLater(
                 original: input, originalType: image.type, optimized: written, optimizedType: image.type, preset: quality
             )
-            return .replaced(before: input.count, after: written.count)
+            return .replaced(before: input.count, after: written.count, historyEntry: entry)
         }
 
         /// Writes `data` over what the clipboard holds now; returns the new change count, or nil

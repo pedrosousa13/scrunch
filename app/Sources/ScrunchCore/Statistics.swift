@@ -18,7 +18,7 @@ public struct Statistics: @unchecked Sendable {
     /// Counts a run that shrank the clipboard image, from the hotkey or automatic mode. Other
     /// outcomes count nothing.
     public func record(_ outcome: ClipboardOutcome) {
-        guard case let .replaced(before, after) = outcome else { return }
+        guard case let .replaced(before, after, _) = outcome else { return }
         defaults.set(imagesOptimized + 1, forKey: Self.imagesOptimizedKey)
         defaults.set(bytesSaved + before - after, forKey: Self.bytesSavedKey)
     }

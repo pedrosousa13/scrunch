@@ -1,3 +1,4 @@
+import Foundation
 import ScrunchCore
 import Testing
 
@@ -77,4 +78,62 @@ import Testing
 
         #expect(capsule?.accessibilityLabel == "Skipped: Figma rule")
     }
+
+    /// Compare (#51) opens the History entry of the run the capsule shows, never another one.
+    @Test func aShrunkCapsuleOffersCompareForItsRunsEntryOnly() async throws {
+        try await withHistory { history in
+            let run = try #require(recordRun(history))
+            let later = try #require(recordRun(history))
+
+            #expect(await ResultCapsule.compare(shrunk(run), in: history) == run)
+            #expect(await ResultCapsule.compare(shrunk(later), in: history) == later)
+        }
+    }
+
+    /// Deleted, cleared or pruned, or never written.
+    @Test func aShrunkCapsuleWhoseEntryIsGoneOffersNoCompare() async throws {
+        try await withHistory { history in
+            let run = try #require(recordRun(history))
+            await history.delete(try #require(await history.entry(run)))
+
+            #expect(await ResultCapsule.compare(shrunk(run), in: history) == nil)
+            #expect(await ResultCapsule.compare(shrunk(UUID()), in: history) == nil)
+        }
+    }
+
+    /// With History Off the run records no entry.
+    @Test func aShrunkCapsuleWithoutAnEntryOffersNoCompare() async throws {
+        try await withHistory { history in
+            _ = recordRun(history)
+
+            #expect(await ResultCapsule.compare(.replaced(before: 2_400_000, after: 380_000), in: history) == nil)
+        }
+    }
+
+    @Test func otherCapsulesOfferNoCompare() async throws {
+        try await withHistory { history in
+            let run = try #require(recordRun(history))
+            // Same size: no capsule shows.
+            let outcome = ClipboardOutcome.replaced(before: 1_000, after: 1_000, historyEntry: run)
+
+            #expect(await ResultCapsule.compare(outcome, in: history) == nil)
+            for outcome: ClipboardOutcome in [.unchanged(size: 512_000, reason: .alreadyOptimal), .skipped(.noImage), .hdrFlattened(size: 1)] {
+                #expect(await ResultCapsule.compare(outcome, in: history) == nil, "\(outcome)")
+            }
+        }
+    }
+}
+
+private func shrunk(_ run: HistoryEntry.ID) -> ClipboardOutcome {
+    .replaced(before: 2_400_000, after: 380_000, historyEntry: run)
+}
+
+private func withHistory(_ body: (HistoryStore) async throws -> Void) async rethrows {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "scrunch-history-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try await body(HistoryStore(directory: directory, limits: HistoryLimits(retention: .sevenDays, maximumSize: 500_000_000)))
+}
+
+private func recordRun(_ history: HistoryStore) -> HistoryEntry.ID? {
+    history.recordLater(original: Data(count: 1_000), originalType: .png, optimized: Data(count: 200), optimizedType: .png, preset: .balanced)
 }

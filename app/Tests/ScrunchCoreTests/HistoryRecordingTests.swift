@@ -17,7 +17,7 @@ import Testing
                 .run(quality: .smallest)
             await history.finishWrites()
 
-            guard case let .replaced(before, after) = outcome else {
+            guard case let .replaced(before, after, _) = outcome else {
                 Issue.record("expected a shrink, got \(outcome)")
                 return
             }
@@ -30,6 +30,23 @@ import Testing
             #expect(entry.preset == .smallest)
             #expect(await history.originalData(of: entry) == Fixture.compressible)
             #expect(await history.optimizedData(of: entry) == pasteboard.png)
+        }
+    }
+
+    /// The capsule's Compare (#51) opens the entry of the run it shows.
+    @Test func aRunThatShrinksTheClipboardNamesTheEntryItRecords() async throws {
+        try await withHistory { history in
+            let pasteboard = FakePasteboard(png: Fixture.compressible)
+            _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), metadata: MetadataPolicy(), history: history)
+                .run(quality: .balanced)
+
+            let outcome = await ClipboardOptimizer(pasteboard: FakePasteboard(png: Fixture.compressible), engine: LocalEngine(), metadata: MetadataPolicy(), history: history)
+                .run(quality: .smallest)
+
+            let id = try #require(outcome.historyEntry, "expected a shrink that names its entry, got \(outcome)")
+            let entry = try #require(await history.entry(id))
+            #expect(entry.preset == .smallest)
+            #expect(await history.pruneAndList().first == entry)
         }
     }
 

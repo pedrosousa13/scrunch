@@ -157,7 +157,10 @@ final class AppModel {
     /// While an original is kept, checks the change count, even with automatic mode paused, so
     /// the original leaves memory soon after the next copy.
     @ObservationIgnored private let originalTimer = DispatchPollTimer(interval: .seconds(1), leeway: .milliseconds(500))
-    @ObservationIgnored private lazy var capsule = ResultCapsulePresenter { [weak self] in self?.restoreOriginal() }
+    @ObservationIgnored private lazy var capsule = ResultCapsulePresenter(
+        undo: { [weak self] in self?.restoreOriginal() },
+        compareEntry: { [history] in await ResultCapsule.compare($0, in: history) }
+    )
     @ObservationIgnored private var watcher: ClipboardWatcher?
     @ObservationIgnored private weak var settingsWindow: NSWindow?
     @ObservationIgnored private var settingsWindowObservers: [any NSObjectProtocol] = []
@@ -396,7 +399,7 @@ final class AppModel {
         imagesOptimized = statistics.imagesOptimized
         bytesSaved = statistics.bytesSaved
         if showResultCapsule, let content = ResultCapsule(outcome) {
-            capsule.show(content, underMenuBarIcon: icons.showsMenuBarIcon)
+            capsule.show(content, of: outcome, underMenuBarIcon: icons.showsMenuBarIcon)
         }
         refreshRestore()
         if case .replaced = outcome { refreshHistory() }
@@ -433,6 +436,8 @@ final class AppModel {
         historyUpdate = Task { [history] in
             await previous?.value
             historyEntries = await change(history)
+            // A deleted, cleared or pruned entry takes Compare off the capsule.
+            capsule.checkCompare()
         }
     }
 

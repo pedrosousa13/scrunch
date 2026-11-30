@@ -10,25 +10,33 @@ final class ResultCapsulePresenter {
     /// How long the capsule stays: the one duration the design note sets.
     private static let shownFor: Duration = .seconds(2)
     /// Room for the capsule and the drop, centered under the icon.
-    private static let panelSize = CGSize(width: 360, height: 56)
+    private static let panelSize = CGSize(width: 420, height: 56)
 
     private let state = CapsuleState()
     private let undo: () -> Void
+    /// The History entry Compare opens for a run, once its write is on disk; nil when it is not
+    /// in History: `ResultCapsule.compare`.
+    private let compareEntry: (ClipboardOutcome) async -> HistoryEntry.ID?
     private var panel: NSPanel?
     private var hideTask: Task<Void, Never>?
 
-    init(undo: @escaping () -> Void) {
+    init(undo: @escaping () -> Void, compareEntry: @escaping (ClipboardOutcome) async -> HistoryEntry.ID?) {
         self.undo = undo
+        self.compareEntry = compareEntry
     }
 
-    /// With the menu bar icon hidden (#23), the capsule shows where the icon would be.
-    func show(_ content: ResultCapsule, underMenuBarIcon: Bool) {
+    /// `outcome` is the run the capsule shows. With the menu bar icon hidden (#23), the capsule
+    /// shows where the icon would be.
+    func show(_ content: ResultCapsule, of outcome: ClipboardOutcome, underMenuBarIcon: Bool) {
         let panel = panel ?? makePanel()
         self.panel = panel
         panel.setFrameOrigin(Self.origin(underMenuBarIcon: underMenuBarIcon))
         panel.orderFrontRegardless()
         state.content = content
+        state.outcome = outcome
+        state.compareEntryID = nil
         withAnimation { state.isShown = true }
+        checkCompare()
         NSAccessibility.post(
             element: NSApp as Any, notification: .announcementRequested,
             userInfo: [.announcement: content.accessibilityLabel, .priority: NSAccessibilityPriorityLevel.high.rawValue]
@@ -43,6 +51,17 @@ final class ResultCapsulePresenter {
             state.isShown = false
         } completion: { [weak self] in
             if self?.state.isShown == false { self?.panel?.orderOut(nil) }
+        }
+    }
+
+    /// Shows Compare once the run's entry is in History, and hides it when the entry goes. Called
+    /// on show and after each History change while the capsule shows.
+    func checkCompare() {
+        guard state.isShown, let outcome = state.outcome, outcome.historyEntry != nil else { return }
+        Task { [weak self, compareEntry] in
+            let id = await compareEntry(outcome)
+            guard let self, state.outcome == outcome, state.compareEntryID != id else { return }
+            withAnimation { state.compareEntryID = id }
         }
     }
 
@@ -83,7 +102,8 @@ final class ResultCapsulePresenter {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.contentView = NSHostingView(
             rootView: ResultCapsuleView(
-                state: state, undo: undo, hover: { [weak self] in self?.hover($0) }, focus: { [weak self] in self?.focus($0) }
+                state: state, undo: undo, dismiss: { [weak self] in self?.hide() },
+                hover: { [weak self] in self?.hover($0) }, focus: { [weak self] in self?.focus($0) }
             )
         )
         return panel
@@ -107,6 +127,10 @@ final class ResultCapsulePresenter {
 @Observable
 private final class CapsuleState {
     var content: ResultCapsule?
+    /// The run the capsule shows.
+    var outcome: ClipboardOutcome?
+    /// The History entry of the run, once found: Compare shows while it is set.
+    var compareEntryID: HistoryEntry.ID?
     var isShown = false
     var isHovered = false
     var isFocused = false
@@ -117,13 +141,16 @@ private final class CapsuleState {
 private struct ResultCapsuleView: View {
     let state: CapsuleState
     let undo: () -> Void
+    /// Hides the capsule.
+    let dismiss: () -> Void
     let hover: (Bool) -> Void
     let focus: (Bool) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openWindow) private var openWindow
     @AccessibilityFocusState private var focused: Part?
 
     /// The parts of the capsule VoiceOver can focus.
-    private enum Part { case result, undo }
+    private enum Part { case result, undo, compare }
 
     var body: some View {
         VStack {
@@ -150,6 +177,21 @@ private struct ResultCapsuleView: View {
                         .accessibilityFocused($focused, equals: .result)
                     CapsuleButton(title: "Undo", action: undo)
                         .accessibilityFocused($focused, equals: .undo)
+                    // For a run History records, Compare's room is kept from the start and the
+                    // button shows there once its entry is found, so Undo never moves.
+                    if state.outcome?.historyEntry != nil {
+                        let id = state.compareEntryID
+                        CapsuleButton(title: "Compare") {
+                            guard let id else { return }
+                            dismiss()
+                            openWindow.compare(id)
+                        }
+                        .opacity(id == nil ? 0 : 1)
+                        .disabled(id == nil)
+                        .allowsHitTesting(id != nil)
+                        .accessibilityHidden(id == nil)
+                        .accessibilityFocused($focused, equals: .compare)
+                    }
                 case let .alreadyOptimal(size):
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Image(systemName: "checkmark")
@@ -229,7 +271,7 @@ struct ShrunkSizes: View {
     }
 }
 
-/// A button in the capsule: Undo.
+/// A button in the capsule: Undo or Compare.
 struct CapsuleButton: View {
     let title: String
     let action: () -> Void
