@@ -14,6 +14,16 @@ struct ScrunchApp: App {
         Settings {
             SettingsView(model: model)
         }
+
+        Window("History", id: HistoryView.windowID) {
+            HistoryView(model: model)
+        }
+        .defaultSize(width: 560, height: 520)
+
+        WindowGroup("Compare", id: CompareView.windowID, for: HistoryEntry.ID.self) { $id in
+            CompareView(model: model, entryID: id)
+        }
+        .windowResizability(.contentSize)
     }
 }
 
@@ -57,12 +67,35 @@ final class AppModel {
     /// Whether Restore Original can put the last original back: only until the next copy.
     /// Checked after each run and when the menu opens.
     private(set) var canRestore = false
+    /// Settings > Advanced: how long History keeps an entry. Applies at once, deleting what expired.
+    var historyRetention: HistoryRetention {
+        didSet {
+            settings.historyRetention = historyRetention
+            applyHistoryLimits()
+        }
+    }
+    /// Settings > Advanced: how much image data History keeps. Applies at once, oldest first.
+    var historyMaximumSize: HistoryMaximumSize {
+        didSet {
+            settings.historyMaximumSize = historyMaximumSize
+            applyHistoryLimits()
+        }
+    }
+    /// History, newest first. Recent shows the first three.
+    private(set) var historyEntries: [HistoryEntry] = []
     /// Lifetime totals, from `Statistics`.
     private(set) var imagesOptimized = 0
     private(set) var bytesSaved = 0
     @ObservationIgnored private let settings = ScrunchCore.Settings()
     @ObservationIgnored private let statistics = Statistics()
     @ObservationIgnored private let gate = RunGate()
+    /// On disk in the app's sandbox container; never uploaded, synced or logged.
+    @ObservationIgnored private let history: HistoryStore
+    /// The last History change or read. Each one waits for the one before, so a stale list
+    /// never overwrites a newer one (a deleted row never comes back).
+    @ObservationIgnored private var historyUpdate: Task<Void, Never>?
+    /// Prunes History every hour, so expired images leave the disk on a quiet day too.
+    @ObservationIgnored private let historyPruneTimer = DispatchPollTimer(interval: .seconds(3_600), leeway: .seconds(60))
     @ObservationIgnored private let pasteboard = SystemPasteboard()
     /// Clipboard bytes are parsed only in the sandboxed decoder helper, never in the app.
     @ObservationIgnored private let engine = XPCEngine()
@@ -81,6 +114,12 @@ final class AppModel {
         pasteTargetFormats = settings.pasteTargetFormats
         appRules = settings.appRules
         showResultCapsule = settings.showResultCapsule
+        historyRetention = settings.historyRetention
+        historyMaximumSize = settings.historyMaximumSize
+        history = HistoryStore(
+            directory: URL.applicationSupportDirectory.appending(path: "History", directoryHint: .isDirectory),
+            limits: HistoryLimits(retention: settings.historyRetention, maximumSize: settings.historyMaximumSize)
+        )
         imagesOptimized = statistics.imagesOptimized
         bytesSaved = statistics.bytesSaved
         let registrar = GlobalHotkey()
@@ -96,8 +135,9 @@ final class AppModel {
                 return self?.pasteAccess.canRead ?? false
             },
             frontmostApp: { NSWorkspace.shared.frontmostApplication?.bundleIdentifier },
-            run: { [pasteboard, engine, settings, original] sourceApp in
-                await Self.optimizer(pasteboard, engine, settings, original)
+            run: { [pasteboard, engine, settings, original, history] sourceApp in
+                // The source app picks the rule only; it never reaches History.
+                await Self.optimizer(pasteboard, engine, settings, original, history)
                     .runAutomatic(sourceApp: sourceApp, rules: ClipboardRules(apps: settings.appRules), quality: settings.quality)
             },
             onOutcome: { [weak self] outcome in
@@ -138,6 +178,9 @@ final class AppModel {
             }
         }
         updateWatcher()
+        // The first look at History applies retention: expired entries go at launch.
+        refreshHistory()
+        historyPruneTimer.start { [weak self] in self?.refreshHistory() }
     }
 
     /// Reads the paste permission again. With Always Deny, automatic mode stops polling
@@ -160,12 +203,14 @@ final class AppModel {
 
     /// Made for each run, so a change in Settings applies from the next copy.
     private nonisolated static func optimizer(
-        _ pasteboard: SystemPasteboard, _ engine: XPCEngine, _ settings: ScrunchCore.Settings, _ original: OriginalKeeper
+        _ pasteboard: SystemPasteboard, _ engine: XPCEngine, _ settings: ScrunchCore.Settings, _ original: OriginalKeeper,
+        _ history: HistoryStore
     ) -> ClipboardOptimizer {
         // At paste time the frontmost app is the paste target; macOS does not say which app asked.
         let context = PasteContext { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
         return ClipboardOptimizer(
-            pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil, original: original
+            pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil, original: original,
+            history: history
         )
     }
 
@@ -175,7 +220,7 @@ final class AppModel {
             lastOutcome = .accessDenied
             return
         }
-        let optimizer = Self.optimizer(pasteboard, engine, settings, original)
+        let optimizer = Self.optimizer(pasteboard, engine, settings, original, history)
         let quality = quality
         gate.start { [weak self] in
             let outcome = await optimizer.run(quality: quality)
@@ -193,6 +238,7 @@ final class AppModel {
             capsule.show(content)
         }
         refreshRestore()
+        if case .replaced = outcome { refreshHistory() }
         if original.keepsOriginal(atChangeCount: pasteboard.changeCount) {
             originalTimer.start { [weak self] in self?.dropOriginalIfCopied() }
         }
@@ -218,6 +264,72 @@ final class AppModel {
         }
     }
 
+    // MARK: - History
+
+    /// Runs `change` on the store after every earlier change, and shows the list it returns.
+    private func updateHistory(_ change: @escaping @Sendable (HistoryStore) async -> [HistoryEntry]) {
+        let previous = historyUpdate
+        historyUpdate = Task { [history] in
+            await previous?.value
+            historyEntries = await change(history)
+        }
+    }
+
+    /// Waits for the last run's write, deletes what expired, then shows the rest.
+    func refreshHistory() {
+        updateHistory { history in
+            await history.finishWrites()
+            return await history.pruneAndList()
+        }
+    }
+
+    private func applyHistoryLimits() {
+        let limits = HistoryLimits(retention: historyRetention, maximumSize: historyMaximumSize)
+        updateHistory { await $0.apply(limits) }
+    }
+
+    /// History > Restore and Recent > Restore: the entry's original goes on the clipboard.
+    func restoreFromHistory(_ entry: HistoryEntry) {
+        capsule.hide()
+        Task {
+            if await history.copyOriginal(of: entry, to: pasteboard) { lastOutcome = nil }
+            refreshRestore()
+        }
+    }
+
+    /// History > Copy Again: the entry's optimized image goes on the clipboard.
+    func copyAgain(_ entry: HistoryEntry) {
+        Task {
+            _ = await history.copyOptimized(of: entry, to: pasteboard)
+            refreshRestore()
+        }
+    }
+
+    func deleteFromHistory(_ entry: HistoryEntry) {
+        historyEntries.removeAll { $0.id == entry.id }
+        updateHistory { await $0.delete(entry) }
+    }
+
+    func clearHistory() {
+        historyEntries = []
+        updateHistory { await $0.clear() }
+    }
+
+    /// The entry's thumbnail, made from pixels the decoder helper returns. Off the main actor
+    /// except for wrapping the small bitmap.
+    func thumbnail(of entry: HistoryEntry) async -> CGImage? {
+        let pixels = await history.thumbnail(of: entry) { [engine] data in try await engine.decode(data) }
+        return pixels.flatMap(PixelImage.make)
+    }
+
+    /// Compare: the original and the optimized image, decoded in the helper. Nil when the entry
+    /// or its data is gone, or the helper cannot decode it.
+    func comparison(of entry: HistoryEntry) async -> Comparison? {
+        guard let original = await history.originalData(of: entry),
+              let optimized = await history.optimizedData(of: entry) else { return nil }
+        return await Comparison.decode(original: original, optimized: optimized, engine: engine)
+    }
+
     /// Settings > General > Reset.
     func resetStatistics() {
         statistics.reset()
@@ -229,6 +341,7 @@ final class AppModel {
 struct MenuView: View {
     let model: AppModel
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         GlassEffectContainer {
@@ -268,6 +381,12 @@ struct MenuView: View {
                     .disabled(!model.canRestore)
                 status(model.totals)
                 Divider()
+                if !model.historyEntries.isEmpty {
+                    recent
+                }
+                row("History…", shortcut: "⌘Y") { openWindow.history() }
+                .keyboardShortcut("y")
+                Divider()
                 row("Settings…", shortcut: "⌘,", action: showSettings)
                     .keyboardShortcut(",")
                 row("Quit Scrunch", shortcut: "⌘Q") { NSApplication.shared.terminate(nil) }
@@ -275,10 +394,34 @@ struct MenuView: View {
             }
             .padding(10)
         }
-        .frame(width: 260)
+        .frame(width: 292)
         .onAppear {
             model.refreshPasteAccess()
             model.refreshRestore()
+            model.refreshHistory()
+        }
+    }
+
+    /// The last three results, each with Restore.
+    private var recent: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Recent")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+            ForEach(model.historyEntries.prefix(3)) { entry in
+                HStack(spacing: 10) {
+                    EntryRowLabel(entry: entry, model: model, showsFormat: false)
+                    Spacer(minLength: 4)
+                    Button("Restore") { model.restoreFromHistory(entry) }
+                        .font(.callout.weight(.medium))
+                        .buttonStyle(.glass)
+                        .controlSize(.small)
+                        .accessibilityLabel("Restore original, \(entry.accessibilityLabel)")
+                }
+                .padding(4)
+                .padding(.horizontal, 6)
+            }
         }
     }
 

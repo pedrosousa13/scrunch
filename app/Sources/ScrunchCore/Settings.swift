@@ -9,6 +9,8 @@ public struct Settings: @unchecked Sendable {
     private static let appRulesKey = "appRules"
     private static let showResultCapsuleKey = "showResultCapsule"
     private static let hotkeyKey = "hotkey"
+    private static let historyRetentionKey = "historyRetention"
+    private static let historyMaximumSizeKey = "historyMaximumSize"
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
@@ -58,5 +60,17 @@ public struct Settings: @unchecked Sendable {
             return (try? JSONDecoder().decode(Shortcut.self, from: data)) ?? .optimizeClipboard
         }
         nonmutating set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.hotkeyKey) }
+    }
+
+    /// Settings > Advanced: how long History keeps an entry. 7 days unless the user chose another.
+    public var historyRetention: HistoryRetention {
+        get { defaults.string(forKey: Self.historyRetentionKey).flatMap(HistoryRetention.init) ?? .sevenDays }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.historyRetentionKey) }
+    }
+
+    /// Settings > Advanced: how much image data History may keep. 500 MB unless the user chose another.
+    public var historyMaximumSize: HistoryMaximumSize {
+        get { (defaults.object(forKey: Self.historyMaximumSizeKey) as? Int).flatMap(HistoryMaximumSize.init) ?? .megabytes500 }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.historyMaximumSizeKey) }
     }
 }

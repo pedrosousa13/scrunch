@@ -124,4 +124,34 @@ import Testing
             #expect(Settings(defaults: defaults).hotkey == .optimizeClipboard)
         }
     }
+
+    @Test func historyIsKeptForSevenDaysUpTo500MBByDefault() {
+        withPrivateDefaults { defaults in
+            let settings = Settings(defaults: defaults)
+
+            #expect(settings.historyRetention == .sevenDays)
+            #expect(settings.historyMaximumSize == .megabytes500)
+            #expect(settings.historyMaximumSize.bytes == 500_000_000)
+        }
+    }
+
+    @Test func theChosenHistoryLimitsAreRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).historyRetention = .off
+            Settings(defaults: defaults).historyMaximumSize = .gigabytes5
+
+            #expect(Settings(defaults: defaults).historyRetention == .off)
+            #expect(Settings(defaults: defaults).historyMaximumSize == .gigabytes5)
+        }
+    }
+
+    @Test func unknownStoredHistoryLimitsFallBackToTheDefaults() {
+        withPrivateDefaults { defaults in
+            defaults.set("forever and ever", forKey: "historyRetention")
+            defaults.set(42, forKey: "historyMaximumSize")
+
+            #expect(Settings(defaults: defaults).historyRetention == .sevenDays)
+            #expect(Settings(defaults: defaults).historyMaximumSize == .megabytes500)
+        }
+    }
 }

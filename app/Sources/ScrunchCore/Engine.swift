@@ -19,6 +19,20 @@ public struct DecodedImage: Equatable, Sendable {
     public let width: Int
     public let height: Int
     public let rgba: Data
+
+    public init(width: Int, height: Int, rgba: Data) {
+        self.width = width
+        self.height = height
+        self.rgba = rgba
+    }
+
+    /// Whether `rgba` holds exactly width × height pixels, so the pixels can be read safely.
+    public var isValid: Bool {
+        guard width > 0, height > 0 else { return false }
+        let (pixels, overflow) = width.multipliedReportingOverflow(by: height)
+        let (bytes, overflowAgain) = pixels.multipliedReportingOverflow(by: 4)
+        return !overflow && !overflowAgain && rgba.count == bytes
+    }
 }
 
 public enum EngineFailure: Error, Equatable, Sendable {

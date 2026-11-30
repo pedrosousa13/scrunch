@@ -11,6 +11,7 @@ struct SettingsView: View {
         case quality = "Quality"
         case formats = "Formats"
         case apps = "Apps"
+        case advanced = "Advanced"
         var id: Self { self }
         var symbol: String {
             switch self {
@@ -18,6 +19,7 @@ struct SettingsView: View {
             case .quality: return "dial.medium"
             case .formats: return "photo.on.rectangle.angled"
             case .apps: return "square.grid.2x2"
+            case .advanced: return "slider.horizontal.3"
             }
         }
     }
@@ -34,6 +36,7 @@ struct SettingsView: View {
             case .quality: QualityPane(quality: $model.quality)
             case .formats: FormatsPane(pasteTargetFormats: $model.pasteTargetFormats)
             case .apps: AppsPane(rules: $model.appRules)
+            case .advanced: AdvancedPane(model: model)
             }
         }
         .frame(width: 640, height: 420)
@@ -303,6 +306,44 @@ struct AppsPane: View {
     }
 }
 
+/// Settings > Advanced: History limits only, for now (#24); the other rows come in later issues.
+struct AdvancedPane: View {
+    @Bindable var model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Form {
+            Section {
+                Picker(selection: $model.historyRetention) {
+                    ForEach(HistoryRetention.allCases.filter { $0 != .off }, id: \.self) { Text($0.title).tag($0) }
+                    Divider()
+                    Text(HistoryRetention.off.title).tag(HistoryRetention.off)
+                } label: {
+                    Text("Keep history")
+                    Text("Also how long Restore can bring an original back from History.")
+                }
+                Picker(selection: $model.historyMaximumSize) {
+                    ForEach(HistoryMaximumSize.allCases, id: \.self) { Text($0.title).tag($0) }
+                } label: {
+                    Text("Maximum stored")
+                    Text("When History is full, the oldest images go first.")
+                }
+                .disabled(model.historyRetention == .off)
+                LabeledContent {
+                    Button("Show History…") { openWindow.history() }
+                } label: {
+                    Text("History")
+                    Text("Stays on this Mac. Never the app, file name or text in an image.")
+                }
+            } header: {
+                Text("History")
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Advanced")
+    }
+}
+
 struct PresetCard: View {
     let preset: QualityPreset
     let isSelected: Bool
@@ -337,12 +378,22 @@ struct PresetCard: View {
     }
 }
 
-private extension QualityPreset {
+extension QualityPreset {
     var title: String {
         switch self {
         case .lossless: return "Lossless"
         case .balanced: return "Balanced"
         case .smallest: return "Smallest"
+        }
+    }
+
+    /// Compare's footer: what the preset promises, from `summary`. Scrunch keeps no score per
+    /// image, so this is the preset's target, not a measurement.
+    var verdict: String {
+        switch self {
+        case .lossless: return "Every pixel is the same"
+        case .balanced: return "Looks the same"
+        case .smallest: return "Small changes if you zoom in"
         }
     }
 
