@@ -80,14 +80,23 @@ private struct WindowReader: NSViewRepresentable {
     }
 }
 
-/// Settings > General: the hotkey, the result capsule, the menu bar and Dock icons (#23), clipboard
-/// access (#22) and the totals, for now.
+/// Settings > General: launch at login (#68), the hotkey, the result capsule, the menu bar and
+/// Dock icons (#23), clipboard access (#22) and the totals, for now.
 struct GeneralPane: View {
     @Bindable var model: AppModel
 
     var body: some View {
         Form {
             Section {
+                Toggle(isOn: Binding { model.launchAtLogin.isOn } set: { model.launchAtLogin.set($0) }) {
+                    Text("Launch at login")
+                    if model.launchAtLogin.refused {
+                        Text("macOS didn't change the login item. Change it in System Settings > General > Login Items.")
+                    }
+                }
+                // A new switch after each refusal, so it shows the real status again, also when a
+                // second refusal in a row changes nothing else.
+                .id(model.launchAtLogin.refusals)
                 LabeledContent("Optimize Clipboard") {
                     HStack {
                         HotkeyRecorder(hotkey: model.hotkey)
@@ -133,6 +142,7 @@ struct GeneralPane: View {
         .onAppear {
             model.refreshPasteAccess()
             model.hotkey.dismissRefusal()
+            model.launchAtLogin.refresh()
         }
     }
 
