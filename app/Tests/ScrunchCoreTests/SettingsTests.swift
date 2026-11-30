@@ -144,6 +144,34 @@ import Testing
         }
     }
 
+    @Test func theMenuBarIconIsShownByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).showInMenuBar)
+        }
+    }
+
+    @Test func hidingTheMenuBarIconIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).showInMenuBar = false
+
+            #expect(!Settings(defaults: defaults).showInMenuBar)
+        }
+    }
+
+    @Test func theDockIconIsHiddenByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(!Settings(defaults: defaults).showInDock)
+        }
+    }
+
+    @Test func showingTheDockIconIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).showInDock = true
+
+            #expect(Settings(defaults: defaults).showInDock)
+        }
+    }
+
     @Test func historyIsKeptForSevenDaysUpTo500MBByDefault() {
         withPrivateDefaults { defaults in
             let settings = Settings(defaults: defaults)

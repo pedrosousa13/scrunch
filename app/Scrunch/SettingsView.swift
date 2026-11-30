@@ -41,10 +41,47 @@ struct SettingsView: View {
             }
         }
         .frame(width: 640, height: 420)
+        .background(WindowReader { model.trackSettingsWindow($0) })
+        // Here, not in General, so a ⌘-drag that opens Settings on any pane shows it.
+        .confirmationDialog(
+            "Hide both icons?",
+            // Any dismissal, Escape included, cancels: the menu bar icon comes back.
+            isPresented: Binding(get: { model.icons.pendingConfirmation != nil }, set: { if !$0 { model.icons.cancel() } }),
+            presenting: model.icons.pendingConfirmation
+        ) { new in
+            Button("Hide Both Icons") { model.icons.confirm(new) }
+            Button("Cancel", role: .cancel) { model.icons.cancel() }
+        } message: { _ in
+            Text("To get back to Settings, open Scrunch again from Finder, Spotlight or Launchpad.")
+        }
     }
 }
 
-/// Settings > General: the hotkey, the result capsule, clipboard access (#22) and the totals, for now.
+/// Hands over the window its view is in, once it is in one.
+private struct WindowReader: NSViewRepresentable {
+    let found: (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> NSView { ReaderView(found: found) }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class ReaderView: NSView {
+        let found: (NSWindow) -> Void
+
+        init(found: @escaping (NSWindow) -> Void) {
+            self.found = found
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidMoveToWindow() {
+            if let window { found(window) }
+        }
+    }
+}
+
+/// Settings > General: the hotkey, the result capsule, the menu bar and Dock icons (#23), clipboard
+/// access (#22) and the totals, for now.
 /// Onboarding is not built yet, so its line about Always Allow (docs/design/README.md) lives here.
 struct GeneralPane: View {
     @Bindable var model: AppModel
@@ -67,6 +104,11 @@ struct GeneralPane: View {
                     WarningRow(notice: unavailable.notice)
                 }
                 Toggle("Show result capsule", isOn: $model.showResultCapsule)
+                Toggle(isOn: icon(\.showInMenuBar)) {
+                    Text("Show in menu bar")
+                    Text("When the icon is hidden, open Scrunch again to see Settings.")
+                }
+                Toggle("Show in Dock", isOn: icon(\.showInDock))
             }
             Section("Clipboard access") {
                 if let notice = model.pasteAccess.notice {
@@ -99,6 +141,11 @@ struct GeneralPane: View {
             model.refreshPasteAccess()
             model.hotkey.dismissRefusal()
         }
+    }
+
+    /// A switch for one of the two icons. Hiding the last one asks first.
+    private func icon(_ icon: WritableKeyPath<AppPresence, Bool>) -> Binding<Bool> {
+        Binding { model.icons.presence[keyPath: icon] } set: { model.setIcon(icon, to: $0) }
     }
 
     private func total(_ value: String, _ label: String) -> some View {

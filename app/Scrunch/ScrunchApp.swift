@@ -3,10 +3,17 @@ import SwiftUI
 
 @main
 struct ScrunchApp: App {
-    @State private var model = AppModel()
+    /// Owns the model, so opening Scrunch again can reach it.
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
+    private var model: AppModel { delegate.model }
 
     var body: some Scene {
-        MenuBarExtra("Scrunch", systemImage: "arrow.down.right.and.arrow.up.left") {
+        // Bound to Show in menu bar: off removes the status item at once (#23). ⌘-dragging the
+        // icon out asks first when it is the last icon.
+        MenuBarExtra(
+            "Scrunch", systemImage: "arrow.down.right.and.arrow.up.left",
+            isInserted: Binding(get: { model.icons.showsMenuBarIcon }, set: { model.setIcon(\.showInMenuBar, to: $0, draggedOut: true) })
+        ) {
             MenuView(model: model)
         }
         .menuBarExtraStyle(.window)
@@ -24,6 +31,27 @@ struct ScrunchApp: App {
             CompareView(model: model, entryID: id)
         }
         .windowResizability(.contentSize)
+    }
+}
+
+/// Applies Show in Dock at launch, and opens Settings when the user opens Scrunch again or
+/// launches it with both icons hidden; not at login (#23).
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let model = AppModel()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        model.icons.applyActivationPolicy()
+        // The open-application event is the current one while launching finishes.
+        let atLogin = AppPresence.launchedAtLogin(NSAppleEventManager.shared().currentAppleEvent)
+        if model.icons.presence.launchOpensSettings(launchedAtLogin: atLogin) { model.showSettings() }
+    }
+
+    /// Finder, Spotlight, Launchpad, `open -a` and a Dock click all land here.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard model.icons.reopenOpensSettings else { return true }
+        model.showSettings()
+        return false
     }
 }
 
@@ -64,6 +92,9 @@ final class AppModel {
     var showResultCapsule: Bool {
         didSet { settings.showResultCapsule = showResultCapsule }
     }
+    /// Settings > General: the menu bar icon and the Dock icon. Changes apply at once; automatic
+    /// mode and the hotkey need neither icon.
+    let icons: PresenceController
     /// Settings > Advanced: remove where a photo was taken. Applies from the next copy.
     var removeLocation: Bool {
         didSet { settings.removeLocation = removeLocation }
@@ -114,6 +145,8 @@ final class AppModel {
     @ObservationIgnored private let originalTimer = DispatchPollTimer(interval: .seconds(1), leeway: .milliseconds(500))
     @ObservationIgnored private lazy var capsule = ResultCapsulePresenter { [weak self] in self?.restoreOriginal() }
     @ObservationIgnored private var watcher: ClipboardWatcher?
+    @ObservationIgnored private weak var settingsWindow: NSWindow?
+    @ObservationIgnored private var settingsWindowObservers: [any NSObjectProtocol] = []
     @ObservationIgnored private var accessMonitor: PasteAccessMonitor?
 
     init() {
@@ -122,6 +155,10 @@ final class AppModel {
         pasteTargetFormats = settings.pasteTargetFormats
         appRules = settings.appRules
         showResultCapsule = settings.showResultCapsule
+        // The one place the activation policy is set.
+        icons = PresenceController(settings: settings) { policy in
+            if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+        }
         removeLocation = settings.removeLocation
         keepOtherMetadata = settings.keepOtherMetadata
         historyRetention = settings.historyRetention
@@ -193,6 +230,69 @@ final class AppModel {
         historyPruneTimer.start { [weak self] in self?.refreshHistory() }
     }
 
+    /// Shows or hides one icon. Hiding the last one waits for the confirmation in Settings,
+    /// which opens to show it. `draggedOut`: the menu bar icon was ⌘-dragged out.
+    func setIcon(_ icon: WritableKeyPath<AppPresence, Bool>, to isOn: Bool, draggedOut: Bool = false) {
+        var new = icons.presence
+        new[keyPath: icon] = isOn
+        guard new != icons.presence else { return }
+        icons.request(new, draggedOut: draggedOut)
+        if icons.pendingConfirmation != nil {
+            settingsPane = .general
+            showSettings()
+        }
+    }
+
+    /// With Show in Dock off, the Dock icon shows only while Settings is open: from the window
+    /// showing until it closes. Each occlusion event reads the window again, so a late one cannot
+    /// mark a closed window open. The observers go with the window they watch.
+    func trackSettingsWindow(_ window: NSWindow) {
+        guard window !== settingsWindow else { return }
+        settingsWindowObservers.forEach(NotificationCenter.default.removeObserver)
+        settingsWindow = window
+        let center = NotificationCenter.default
+        settingsWindowObservers = [
+            center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reportSettingsWindow() }
+            },
+            center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.icons.settingsWindowClosed() }
+            },
+        ]
+        reportSettingsWindow()
+    }
+
+    /// When Settings opens, the policy turns regular after `NSApp.activate()` ran as an accessory
+    /// app, so the window may have gone behind: bring it to the front again.
+    private func reportSettingsWindow() {
+        guard let settingsWindow else { return }
+        let wasOpen = icons.isSettingsOpen
+        if settingsWindow.isVisible { icons.settingsWindowShown() }
+        if !wasOpen && icons.isSettingsOpen {
+            NSApp.activate()
+            settingsWindow.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    /// Opens Settings and brings it to the front: from the menu, a reopen, a launch, or a ⌘-drag.
+    func showSettings() {
+        // A menu bar app is not active; bring the Settings window to the front. Only a SwiftUI
+        // view can open the Settings scene (`showSettingsWindow:` does nothing on macOS 26), and
+        // with the menu bar icon hidden there may be none. A hidden helper window to hold
+        // `openSettings` stayed on screen as a sliver, so use the Settings… item that SwiftUI
+        // puts in the app menu for the scene: the one item there with exactly ⌘,. The window
+        // reports itself open (`trackSettingsWindow`).
+        NSApp.activate()
+        guard let menu = NSApp.mainMenu?.items.first?.submenu,
+              let index = menu.items.firstIndex(where: {
+                  $0.keyEquivalent == "," && $0.keyEquivalentModifierMask == .command && $0.action != nil
+              }) else {
+            icons.settingsFailedToOpen()
+            return
+        }
+        menu.performActionForItem(at: index)
+    }
+
     /// Reads the paste permission again. With Always Deny, automatic mode stops polling
     /// instead of failing on every copy; it starts again when access comes back.
     func refreshPasteAccess() {
@@ -245,7 +345,7 @@ final class AppModel {
         imagesOptimized = statistics.imagesOptimized
         bytesSaved = statistics.bytesSaved
         if showResultCapsule, let content = ResultCapsule(outcome) {
-            capsule.show(content)
+            capsule.show(content, underMenuBarIcon: icons.showsMenuBarIcon)
         }
         refreshRestore()
         if case .replaced = outcome { refreshHistory() }
@@ -350,7 +450,6 @@ final class AppModel {
 
 struct MenuView: View {
     let model: AppModel
-    @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -367,7 +466,7 @@ struct MenuView: View {
                     WarningRow(notice: unavailable.notice).padding(.horizontal, 10)
                     row("Choose Another Hotkey…", shortcut: "") {
                         model.settingsPane = .general
-                        showSettings()
+                        model.showSettings()
                     }
                 }
                 if let notice = model.pasteAccess.notice {
@@ -397,7 +496,7 @@ struct MenuView: View {
                 row("History…", shortcut: "⌘Y") { openWindow.history() }
                 .keyboardShortcut("y")
                 Divider()
-                row("Settings…", shortcut: "⌘,", action: showSettings)
+                row("Settings…", shortcut: "⌘,", action: model.showSettings)
                     .keyboardShortcut(",")
                 row("Quit Scrunch", shortcut: "⌘Q") { NSApplication.shared.terminate(nil) }
                     .keyboardShortcut("q")
@@ -433,12 +532,6 @@ struct MenuView: View {
                 .padding(.horizontal, 6)
             }
         }
-    }
-
-    private func showSettings() {
-        // A menu bar app is not active; bring the Settings window to the front.
-        NSApplication.shared.activate()
-        openSettings()
     }
 
     private func status(_ text: String) -> some View {
