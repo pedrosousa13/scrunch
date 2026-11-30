@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 
-use crate::budget::Deadline;
+use crate::budget::{Deadline, Step, estimate};
 use crate::jpeg::{self, ICC_TAG, QUALITY_MAX, icc_profile};
 use crate::jpeg_encode::{Image, encode};
 use crate::metadata::EXIF_TAG;
@@ -188,7 +188,7 @@ struct Lossy {
 }
 
 /// The lossy search for an encoder that takes RGBA8 and a quality, scored with alpha, in sRGB
-/// when `profile` is another color space.
+/// when `profile` is another color space. `step` is the encoder's, to estimate one encode.
 #[allow(clippy::too_many_arguments)]
 fn lossy_search(
     image: &DecodedImage,
@@ -196,6 +196,7 @@ fn lossy_search(
     range: std::ops::RangeInclusive<u8>,
     last_resort: Option<u8>,
     target: f64,
+    step: Step,
     deadline: &Deadline,
     encode: impl Fn(&[u8], u32, u32, u8) -> Option<Vec<u8>> + Sync,
     decode: impl Fn(&[u8]) -> Option<Vec<u8>>,
@@ -205,10 +206,12 @@ fn lossy_search(
         height,
         rgba,
     } = image;
+    let pixels = u64::from(*width) * u64::from(*height);
     let qualities = quality_search::Qualities {
         range,
         last_resort,
-        pixels: u64::from(*width) * u64::from(*height),
+        pixels,
+        encode: estimate(step, pixels),
     };
     let (search, highest) = quality_search::search(
         qualities,
@@ -246,6 +249,7 @@ fn to_webp(
             webp::LOSSY_QUALITIES,
             None,
             target,
+            Step::WebpEncode,
             deadline,
             lossy,
             webp::decode,
@@ -277,6 +281,7 @@ fn to_avif(
             avif::QUALITIES,
             Some(avif::QUALITY_TOP),
             target,
+            Step::AvifEncode,
             deadline,
             encode,
             avif::decode,

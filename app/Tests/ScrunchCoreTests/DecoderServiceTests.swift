@@ -67,6 +67,12 @@ import Testing
         #expect(later.map { $0.count < Fixture.compressible.count } == true)
     }
 
+    /// The engine lets the first step of a kind end up to its slack past the budget (#40); the
+    /// app's margin past the budget must be longer, or such a step would time out.
+    @Test func theLastStepMarginIsLongerThanTheEnginesSlack() {
+        #expect(DecoderHelper.lastStepMargin > .milliseconds(lastStepSlackMs()))
+    }
+
     @Test func anHDRImageKeepsItsReasonOverXPC() {
         #expect(ScrunchDecoderProtocol.UnchangedReason(ScrunchEngine.UnchangedReason.hdr) == .hdr)
     }

@@ -10,7 +10,7 @@ use quantette::deps::palette::Srgb;
 use quantette::dither::FloydSteinberg;
 use quantette::{ImageRef, PaletteSize, Pipeline, QuantizeMethod};
 
-use crate::budget::{Deadline, timed};
+use crate::budget::{Deadline, Step, estimate, timed};
 use crate::score::Scorer;
 use crate::{
     Candidate, DecodedImage, EngineError, PngFacts, Search, content, decode_png, has_transparency,
@@ -57,8 +57,9 @@ pub(crate) fn optimize(
     let (decoded, facts) = decode_png(input)?;
     let content = content::classify(&decoded.rgba, 4, decoded.width, decoded.height);
     let transparent = has_transparency(&decoded.rgba);
+    let pixels = u64::from(decoded.width) * u64::from(decoded.height);
     let (lossless, lossy) = std::thread::scope(|scope| {
-        let lossless = scope.spawn(|| lossless(input, deadline));
+        let lossless = scope.spawn(|| lossless(input, pixels, deadline));
         let lossy = target.map(|target| lossy(input, decoded, &facts, target, deadline));
         let lossless = lossless
             .join()
@@ -105,9 +106,15 @@ pub(crate) fn fast(input: &[u8]) -> Result<Search, EngineError> {
 /// oxipng or libimagequant failed on input the decoder accepted.
 struct EncodeFailed;
 
-/// oxipng on the input, pixel-identical. Ok(None) when the budget allowed no compression.
-fn lossless(input: &[u8], deadline: &Deadline) -> Result<Option<Candidate>, EncodeFailed> {
-    let bytes = compress(deadline, |opts| {
+/// oxipng on the input of `pixels` pixels, pixel-identical. Ok(None) when the budget allowed
+/// no compression.
+fn lossless(
+    input: &[u8],
+    pixels: u64,
+    deadline: &Deadline,
+) -> Result<Option<Candidate>, EncodeFailed> {
+    let first = estimate(Step::Compression, pixels);
+    let bytes = compress(deadline, first, |opts| {
         oxipng::optimize_from_memory(input, opts).ok()
     })?;
     Ok(bytes.map(|bytes| Candidate {
@@ -117,10 +124,13 @@ fn lossless(input: &[u8], deadline: &Deadline) -> Result<Option<Candidate>, Enco
 }
 
 /// Runs oxipng through `run` at its level 2. With no budget, once. Under a budget, up the
-/// deflate ladder while the next level is expected to fit, keeping the smallest output.
+/// deflate ladder while the next level is expected to fit, keeping the smallest output: the
+/// first level by `first` ([`Deadline::allows_first`]), each later one from the time the last
+/// took.
 /// Ok(None) when the budget allowed no run; Err when a run failed and none succeeded.
 fn compress(
     deadline: &Deadline,
+    first: Duration,
     run: impl Fn(&oxipng::Options) -> Option<Vec<u8>>,
 ) -> Result<Option<Vec<u8>>, EncodeFailed> {
     let mut opts = oxipng::Options::from_preset(OXIPNG_LEVEL);
@@ -129,15 +139,19 @@ fn compress(
     }
     let mut best: Option<Vec<u8>> = None;
     let mut failed = false;
-    let mut last = Duration::ZERO;
+    let mut last: Option<Duration> = None;
     for (level, ratio) in DEFLATE_LADDER {
-        if !deadline.allows(last * ratio) {
+        let fits = match last {
+            None => deadline.allows_first(first),
+            Some(last) => deadline.allows(last * ratio),
+        };
+        if !fits {
             break;
         }
         opts.deflater = oxipng::Deflater::Libdeflater { compression: level };
         opts.timeout = deadline.remaining();
         let (output, elapsed) = timed(|| run(&opts));
-        last = elapsed;
+        last = Some(elapsed);
         match output {
             Some(output) if best.as_ref().is_none_or(|b| output.len() < b.len()) => {
                 best = Some(output)
@@ -309,6 +323,10 @@ fn lossy(
     target: f64,
     deadline: &Deadline,
 ) -> Result<Option<Candidate>, EncodeFailed> {
+    let pixels = u64::from(decoded.width) * u64::from(decoded.height);
+    if !deadline.allows_first(estimate(Step::PaletteTrial, pixels)) {
+        return Ok(None);
+    }
     let (trials, setup_time) = timed(|| Trials::new(decoded, facts, deadline));
     let Some(trials) = trials else {
         return Ok(None);
@@ -451,7 +469,11 @@ fn encode(
     for (name, data) in ancillary_chunks(input) {
         raw.add_png_chunk(name, data);
     }
-    compress(deadline, |opts| raw.create_optimized_png(opts).ok())
+    let first = estimate(
+        Step::PaletteCompression,
+        u64::from(width) * u64::from(height),
+    );
+    compress(deadline, first, |opts| raw.create_optimized_png(opts).ok())
 }
 
 /// Ancillary chunks that still describe the image after quantization. Drops chunks tied to the

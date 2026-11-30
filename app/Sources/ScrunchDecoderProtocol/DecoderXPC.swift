@@ -61,8 +61,11 @@ public enum DecoderHelper {
     /// once started (one oxipng compression, quantization or JPEG encode), and for a conversion
     /// the encode it must finish. Measured on a 6016 × 3384 (6K) PNG of noise, the worst case
     /// for every step, on an M3 Pro: at most 1.6 s in all, so 0.6 s past the budget; the rest
-    /// is headroom for a busy Mac (#26). Bigger images overrun more: on a 100 MP PNG of noise
-    /// one oxipng compression alone takes 6 to 9 s, so such a request times out.
+    /// is headroom for a busy Mac (#26). On a 100 MP PNG of noise one oxipng compression alone
+    /// takes 6 to 9 s, so the engine does not start the first step of a kind when its
+    /// worst-case estimate from the pixel count would end more than 3 s (its slack, which must
+    /// stay shorter than this margin) past the budget, and such a request ends within the
+    /// margin too (#40).
     public static let lastStepMargin: Duration = .seconds(4)
     /// How long the app waits for a reply before it fails the request.
     public static let requestTimeout: Duration = optimizerBudget + lastStepMargin
