@@ -4,7 +4,7 @@
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
-use crate::budget::{Deadline, timed};
+use crate::budget::{Deadline, Step, estimate, timed};
 use crate::{Candidate, Search};
 
 /// Targets from this score up are tried at the top of the range first, since on photos the
@@ -24,8 +24,11 @@ pub(crate) struct Qualities {
     pub range: RangeInclusive<u8>,
     /// A quality above the range, tried once when nothing in the range meets the target.
     pub last_resort: Option<u8>,
-    /// The image's pixel count, which decides whether encodes run in parallel.
+    /// The image's pixel count, which decides whether encodes run in parallel and sets the
+    /// estimate of the metric's reference side.
     pub pixels: u64,
+    /// How long one encode is expected to take at this size ([`estimate`]).
+    pub encode: Duration,
 }
 
 /// Bisects the range for the lowest quality whose output meets `target`. When the top of the
@@ -37,6 +40,9 @@ pub(crate) struct Qualities {
 /// output does not decode or the budget stopped the metric). A failing output of `size_limit`
 /// bytes or more ends the search: lower quality fails the target, and higher quality is no
 /// smaller. An encode that fails stops the search and is reported.
+///
+/// The search starts only when its first step (the reference side, with the first encodes
+/// alongside it up to [`PARALLEL_MAX_PIXELS`]) may ([`Deadline::allows_first`]).
 ///
 /// When nothing passes, also returns the output at the highest quality the search made, scored
 /// or not: a fallback for when nothing passes, or the budget runs out before anything is scored.
@@ -50,11 +56,18 @@ pub(crate) fn search<R>(
     score: impl Fn(&R, &[u8]) -> Option<f64>,
 ) -> (Search, Option<Vec<u8>>) {
     let (min, max) = (*qualities.range.start(), *qualities.range.end());
-    if !deadline.allows(Duration::ZERO) {
+    let parallel = qualities.pixels <= PARALLEL_MAX_PIXELS;
+    let reference_time = estimate(Step::MetricReference, qualities.pixels);
+    let first_step = if parallel {
+        reference_time.max(qualities.encode)
+    } else {
+        reference_time
+    };
+    if !deadline.allows_first(first_step) {
         return (Search::default(), None);
     }
     let first_mid = min + (max - min).div_ceil(2);
-    let (reference, mut encode_time, mut prepared) = if qualities.pixels <= PARALLEL_MAX_PIXELS {
+    let (reference, mut encode_time, mut prepared) = if parallel {
         // The first two trials' encodes run alongside the metric's reference side, which takes
         // about as long.
         std::thread::scope(|scope| {

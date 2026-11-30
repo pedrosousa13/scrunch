@@ -183,6 +183,44 @@ import UniformTypeIdentifiers
         #expect(try await engine.helperProcessIDForTesting() == helper)
     }
 
+    /// At the engine's maximum (100 MP), one uninterruptible step alone takes longer than the
+    /// budget plus the margin, so the engine does not start a step whose worst-case estimate
+    /// would end past its slack (#40). Every optimization that keeps all metadata returns the
+    /// original, out of time; every conversion returns the fallback, the JPEG at the search's
+    /// top quality. Each request ends within the limit, and the helper is never ended by its
+    /// watchdog.
+    @Test func theWatchdogNeverEndsTheHelperOnA100MegapixelNoisyPNG() async throws {
+        let png = try Self.noisyPNG(width: 10_000, height: 10_000)
+        let helper = try await engine.helperProcessIDForTesting()
+        let limit = DecoderHelper.optimizerBudget + DecoderHelper.lastStepMargin
+        #expect(DecoderHelper.watchdogTimeout > limit)
+
+        func measure<T>(_ name: String, _ body: () async throws -> T) async throws -> T {
+            let start = ContinuousClock.now
+            let result = try await body()
+            let elapsed = ContinuousClock.now - start
+            #expect(elapsed < limit, "\(name)")
+            print("10000x10000 noisy PNG (\(png.count) bytes), \(name): \(elapsed)")
+            return result
+        }
+        // ImageIO writes metadata the default policy removes, which would be a result in itself.
+        let keepAll = ScrunchDecoderProtocol.MetadataPolicy(removeLocation: false, keepOther: true)
+        var conversions: [Data] = []
+        for quality in QualityPreset.allCases {
+            let outcome = try await measure("optimize \(quality)") { try await engine.optimize(png, quality: quality, metadata: keepAll) }
+            #expect(outcome == .unchanged(.outOfTime), "optimize \(quality)")
+            conversions.append(try await measure("convert to JPEG \(quality)") { try await engine.convert(png, to: .jpeg, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy()) })
+        }
+        // Lossless asks for no search, so its conversion is the fallback.
+        let fallback = try await engine.convert(png, to: .jpeg, quality: .lossless, metadata: ScrunchDecoderProtocol.MetadataPolicy())
+        #expect(fallback.starts(with: [0xFF, 0xD8, 0xFF]))
+        for (quality, output) in zip(QualityPreset.allCases, conversions) {
+            #expect(output == fallback, "convert to JPEG \(quality)")
+        }
+
+        #expect(try await engine.helperProcessIDForTesting() == helper)
+    }
+
     /// Prints how much an XPC round trip adds to decoding a typical screenshot.
     @Test func measureXPCOverheadForAScreenshot() async throws {
         let png = try Self.screenshotLikePNG(width: 2880, height: 1800)

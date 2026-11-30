@@ -97,7 +97,10 @@ pub struct OptimizeOptions {
     /// Time budget in milliseconds. When it runs out, the engine starts no more trials and
     /// returns the best result found so far, or the input. A step already running (one encode
     /// or one score) is not interrupted, except the quality metric, which stops early; so the
-    /// call can overrun by about one step. None means no budget.
+    /// call can overrun by about one step. A later step of a kind starts only when it is
+    /// expected to fit what is left, from how long the last one took. The first starts while
+    /// any budget is left, unless its worst-case estimate from the pixel count would end more
+    /// than 3 s past the budget (#40). None means no budget.
     #[uniffi(default = None)]
     pub time_budget_ms: Option<u64>,
     /// What the output keeps of the input's metadata.

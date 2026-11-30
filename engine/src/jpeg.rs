@@ -7,9 +7,7 @@ use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 
-use std::time::Duration;
-
-use crate::budget::Deadline;
+use crate::budget::{Deadline, Step, estimate};
 use crate::jpeg_encode::{Image, encode, transcode};
 use crate::quality_search;
 use crate::score::{Layout, Scorer};
@@ -90,8 +88,9 @@ pub(crate) fn optimize(
     let jpeg = decode_jpeg(input)?;
     let content = Some(content::classify(&jpeg.rgb, 3, jpeg.width, jpeg.height));
     let segments = crate::metadata::jpeg_metadata_segments(input);
+    let pixels = u64::from(jpeg.width) * u64::from(jpeg.height);
     let rewrite = deadline
-        .allows(Duration::ZERO)
+        .allows_first(estimate(Step::JpegRewrite, pixels))
         .then(|| transcode(input, &segments))
         .and_then(Result::ok)
         .map(|bytes| Candidate {
@@ -154,10 +153,12 @@ pub(crate) fn search(
         height,
         gray,
     };
+    let pixels = u64::from(width) * u64::from(height);
     let qualities = quality_search::Qualities {
         range: QUALITY_MIN..=QUALITY_MAX,
         last_resort: None,
-        pixels: u64::from(width) * u64::from(height),
+        pixels,
+        encode: estimate(Step::JpegEncode, pixels),
     };
     quality_search::search(
         qualities,
