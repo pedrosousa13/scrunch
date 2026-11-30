@@ -42,10 +42,7 @@ public enum ResultCapsule: Equatable, Sendable {
 
     /// "2.4 MB" as "2.4 megabytes".
     private static func spoken(_ size: String) -> String {
-        let words = ["KB": "kilobytes", "MB": "megabytes", "GB": "gigabytes", "TB": "terabytes"]
-        let parts = size.split(separator: " ", maxSplits: 1).map(String.init)
-        guard parts.count == 2, let unit = words[parts[1]] else { return size }
-        return "\(parts[0]) \(unit)"
+        FileSize.spoken(formatted: size)
     }
 }
 

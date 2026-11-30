@@ -1,0 +1,252 @@
+import Foundation
+import Synchronization
+
+/// One past run that shrank the clipboard. Only sizes, formats, the preset and the time; the
+/// image data lives in files named by `id`. Never the source app, a window title, a file name,
+/// a path or text in the image (privacy rule in docs/design/README.md).
+public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public let date: Date
+    public let preset: QualityPreset
+    public let originalType: ImageType
+    public let originalSize: Int
+    public let optimizedType: ImageType
+    public let optimizedSize: Int
+
+    /// The image data this entry keeps on disk, for Maximum stored.
+    public var storedSize: Int { originalSize + optimizedSize }
+}
+
+/// History (#24): every run that shrank the clipboard, newest first, in `directory` (in the app,
+/// inside its sandbox container). An index file lists the entries; each entry's original,
+/// optimized image and thumbnail are files named by its id. Retention deletes files from disk,
+/// never only hides them. An actor, so disk work never runs on the main actor.
+public actor HistoryStore {
+    private let directory: URL
+    private var limits: HistoryLimits
+    private let now: @Sendable () -> Date
+    /// Newest first; nil until the first use reads the index.
+    private var loaded: [HistoryEntry]?
+    /// The last write `recordLater` started; each one waits for the one before.
+    private let writes = Mutex<Task<Void, Never>?>(nil)
+
+    /// Cheap: reads nothing. The first use reads the index and applies retention, so retention
+    /// also applies at launch.
+    public init(
+        directory: URL, limits: HistoryLimits, now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.directory = directory
+        self.limits = limits
+        self.now = now
+    }
+
+    /// Deletes, from disk, what expired since the last call, then lists every kept entry,
+    /// newest first. The app calls it when History or the menu shows, and every hour.
+    public func pruneAndList() -> [HistoryEntry] {
+        _ = load()
+        applyRetention()
+        return loaded ?? []
+    }
+
+    /// Stores a run that shrank the clipboard without making the caller wait for the disk, so a
+    /// run's result shows at once (ADR-0002). Writes happen in order; `finishWrites` waits for them.
+    public nonisolated func recordLater(
+        original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset
+    ) {
+        writes.withLock { last in
+            let previous = last
+            last = Task {
+                await previous?.value
+                await self.record(
+                    original: original, originalType: originalType, optimized: optimized, optimizedType: optimizedType, preset: preset
+                )
+            }
+        }
+    }
+
+    /// Returns once every write `recordLater` started so far is on disk.
+    public nonisolated func finishWrites() async {
+        await writes.withLock { $0 }?.value
+    }
+
+    /// Stores a run that shrank the clipboard. With retention Off, writes nothing and returns nil.
+    @discardableResult
+    public func record(
+        original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset
+    ) -> HistoryEntry? {
+        var entries = load()
+        guard limits.retention != .off else { return nil }
+        let entry = HistoryEntry(
+            id: UUID(), date: now(), preset: preset, originalType: originalType, originalSize: original.count,
+            optimizedType: optimizedType, optimizedSize: optimized.count
+        )
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try original.write(to: file(entry.id, .original), options: .atomic)
+            try optimized.write(to: file(entry.id, .optimized), options: .atomic)
+        } catch {
+            remove(entry.id)
+            return nil
+        }
+        let before = entries
+        entries.insert(entry, at: 0)
+        loaded = entries
+        do {
+            try save()
+        } catch {
+            // No index names the files, so they would never be deleted: record nothing.
+            loaded = before
+            remove(entry.id)
+            return nil
+        }
+        applyRetention()
+        return loaded?.contains(entry) == true ? entry : nil
+    }
+
+    /// Settings > Advanced changed: applies the new limits at once, deleting what they drop.
+    /// Returns the entries kept.
+    @discardableResult
+    public func apply(_ limits: HistoryLimits) -> [HistoryEntry] {
+        self.limits = limits
+        return pruneAndList()
+    }
+
+    /// History > Delete: the entry and its files. Returns the entries kept.
+    @discardableResult
+    public func delete(_ entry: HistoryEntry) -> [HistoryEntry] {
+        var entries = load()
+        entries.removeAll { $0.id == entry.id }
+        loaded = entries
+        try? save()
+        remove(entry.id)
+        return entries
+    }
+
+    /// History > Clear History: every entry, and the whole directory with them. Returns the
+    /// entries kept: none.
+    @discardableResult
+    public func clear() -> [HistoryEntry] {
+        loaded = []
+        try? FileManager.default.removeItem(at: directory)
+        return []
+    }
+
+    public func originalData(of entry: HistoryEntry) -> Data? {
+        try? Data(contentsOf: file(entry.id, .original))
+    }
+
+    public func optimizedData(of entry: HistoryEntry) -> Data? {
+        try? Data(contentsOf: file(entry.id, .optimized))
+    }
+
+    /// The entry's thumbnail, for History and Recent rows. The first time, `decode` turns the
+    /// optimized image into pixels (in the app, `Engine.decode`, in the decoder helper) and the
+    /// scaled-down result is kept on disk next to the entry. Nil when the entry is gone or its
+    /// image cannot be decoded.
+    public func thumbnail(of entry: HistoryEntry, decode: @Sendable (Data) async throws -> DecodedImage) async -> DecodedImage? {
+        let url = file(entry.id, .thumbnail)
+        if let data = try? Data(contentsOf: url), let thumbnail = Thumbnail.decode(data) { return thumbnail }
+        guard let optimized = optimizedData(of: entry), let pixels = try? await decode(optimized),
+              let thumbnail = await Self.shrink(pixels) else { return nil }
+        // The entry may have gone while the helper decoded it; then nothing is written.
+        if load().contains(where: { $0.id == entry.id }) {
+            try? Thumbnail.encode(thumbnail).write(to: url, options: .atomic)
+        }
+        return thumbnail
+    }
+
+    /// Scales the full image down off this actor, so a slow thumbnail never holds up `record`
+    /// or another row.
+    @concurrent private nonisolated static func shrink(_ pixels: DecodedImage) async -> DecodedImage? {
+        Thumbnail.make(from: pixels)
+    }
+
+    /// History > Restore and Recent > Restore: the entry's original goes on the clipboard, with
+    /// Scrunch's marker type so automatic mode does not shrink it again. False when its data is gone.
+    public func copyOriginal(of entry: HistoryEntry, to pasteboard: any Pasteboard) async -> Bool {
+        guard let data = originalData(of: entry) else { return false }
+        return await write(data, type: entry.originalType, to: pasteboard)
+    }
+
+    /// History > Copy Again: the entry's optimized image goes on the clipboard, with Scrunch's marker type.
+    public func copyOptimized(of entry: HistoryEntry, to pasteboard: any Pasteboard) async -> Bool {
+        guard let data = optimizedData(of: entry) else { return false }
+        return await write(data, type: entry.optimizedType, to: pasteboard)
+    }
+
+    private func write(_ data: Data, type: ImageType, to pasteboard: any Pasteboard) async -> Bool {
+        let item = [PasteboardEntry(type: type.rawValue, data: data)]
+        return await pasteboard.writeContents([item], ifChangeCountIs: await pasteboard.changeCount) != nil
+    }
+
+    // MARK: - Disk
+
+    private enum Part: String, CaseIterable {
+        case original, optimized, thumbnail
+    }
+
+    private var indexFile: URL { directory.appending(path: "index.json") }
+
+    private func file(_ id: UUID, _ part: Part) -> URL {
+        directory.appending(path: "\(id.uuidString).\(part.rawValue)")
+    }
+
+    private func load() -> [HistoryEntry] {
+        if let loaded { return loaded }
+        let data = try? Data(contentsOf: indexFile)
+        loaded = data.flatMap { try? JSONDecoder().decode([HistoryEntry].self, from: $0) } ?? []
+        applyRetention()
+        return loaded ?? []
+    }
+
+    /// Drops entries older than the retention allows, then the oldest while over the maximum
+    /// size (thumbnails count), and deletes their files. Then deletes every file no kept entry
+    /// names, so nothing outlives the index, even an index that cannot be read. With Off,
+    /// deletes the whole directory.
+    private func applyRetention() {
+        guard var entries = loaded else { return }
+        guard limits.retention != .off else {
+            try? FileManager.default.removeItem(at: directory)
+            loaded = []
+            return
+        }
+        let before = entries
+        if let maximumAge = limits.retention.maximumAge {
+            let oldest = now().addingTimeInterval(-maximumAge)
+            entries.removeAll { $0.date < oldest }
+        }
+        var total = entries.reduce(0) { $0 + diskSize($1) }
+        while total > limits.maximumSize, let last = entries.popLast() {
+            total -= diskSize(last)
+        }
+        loaded = entries
+        if entries != before { try? save() }
+        deleteUnnamedFiles(keeping: Set(entries.map { $0.id.uuidString }))
+    }
+
+    /// The entry's images and, once made, its thumbnail.
+    private func diskSize(_ entry: HistoryEntry) -> Int {
+        let thumbnail = try? FileManager.default.attributesOfItem(atPath: file(entry.id, .thumbnail).path)[.size] as? Int
+        return entry.storedSize + (thumbnail ?? 0)
+    }
+
+    /// Deletes every file in the directory except the index and the files of `kept` ids.
+    private func deleteUnnamedFiles(keeping kept: Set<String>) {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }
+        for name in names where name != indexFile.lastPathComponent {
+            let id = name.split(separator: ".", maxSplits: 1).first.map(String.init) ?? name
+            if !kept.contains(id) { try? FileManager.default.removeItem(at: directory.appending(path: name)) }
+        }
+    }
+
+    private func save() throws {
+        guard let entries = loaded else { return }
+        let data = try JSONEncoder().encode(entries)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try data.write(to: indexFile, options: .atomic)
+    }
+
+    private func remove(_ id: UUID) {
+        for part in Part.allCases { try? FileManager.default.removeItem(at: file(id, part)) }
+    }
+}

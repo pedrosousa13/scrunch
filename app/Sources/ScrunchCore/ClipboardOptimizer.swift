@@ -28,6 +28,7 @@ public struct ClipboardOptimizer: Sendable {
     private let pasteContext: PasteContext?
     private let clock: RunClock
     private let original: OriginalKeeper?
+    private let history: HistoryStore?
 
     /// How often the final search checks for a new copy, which cancels it.
     public static let copyCheckInterval: Duration = .milliseconds(100)
@@ -39,15 +40,18 @@ public struct ClipboardOptimizer: Sendable {
     ///     the app that pastes them (`PromisedFormats`).
     ///   - clock: times the run's budget and the checks for a new copy.
     ///   - original: when set, keeps the original of each image this run shrinks, for Restore Original.
+    ///   - history: when set, records each run that shrinks the clipboard: the original and the
+    ///     image the clipboard holds at the end, with the preset. Never the source app.
     public init(
         pasteboard: any Pasteboard, engine: any Engine, pasteContext: PasteContext? = nil,
-        clock: some Clock<Duration> = ContinuousClock(), original: OriginalKeeper? = nil
+        clock: some Clock<Duration> = ContinuousClock(), original: OriginalKeeper? = nil, history: HistoryStore? = nil
     ) {
         self.pasteboard = pasteboard
         self.engine = engine
         self.pasteContext = pasteContext
         self.clock = RunClock(clock)
         self.original = original
+        self.history = history
     }
 
     /// Automatic mode: optimizes only when `ClipboardPolicy` allows it, with the source app's
@@ -86,10 +90,19 @@ public struct ClipboardOptimizer: Sendable {
                 quality: quality, engine: engine, context: pasteContext
             )
         }
+        /// The run ends with `written` on the clipboard: records it in History, without waiting
+        /// for the disk.
+        func replaced(by written: Data) -> ClipboardOutcome {
+            history?.recordLater(
+                original: input, originalType: image.type, optimized: written, optimizedType: image.type, preset: quality
+            )
+            return .replaced(before: input.count, after: written.count)
+        }
 
         // Tier 1: what the clipboard holds after it, and the change count to write over. A JPEG
         // has no fast step. A failed fast step leaves the final search to try.
         var current = (size: input.count, changeCount: image.changeCount)
+        var fastWritten: Data?
         if image.type == .png {
             switch await outcome(of: { () async throws(EngineFailure) in try await engine.optimizeFast(input) }) {
             case .cancelled: return .cancelled
@@ -101,16 +114,19 @@ public struct ClipboardOptimizer: Sendable {
                     return .clipboardChanged
                 }
                 current = (fast.count, written)
+                fastWritten = fast
                 if let kept { original?.keep(kept, wroteAt: written) }
             }
         }
-        let firstWrite = current.size < input.count ? ClipboardOutcome.replaced(before: input.count, after: current.size) : nil
 
         // Tier 2: the full search, on the original, with the time left since the run started. Its
         // result is dropped when it is not smaller than what tier 1 left; a new copy cancels it.
         // The helper takes whole milliseconds, so less than 1 ms left is no time left.
         let left = DecoderHelper.optimizerBudget - (clock.elapsed() - start)
-        guard left >= .milliseconds(1) else { return firstWrite ?? .unchanged(size: input.count, reason: .outOfTime) }
+        guard left >= .milliseconds(1) else {
+            if let fastWritten { return replaced(by: fastWritten) }
+            return .unchanged(size: input.count, reason: .outOfTime)
+        }
         let final = await cancellingOnNewCopy(since: current.changeCount) { () async throws(EngineFailure) in
             try await engine.optimize(input, quality: quality, budget: left)
         }
@@ -119,11 +135,12 @@ public struct ClipboardOptimizer: Sendable {
             let kept = await original?.original(before: current.changeCount)
             if let written = await pasteboard.replaceImage(optimized, type: image.type, promising: promise, ifChangeCountIs: current.changeCount) {
                 if let kept { original?.keep(kept, wroteAt: written) }
-                return .replaced(before: input.count, after: optimized.count)
+                return replaced(by: optimized)
             }
-            return firstWrite ?? .clipboardChanged
+            if let fastWritten { return replaced(by: fastWritten) }
+            return .clipboardChanged
         }
-        if let firstWrite { return firstWrite }
+        if let fastWritten { return replaced(by: fastWritten) }
         switch final {
         case nil: return .clipboardChanged
         case .cancelled: return .cancelled

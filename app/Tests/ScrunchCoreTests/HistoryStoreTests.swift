@@ -1,0 +1,401 @@
+import Foundation
+import ScrunchCore
+import Synchronization
+import Testing
+
+/// A wall clock that moves only when a test sets it.
+final class TestDate: Sendable {
+    private let current = Mutex(Date(timeIntervalSinceReferenceDate: 800_000_000))
+
+    var now: Date { current.withLock { $0 } }
+    func advance(by seconds: TimeInterval) { current.withLock { $0 += seconds } }
+}
+
+/// A history directory in a fresh temporary folder, removed after the test.
+private func withHistoryDirectory(_ body: (URL) async throws -> Void) async rethrows {
+    let parent = FileManager.default.temporaryDirectory.appending(path: "scrunch-history-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: parent) }
+    try await body(parent.appending(path: "History"))
+}
+
+/// Every file under `directory`, by name; empty when the directory is absent.
+private func files(in directory: URL) -> Set<String> {
+    Set((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
+}
+
+private let original = Data(repeating: 7, count: 1_000)
+private let optimized = Data(repeating: 3, count: 200)
+
+@Suite struct HistoryStoreTests {
+    private let date = TestDate()
+
+    private func store(
+        _ directory: URL, retention: HistoryRetention = .sevenDays, maximumSize: Int = 500_000_000
+    ) -> HistoryStore {
+        HistoryStore(directory: directory, limits: HistoryLimits(retention: retention, maximumSize: maximumSize)) { [date] in date.now }
+    }
+
+    @discardableResult
+    private func record(_ store: HistoryStore, preset: QualityPreset = .balanced) async -> HistoryEntry? {
+        await store.record(original: original, originalType: .png, optimized: optimized, optimizedType: .png, preset: preset)
+    }
+
+    @Test func aRecordedEntrySurvivesAReload() async throws {
+        try await withHistoryDirectory { directory in
+            let entry = try #require(await record(store(directory), preset: .smallest))
+
+            let reloaded = store(directory)
+
+            #expect(await reloaded.pruneAndList() == [entry])
+            #expect(entry.originalSize == 1_000)
+            #expect(entry.optimizedSize == 200)
+            #expect(entry.preset == .smallest)
+            #expect(entry.date == date.now)
+            #expect(await reloaded.originalData(of: entry) == original)
+            #expect(await reloaded.optimizedData(of: entry) == optimized)
+        }
+    }
+
+    @Test func atLaunchExpiredEntriesAreDeletedFromDisk() async throws {
+        try await withHistoryDirectory { directory in
+            let old = try #require(await record(store(directory, retention: .oneDay)))
+            date.advance(by: 20 * 3_600)
+            let recent = try #require(await record(store(directory, retention: .oneDay)))
+            date.advance(by: 5 * 3_600)
+
+            let relaunched = store(directory, retention: .oneDay)
+
+            #expect(await relaunched.pruneAndList() == [recent])
+            #expect(files(in: directory) == ["index.json", "\(recent.id).original", "\(recent.id).optimized"])
+            #expect(await relaunched.originalData(of: old) == nil)
+        }
+    }
+
+    @Test func aShorterRetentionDeletesExpiredEntriesFromDiskAtOnce() async throws {
+        try await withHistoryDirectory { directory in
+            let history = store(directory, retention: .thirtyDays)
+            await record(history)
+            date.advance(by: 3 * 86_400)
+            let recent = try #require(await record(history))
+
+            await history.apply(HistoryLimits(retention: .oneDay, maximumSize: 500_000_000))
+
+            #expect(await history.pruneAndList() == [recent])
+            #expect(files(in: directory) == ["index.json", "\(recent.id).original", "\(recent.id).optimized"])
+        }
+    }
+
+    @Test func whileTheAppRunsAPruneDeletesWhatExpiredFromDisk() async throws {
+        try await withHistoryDirectory { directory in
+            let history = store(directory, retention: .oneDay)
+            let old = try #require(await record(history))
+            date.advance(by: 20 * 3_600)
+            let recent = try #require(await record(history))
+            date.advance(by: 5 * 3_600)
+
+            // The same store, with no new run and no settings change: the hourly prune.
+            #expect(await history.pruneAndList() == [recent])
+            #expect(files(in: directory) == ["index.json", "\(recent.id).original", "\(recent.id).optimized"])
+            #expect(await history.originalData(of: old) == nil)
+        }
+    }
+
+    @Test func untilIClearItKeepsOldEntries() async throws {
+        try await withHistoryDirectory { directory in
+            let entry = try #require(await record(store(directory, retention: .untilCleared)))
+            date.advance(by: 400 * 86_400)
+
+            #expect(await store(directory, retention: .untilCleared).pruneAndList() == [entry])
+        }
+    }
+
+    @Test func overTheMaximumSizeTheOldestEntriesAreDeletedFromDiskFirst() async throws {
+        try await withHistoryDirectory { directory in
+            // Each entry keeps 1,200 bytes; three fit in 3,000 only after the oldest goes.
+            let history = store(directory, maximumSize: 3_000)
+            let oldest = try #require(await record(history))
+            date.advance(by: 60)
+            let middle = try #require(await record(history))
+            date.advance(by: 60)
+            let newest = try #require(await record(history))
+
+            #expect(await history.pruneAndList() == [newest, middle])
+            #expect(!files(in: directory).contains("\(oldest.id).original"))
+            #expect(!files(in: directory).contains("\(oldest.id).optimized"))
+            #expect(await history.originalData(of: middle) == original)
+        }
+    }
+
+    @Test func aSmallerMaximumSizeDeletesTheOldestFromDiskAtOnce() async throws {
+        try await withHistoryDirectory { directory in
+            let history = store(directory)
+            await record(history)
+            date.advance(by: 60)
+            let newest = try #require(await record(history))
+
+            await history.apply(HistoryLimits(retention: .sevenDays, maximumSize: 1_500))
+
+            #expect(await history.pruneAndList() == [newest])
+            #expect(files(in: directory) == ["index.json", "\(newest.id).original", "\(newest.id).optimized"])
+        }
+    }
+
+    @Test func theMaximumSizeAlsoAppliesAtLaunch() async throws {
+        try await withHistoryDirectory { directory in
+            await record(store(directory))
+            date.advance(by: 60)
+            let newest = try #require(await record(store(directory)))
+
+            let relaunched = store(directory, maximumSize: 1_500)
+
+            #expect(await relaunched.pruneAndList() == [newest])
+            #expect(files(in: directory) == ["index.json", "\(newest.id).original", "\(newest.id).optimized"])
+        }
+    }
+
+    @Test func withHistoryOffARunStoresNothingOnDisk() async {
+        await withHistoryDirectory { directory in
+            let history = store(directory, retention: .off)
+
+            let entry = await record(history)
+
+            #expect(entry == nil)
+            #expect(await history.pruneAndList() == [])
+            #expect(!FileManager.default.fileExists(atPath: directory.path))
+        }
+    }
+
+    @Test func turningHistoryOffDeletesEverythingAlreadyStored() async {
+        await withHistoryDirectory { directory in
+            let history = store(directory)
+            await record(history)
+            await record(history)
+
+            await history.apply(HistoryLimits(retention: .off, maximumSize: 500_000_000))
+
+            #expect(await history.pruneAndList() == [])
+            #expect(!FileManager.default.fileExists(atPath: directory.path))
+            // Also at launch: a store that starts with Off deletes what an older run left.
+            await record(store(directory))
+            _ = await store(directory, retention: .off).pruneAndList()
+            #expect(!FileManager.default.fileExists(atPath: directory.path))
+        }
+    }
+
+    @Test func deleteRemovesTheEntryAndItsFiles() async throws {
+        try await withHistoryDirectory { directory in
+            let history = store(directory)
+            let kept = try #require(await record(history))
+            let deleted = try #require(await record(history))
+
+            await history.delete(deleted)
+
+            #expect(await history.pruneAndList() == [kept])
+            #expect(files(in: directory) == ["index.json", "\(kept.id).original", "\(kept.id).optimized"])
+            #expect(await store(directory).pruneAndList() == [kept])
+        }
+    }
+
+    @Test func clearRemovesEveryEntryAndEveryFile() async {
+        await withHistoryDirectory { directory in
+            let history = store(directory)
+            await record(history)
+            await record(history)
+
+            await history.clear()
+
+            #expect(await history.pruneAndList() == [])
+            #expect(files(in: directory).isEmpty)
+            #expect(await store(directory).pruneAndList() == [])
+        }
+    }
+
+    @Test func anEntryStoresNoSourceAppFileNamePathOrText() async throws {
+        try await withHistoryDirectory { directory in
+            let entry = try #require(await record(store(directory)))
+
+            let fields = Set(Mirror(reflecting: entry).children.compactMap(\.label))
+
+            // Sizes, formats, the preset, the time, and the id that names its data files. Nothing else.
+            #expect(fields == ["id", "date", "preset", "originalType", "originalSize", "optimizedType", "optimizedSize"])
+        }
+    }
+
+    @Test func restorePutsTheOriginalOnTheClipboardWithScrunchsMarker() async throws {
+        try await withHistoryDirectory { directory in
+            let history = store(directory)
+            let entry = try #require(
+                await history.record(original: original, originalType: .jpeg, optimized: optimized, optimizedType: .jpeg, preset: .balanced)
+            )
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            #expect(await history.copyOriginal(of: entry, to: pasteboard))
+
+            #expect(await pasteboard.contents == [[
+                PasteboardEntry(type: "public.jpeg", data: original),
+                PasteboardEntry(type: ClipboardPolicy.markerType, data: Data()),
+            ]])
+        }
+    }
+
+    @Test func copyAgainPutsTheOptimizedImageOnTheClipboardWithScrunchsMarker() async throws {
+        try await withHistoryDirectory { directory in
+            let history = store(directory)
+            let entry = try #require(await record(history))
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            #expect(await history.copyOptimized(of: entry, to: pasteboard))
+
+            #expect(await pasteboard.contents == [[
+                PasteboardEntry(type: "public.png", data: optimized),
+                PasteboardEntry(type: ClipboardPolicy.markerType, data: Data()),
+            ]])
+        }
+    }
+
+    @Test func aDeletedEntryPutsNothingOnTheClipboard() async throws {
+        try await withHistoryDirectory { directory in
+            let history = store(directory)
+            let entry = try #require(await record(history))
+            await history.delete(entry)
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            #expect(await !history.copyOriginal(of: entry, to: pasteboard))
+            #expect(await pasteboard.writeCount == 0)
+        }
+    }
+
+    @Test func aThumbnailIsMadeOnceFromTheOptimizedImageKeptOnDiskAndDeletedWithItsEntry() async throws {
+        try await withHistoryDirectory { directory in
+            let history = store(directory)
+            let entry = try #require(await record(history))
+            let decoded = Mutex<[Data]>([])
+            // A 680 x 500 opaque red image, as the decoder helper would return it.
+            let decode: @Sendable (Data) async throws -> DecodedImage = { data in
+                decoded.withLock { $0.append(data) }
+                return DecodedImage(width: 680, height: 500, rgba: Data([255, 0, 0, 255].repeated(680 * 500)))
+            }
+
+            let first = try #require(await history.thumbnail(of: entry, decode: decode))
+            let again = await store(directory).thumbnail(of: entry, decode: decode)
+
+            #expect(decoded.withLock { $0 } == [optimized])
+            #expect(first.width == 68 && first.height == 50)
+            #expect(first.rgba == Data([255, 0, 0, 255].repeated(68 * 50)))
+            #expect(again == first)
+            #expect(files(in: directory).contains("\(entry.id).thumbnail"))
+
+            await history.delete(entry)
+
+            #expect(files(in: directory) == ["index.json"])
+        }
+    }
+
+    @Test func writesHandedOffWithoutWaitingLandOnDiskInOrder() async {
+        await withHistoryDirectory { directory in
+            let history = store(directory)
+            for preset in [QualityPreset.lossless, .balanced, .smallest] {
+                history.recordLater(original: original, originalType: .png, optimized: optimized, optimizedType: .png, preset: preset)
+            }
+
+            await history.finishWrites()
+
+            #expect(await store(directory).pruneAndList().map(\.preset) == [.smallest, .balanced, .lossless])
+        }
+    }
+
+    @Test func aStrayImageFileNoEntryNamesIsDeletedOnLoadAndOnPrune() async throws {
+        try await withHistoryDirectory { directory in
+            let history = store(directory)
+            let entry = try #require(await record(history))
+            let stray = directory.appending(path: "\(UUID().uuidString).original")
+            try original.write(to: stray)
+
+            #expect(await store(directory).pruneAndList() == [entry])
+            #expect(files(in: directory) == ["index.json", "\(entry.id).original", "\(entry.id).optimized"])
+
+            try original.write(to: stray)
+            #expect(await history.pruneAndList() == [entry])
+            #expect(files(in: directory) == ["index.json", "\(entry.id).original", "\(entry.id).optimized"])
+        }
+    }
+
+    @Test func aCorruptIndexLeavesNoImageFilesBehind() async throws {
+        try await withHistoryDirectory { directory in
+            let history = store(directory)
+            await record(history)
+            await record(history)
+            try Data("not json".utf8).write(to: directory.appending(path: "index.json"))
+
+            #expect(await store(directory).pruneAndList() == [])
+            #expect(files(in: directory).subtracting(["index.json"]).isEmpty)
+        }
+    }
+
+    @Test func whenTheIndexCannotBeSavedARunRecordsNothingAndLeavesNoFiles() async throws {
+        try await withHistoryDirectory { directory in
+            // A folder where the index file should be: writing the index fails.
+            try FileManager.default.createDirectory(at: directory.appending(path: "index.json"), withIntermediateDirectories: true)
+            let history = store(directory)
+
+            let entry = await record(history)
+
+            #expect(entry == nil)
+            #expect(await history.pruneAndList() == [])
+            #expect(files(in: directory) == ["index.json"])
+        }
+    }
+
+    @Test func thumbnailsCountTowardTheMaximumSize() async throws {
+        try await withHistoryDirectory { directory in
+            // Two entries keep 2,400 bytes of images: they fit in 3,000 only without thumbnails.
+            let history = store(directory, maximumSize: 3_000)
+            let oldest = try #require(await record(history))
+            _ = await history.thumbnail(of: oldest) { _ in
+                DecodedImage(width: 20, height: 20, rgba: Data(repeating: 255, count: 20 * 20 * 4))
+            }
+            date.advance(by: 60)
+
+            let newest = try #require(await record(history))
+
+            #expect(await history.pruneAndList() == [newest])
+            #expect(!files(in: directory).contains("\(oldest.id).thumbnail"))
+        }
+    }
+
+    @Test func aVeryWideImageGetsAThumbnailThatFitsBothWays() async throws {
+        try await withHistoryDirectory { directory in
+            let history = store(directory)
+            let entry = try #require(await record(history))
+
+            let thumbnail = try #require(await history.thumbnail(of: entry) { _ in
+                DecodedImage(width: 10_000, height: 100, rgba: Data(repeating: 255, count: 10_000 * 100 * 4))
+            })
+
+            #expect(thumbnail.width <= 68 && thumbnail.height <= 50)
+            #expect(thumbnail.width == 68)
+        }
+    }
+
+    @Test func transparentPixelsAddNoDarkFringeToAThumbnail() async throws {
+        try await withHistoryDirectory { directory in
+            let history = store(directory)
+            let entry = try #require(await record(history))
+            // 136 x 100: every other pixel opaque red, the rest fully transparent black.
+            let red: [UInt8] = [255, 0, 0, 255], clear: [UInt8] = [0, 0, 0, 0]
+            let pixels: [UInt8] = (0..<(136 * 100)).flatMap { $0 % 2 == 0 ? red : clear }
+
+            let thumbnail = try #require(await history.thumbnail(of: entry) { _ in
+                DecodedImage(width: 136, height: 100, rgba: Data(pixels))
+            })
+
+            #expect(thumbnail.width == 68 && thumbnail.height == 50)
+            // Each 2 x 2 block is half red, half transparent: red at half opacity, not dark red.
+            #expect(Array(thumbnail.rgba.prefix(4)) == [255, 0, 0, 127])
+        }
+    }
+}
+
+private extension Array {
+    func repeated(_ count: Int) -> [Element] { Array((0..<count).map { _ in self }.joined()) }
+}
