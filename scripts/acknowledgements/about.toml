@@ -25,3 +25,14 @@ ignore-build-dependencies = true
 ignore-dev-dependencies = true
 # Our own crates are GPL-3.0-or-later (LICENSE), not third-party components.
 private = { ignore = true }
+
+# mozjpeg-sys vendors C sources whose comment headers carry license notices, so a scan picks whole
+# C files (#ifdef, #define) as license texts. Point cargo-about at the crate's LICENSE file instead
+# (#36). Update the checksum when a mozjpeg-sys upgrade changes that file.
+[mozjpeg-sys.clarify]
+license = "IJG AND Zlib AND BSD-3-Clause"
+
+[[mozjpeg-sys.clarify.files]]
+path = "LICENSE"
+license = "BSD-3-Clause"
+checksum = "59c9ef25a8178687f4cc220c4bd7ad8f746f612485d04e9335ebae24c0271b8d"
