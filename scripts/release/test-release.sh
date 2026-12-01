@@ -49,7 +49,8 @@ fixture() {
   local repo="$tmp/repo-$RANDOM"
   mkdir -p "$repo/scripts/release" "$repo/app"
   cp scripts/release.sh "$repo/scripts/"
-  cp scripts/release/render-cask.sh scripts/release/render-appcast.sh "$repo/scripts/release/"
+  cp scripts/release/render-cask.sh scripts/release/render-appcast.sh scripts/release/sparkle.sh \
+    "$repo/scripts/release/"
   cp app/project.yml "$repo/app/"
   git -C "$repo" init -q
   git -C "$repo" add -A
@@ -138,15 +139,59 @@ for each in "${checked[@]}"; do command -v "$each" >/dev/null || all_tools=0; do
 if [[ $all_tools -eq 0 ]]; then
   echo "skip: Sparkle public key (a release tool is not installed here)"
 else
-  # The committed project.yml has no key until the maintainer makes one.
+  # The empty-key refusal still guards against the key being removed from project.yml.
   sed -i '' 's/SPARKLE_PUBLIC_ED_KEY: .*/SPARKLE_PUBLIC_ED_KEY: ""/' "$repo/app/project.yml"
   git -C "$repo" -c user.name=test -c user.email=test@example.com commit -q -am "no key" --allow-empty
-  refuses "empty Sparkle public key" "no Sparkle public key.*generate_keys.*generate_keys -x" \
+  refuses "empty Sparkle public key" "no Sparkle public key.*generate_keys --account barista -p" \
     "$repo/scripts/release.sh" 4.5.6 --local
   sed -i '' 's/SPARKLE_PUBLIC_ED_KEY: .*/SPARKLE_PUBLIC_ED_KEY: "REPLACE_ME"/' "$repo/app/project.yml"
   git -C "$repo" -c user.name=test -c user.email=test@example.com commit -q -am "bad key"
   refuses "malformed Sparkle public key" "SPARKLE_PUBLIC_ED_KEY .* is not an EdDSA public key" \
     "$repo/scripts/release.sh" 4.5.6 --local
 fi
+
+echo "--> Every Sparkle key and signing call names the barista keychain account"
+# Stub generate_keys and sign_update record their arguments, one call per line, so the test
+# needs no keychain and no build. Every call release.sh makes through sparkle.sh must carry
+# --account barista: a call without it would use the default account, which holds no key.
+stub="$tmp/sparkle-bin"
+mkdir -p "$stub"
+stub_key="$(printf 'K%.0s' {1..43})="
+cat >"$stub/generate_keys" <<STUB
+#!/bin/bash
+echo "generate_keys \$* " >>"$stub/calls"
+echo "$stub_key"
+STUB
+cat >"$stub/sign_update" <<'STUB'
+#!/bin/bash
+echo "sign_update $* " >>"$(dirname "$0")/calls"
+[[ " $* " != *" -p "* ]] || echo "sig=="
+STUB
+chmod +x "$stub/generate_keys" "$stub/sign_update"
+echo stand-in >"$tmp/Scrunch-1.2.3.dmg"
+if scripts/release/sparkle.sh "$stub" check-key "$stub_key" >/dev/null \
+  && [[ "$(scripts/release/sparkle.sh "$stub" sign-update "$tmp/Scrunch-1.2.3.dmg")" == "sig==" ]] \
+  && scripts/release/sparkle.sh "$stub" sign-appcast "$tmp/appcast.xml" >/dev/null; then
+  pass "sparkle.sh checks the key and signs the DMG and the appcast"
+else
+  flunk "sparkle.sh failed with stub tools"
+fi
+# The key check, signing and verifying the DMG, signing and verifying the appcast.
+calls=0
+[[ ! -f "$stub/calls" ]] || calls="$(wc -l <"$stub/calls" | tr -d ' ')"
+if [[ "$calls" -eq 5 ]]; then
+  pass "sparkle.sh made 5 tool calls"
+else
+  flunk "sparkle.sh made ${calls:-0} tool calls, not 5"
+fi
+if [[ ! -s "$stub/calls" ]]; then
+  flunk "no Sparkle call was recorded"
+elif without_account="$(grep -v -- ' --account barista ' "$stub/calls")"; then
+  flunk "a Sparkle call without --account barista: $without_account"
+else
+  pass "every Sparkle call carries --account barista"
+fi
+refuses "keychain key other than SPARKLE_PUBLIC_ED_KEY" "account barista.*is not SPARKLE_PUBLIC_ED_KEY" \
+  scripts/release/sparkle.sh "$stub" check-key "$(printf 'L%.0s' {1..43})="
 
 exit $fail
