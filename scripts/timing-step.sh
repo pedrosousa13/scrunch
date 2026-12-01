@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the timing tests: the tests that assert on wall-clock time, and so fail on a loaded
+# Runs the timing tests: the tests that depend on a budget or timeout, and so fail on a loaded
 # machine. Waits until the 1-minute load average is below a threshold, then runs each command,
 # and runs a failed one once more. The last line of output is the result:
 #

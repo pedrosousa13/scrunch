@@ -2,7 +2,7 @@
 # Tests the release script's cask and preconditions and the timing step's load gate, checks
 # dependency licenses, builds the engine and the app, runs Rust and Swift tests, runs the
 # integration tests against the real decoder helper, and checks entitlements. Last, the Timing
-# step runs the tests that assert on wall-clock time, once the machine is not busy
+# step runs the tests that depend on a budget or timeout, once the machine is not busy
 # (scripts/timing-step.sh; SCRUNCH_SKIP_TIMING=1 skips it).
 #
 # Every step runs, even after one fails. The summary at the end lists each step's result; the
@@ -118,7 +118,7 @@ step "App build" app_build
 step "Integration tests (inside Scrunch.app, against the real decoder helper)" integration_tests
 step "Entitlements" entitlements
 step "The app does not link the engine; only the decoder helper does" engine_isolation
-echo "==> Timing (tests that assert on wall-clock time, when the machine is not busy)"
+echo "==> Timing (tests that depend on a budget or timeout, when the machine is not busy)"
 timing
 
 echo

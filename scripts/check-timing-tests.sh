@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Checks the naming rule that selects the Rust timing tests: tests that assert on wall-clock
-# time, which run only in the Timing step of scripts/test.sh, with
+# Checks the naming rule that selects the Rust timing tests: tests that depend on a budget or
+# timeout, which run only in the Timing step of scripts/test.sh, with
 #
 #   cargo test --workspace --all-targets --no-fail-fast -- --ignored timing_
 #

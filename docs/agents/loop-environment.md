@@ -20,10 +20,15 @@ Read this file at Session start.
 
 ## Checks under load
 
-Other sessions on this machine keep the load average high, and wall-clock tests fail under
-load. `scripts/test.sh` keeps them apart (#6):
+Other sessions on this machine keep the load average high, and tests that depend on the
+machine's speed fail under load. `scripts/test.sh` keeps them apart (#6):
 
-- Tests that assert on elapsed time run only in the last step, Timing. Timing waits until the
+- A test that depends on a budget or timeout runs only in the last step, Timing: one that
+  asserts on elapsed time, and one that needs the machine to finish work within a fixed budget,
+  timeout, watchdog or wait (a search that must find a smaller image in its 1 s budget, a
+  request that must end before its timeout). The main runs check only behaviour that does not
+  depend on speed. A test that can drop the dependency stays in the main run instead: give it
+  a `TestClock` that stands still, or wait until the work is ready. Timing waits until the
   1-minute load average is below 10 (`SCRUNCH_TIMING_MAX_LOAD`), for up to 10 minutes, and
   runs a failed group once more. An unreadable load counts as busy.
 - A Rust timing test is `#[ignore = "timing"]` and its name starts with `timing_`; no other
