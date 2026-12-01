@@ -12,29 +12,6 @@ import Testing
         var value: Int { count.withLock { $0 } }
     }
 
-    @Test func theWatchdogFiresWhenARequestRunsPastItsDeadline() async {
-        let overruns = Overruns()
-        let service = DecoderService(watchdog: .milliseconds(50), onOverrun: overruns.record)
-
-        await withCheckedContinuation { done in
-            service.stallForTesting(seconds: 0.3) { done.resume() }
-        }
-
-        #expect(overruns.value == 1)
-    }
-
-    @Test func theWatchdogStaysQuietForARequestThatFinishesInTime() async throws {
-        let overruns = Overruns()
-        let service = DecoderService(watchdog: .milliseconds(200), onOverrun: overruns.record)
-
-        await withCheckedContinuation { done in
-            service.decode(Fixture.minimal) { _, _, _, _ in done.resume() }
-        }
-        try await Task.sleep(for: .milliseconds(400))
-
-        #expect(overruns.value == 0)
-    }
-
     /// Runs `optimize` on `service` with the whole budget, and returns its reply.
     static func optimize(
         _ image: Data, id: UUID = UUID(), quality: QualityPreset = .smallest,
@@ -53,9 +30,8 @@ import Testing
         }
     }
 
-    /// Cancels a search in flight, then runs another. Returns how long the cancelled search took.
-    static func cancelASearchInFlight() async throws -> Duration {
-        let service = DecoderService()
+    /// Cancels a search in flight on `service`. Returns how long the cancelled search took.
+    static func cancelASearchInFlight(on service: DecoderService = DecoderService()) async throws -> Duration {
         let start = ContinuousClock.now
         let id = UUID()
         async let search = Self.optimize(Fixture.screenshot, id: id, on: service)
@@ -67,12 +43,10 @@ import Testing
 
         #expect(data == nil && error == nil)
         #expect(reason == UnchangedReason.outOfTime.rawValue)
-        let (later, _, _) = await Self.optimize(Fixture.compressible, on: service)
-        #expect(later.map { $0.count < Fixture.compressible.count } == true)
         return elapsed
     }
 
-    @Test func cancelOptimizeEndsTheSearchInFlightButNoLaterOne() async throws {
+    @Test func cancelOptimizeEndsTheSearchInFlightOutOfTime() async throws {
         _ = try await Self.cancelASearchInFlight()
     }
 
@@ -101,49 +75,15 @@ import Testing
         _ = await Self.cancelASearchBeforeItArrives()
     }
 
-    @Test func aCancelDuringASearchLeavesAnotherSearchRunning() async throws {
-        let service = DecoderService()
-        let (cancelled, other) = (UUID(), UUID())
-        let image = Fixture.screenshot
-        async let first = Self.optimize(image, id: cancelled, on: service)
-        async let second = Self.optimize(image, id: other, on: service)
-        try await Task.sleep(for: .milliseconds(100))
-
-        await Self.cancel(cancelled, on: service)
-
-        #expect(await first.1 == UnchangedReason.outOfTime.rawValue)
-        let (data, _, error) = await second
-        #expect(error == nil)
-        #expect(data.map { $0.count < image.count } == true)
-    }
-
-    @Test func aCancelBeforeItsSearchLeavesAnotherSearchAlone() async {
+    /// The cancel is kept for its own search, and another search runs without an error. What
+    /// that other search finds within its budget is a timing test.
+    @Test func aCancelBeforeItsSearchIsKeptForThatSearchAlone() async {
         let service = DecoderService()
         let cancelled = UUID()
         await Self.cancel(cancelled, on: service)
 
-        let (data, _, error) = await Self.optimize(Fixture.compressible, on: service)
-        #expect(error == nil)
-        #expect(data.map { $0.count < Fixture.compressible.count } == true)
-        // The cancel is still kept for its own search.
+        #expect(await Self.optimize(Fixture.compressible, on: service).2 == nil)
         #expect(await Self.optimize(Fixture.compressible, id: cancelled, on: service).1 == UnchangedReason.outOfTime.rawValue)
-    }
-
-    /// A cancelled search is answered at once, but its last step runs on in the helper; the
-    /// watchdog still ends the helper if that step runs too long (#42).
-    @Test func theWatchdogStillWatchesACancelledSearchUntilItsStepEnds() async throws {
-        let overruns = Overruns()
-        let service = DecoderService(watchdog: .milliseconds(400), onOverrun: overruns.record)
-        let (image, id) = (Fixture.noise, UUID())
-        async let search = Self.optimize(image, id: id, quality: .lossless, on: service)
-        // Decoding takes about 0.1 s; the compression runs past the watchdog.
-        try await Task.sleep(for: .milliseconds(250))
-
-        await Self.cancel(id, on: service)
-        #expect(await search.1 == UnchangedReason.outOfTime.rawValue)
-        try await Task.sleep(for: .milliseconds(1000))
-
-        #expect(overruns.value == 1)
     }
 
     /// At most one cancelled step runs on at a time, however fast copies come: a new search
@@ -171,19 +111,6 @@ import Testing
         return later
     }
 
-    @Test func aSearchWaitsUntilACancelledSearchHasLeftTheEngine() async throws {
-        let (data, reason, error) = try await Self.searchAfterACancelledSearch()
-        // The wait comes off its budget, so how much time the later search has left depends on
-        // the machine: it ends with a smaller image, or out of time, and never fails.
-        #expect(error == nil)
-        if let data {
-            #expect(data.count < Fixture.compressible.count)
-            #expect(data.starts(with: pngSignature))
-        } else {
-            #expect(reason == UnchangedReason.outOfTime.rawValue)
-        }
-    }
-
     /// The engine lets the first step of a kind end up to its slack past the budget (#40); the
     /// app's margin past the budget must be longer, or such a step would time out.
     @Test func theLastStepMarginIsLongerThanTheEnginesSlack() {
@@ -195,12 +122,100 @@ import Testing
     }
 }
 
-/// The wall-clock halves of the tests above. A Swift timing test lives in a suite whose name ends in `TimingTests`: scripts/test.sh
-/// skips those suites in the main run and runs them only in its Timing step.
+/// The tests above that depend on a budget, a timeout or the watchdog. A Swift timing test lives
+/// in a suite whose name ends in `TimingTests`: scripts/test.sh skips those suites in the main
+/// run and runs them only in its Timing step.
 @Suite struct DecoderServiceTimingTests {
-    @Test func cancelOptimizeEndsTheSearchInFlightEarly() async throws {
-        // Uncancelled, the search runs the whole budget.
-        #expect(try await DecoderServiceTests.cancelASearchInFlight() < DecoderHelper.optimizerBudget / 2)
+    typealias Overruns = DecoderServiceTests.Overruns
+
+    @Test func theWatchdogFiresWhenARequestRunsPastItsDeadline() async {
+        let overruns = Overruns()
+        let service = DecoderService(watchdog: .milliseconds(50), onOverrun: overruns.record)
+
+        await withCheckedContinuation { done in
+            service.stallForTesting(seconds: 0.3) { done.resume() }
+        }
+
+        #expect(overruns.value == 1)
+    }
+
+    @Test func theWatchdogStaysQuietForARequestThatFinishesInTime() async throws {
+        let overruns = Overruns()
+        let service = DecoderService(watchdog: .milliseconds(200), onOverrun: overruns.record)
+
+        await withCheckedContinuation { done in
+            service.decode(Fixture.minimal) { _, _, _, _ in done.resume() }
+        }
+        try await Task.sleep(for: .milliseconds(400))
+
+        #expect(overruns.value == 0)
+    }
+
+    /// A cancelled search is answered at once, but its last step runs on in the helper; the
+    /// watchdog still ends the helper if that step runs too long (#42).
+    @Test func theWatchdogStillWatchesACancelledSearchUntilItsStepEnds() async throws {
+        let overruns = Overruns()
+        let service = DecoderService(watchdog: .milliseconds(400), onOverrun: overruns.record)
+        let (image, id) = (Fixture.noise, UUID())
+        async let search = DecoderServiceTests.optimize(image, id: id, quality: .lossless, on: service)
+        // Decoding takes about 0.1 s; the compression runs past the watchdog.
+        try await Task.sleep(for: .milliseconds(250))
+
+        await DecoderServiceTests.cancel(id, on: service)
+        #expect(await search.1 == UnchangedReason.outOfTime.rawValue)
+        try await Task.sleep(for: .milliseconds(1000))
+
+        #expect(overruns.value == 1)
+    }
+
+    /// Uncancelled, the search runs the whole budget. A later search is not cancelled: within
+    /// its budget it finds a smaller image.
+    @Test func cancelOptimizeEndsTheSearchInFlightEarlyButNoLaterOne() async throws {
+        let service = DecoderService()
+        #expect(try await DecoderServiceTests.cancelASearchInFlight(on: service) < DecoderHelper.optimizerBudget / 2)
+
+        let (later, _, _) = await DecoderServiceTests.optimize(Fixture.compressible, on: service)
+        #expect(later.map { $0.count < Fixture.compressible.count } == true)
+    }
+
+    @Test func aCancelDuringASearchLeavesAnotherSearchRunning() async throws {
+        let service = DecoderService()
+        let (cancelled, other) = (UUID(), UUID())
+        let image = Fixture.screenshot
+        async let first = DecoderServiceTests.optimize(image, id: cancelled, on: service)
+        async let second = DecoderServiceTests.optimize(image, id: other, on: service)
+        try await Task.sleep(for: .milliseconds(100))
+
+        await DecoderServiceTests.cancel(cancelled, on: service)
+
+        #expect(await first.1 == UnchangedReason.outOfTime.rawValue)
+        let (data, _, error) = await second
+        #expect(error == nil)
+        #expect(data.map { $0.count < image.count } == true)
+    }
+
+    @Test func aCancelBeforeItsSearchLeavesAnotherSearchToFindASmallerImage() async {
+        let service = DecoderService()
+        await DecoderServiceTests.cancel(UUID(), on: service)
+
+        let (data, _, error) = await DecoderServiceTests.optimize(Fixture.compressible, on: service)
+        #expect(error == nil)
+        #expect(data.map { $0.count < Fixture.compressible.count } == true)
+    }
+
+    /// The cancelled search must still be in the engine when the later one arrives: the cancel
+    /// lands 250 ms in, during a compression of about 1.2 s.
+    @Test func aSearchWaitsUntilACancelledSearchHasLeftTheEngine() async throws {
+        let (data, reason, error) = try await DecoderServiceTests.searchAfterACancelledSearch()
+        // The wait comes off its budget, so how much time the later search has left depends on
+        // the machine: it ends with a smaller image, or out of time, and never fails.
+        #expect(error == nil)
+        if let data {
+            #expect(data.count < Fixture.compressible.count)
+            #expect(data.starts(with: pngSignature))
+        } else {
+            #expect(reason == UnchangedReason.outOfTime.rawValue)
+        }
     }
 
     @Test func aCancelThatArrivesBeforeItsSearchEndsItWithoutSearching() async {
