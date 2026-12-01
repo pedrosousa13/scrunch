@@ -631,9 +631,11 @@ struct MenuView: View {
                 HStack(spacing: 10) {
                     EntryRowLabel(entry: entry, model: model, showsFormat: false)
                     Spacer(minLength: 4)
+                    // Plain accent text: the menu panel is the only glass (docs/design/README.md).
                     Button("Restore") { model.restoreFromHistory(entry) }
                         .font(.callout.weight(.medium))
-                        .buttonStyle(.glass)
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.tint)
                         .controlSize(.small)
                         .accessibilityLabel("Restore original, \(entry.accessibilityLabel)")
                 }
