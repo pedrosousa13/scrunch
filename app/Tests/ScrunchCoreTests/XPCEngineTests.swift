@@ -152,15 +152,22 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
 }
 
 extension XPCEngineTests {
-    @Test func aRequestTheHelperDoesNotAnswerTimesOutAndTheNextOneWorks() async throws {
+    /// A request the helper does not answer times out, and the next one works. Returns how long
+    /// the request that timed out took.
+    static func timeOutARequest() async throws -> Duration {
         let engine = InProcessHelper(StallsOnce()).engine(timeout: .milliseconds(200))
 
         let start = ContinuousClock.now
         await #expect(throws: EngineFailure.timedOut) { try await engine.decode(Fixture.minimal) }
-        #expect(ContinuousClock.now - start < .seconds(2))
+        let elapsed = ContinuousClock.now - start
 
         let image = try await engine.decode(Fixture.minimal)
         #expect(image.width == 1)
+        return elapsed
+    }
+
+    @Test func aRequestTheHelperDoesNotAnswerTimesOutAndTheNextOneWorks() async throws {
+        _ = try await Self.timeOutARequest()
     }
 
     @Test func invalidInputIsRejectedWithAReadableReason() async {
@@ -310,7 +317,8 @@ extension XPCEngineTests {
 }
 
 extension XPCEngineTests {
-    @Test func aCancelledRequestReturnsAtOnce() async {
+    /// Cancels a request the helper does not answer. Returns how long it took to fail.
+    static func cancelARequest() async -> Duration {
         let engine = InProcessHelper(StallsOnce()).engine(timeout: .seconds(30))
 
         let start = ContinuousClock.now
@@ -319,10 +327,15 @@ extension XPCEngineTests {
         task.cancel()
 
         await #expect(throws: EngineFailure.cancelled) { try await task.value }
-        #expect(ContinuousClock.now - start < .seconds(2))
+        return ContinuousClock.now - start
     }
 
-    @Test func aRequestWaitingForAStuckHelperReturnsAtOnceWhenCancelled() async {
+    @Test func aCancelledRequestFailsAsCancelled() async {
+        _ = await Self.cancelARequest()
+    }
+
+    /// Cancels a request that waits for a stuck helper to exit. Returns how long it took to fail.
+    static func cancelARequestWaitingForAStuckHelper() async -> Duration {
         // The helper never exits, so the next request would wait the whole watchdog.
         let engine = InProcessHelper(StallsOnce()).engine(timeout: .milliseconds(200), helperWatchdog: .seconds(30))
         await #expect(throws: EngineFailure.timedOut) { try await engine.decode(Fixture.minimal) }
@@ -333,10 +346,16 @@ extension XPCEngineTests {
         task.cancel()
 
         await #expect(throws: EngineFailure.cancelled) { try await task.value }
-        #expect(ContinuousClock.now - start < .seconds(2))
+        return ContinuousClock.now - start
     }
 
-    @Test func aCancelledRequestThatTheHelperFinishesDoesNotHoldUpTheNext() async throws {
+    @Test func aRequestWaitingForAStuckHelperFailsAsCancelledWhenCancelled() async {
+        _ = await Self.cancelARequestWaitingForAStuckHelper()
+    }
+
+    /// Cancels a request that the helper then finishes, and sends the next. Returns how long
+    /// the next took.
+    static func requestAfterACancelledRequestTheHelperFinishes() async throws -> Duration {
         // The helper never exits, so waiting for it would take the whole watchdog.
         let engine = InProcessHelper(StallsOnce(answerAfter: .milliseconds(300))).engine(helperWatchdog: .seconds(30))
         let task = Task { try await engine.decode(Fixture.minimal) }
@@ -347,12 +366,17 @@ extension XPCEngineTests {
         let start = ContinuousClock.now
         let image = try await engine.decode(Fixture.minimal)
         #expect(image.width == 1)
-        #expect(ContinuousClock.now - start < .seconds(2))
+        return ContinuousClock.now - start
+    }
+
+    @Test func aCancelledRequestThatTheHelperFinishesDoesNotFailTheNext() async throws {
+        _ = try await Self.requestAfterACancelledRequestTheHelperFinishes()
     }
 }
 
 extension XPCEngineTests {
-    @Test func cancellingASearchEndsItInTheHelperSoTheNextRequestStartsAtOnce() async throws {
+    /// Cancels a search, then sends a fast request. Returns how long the fast request took.
+    static func requestAfterACancelledSearch() async throws -> Duration {
         // The helper never exits, so without ending the search the next request waits until
         // the search has used its budget.
         let engine = InProcessHelper().engine(helperWatchdog: .seconds(30))
@@ -364,7 +388,34 @@ extension XPCEngineTests {
 
         let start = ContinuousClock.now
         _ = try await engine.optimizeFast(Fixture.compressible, metadata: MetadataPolicy())
-        #expect(ContinuousClock.now - start < .milliseconds(400))
+        return ContinuousClock.now - start
+    }
+
+    @Test func cancellingASearchFailsItAsCancelledAndTheNextRequestWorks() async throws {
+        _ = try await Self.requestAfterACancelledSearch()
+    }
+}
+
+/// The wall-clock halves of the tests above; run only in the Timing step.
+@Suite(.tags(.timing)) struct XPCEngineTimingTests {
+    @Test func aRequestTheHelperDoesNotAnswerTimesOutWithinTwoSeconds() async throws {
+        #expect(try await XPCEngineTests.timeOutARequest() < .seconds(2))
+    }
+
+    @Test func aCancelledRequestReturnsAtOnce() async {
+        #expect(await XPCEngineTests.cancelARequest() < .seconds(2))
+    }
+
+    @Test func aRequestWaitingForAStuckHelperReturnsAtOnceWhenCancelled() async {
+        #expect(await XPCEngineTests.cancelARequestWaitingForAStuckHelper() < .seconds(2))
+    }
+
+    @Test func aCancelledRequestThatTheHelperFinishesDoesNotHoldUpTheNext() async throws {
+        #expect(try await XPCEngineTests.requestAfterACancelledRequestTheHelperFinishes() < .seconds(2))
+    }
+
+    @Test func cancellingASearchEndsItInTheHelperSoTheNextRequestStartsAtOnce() async throws {
+        #expect(try await XPCEngineTests.requestAfterACancelledSearch() < .milliseconds(400))
     }
 }
 

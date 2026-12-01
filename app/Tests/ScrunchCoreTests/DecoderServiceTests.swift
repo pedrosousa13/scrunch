@@ -53,7 +53,8 @@ import Testing
         }
     }
 
-    @Test func cancelOptimizeEndsTheSearchInFlightButNoLaterOne() async throws {
+    /// Cancels a search in flight, then runs another. Returns how long the cancelled search took.
+    static func cancelASearchInFlight() async throws -> Duration {
         let service = DecoderService()
         let start = ContinuousClock.now
         let id = UUID()
@@ -62,13 +63,17 @@ import Testing
 
         await Self.cancel(id, on: service)
         let (data, reason, error) = await search
+        let elapsed = ContinuousClock.now - start
 
-        // Uncancelled, the search runs the whole budget.
-        #expect(ContinuousClock.now - start < DecoderHelper.optimizerBudget / 2)
         #expect(data == nil && error == nil)
         #expect(reason == UnchangedReason.outOfTime.rawValue)
         let (later, _, _) = await Self.optimize(Fixture.compressible, on: service)
         #expect(later.map { $0.count < Fixture.compressible.count } == true)
+        return elapsed
+    }
+
+    @Test func cancelOptimizeEndsTheSearchInFlightButNoLaterOne() async throws {
+        _ = try await Self.cancelASearchInFlight()
     }
 
     static func cancel(_ id: UUID, on service: DecoderService) async {
@@ -76,7 +81,8 @@ import Testing
     }
 
     /// The cancel can reach the helper before its search, on its own connection (#42).
-    @Test func aCancelThatArrivesBeforeItsSearchEndsItWithoutSearching() async {
+    /// Cancels a search before it arrives. Returns how long the search took.
+    static func cancelASearchBeforeItArrives() async -> Duration {
         let service = DecoderService()
         let id = UUID()
         let image = Fixture.screenshot
@@ -84,11 +90,15 @@ import Testing
 
         let start = ContinuousClock.now
         let (data, reason, error) = await Self.optimize(image, id: id, on: service)
+        let elapsed = ContinuousClock.now - start
 
-        // Uncancelled, the search runs the whole budget; this one does not start.
-        #expect(ContinuousClock.now - start < DecoderHelper.optimizerBudget / 2)
         #expect(data == nil && error == nil)
         #expect(reason == UnchangedReason.outOfTime.rawValue)
+        return elapsed
+    }
+
+    @Test func aCancelThatArrivesBeforeItsSearchEndsItOutOfTime() async {
+        _ = await Self.cancelASearchBeforeItArrives()
     }
 
     @Test func aCancelDuringASearchLeavesAnotherSearchRunning() async throws {
@@ -187,5 +197,18 @@ import Testing
 
     @Test func anHDRImageKeepsItsReasonOverXPC() {
         #expect(ScrunchDecoderProtocol.UnchangedReason(ScrunchEngine.UnchangedReason.hdr) == .hdr)
+    }
+}
+
+/// The wall-clock halves of the cancel tests above; run only in the Timing step.
+@Suite(.tags(.timing)) struct DecoderServiceTimingTests {
+    @Test func cancelOptimizeEndsTheSearchInFlightEarly() async throws {
+        // Uncancelled, the search runs the whole budget.
+        #expect(try await DecoderServiceTests.cancelASearchInFlight() < DecoderHelper.optimizerBudget / 2)
+    }
+
+    @Test func aCancelThatArrivesBeforeItsSearchEndsItWithoutSearching() async {
+        // Uncancelled, the search runs the whole budget; this one does not start.
+        #expect(await DecoderServiceTests.cancelASearchBeforeItArrives() < DecoderHelper.optimizerBudget / 2)
     }
 }

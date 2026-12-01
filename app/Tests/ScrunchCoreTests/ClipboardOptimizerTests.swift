@@ -725,7 +725,11 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
             startedAtWrite.withLock { $0.append(started) }
         }
 
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, pasteContext: PasteContext { nil }, metadata: MetadataPolicy())
+        // A clock that stands still: on the wall clock, a loaded machine could spend the budget
+        // before the final search, and the run would end with one write.
+        _ = await ClipboardOptimizer(
+            pasteboard: pasteboard, engine: engine, pasteContext: PasteContext { nil }, clock: TestClock(), metadata: MetadataPolicy()
+        )
             .run(quality: .balanced)
 
         let counts = startedAtWrite.withLock { $0 }
