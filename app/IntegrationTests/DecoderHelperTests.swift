@@ -143,12 +143,14 @@ import UniformTypeIdentifiers
     /// returns once that compression runs: Lossless runs oxipng alone, and on a 12 MP PNG of
     /// noise one compression takes about 1.2 s on an M3 Pro. Watched on a second connection to
     /// the same helper process, since the search's own connection is busy.
-    func searchInOxipng(_ quality: QualityPreset = .lossless) async throws -> Task<OptimizeOutcome, any Error> {
+    func searchInOxipng(
+        _ quality: QualityPreset = .lossless, waitingUpTo wait: Duration = .seconds(5)
+    ) async throws -> Task<OptimizeOutcome, any Error> {
         let png = try Self.noisyPNG(width: 4000, height: 3000)
         let observer = XPCEngine()
         #expect(try await observer.helperCompressionsRunningForTesting() == 0)
         let task = Task { try await engine.optimize(png, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }
-        let giveUp = ContinuousClock.now + .seconds(5)
+        let giveUp = ContinuousClock.now + wait
         while try await observer.helperCompressionsRunningForTesting() == 0 {
             try #require(ContinuousClock.now < giveUp, "the search never reached oxipng")
             try await Task.sleep(for: .milliseconds(5))
@@ -158,8 +160,8 @@ import UniformTypeIdentifiers
 
     /// Waits until no compression of a cancelled search runs any more in the helper, so the
     /// next test starts with an idle helper.
-    func untilCompressionsEnd() async throws {
-        let giveUp = ContinuousClock.now + .seconds(5)
+    func untilCompressionsEnd(waitingUpTo wait: Duration = .seconds(5)) async throws {
+        let giveUp = ContinuousClock.now + wait
         while try await engine.helperCompressionsRunningForTesting() > 0 {
             try #require(ContinuousClock.now < giveUp, "the cancelled compression never ended")
             try await Task.sleep(for: .milliseconds(10))
@@ -168,9 +170,10 @@ import UniformTypeIdentifiers
 
     /// The helper answers a cancel that arrives while oxipng compresses, though the compression
     /// runs on (#42). Returns how long the answer took: the reply, not the end of the search.
-    func cancelWhileOxipngCompresses() async throws -> Duration {
+    /// `wait` bounds the waits for the compression to start and to end.
+    func cancelWhileOxipngCompresses(waitingUpTo wait: Duration = .seconds(5)) async throws -> Duration {
         let helper = try await engine.helperProcessIDForTesting()
-        let task = try await searchInOxipng()
+        let task = try await searchInOxipng(waitingUpTo: wait)
 
         let cancelled = ContinuousClock.now
         task.cancel()
@@ -180,8 +183,15 @@ import UniformTypeIdentifiers
         let answered = ContinuousClock.now - cancelled
         #expect(try await engine.helperProcessIDForTesting() == helper)
         print("A cancel during oxipng was answered after \(answered)")
-        try await untilCompressionsEnd()
+        try await untilCompressionsEnd(waitingUpTo: wait)
         return answered
+    }
+
+    /// The cancel lands during a compression that takes over a second, so the search is still
+    /// running; the waits are long enough that the machine's speed does not matter. How soon the
+    /// answer comes is a timing test.
+    @Test func aCancelWhileOxipngCompressesFailsAsCancelledWithoutEndingTheHelper() async throws {
+        _ = try await cancelWhileOxipngCompresses(waitingUpTo: .seconds(60))
     }
 
     /// The engine's budget covers validation and the search, and may overrun by the one step it

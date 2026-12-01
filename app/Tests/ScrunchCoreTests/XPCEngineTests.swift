@@ -347,10 +347,12 @@ extension XPCEngineTests {
     /// Cancels a search, then sends a fast request. Returns how long the fast request took.
     static func requestAfterACancelledSearch() async throws -> Duration {
         // The helper never exits, so without ending the search the next request waits until
-        // the search has used its budget.
-        let engine = InProcessHelper().engine(helperWatchdog: .seconds(30))
+        // the search has used its budget. The budget is long, so the search is still running
+        // when the cancel lands, however busy the machine.
+        let budget = DecoderServiceTests.longBudget
+        let engine = InProcessHelper(DecoderServiceTests.longSearches()).engine(timeout: budget * 3, helperWatchdog: .seconds(30))
         let image = Fixture.screenshot
-        let task = Task { try await engine.optimize(image, quality: .smallest, metadata: MetadataPolicy()) }
+        let task = Task { try await engine.optimize(image, quality: .smallest, metadata: MetadataPolicy(), budget: budget) }
         try await Task.sleep(for: .milliseconds(100))
         task.cancel()
         await #expect(throws: EngineFailure.cancelled) { try await task.value }

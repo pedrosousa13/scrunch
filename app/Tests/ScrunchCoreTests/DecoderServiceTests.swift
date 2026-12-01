@@ -30,11 +30,23 @@ import Testing
         }
     }
 
-    /// Cancels a search in flight on `service`. Returns how long the cancelled search took.
-    static func cancelASearchInFlight(on service: DecoderService = DecoderService()) async throws -> Duration {
+    /// Far longer than any delay before a cancel, as in the engine's cancel.rs: a search with
+    /// this budget is still running when the cancel lands, however busy the machine.
+    static let longBudget: Duration = .seconds(10)
+
+    /// A service that gives a search up to `longBudget`, with a watchdog that allows for it.
+    static func longSearches() -> DecoderService {
+        DecoderService(watchdog: .seconds(30), budgetLimit: longBudget)
+    }
+
+    /// Cancels a search in flight on `service`, with `budget`. Returns how long the cancelled
+    /// search took.
+    static func cancelASearchInFlight(
+        on service: DecoderService = DecoderService(), budget: Duration = DecoderHelper.optimizerBudget
+    ) async throws -> Duration {
         let start = ContinuousClock.now
         let id = UUID()
-        async let search = Self.optimize(Fixture.screenshot, id: id, on: service)
+        async let search = Self.optimize(Fixture.screenshot, id: id, budget: budget, on: service)
         try await Task.sleep(for: .milliseconds(100))
 
         await Self.cancel(id, on: service)
@@ -47,7 +59,7 @@ import Testing
     }
 
     @Test func cancelOptimizeEndsTheSearchInFlightOutOfTime() async throws {
-        _ = try await Self.cancelASearchInFlight()
+        _ = try await Self.cancelASearchInFlight(on: Self.longSearches(), budget: Self.longBudget)
     }
 
     static func cancel(_ id: UUID, on service: DecoderService) async {
