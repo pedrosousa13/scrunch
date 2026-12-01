@@ -5,7 +5,8 @@
 #
 #   Timing: passed
 #   Timing: failed
-#   Timing: skipped: machine busy (load N)   the load stayed high until the cap; exits 1
+#   Timing: skipped: machine busy (load N)   the load stayed high, or unreadable, until the
+#                                            cap; exits 1
 #   Timing: skipped (CI)                     SCRUNCH_SKIP_TIMING=1; exits 0
 #
 # Usage: scripts/timing-step.sh <command> [<command>...]   (each command is run by bash -c)
@@ -15,7 +16,7 @@
 #                             slow and too shared for wall-clock budgets)
 #   SCRUNCH_TIMING_MAX_LOAD   the load threshold; default 10
 #   SCRUNCH_TIMING_WAIT_CAP   how long to wait for the load to drop, in seconds; default 600
-#   SCRUNCH_TIMING_POLL       how often to read the load, in seconds; default 30
+#   SCRUNCH_TIMING_POLL       how often to read the load, in seconds (at least 1); default 30
 #   SCRUNCH_TIMING_LOAD_CMD   prints the 1-minute load average; default reads vm.loadavg
 set -uo pipefail
 
@@ -37,16 +38,34 @@ poll="${SCRUNCH_TIMING_POLL:-30}"
 # shellcheck disable=SC2016 # expanded by awk, not here
 load_cmd="${SCRUNCH_TIMING_LOAD_CMD:-sysctl -n vm.loadavg | awk '{print \$2}'}"
 
-read_load() { bash -c "$load_cmd" | tr -d '[:space:]'; }
-# busy <load>: the load is at or above the threshold.
-busy() { awk -v load="$1" -v max="$max_load" 'BEGIN { exit !(load >= max) }'; }
+number='^[0-9]+([.][0-9]+)?$'
+if ! [[ "$max_load" =~ $number ]]; then
+  echo "SCRUNCH_TIMING_MAX_LOAD must be a number, not '$max_load'" >&2
+  exit 2
+fi
+if ! [[ "$cap" =~ ^[0-9]+$ && "$poll" =~ ^[0-9]+$ ]]; then
+  echo "SCRUNCH_TIMING_WAIT_CAP and SCRUNCH_TIMING_POLL must be whole seconds" >&2
+  exit 2
+fi
+# A poll of 0 s would never add to the time waited, so the wait would never end.
+if ((poll < 1)); then poll=1; fi
+
+read_load() { bash -c "$load_cmd" 2>/dev/null | tr -d '[:space:]'; }
+# busy <load>: the load is at or above the threshold, or is not a number: the gate fails
+# closed, so a load it cannot read never lets the timing tests run.
+busy() {
+  [[ "$1" =~ $number ]] || return 0
+  awk -v load="$1" -v max="$max_load" 'BEGIN { exit !(load >= max) }'
+}
+# shown <load>: the load as the result line shows it.
+shown() { if [[ "$1" =~ $number ]]; then echo "load $1"; else echo "load unreadable: '$1'"; fi; }
 
 load="$(read_load)"
 echo "Load $load (threshold $max_load, waits up to $cap s)"
 waited=0
 while busy "$load"; do
   if ((waited >= cap)); then
-    echo "Timing: skipped: machine busy (load $load)"
+    echo "Timing: skipped: machine busy ($(shown "$load"))"
     exit 1
   fi
   echo "Load $load; waiting ${poll} s (waited $waited s of $cap s)"
