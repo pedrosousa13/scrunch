@@ -2,6 +2,17 @@
 
 A macOS image optimizer.
 
+## Install
+
+Needs macOS 26 on Apple silicon.
+
+```sh
+brew trust pedrosousa13/tap        # Homebrew 7 loads casks only from trusted taps
+brew install --cask pedrosousa13/tap/scrunch
+```
+
+Or download `Scrunch-<version>.dmg` from [Releases](https://github.com/pedrosousa13/scrunch/releases). Builds are signed with a Developer ID and notarized.
+
 ## Benchmarks
 
 [2026-11-28: Scrunch, Competitor A and Competitor B](docs/benchmarks/2026-11-28.md) on the three engine fixtures, scored with one SSIMULACRA2 implementation. Rerun with `scripts/bench.sh` (see `bench/README.md`).
