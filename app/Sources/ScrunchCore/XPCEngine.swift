@@ -32,6 +32,8 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     private var stuck: Stuck?
     /// How many requests on each connection the helper has not answered yet.
     private var unanswered: [ObjectIdentifier: Int] = [:]
+    /// How many requests wait for the stuck helper before they are sent.
+    private var waiting = 0
 
     /// Connects to the decoder helper embedded in the app.
     public convenience init(timeout: Duration = defaultTimeout) {
@@ -155,6 +157,12 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         }
     }
 
+    /// How many requests wait for a helper whose request timed out or was cancelled, before
+    /// they are sent.
+    public var requestsWaitingForAStuckHelperForTesting: Int {
+        lock.withLock { waiting }
+    }
+
     /// How many oxipng compressions of `optimize` searches run in the helper process, on any
     /// connection, including those of cancelled searches.
     public func helperCompressionsRunningForTesting() async throws(EngineFailure) -> Int {
@@ -193,15 +201,18 @@ public final class XPCEngine: Engine, @unchecked Sendable {
                     finish(.failure(.helperFailed("the decoder interface is wrong")))
                     return
                 }
+                // Retired before the caller resumes, so its next request cannot reach the busy
+                // helper first (#30).
                 DispatchQueue.global().asyncAfter(deadline: .now() + timeout.timeInterval) { [weak self] in
-                    if once.resume(.failure(.timedOut)) { self?.retire(id, requestStart: start) }
+                    once.resume(.failure(.timedOut)) { self?.retire(id, requestStart: start) }
                 }
                 send(helper, finish)
             }
         } onCancel: { [weak self] in
-            guard once.resume(.failure(.cancelled)) else { return }
-            self?.retire(id, requestStart: start)
-            if let search { self?.cancelSearch(search) }
+            once.resume(.failure(.cancelled)) {
+                self?.retire(id, requestStart: start)
+                if let search { self?.cancelSearch(search) }
+            }
         }
         return try result.get()
     }
@@ -220,7 +231,10 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         while true {
             if Task.isCancelled { throw .cancelled }
             let next: Next = lock.withLock {
-                if let stuck { return .wait(stuck) }
+                if let stuck {
+                    waiting += 1
+                    return .wait(stuck)
+                }
                 if let current {
                     unanswered[ObjectIdentifier(current), default: 0] += 1
                     return .ready(current)
@@ -241,6 +255,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
                 return connection
             case let .wait(stuck):
                 await stuck.idle.wait(until: stuck.deadline)
+                lock.withLock { waiting -= 1 }
                 if Task.isCancelled { throw .cancelled }
                 let cleared = lock.withLock {
                     guard self.stuck?.idle === stuck.idle else { return false }
@@ -339,18 +354,18 @@ private final class Once<T: Sendable>: @unchecked Sendable {
         if let early { continuation.resume(returning: early) }
     }
 
-    /// Returns false when a result was already delivered.
-    @discardableResult
-    func resume(_ value: T) -> Bool {
-        let (accepted, continuation): (Bool, CheckedContinuation<T, Never>?) = lock.withLock {
-            guard !done else { return (false, nil) }
+    /// Delivers `value` unless a result was already delivered. When it does, runs `first`
+    /// before the waiting task can resume; `first` must not use this `Once`.
+    func resume(_ value: T, first: () -> Void = {}) {
+        let continuation: CheckedContinuation<T, Never>? = lock.withLock {
+            guard !done else { return nil }
             done = true
+            first()
             defer { self.continuation = nil }
             if self.continuation == nil { result = value }
-            return (true, self.continuation)
+            return self.continuation
         }
         continuation?.resume(returning: value)
-        return accepted
     }
 }
 
