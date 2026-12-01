@@ -63,6 +63,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let atLogin = AppPresence.launchedAtLogin(NSAppleEventManager.shared().currentAppleEvent)
         if model.shouldShowOnboarding {
             model.showOnboarding()
+        } else if model.updates.shouldAsk {
+            // Onboarding closed before it asked about update checks: ask once, on its own.
+            model.askAboutUpdateChecks()
         } else if model.icons.presence.launchOpensSettings(launchedAtLogin: atLogin) {
             model.showSettings()
         }
@@ -121,6 +124,14 @@ final class AppModel {
     /// Onboarding's "Open Scrunch at login": checked unless the user unchecks it. Applies when the
     /// onboarding window closes, by any route.
     var onboardingOpensAtLogin = Onboarding.defaultOpenAtLogin
+    /// Onboarding's "Check for updates": unchecked unless the user checks it. Applies when the
+    /// onboarding window closes, by any route.
+    var onboardingChecksForUpdates = false
+    /// Onboarding reached the step with "Check for updates", so closing it answers the question.
+    var onboardingAskedAboutUpdates = false
+    /// Settings > Advanced: check for updates (#4). Off until the user turns it on; the only
+    /// network traffic Scrunch makes.
+    let updates: UpdateCheckSetting
     /// Settings > General: the menu bar icon and the Dock icon. Changes apply at once; automatic
     /// mode and the hotkey need neither icon.
     let icons: PresenceController
@@ -201,6 +212,10 @@ final class AppModel {
         let loginItem = SystemLaunchAtLogin()
         onboarding = Onboarding(launchAtLogin: loginItem)
         launchAtLogin = LaunchAtLoginSetting(launchAtLogin: loginItem)
+        // The user's choice reaches Sparkle before Sparkle starts.
+        let updater = SparkleUpdater()
+        updates = UpdateCheckSetting(updater: updater)
+        updater.start()
         // The one place the activation policy is set.
         icons = PresenceController(settings: settings) { policy in
             if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
@@ -375,10 +390,33 @@ final class AppModel {
     /// A refused login item does not stop onboarding from finishing.
     private func onboardingClosed() {
         onboarding.finish(openAtLogin: onboardingOpensAtLogin)
+        if updates.shouldAsk {
+            if onboardingAskedAboutUpdates {
+                updates.set(onboardingChecksForUpdates)
+            } else {
+                // Closed before the question showed: ask now, once the window is gone.
+                Task { @MainActor [weak self] in self?.askAboutUpdateChecks() }
+            }
+        }
         icons.onboardingWindowClosed()
         onboardingCloseObserver.map(NotificationCenter.default.removeObserver)
         onboardingCloseObserver = nil
         onboardingWindow = nil
+    }
+
+    /// Asks once whether to check for updates, for a user who finished onboarding before it
+    /// asked. Either answer is final; Settings > Advanced changes it.
+    func askAboutUpdateChecks() {
+        let alert = NSAlert()
+        alert.messageText = "Check for updates automatically?"
+        alert.informativeText = """
+            Scrunch can check scrunch.pedrosousa.me for a new version about once a day. \
+            It sends nothing about you or your images. You can change this in Settings > Advanced.
+            """
+        alert.addButton(withTitle: "Check Automatically")
+        alert.addButton(withTitle: "Don't Check")
+        NSApp.activate()
+        updates.set(alert.runModal() == .alertFirstButtonReturn)
     }
 
     /// Reads the paste permission again. With Always Deny, automatic mode stops polling
@@ -600,6 +638,8 @@ struct MenuView: View {
             row("History…", shortcut: "⌘Y") { openWindow.history() }
             .keyboardShortcut("y")
             separator
+            row("Check for Updates…", shortcut: "") { model.updates.checkNow() }
+                .disabled(!model.updates.canCheckNow)
             row("Settings…", shortcut: "⌘,", action: model.showSettings)
                 .keyboardShortcut(",")
             row("Quit Scrunch", shortcut: "⌘Q") { NSApplication.shared.terminate(nil) }

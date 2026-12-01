@@ -4,6 +4,8 @@
 #   - Rust crates: cargo-about (MIT OR Apache-2.0, a dev tool only) with the config and templates
 #     in scripts/acknowledgements/. It runs offline and reads only the crate sources in Cargo.lock.
 #   - C and C++ libraries: their license files, copied from the pinned submodules and crates.
+#   - Sparkle (#4): its license file, from the Swift package at the exactVersion pinned in
+#     app/project.yml, which xcodebuild resolves into build/SourcePackages.
 # Run it again after any dependency or submodule change.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -48,6 +50,16 @@ libwebp="$(crate_dir libwebp-sys)/vendor"
 libwebp_version="$(sed -nE 's/^#define ENC_(MAJ|MIN|REV)_VERSION[[:space:]]+([0-9]+).*/\2/p' "$libwebp/src/enc/vp8i_enc.h" | paste -sd. -)"
 rav1e="$(crate_dir rav1e)"
 
+sparkle_version="$(sed -n '/^  Sparkle:/,/exactVersion/s/^[[:space:]]*exactVersion:[[:space:]]*//p' app/project.yml)"
+[[ -n "$sparkle_version" ]] || { echo "no Sparkle exactVersion in app/project.yml" >&2; exit 1; }
+(cd app && xcodegen generate --quiet)
+xcodebuild -resolvePackageDependencies -project app/Scrunch.xcodeproj \
+  -clonedSourcePackagesDirPath build/SourcePackages >/dev/null
+sparkle=build/SourcePackages/checkouts/Sparkle
+resolved="$(git -C "$sparkle" describe --tags --exact-match)"
+[[ "$resolved" == "$sparkle_version" ]] \
+  || { echo "Sparkle resolved to $resolved, not $sparkle_version from app/project.yml" >&2; exit 1; }
+
 {
   cat <<EOF
 # Acknowledgements
@@ -68,6 +80,12 @@ Scrunch is free software under the GNU General Public License, version 3 or late
 | mozjpeg (built by the mozjpeg-sys crate) | mozjpeg-sys $(crate_version mozjpeg-sys) | IJG, BSD-3-Clause, Zlib | https://github.com/mozilla/mozjpeg | Fallback JPEG encode |
 | libdeflate (built by the libdeflate-sys crate) | $libdeflate_version | MIT | https://github.com/ebiggers/libdeflate | DEFLATE compression in oxipng |
 | libwebp (built by the libwebp-sys crate) | $libwebp_version, libwebp-sys $(crate_version libwebp-sys) | BSD-3-Clause | https://chromium.googlesource.com/webm/libwebp | WebP encode |
+
+## Frameworks
+
+| Component | Version | License | Source | Used for |
+|---|---|---|---|---|
+| Sparkle (with bsdiff, sais-lite and ed25519 inside it) | $sparkle_version | MIT; inside it, BSD-2-Clause (bsdiff, the signature verifier), MIT (sais-lite) and Zlib (ed25519), all GPL-3.0 compatible | https://github.com/sparkle-project/Sparkle | Update checks, which are off until the user turns them on |
 
 ## Rust crates
 
@@ -98,6 +116,11 @@ EOF
   license_file "libdeflate: MIT" "$libdeflate/COPYING" "libdeflate-sys $(crate_version libdeflate-sys)/libdeflate/COPYING"
   license_file "libwebp: BSD-3-Clause" "$libwebp/COPYING" "libwebp-sys $(crate_version libwebp-sys)/vendor/COPYING"
   license_file "libwebp: patent grant" "$libwebp/PATENTS" "libwebp-sys $(crate_version libwebp-sys)/vendor/PATENTS"
+  cat <<'EOF'
+### Frameworks
+
+EOF
+  license_file "Sparkle: MIT, with the licenses of the code inside it" "$sparkle/LICENSE" "Sparkle $sparkle_version/LICENSE"
   cat <<'EOF'
 ### Patent license of rav1e
 

@@ -6,11 +6,18 @@ options:
 packages:
   ScrunchCore:
     path: .
+  # The in-app updater (#4, ADR-0001 amendment 2026-11-28). MIT. Pinned: bump it on purpose,
+  # with scripts/acknowledgements.sh run again.
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.1
 settings:
   base:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    # Sparkle compares CFBundleVersion to the appcast's sparkle:version, so it must grow with
+    # every release: it is the marketing version.
+    CURRENT_PROJECT_VERSION: $(MARKETING_VERSION)
 targets:
   Scrunch:
     type: application
@@ -18,28 +25,82 @@ targets:
     sources: [Scrunch]
     dependencies:
       - package: ScrunchCore
+      - package: Sparkle
       - target: ScrunchDecoder
     info:
       path: Scrunch/Info.plist
       properties:
         LSUIElement: true
-        CFBundleDisplayName: Scrunch
+        # "Scrunch Debug" in Debug, so the two builds tell apart in the menu bar and System
+        # Settings (#7).
+        CFBundleDisplayName: $(SCRUNCH_DISPLAY_NAME)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # Sparkle (#4). Update checks are Scrunch's opt-in setting (UpdateCheckSetting), so
+        # Sparkle never asks on its own and checks nothing until the user turns checks on.
+        SUFeedURL: https://scrunch.pedrosousa.me/appcast.xml
+        SUPublicEDKey: $(SPARKLE_PUBLIC_ED_KEY)
+        SUEnableAutomaticChecks: false
+        # No "Automatically download and install updates" in Sparkle's window: the only update
+        # control is Settings > Advanced.
+        SUAllowsAutomaticUpdates: false
+        SUEnableSystemProfiling: false
+        SURequireSignedFeed: true
+        SUVerifyUpdateBeforeExtraction: true
+        # The app has no network entitlement: Sparkle downloads in its sandboxed downloader
+        # service and installs through its installer launcher service.
+        SUEnableDownloaderService: true
+        SUEnableInstallerLauncherService: true
     entitlements:
       path: Scrunch/Scrunch.entitlements
       properties:
         com.apple.security.app-sandbox: true
         # Settings > Apps: read the bundle ID of an app the user picks in the open panel (#8).
         com.apple.security.files.user-selected.read-only: true
+        # Sparkle's installer, which the sandboxed app talks to over these Mach services (#4).
+        com.apple.security.temporary-exception.mach-lookup.global-name:
+          - $(PRODUCT_BUNDLE_IDENTIFIER)-spks
+          - $(PRODUCT_BUNDLE_IDENTIFIER)-spki
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.pedrosousa.scrunch
+        # The public half of the Sparkle EdDSA key that signs every update (#4): the one place
+        # it lives. Empty until the maintainer makes the key; Sparkle then refuses every update,
+        # and scripts/release.sh refuses to release. To set it, outside the Bash sandbox:
+        #   Sparkle's generate_keys      makes the key in the login keychain, prints this value
+        #   Sparkle's generate_keys -x <file>   backs up the private key; keep it offline
+        SPARKLE_PUBLIC_ED_KEY: ""
+        # The post-build script below signs inside the built product.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        SCRUNCH_DISPLAY_NAME: Scrunch
         # Scrunch/Assets.xcassets, rendered by scripts/render-app-icon.sh (#52).
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"
         ENABLE_HARDENED_RUNTIME: YES
+      configs:
+        # Debug builds have their own bundle ID, so a test or live run never touches the
+        # installed Release app's defaults, container (History) or login item, and does not
+        # quit it (#7). The sandboxed app's defaults and Application Support follow the bundle
+        # ID; the helper's XPC service name follows it in DecoderHelper.serviceName.
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: me.pedrosousa.scrunch.debug
+          SCRUNCH_DISPLAY_NAME: Scrunch Debug
+    postBuildScripts:
+      # Sparkle ships its downloader service signed ad hoc with an empty entitlements dict, so
+      # outside the App Sandbox (checked on the 2.10.1 artifact with codesign -d --entitlements).
+      # Sign it with app/Sparkle/Downloader.entitlements (App Sandbox and network client only),
+      # in Debug too, so scripts/check-entitlements.sh sees the same service in every build.
+      # scripts/release.sh signs it the same way with the Developer ID.
+      - name: Sandbox Sparkle's downloader
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          sparkle="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH/Sparkle.framework"
+          codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --options runtime --timestamp=none \
+            --entitlements "$SRCROOT/Sparkle/Downloader.entitlements" \
+            "$sparkle/Versions/B/XPCServices/Downloader.xpc"
+          codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --options runtime --timestamp=none "$sparkle"
     scheme:
       testTargets: [ScrunchIntegrationTests]
   ScrunchDecoder:
@@ -71,6 +132,10 @@ targets:
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"
         ENABLE_HARDENED_RUNTIME: YES
+      configs:
+        # The app's Debug bundle ID plus .decoder, as DecoderHelper.serviceName expects (#7).
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: me.pedrosousa.scrunch.debug.decoder
   ScrunchIntegrationTests:
     # Runs inside Scrunch.app, against the real decoder helper.
     type: bundle.unit-test

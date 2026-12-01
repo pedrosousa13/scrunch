@@ -13,6 +13,8 @@ brew install --cask pedrosousa13/tap/scrunch
 
 Or download `Scrunch-<version>.dmg` from [Releases](https://github.com/pedrosousa13/scrunch/releases). Builds are signed with a Developer ID and notarized.
 
+Scrunch can update itself with [Sparkle](https://sparkle-project.org). Update checks are off until you turn them on: Scrunch asks once at first launch, and Settings > Advanced changes it. "Check for Updates…" in the menu checks once. Every update is signed with an EdDSA key. Checking for updates is the only network traffic Scrunch makes.
+
 ## Benchmarks
 
 [2026-11-28: Scrunch, Clop and Squish](docs/benchmarks/2026-11-28.md) on the three engine fixtures, scored with one SSIMULACRA2 implementation. Rerun with `scripts/bench.sh` (see `bench/README.md`).
@@ -35,7 +37,11 @@ scripts/release.sh 0.1.0
 
 It builds the Release app, signs it and its decoder helper with the Developer ID Application certificate in the login keychain, notarizes and staples it, then does the same for `Scrunch-0.1.0.dmg`, and checks both with `spctl` and `stapler validate`. It needs the notarytool keychain profile `scrunch-notary`. Outputs go to `build/release`.
 
-It then creates a draft GitHub release `v0.1.0` with the DMG and opens a PR on `pedrosousa13/homebrew-tap` with `Casks/scrunch.rb`. Nothing is published: the maintainer publishes the draft release, then merges the cask PR.
+It then signs the DMG with the Sparkle EdDSA key in the login keychain and writes `build/release/appcast.xml`, with the signature of the DMG and a signature of the feed itself. Before it builds, it checks that `SPARKLE_PUBLIC_ED_KEY` in `app/project.yml` is set; after the build, it checks that the key in the keychain matches it.
+
+It then creates a draft GitHub release `v0.1.0` with the DMG and opens a PR on `pedrosousa13/homebrew-tap` with `Casks/scrunch.rb`. The cask says `auto_updates true`, because Sparkle updates the app. Nothing is published: the maintainer publishes the draft release, merges the cask PR, then uploads `build/release/appcast.xml` to https://scrunch.pedrosousa.me/appcast.xml. Installed copies with update checks on see the new version only after that upload.
+
+The Sparkle key is made once. Run Sparkle's `generate_keys` outside the Bash sandbox (after any app build it is in `build/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin`). It stores the private key in the login keychain and prints the public key: put that in `SPARKLE_PUBLIC_ED_KEY` and commit it. Back the private key up with `generate_keys -x <file>` and keep the file offline: without it, no installed copy can be updated again.
 
 `scripts/release.sh 0.1.0 --local` stops after the verified DMG, with no draft release and no PR.
 

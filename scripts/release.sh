@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Builds, signs, notarizes and staples Scrunch.app and Scrunch-<version>.dmg, then leaves a
-# draft GitHub release and a Homebrew cask PR for the maintainer to publish and merge.
+# Builds, signs, notarizes and staples Scrunch.app and Scrunch-<version>.dmg, signs the DMG
+# for Sparkle and writes the signed appcast, then leaves a draft GitHub release and a Homebrew
+# cask PR for the maintainer to publish and merge, and the appcast to upload.
 #
 # Usage: scripts/release.sh <version> [--local] [--allow-dirty]
 #   <version>      must equal MARKETING_VERSION in app/project.yml, for example 0.1.0.
@@ -15,6 +16,8 @@
 #
 # Needs keychain access: codesign and notarytool use the login keychain, and notarytool uses
 # the stored profile "scrunch-notary" (xcrun notarytool store-credentials scrunch-notary).
+# Sparkle's sign_update uses the private EdDSA key that generate_keys stored in the login
+# keychain; its public half must be SPARKLE_PUBLIC_ED_KEY in app/project.yml.
 # Everything is written under build/release.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -77,6 +80,16 @@ for tool in "${tools[@]}"; do
   command -v "$tool" >/dev/null || die "${tool##*/} is missing; it is needed to release"
 done
 
+# The public EdDSA key the app checks every update against (#4), checked before the keychain so
+# a machine with no signing identity (CI) still refuses for this reason. Without it Sparkle installs
+# nothing, so a release without it could never update.
+public_ed_key="$(sed -nE 's/^[[:space:]]*SPARKLE_PUBLIC_ED_KEY:[[:space:]]*"?([^"]*)"?[[:space:]]*$/\1/p' app/project.yml)"
+if [[ -z "$public_ed_key" ]]; then
+  die "no Sparkle public key: SPARKLE_PUBLIC_ED_KEY in app/project.yml is empty. Make the key once, outside the Bash sandbox: run Sparkle's generate_keys (it stores the private key in the login keychain and prints the public key; put that in SPARKLE_PUBLIC_ED_KEY and commit), then back the private key up with generate_keys -x <file> and keep that file offline. generate_keys is in build/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin after any app build."
+fi
+[[ "$public_ed_key" =~ ^[A-Za-z0-9+/]{43}=$ ]] \
+  || die "SPARKLE_PUBLIC_ED_KEY $public_ed_key in app/project.yml is not an EdDSA public key (44 base64 characters, as generate_keys prints it)"
+
 identity="${SCRUNCH_SIGN_IDENTITY:-}"
 identities="$(security find-identity -v -p codesigning)" \
   || die "cannot read code signing identities from the keychain"
@@ -87,6 +100,7 @@ else
   grep -q " $identity \"Developer ID Application: " <<<"$identities" \
     || die "SCRUNCH_SIGN_IDENTITY $identity is not a valid Developer ID Application identity in the keychain"
 fi
+
 echo "Signing identity: $(grep -m1 " $identity " <<<"$identities" | sed -E 's/^ *[0-9]+\) //')"
 
 xcrun notarytool history --keychain-profile "$notary_profile" >/dev/null 2>&1 \
@@ -133,6 +147,21 @@ ditto "$out/DerivedData/Build/Products/Release/Scrunch.app" "$app"
 
 built_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
 [[ "$built_version" == "$version" ]] || die "the built app says version $built_version, not $version"
+built_bundle_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")"
+[[ "$built_bundle_version" == "$version" ]] \
+  || die "the built app's CFBundleVersion is $built_bundle_version, not $version; Sparkle compares it to the appcast"
+built_key="$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$app/Contents/Info.plist")"
+[[ "$built_key" == "$public_ed_key" ]] || die "the built app's SUPublicEDKey is $built_key, not $public_ed_key"
+
+# Sparkle's tools, from the package xcodebuild resolved (the exactVersion in app/project.yml).
+sparkle_bin="$out/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin"
+for tool in sign_update generate_keys; do
+  [[ -x "$sparkle_bin/$tool" ]] || die "Sparkle's $tool is missing from $sparkle_bin"
+done
+keychain_key="$("$sparkle_bin/generate_keys" -p 2>/dev/null)" \
+  || die "no Sparkle private key in the login keychain; restore it with: $sparkle_bin/generate_keys -f <backup file>"
+[[ "$keychain_key" == "$public_ed_key" ]] \
+  || die "the Sparkle key in the login keychain (public key $keychain_key) is not SPARKLE_PUBLIC_ED_KEY $public_ed_key; updates signed with it would be rejected"
 
 # --- Sign ---
 
@@ -156,6 +185,10 @@ while IFS= read -r -d '' path; do
   case "$path" in
     */ScrunchDecoder.xpc)
       sign --entitlements app/Decoder/Decoder.entitlements "$path" ;;
+    # Sparkle's downloader: the App Sandbox and the network client, the only network
+    # entitlement in the app (#4). Sparkle's other services and tools get none.
+    */Sparkle.framework/Versions/B/XPCServices/Downloader.xpc)
+      sign --entitlements app/Sparkle/Downloader.entitlements "$path" ;;
     *.xpc | *.app | *.appex | *.framework | *.bundle | *.plugin)
       [[ -d "$path" ]] && sign "$path" ;;
     *)
@@ -241,12 +274,28 @@ spctl -a -vv -t open --context context:primary-signature "$dmg"
 
 sha256="$(shasum -a 256 "$dmg" | awk '{ print $1 }')"
 scripts/release/render-cask.sh "$version" "$sha256" >"$out/scrunch.rb"
+
+# --- Sparkle: sign the final DMG and the appcast (#4) ---
+
+step "Sign $(basename "$dmg") and the appcast for Sparkle"
+ed_signature="$("$sparkle_bin/sign_update" -p "$dmg")" || die "sign_update failed on $dmg"
+"$sparkle_bin/sign_update" --verify "$dmg" "$ed_signature" >/dev/null \
+  || die "the EdDSA signature of $dmg does not verify"
+length="$(stat -f %z "$dmg")"
+scripts/release/render-appcast.sh "$version" "$ed_signature" "$length" \
+  "$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')" >"$out/appcast.xml"
+# The app requires a signed feed (SURequireSignedFeed): sign_update embeds the signature.
+"$sparkle_bin/sign_update" "$out/appcast.xml" || die "sign_update failed on the appcast"
+"$sparkle_bin/sign_update" --verify "$out/appcast.xml" >/dev/null \
+  || die "the appcast signature does not verify"
+
 echo "$dmg"
 echo "sha256 $sha256"
 echo "cask: $out/scrunch.rb"
+echo "appcast: $out/appcast.xml"
 
 if [[ $local_only -eq 1 ]]; then
-  echo "Done (--local): no draft release, no cask PR."
+  echo "Done (--local): no draft release, no cask PR, nothing to upload."
   exit 0
 fi
 
@@ -301,4 +350,5 @@ pr_url="$(cd "$tap_dir/tap" && gh pr create -R "$tap" --base main --head "$branc
 echo
 echo "Draft release: $release_url"
 echo "Cask PR:       $pr_url"
-echo "Publish the draft release first, then merge the cask PR."
+echo "Publish the draft release first, then merge the cask PR, then upload"
+echo "$out/appcast.xml to https://scrunch.pedrosousa.me/appcast.xml."

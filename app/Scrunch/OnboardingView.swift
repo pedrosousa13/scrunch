@@ -176,11 +176,14 @@ struct OnboardingView: View {
             title("Your images stay on your Mac")
             VStack(alignment: .leading, spacing: 12) {
                 promise("shippingbox", "Sandboxed.", "Scrunch runs in the macOS App Sandbox. It reads only the files you choose.")
-                // #19 (Sparkle update checks) must update this line.
-                promise("network.slash", "No network.", "Scrunch never uploads anything.")
+                // Update checks (#4) are the only network traffic, and only when turned on below.
+                promise("network.slash", "No uploads.", "Scrunch never uploads anything. It goes online only to check for updates, if you let it.")
                 promise("eye.slash", "No telemetry.", "No account, no usage data, no tracking.")
+                Toggle("Check for updates automatically", isOn: $model.onboardingChecksForUpdates)
+                    .toggleStyle(.checkbox)
             }
             .padding(.top, 6)
+            .onAppear { model.onboardingAskedAboutUpdates = true }
         }
     }
 

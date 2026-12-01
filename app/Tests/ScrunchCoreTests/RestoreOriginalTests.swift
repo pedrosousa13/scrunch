@@ -9,7 +9,7 @@ import Testing
     @Test func restorePutsTheExactOriginalBackOnTheClipboard() async {
         let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
         let original = OriginalKeeper(pasteboard: pasteboard)
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, original: original, metadata: MetadataPolicy()).run(quality: .balanced)
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, clock: TestClock(), original: original, metadata: MetadataPolicy()).run(quality: .balanced)
         #expect(await original.canRestore)
 
         let restored = await original.restore()
@@ -28,7 +28,7 @@ import Testing
         ]
         let pasteboard = FakePasteboard(item: item)
         let original = OriginalKeeper(pasteboard: pasteboard)
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, original: original, metadata: MetadataPolicy()).run(quality: .balanced)
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, clock: TestClock(), original: original, metadata: MetadataPolicy()).run(quality: .balanced)
 
         #expect(await original.restore())
 
@@ -41,7 +41,7 @@ import Testing
             PasteboardEntry(type: "public.tiff", data: Data("tiff".utf8)),
         ])
         let original = OriginalKeeper(pasteboard: pasteboard)
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, original: original, metadata: MetadataPolicy()).run(quality: .balanced)
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, clock: TestClock(), original: original, metadata: MetadataPolicy()).run(quality: .balanced)
 
         await pasteboard.copy(Fixture.minimal)
 
@@ -54,7 +54,7 @@ import Testing
         await pasteboard.makeATypeUnreadable()
         let original = OriginalKeeper(pasteboard: pasteboard)
 
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, original: original, metadata: MetadataPolicy()).run(quality: .balanced)
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, clock: TestClock(), original: original, metadata: MetadataPolicy()).run(quality: .balanced)
 
         #expect(await !original.canRestore)
         #expect(await !original.restore())
@@ -64,7 +64,7 @@ import Testing
         let fake = FakePasteboard(png: Fixture.compressible)
         let pasteboard = StaleCountPasteboard(fake)
         let original = OriginalKeeper(pasteboard: pasteboard)
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, original: original, metadata: MetadataPolicy()).run(quality: .balanced)
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, clock: TestClock(), original: original, metadata: MetadataPolicy()).run(quality: .balanced)
         #expect(await original.canRestore)
 
         await fake.copy(Fixture.minimal)
@@ -80,7 +80,7 @@ import Testing
         let pasteboard = StaleCountPasteboard(fake)
         let original = OriginalKeeper(pasteboard: pasteboard)
         let beforeTheWrite = await fake.changeCount
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, original: original, metadata: MetadataPolicy()).run(quality: .balanced)
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, clock: TestClock(), original: original, metadata: MetadataPolicy()).run(quality: .balanced)
 
         await pasteboard.answer(beforeTheWrite)
         #expect(await !original.canRestore)
@@ -95,7 +95,7 @@ import Testing
         let original = OriginalKeeper(pasteboard: pasteboard)
         #expect(await !original.holdsOriginal)
         let beforeTheWrite = await fake.changeCount
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, original: original, metadata: MetadataPolicy()).run(quality: .balanced)
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, clock: TestClock(), original: original, metadata: MetadataPolicy()).run(quality: .balanced)
 
         await pasteboard.answer(beforeTheWrite)
         #expect(await original.holdsOriginal)
@@ -109,7 +109,7 @@ import Testing
     @Test func aNewCopyEndsRestoreAndRestoreLeavesItAlone() async {
         let pasteboard = FakePasteboard(png: Fixture.compressible)
         let original = OriginalKeeper(pasteboard: pasteboard)
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, original: original, metadata: MetadataPolicy()).run(quality: .balanced)
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, clock: TestClock(), original: original, metadata: MetadataPolicy()).run(quality: .balanced)
 
         await pasteboard.copy(Fixture.minimal)
 
@@ -122,7 +122,7 @@ import Testing
         let pasteboard = FakePasteboard(png: Fixture.compressible)
         let original = OriginalKeeper(pasteboard: pasteboard)
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: Unchanged(reason: .alreadyOptimal), original: original, metadata: MetadataPolicy())
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: Unchanged(reason: .alreadyOptimal), clock: TestClock(), original: original, metadata: MetadataPolicy())
             .run(quality: .balanced)
 
         #expect(outcome == .unchanged(size: Fixture.compressible.count, reason: .alreadyOptimal))
@@ -134,10 +134,10 @@ import Testing
     @Test func afterANewCopyThatIsNotShrunkThereIsNothingToRestore() async {
         let pasteboard = FakePasteboard(png: Fixture.compressible)
         let original = OriginalKeeper(pasteboard: pasteboard)
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, original: original, metadata: MetadataPolicy()).run(quality: .balanced)
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, clock: TestClock(), original: original, metadata: MetadataPolicy()).run(quality: .balanced)
         await pasteboard.copy(Fixture.minimal)
 
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: Unchanged(reason: .alreadyOptimal), original: original, metadata: MetadataPolicy())
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: Unchanged(reason: .alreadyOptimal), clock: TestClock(), original: original, metadata: MetadataPolicy())
             .run(quality: .balanced)
 
         #expect(await !original.canRestore)
@@ -147,7 +147,7 @@ import Testing
     @Test func restoreWorksOnce() async {
         let pasteboard = FakePasteboard(png: Fixture.compressible)
         let original = OriginalKeeper(pasteboard: pasteboard)
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, original: original, metadata: MetadataPolicy()).run(quality: .balanced)
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, clock: TestClock(), original: original, metadata: MetadataPolicy()).run(quality: .balanced)
 
         #expect(await original.restore())
 
@@ -160,7 +160,7 @@ import Testing
         let pasteboard = FakePasteboard(png: Fixture.compressible)
         let original = OriginalKeeper(pasteboard: pasteboard)
         let fastOnly = TwoTierEngine(fast: .changed(Data(repeating: 1, count: 20), transparent: false), final: .unchanged(.alreadyOptimal))
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: fastOnly, original: original, metadata: MetadataPolicy()).run(quality: .balanced)
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: fastOnly, clock: TestClock(), original: original, metadata: MetadataPolicy()).run(quality: .balanced)
 
         #expect(await original.restore())
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests the release script's pure parts: the cask it renders, and the preconditions it checks
-# before building. Needs no keychain, no network and no build.
+# Tests the release script's pure parts: the cask and the appcast it renders, and the
+# preconditions it checks before building. Needs no keychain, no network and no build.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -23,6 +23,25 @@ if command -v ruby >/dev/null; then
   if ruby -c "$tmp/scrunch.rb" >/dev/null; then pass "cask parses as Ruby"; else flunk "cask does not parse as Ruby"; fi
 fi
 
+echo "--> The appcast matches the golden file"
+golden=scripts/release/testdata/appcast-1.2.3.xml
+signature="$(printf 'S%.0s' {1..86})=="
+scripts/release/render-appcast.sh 1.2.3 "$signature" 4567890 "Tue, 01 Dec 2026 12:00:00 +0000" >"$tmp/appcast.xml"
+if diff -u "$golden" "$tmp/appcast.xml"; then
+  pass "appcast matches $golden"
+else
+  flunk "appcast differs from $golden"
+fi
+if xmllint --noout "$tmp/appcast.xml" 2>/dev/null; then pass "appcast is well-formed XML"; else flunk "appcast is not well-formed XML"; fi
+for bad in "1.2.3 not-base64! 4567890" "1.2.3 $signature 12ab"; do
+  # shellcheck disable=SC2086 # one argument per word
+  if scripts/release/render-appcast.sh $bad "Tue, 01 Dec 2026 12:00:00 +0000" >/dev/null 2>&1; then
+    flunk "render-appcast.sh took a bad signature or length: $bad"
+  else
+    pass "render-appcast.sh refuses: ${bad#1.2.3 }"
+  fi
+done
+
 
 # A throwaway git repo holding just what the release script reads before it builds, so a test
 # can dirty the tree without touching this one.
@@ -30,7 +49,7 @@ fixture() {
   local repo="$tmp/repo-$RANDOM"
   mkdir -p "$repo/scripts/release" "$repo/app"
   cp scripts/release.sh "$repo/scripts/"
-  cp scripts/release/render-cask.sh "$repo/scripts/release/"
+  cp scripts/release/render-cask.sh scripts/release/render-appcast.sh "$repo/scripts/release/"
   cp app/project.yml "$repo/app/"
   git -C "$repo" init -q
   git -C "$repo" add -A
@@ -111,5 +130,23 @@ for tool in xcodegen cargo hdiutil file; do
   missing_tool_test "$tool" 4.5.6 --local
 done
 missing_tool_test gh 4.5.6
+
+echo "--> The release script refuses without the Sparkle public key"
+# Checked after the tools, so only where every tool is installed.
+all_tools=1
+for each in "${checked[@]}"; do command -v "$each" >/dev/null || all_tools=0; done
+if [[ $all_tools -eq 0 ]]; then
+  echo "skip: Sparkle public key (a release tool is not installed here)"
+else
+  # The committed project.yml has no key until the maintainer makes one.
+  sed -i '' 's/SPARKLE_PUBLIC_ED_KEY: .*/SPARKLE_PUBLIC_ED_KEY: ""/' "$repo/app/project.yml"
+  git -C "$repo" -c user.name=test -c user.email=test@example.com commit -q -am "no key" --allow-empty
+  refuses "empty Sparkle public key" "no Sparkle public key.*generate_keys.*generate_keys -x" \
+    "$repo/scripts/release.sh" 4.5.6 --local
+  sed -i '' 's/SPARKLE_PUBLIC_ED_KEY: .*/SPARKLE_PUBLIC_ED_KEY: "REPLACE_ME"/' "$repo/app/project.yml"
+  git -C "$repo" -c user.name=test -c user.email=test@example.com commit -q -am "bad key"
+  refuses "malformed Sparkle public key" "SPARKLE_PUBLIC_ED_KEY .* is not an EdDSA public key" \
+    "$repo/scripts/release.sh" 4.5.6 --local
+fi
 
 exit $fail

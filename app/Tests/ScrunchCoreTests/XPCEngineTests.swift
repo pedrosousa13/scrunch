@@ -49,20 +49,21 @@ final class InProcessHelper: NSObject, NSXPCListenerDelegate, @unchecked Sendabl
         #expect(try await engine.decode(png) == engine.decode(Fixture.photoJPEG))
     }
 
-    @Test func bothTiersReportWhetherAnImageHasTransparentPixels() async throws {
+    /// The fast tier has no budget. The final tier's half, which needs its search to find a
+    /// smaller PNG within the budget, is a timing test.
+    @Test func theFastTierReportsWhetherAnImageHasTransparentPixels() async throws {
+        try await Self.expectTransparencyReported { engine, png in try await engine.optimizeFast(png, metadata: MetadataPolicy()) }
+    }
+
+    static func expectTransparencyReported(by tier: (XPCEngine, Data) async throws -> OptimizeOutcome) async throws {
         let engine = InProcessHelper().engine()
 
         for (png, transparent) in [(Fixture.transparentPNG, true), (Fixture.compressible, false)] {
-            let fast = try await engine.optimizeFast(png, metadata: MetadataPolicy())
-            let final = try await engine.optimize(png, quality: .lossless, metadata: MetadataPolicy())
-
-            for outcome in [fast, final] {
-                guard case let .changed(_, reported) = outcome else {
-                    Issue.record("expected a smaller PNG")
-                    continue
-                }
-                #expect(reported == transparent)
+            guard case let .changed(_, reported) = try await tier(engine, png) else {
+                Issue.record("expected a smaller PNG")
+                continue
             }
+            #expect(reported == transparent)
         }
     }
 
@@ -152,15 +153,18 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
 }
 
 extension XPCEngineTests {
-    @Test func aRequestTheHelperDoesNotAnswerTimesOutAndTheNextOneWorks() async throws {
+    /// A request the helper does not answer times out, and the next one works. Returns how long
+    /// the request that timed out took.
+    static func timeOutARequest() async throws -> Duration {
         let engine = InProcessHelper(StallsOnce()).engine(timeout: .milliseconds(200))
 
         let start = ContinuousClock.now
         await #expect(throws: EngineFailure.timedOut) { try await engine.decode(Fixture.minimal) }
-        #expect(ContinuousClock.now - start < .seconds(2))
+        let elapsed = ContinuousClock.now - start
 
         let image = try await engine.decode(Fixture.minimal)
         #expect(image.width == 1)
+        return elapsed
     }
 
     @Test func invalidInputIsRejectedWithAReadableReason() async {
@@ -170,17 +174,6 @@ extension XPCEngineTests {
             try await engine.decode(Data("not an image".utf8))
         }
         await #expect(throws: EngineFailure.self) { try await engine.optimize(Data("x".utf8), quality: .balanced, metadata: MetadataPolicy()) }
-    }
-
-    @Test func optimizeReturnsTheSmallerImageOrNilWhenItDoesNotShrink() async throws {
-        let engine = InProcessHelper().engine()
-
-        guard case let .changed(smaller, _) = try await engine.optimize(Fixture.compressible, quality: .lossless, metadata: MetadataPolicy()) else {
-            Issue.record("expected a smaller PNG")
-            return
-        }
-        #expect(smaller.count < Fixture.compressible.count)
-        #expect(try await engine.optimize(Fixture.minimal, quality: .balanced, metadata: MetadataPolicy()) == .unchanged(.alreadyOptimal))
     }
 
     @Test func theBudgetReachesTheEngine() async throws {
@@ -290,11 +283,122 @@ extension XPCEngineTests {
         else { return nil }
         return tiff[kCGImagePropertyTIFFMake as String] as? String
     }
+}
 
+extension XPCEngineTests {
+    /// Cancels a request the helper does not answer. Returns how long it took to fail.
+    static func cancelARequest() async -> Duration {
+        let engine = InProcessHelper(StallsOnce()).engine(timeout: .seconds(30))
+
+        let start = ContinuousClock.now
+        let task = Task { try await engine.optimize(Fixture.compressible, quality: .balanced, metadata: MetadataPolicy()) }
+        try? await Task.sleep(for: .milliseconds(50))
+        task.cancel()
+
+        await #expect(throws: EngineFailure.cancelled) { try await task.value }
+        return ContinuousClock.now - start
+    }
+
+    @Test func aCancelledRequestFailsAsCancelled() async {
+        _ = await Self.cancelARequest()
+    }
+
+    /// Cancels a request that waits for a stuck helper to exit. Returns how long it took to fail.
+    static func cancelARequestWaitingForAStuckHelper() async -> Duration {
+        // The helper never exits, so the next request would wait the whole watchdog.
+        let engine = InProcessHelper(StallsOnce()).engine(timeout: .milliseconds(200), helperWatchdog: .seconds(30))
+        await #expect(throws: EngineFailure.timedOut) { try await engine.decode(Fixture.minimal) }
+
+        let start = ContinuousClock.now
+        let task = Task { try await engine.decode(Fixture.minimal) }
+        try? await Task.sleep(for: .milliseconds(50))
+        task.cancel()
+
+        await #expect(throws: EngineFailure.cancelled) { try await task.value }
+        return ContinuousClock.now - start
+    }
+
+    @Test func aRequestWaitingForAStuckHelperFailsAsCancelledWhenCancelled() async {
+        _ = await Self.cancelARequestWaitingForAStuckHelper()
+    }
+
+    /// Cancels a request that the helper then finishes, and sends the next. Returns how long
+    /// the next took.
+    static func requestAfterACancelledRequestTheHelperFinishes() async throws -> Duration {
+        // The helper never exits, so waiting for it would take the whole watchdog.
+        let engine = InProcessHelper(StallsOnce(answerAfter: .milliseconds(300))).engine(helperWatchdog: .seconds(30))
+        let task = Task { try await engine.decode(Fixture.minimal) }
+        try? await Task.sleep(for: .milliseconds(50))
+        task.cancel()
+        await #expect(throws: EngineFailure.cancelled) { try await task.value }
+
+        let start = ContinuousClock.now
+        let image = try await engine.decode(Fixture.minimal)
+        #expect(image.width == 1)
+        return ContinuousClock.now - start
+    }
+
+    @Test func aCancelledRequestThatTheHelperFinishesDoesNotFailTheNext() async throws {
+        _ = try await Self.requestAfterACancelledRequestTheHelperFinishes()
+    }
+}
+
+extension XPCEngineTests {
+    /// Cancels a search, then sends a fast request. Returns how long the fast request took.
+    static func requestAfterACancelledSearch() async throws -> Duration {
+        // The helper never exits, so without ending the search the next request waits until
+        // the search has used its budget. The budget is long, so the search is still running
+        // when the cancel lands, however busy the machine.
+        let budget = DecoderServiceTests.longBudget
+        let engine = InProcessHelper(DecoderServiceTests.longSearches()).engine(timeout: budget * 3, helperWatchdog: .seconds(30))
+        let image = Fixture.screenshot
+        let task = Task { try await engine.optimize(image, quality: .smallest, metadata: MetadataPolicy(), budget: budget) }
+        try await Task.sleep(for: .milliseconds(100))
+        task.cancel()
+        await #expect(throws: EngineFailure.cancelled) { try await task.value }
+
+        let start = ContinuousClock.now
+        _ = try await engine.optimizeFast(Fixture.compressible, metadata: MetadataPolicy())
+        return ContinuousClock.now - start
+    }
+
+    @Test func cancellingASearchFailsItAsCancelledAndTheNextRequestWorks() async throws {
+        _ = try await Self.requestAfterACancelledSearch()
+    }
+}
+
+/// The tests above that depend on a budget or a timeout. A Swift timing test lives in a suite
+/// whose name ends in `TimingTests`: scripts/test.sh skips those suites in the main run and runs
+/// them only in its Timing step.
+@Suite struct XPCEngineTimingTests {
+    /// The next request must finish within the same 200 ms timeout.
+    @Test func aRequestTheHelperDoesNotAnswerTimesOutWithinTwoSecondsAndTheNextOneWorks() async throws {
+        #expect(try await XPCEngineTests.timeOutARequest() < .seconds(2))
+    }
+
+    /// The search must find a smaller PNG within the budget.
+    @Test func optimizeReturnsTheSmallerImageOrNilWhenItDoesNotShrink() async throws {
+        let engine = InProcessHelper().engine()
+
+        guard case let .changed(smaller, _) = try await engine.optimize(Fixture.compressible, quality: .lossless, metadata: MetadataPolicy()) else {
+            Issue.record("expected a smaller PNG")
+            return
+        }
+        #expect(smaller.count < Fixture.compressible.count)
+        #expect(try await engine.optimize(Fixture.minimal, quality: .balanced, metadata: MetadataPolicy()) == .unchanged(.alreadyOptimal))
+    }
+
+    @Test func theFinalTierReportsWhetherAnImageHasTransparentPixels() async throws {
+        try await XPCEngineTests.expectTransparencyReported { engine, png in
+            try await engine.optimize(png, quality: .lossless, metadata: MetadataPolicy())
+        }
+    }
+
+    /// Smallest must find a JPEG smaller than the lossless rewrite within the budget.
     @Test func theQualityPresetReachesTheEngine() async throws {
         let engine = InProcessHelper().engine()
 
-        guard case let .changed(lossless, _) = try await engine.optimize(Fixture.photoJPEG, quality: .lossless, metadata: Self.keepAll),
+        guard case let .changed(lossless, _) = try await engine.optimize(Fixture.photoJPEG, quality: .lossless, metadata: XPCEngineTests.keepAll),
               case let .changed(smallest, _) = try await engine.optimize(Fixture.photoJPEG, quality: .smallest, metadata: MetadataPolicy())
         else {
             Issue.record("expected smaller JPEGs")
@@ -307,64 +411,21 @@ extension XPCEngineTests {
         #expect(smallest.count < lossless.count)
         #expect(smallest.starts(with: [0xFF, 0xD8, 0xFF]))
     }
-}
 
-extension XPCEngineTests {
     @Test func aCancelledRequestReturnsAtOnce() async {
-        let engine = InProcessHelper(StallsOnce()).engine(timeout: .seconds(30))
-
-        let start = ContinuousClock.now
-        let task = Task { try await engine.optimize(Fixture.compressible, quality: .balanced, metadata: MetadataPolicy()) }
-        try? await Task.sleep(for: .milliseconds(50))
-        task.cancel()
-
-        await #expect(throws: EngineFailure.cancelled) { try await task.value }
-        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(await XPCEngineTests.cancelARequest() < .seconds(2))
     }
 
     @Test func aRequestWaitingForAStuckHelperReturnsAtOnceWhenCancelled() async {
-        // The helper never exits, so the next request would wait the whole watchdog.
-        let engine = InProcessHelper(StallsOnce()).engine(timeout: .milliseconds(200), helperWatchdog: .seconds(30))
-        await #expect(throws: EngineFailure.timedOut) { try await engine.decode(Fixture.minimal) }
-
-        let start = ContinuousClock.now
-        let task = Task { try await engine.decode(Fixture.minimal) }
-        try? await Task.sleep(for: .milliseconds(50))
-        task.cancel()
-
-        await #expect(throws: EngineFailure.cancelled) { try await task.value }
-        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(await XPCEngineTests.cancelARequestWaitingForAStuckHelper() < .seconds(2))
     }
 
     @Test func aCancelledRequestThatTheHelperFinishesDoesNotHoldUpTheNext() async throws {
-        // The helper never exits, so waiting for it would take the whole watchdog.
-        let engine = InProcessHelper(StallsOnce(answerAfter: .milliseconds(300))).engine(helperWatchdog: .seconds(30))
-        let task = Task { try await engine.decode(Fixture.minimal) }
-        try? await Task.sleep(for: .milliseconds(50))
-        task.cancel()
-        await #expect(throws: EngineFailure.cancelled) { try await task.value }
-
-        let start = ContinuousClock.now
-        let image = try await engine.decode(Fixture.minimal)
-        #expect(image.width == 1)
-        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(try await XPCEngineTests.requestAfterACancelledRequestTheHelperFinishes() < .seconds(2))
     }
-}
 
-extension XPCEngineTests {
     @Test func cancellingASearchEndsItInTheHelperSoTheNextRequestStartsAtOnce() async throws {
-        // The helper never exits, so without ending the search the next request waits until
-        // the search has used its budget.
-        let engine = InProcessHelper().engine(helperWatchdog: .seconds(30))
-        let image = Fixture.screenshot
-        let task = Task { try await engine.optimize(image, quality: .smallest, metadata: MetadataPolicy()) }
-        try await Task.sleep(for: .milliseconds(100))
-        task.cancel()
-        await #expect(throws: EngineFailure.cancelled) { try await task.value }
-
-        let start = ContinuousClock.now
-        _ = try await engine.optimizeFast(Fixture.compressible, metadata: MetadataPolicy())
-        #expect(ContinuousClock.now - start < .milliseconds(400))
+        #expect(try await XPCEngineTests.requestAfterACancelledSearch() < .milliseconds(400))
     }
 }
 
