@@ -551,10 +551,14 @@ final class AppModel {
 struct MenuView: View {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
+    /// The menu's one selected row, as in a native menu (#16).
+    @State private var highlight = MenuHighlight<String>()
+    @FocusState private var focusedRow: String?
 
     var body: some View {
         // The window-style MenuBarExtra panel is already glass on macOS 26; rows add none (#16).
-        VStack(alignment: .leading, spacing: 4) {
+        // Rows sit flush, as native menu items do; only separators add space.
+        VStack(alignment: .leading, spacing: 0) {
             row(
                 "Optimize Clipboard",
                 shortcut: model.hotkey.isRegistered ? model.hotkey.shortcut.displayString : ""
@@ -563,14 +567,14 @@ struct MenuView: View {
             }
             .disabled(model.isOptimizing)
             if let unavailable = model.hotkey.unavailable {
-                WarningRow(notice: unavailable.notice).padding(.horizontal, 10)
+                WarningRow(notice: unavailable.notice).padding(.horizontal, 10).padding(.vertical, 3)
                 row("Choose Another Hotkey…", shortcut: "") {
                     model.settingsPane = .general
                     model.showSettings()
                 }
             }
             if let notice = model.pasteAccess.notice {
-                WarningRow(notice: notice).padding(.horizontal, 10)
+                WarningRow(notice: notice).padding(.horizontal, 10).padding(.vertical, 3)
                 row("Open Privacy Settings…", shortcut: "") { model.openPrivacySettings() }
             }
             Toggle(isOn: Binding(get: { !model.automaticMode }, set: { model.automaticMode = !$0 })) {
@@ -604,9 +608,15 @@ struct MenuView: View {
         .padding(5)
         .frame(width: 292)
         .onAppear {
+            highlight.menuOpened(focusedRow: focusedRow)
             model.refreshPasteAccess()
             model.refreshRestore()
             model.refreshHistory()
+        }
+        .onChange(of: focusedRow) { _, row in highlight.focusMoved(to: row) }
+        // The pointer's row also takes keyboard focus, so Return and Space act on the highlighted row.
+        .onChange(of: highlight.row) { _, row in
+            if let row { focusedRow = row }
         }
     }
 
@@ -635,7 +645,9 @@ struct MenuView: View {
 
     /// docs/design/README.md: 1 pt, inset 10 left and right, 4 above and below.
     private var separator: some View {
-        Divider().padding(.horizontal, 10)
+        Divider()
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
     }
 
     private func status(_ text: String) -> some View {
@@ -643,6 +655,7 @@ struct MenuView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 10)
+            .padding(.vertical, 3)
     }
 
     private func row(_ title: String, shortcut: String, action: @escaping () -> Void) -> some View {
@@ -650,10 +663,11 @@ struct MenuView: View {
             HStack {
                 Text(title)
                 Spacer()
-                Text(shortcut).foregroundStyle(.secondary)
+                MenuShortcut(text: shortcut)
             }
         }
-        .buttonStyle(MenuRowButtonStyle())
+        .buttonStyle(MenuRowButtonStyle(row: title, highlight: $highlight))
+        .focused($focusedRow, equals: title)
         // The highlight shows keyboard focus, as in a native menu.
         .focusEffectDisabled()
     }
