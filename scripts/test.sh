@@ -1,58 +1,132 @@
 #!/usr/bin/env bash
-# Tests the release script's cask and preconditions, checks dependency licenses, builds the
-# engine and the app, runs Rust and Swift tests, runs the integration tests against the real
-# decoder helper, and checks entitlements.
-set -euo pipefail
-cd "$(dirname "$0")/.."
+# Tests the release script's cask and preconditions and the timing step's load gate, checks
+# dependency licenses, builds the engine and the app, runs Rust and Swift tests, runs the
+# integration tests against the real decoder helper, and checks entitlements. Last, the Timing
+# step runs the tests that depend on a budget or timeout, once the machine is not busy
+# (scripts/timing-step.sh; SCRUNCH_SKIP_TIMING=1 skips it).
+#
+# Every step runs, even after one fails. The summary at the end lists each step's result; the
+# exit status is non-zero if any step failed, or if the machine stayed too busy to time.
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit
 
 if ! command -v cargo-deny >/dev/null; then
   echo "cargo-deny is missing. Install it with: cargo install cargo-deny --locked" >&2
   exit 1
 fi
 
-echo "==> Release script (cask rendering and preconditions)"
-scripts/release/test-release.sh
+results=()
+failed=0
 
-echo "==> Licenses"
-cargo deny check licenses
+# step <name> <command...>: runs the command and records its result.
+step() {
+  local name="$1" status=0
+  shift
+  echo "==> $name"
+  "$@" || status=$?
+  if ((status == 0)); then
+    results+=("ok       $name")
+  else
+    results+=("FAILED   $name (exit $status)")
+    failed=1
+  fi
+}
 
-echo "==> Rust tests (includes replaying the fuzz corpus)"
-cargo test --workspace
-
-echo "==> Engine for Swift"
-scripts/build-engine.sh
-
-echo "==> Swift tests"
-swift test --package-path app
-
-echo "==> App build"
-(cd app && xcodegen generate --quiet)
-xcodebuild -project app/Scrunch.xcodeproj -scheme Scrunch -configuration Debug \
-  -derivedDataPath build/DerivedData -quiet build
-
-echo "==> Integration tests (inside Scrunch.app, against the real decoder helper)"
-# A separate build: building for testing adds test-only entitlements, such as read access to
-# the whole disk, that the entitlements check below must not see.
-xcodebuild -project app/Scrunch.xcodeproj -scheme Scrunch -configuration Debug \
-  -derivedDataPath build/DerivedDataTests -quiet test
-
-echo "==> Entitlements"
+project=(-project app/Scrunch.xcodeproj -scheme Scrunch -configuration Debug)
+# The timing suites of the integration target, run in the Timing step only. As in the Swift
+# package, a Swift timing test lives in a suite whose name ends in TimingTests; xcodebuild
+# selects by name only, so the suites are found here, in the files and with the pattern
+# scripts/check-timing-tests.sh checks every such suite against.
+skip_timing=()
+only_timing=()
+while IFS= read -r suite; do
+  skip_timing+=("-skip-testing:ScrunchIntegrationTests/$suite")
+  only_timing+=("-only-testing:ScrunchIntegrationTests/$suite")
+done < <(git ls-files -z 'app/IntegrationTests/*.swift' | xargs -0 grep -ohE '^(@[^ ]+ )*struct [A-Za-z0-9_]+TimingTests' | awk '{print $NF}')
 app=build/DerivedData/Build/Products/Debug/Scrunch.app
-scripts/check-entitlements.sh
-scripts/check-entitlements.sh "$app"
 
-echo "==> The app does not link the engine; only the decoder helper does"
-scripts/check-engine-isolation.sh "$app"
-# The check must also catch a leak: an app with the engine linked outside the helper fails.
-leak="$(mktemp -d)"
-trap 'rm -rf "$leak"' EXIT
-mkdir -p "$leak/Leaky.app/Contents/MacOS"
-cp "$app/Contents/XPCServices/ScrunchDecoder.xpc/Contents/MacOS/ScrunchDecoder" "$leak/Leaky.app/Contents/MacOS/"
-if out="$(scripts/check-engine-isolation.sh "$leak/Leaky.app")" \
-  || ! grep -q "engine symbols found outside the decoder helper" <<<"$out"; then
-  echo "FAIL: check-engine-isolation.sh did not catch an app that links the engine"
+app_build() {
+  (cd app && xcodegen generate --quiet) &&
+    xcodebuild "${project[@]}" -derivedDataPath build/DerivedData -quiet build
+}
+
+# A separate build: building for testing adds test-only entitlements, such as read access to
+# the whole disk, that the entitlements check must not see.
+# The run writes a result bundle; on a failure, the failing tests and their messages are
+# printed from it, as -quiet lists failing Swift Testing tests as blank lines.
+integration_tests() {
+  local bundle=build/IntegrationTests.xcresult status=0
+  rm -rf "$bundle"
+  xcodebuild "${project[@]}" -derivedDataPath build/DerivedDataTests -quiet test \
+    -resultBundlePath "$bundle" ${skip_timing[@]+"${skip_timing[@]}"} || status=$?
+  if ((status != 0)); then scripts/xcresult-failures.sh "$bundle"; fi
+  return "$status"
+}
+
+entitlements() {
+  scripts/check-entitlements.sh && scripts/check-entitlements.sh "$app"
+}
+
+engine_isolation() {
+  scripts/check-engine-isolation.sh "$app" || return
+  # The check must also catch a leak: an app with the engine linked outside the helper fails.
+  local leak out status=0
+  leak="$(mktemp -d)"
+  mkdir -p "$leak/Leaky.app/Contents/MacOS"
+  cp "$app/Contents/XPCServices/ScrunchDecoder.xpc/Contents/MacOS/ScrunchDecoder" "$leak/Leaky.app/Contents/MacOS/"
+  if out="$(scripts/check-engine-isolation.sh "$leak/Leaky.app")" \
+    || ! grep -q "engine symbols found outside the decoder helper" <<<"$out"; then
+    echo "FAIL: check-engine-isolation.sh did not catch an app that links the engine"
+    status=1
+  else
+    echo "engine isolation check catches a leak: ok"
+  fi
+  rm -rf "$leak"
+  return "$status"
+}
+
+# Waits for the load to drop, then runs each group of timing tests, once more if it fails.
+# Rust timing tests are #[ignore = "timing"] and named timing_ (scripts/check-timing-tests.sh
+# enforces both); a Swift timing test lives in a suite whose name ends in TimingTests.
+timing() {
+  local log status=0 line integration_timing="true"
+  # With no timing suite, -only-testing would select nothing and xcodebuild would run them all.
+  if ((${#only_timing[@]})); then
+    local bundle=build/IntegrationTimingTests.xcresult
+    integration_timing="rm -rf $bundle; xcodebuild ${project[*]} -derivedDataPath build/DerivedDataTests -quiet test"
+    integration_timing+=" -resultBundlePath $bundle ${only_timing[*]}"
+    integration_timing+=" || { status=\$?; scripts/xcresult-failures.sh $bundle; exit \$status; }"
+  fi
+  log="$(mktemp)"
+  scripts/timing-step.sh \
+    "cargo test --workspace --all-targets --no-fail-fast -- --ignored timing_" \
+    "swift test --package-path app --filter TimingTests --no-parallel" \
+    "$integration_timing" \
+    | tee "$log" || status=$?
+  line="$(scripts/timing-summary.sh "$status" "$log")" || failed=1
+  results+=("$line")
+  rm -f "$log"
+}
+
+step "Release script (cask rendering and preconditions)" scripts/release/test-release.sh
+step "Timing step scripts (load gate, retry, summary and Rust test names)" scripts/test-timing-step.sh
+step "Timing test names (Rust tests, integration suites)" scripts/check-timing-tests.sh
+step "Licenses" cargo deny check licenses
+step "Rust tests (includes replaying the fuzz corpus; timing tests run last)" cargo test --workspace
+step "Engine for Swift" scripts/build-engine.sh
+step "Swift tests (timing tests run last)" swift test --package-path app --skip TimingTests
+step "App build" app_build
+step "Integration tests (inside Scrunch.app, against the real decoder helper)" integration_tests
+step "Entitlements" entitlements
+step "The app does not link the engine; only the decoder helper does" engine_isolation
+echo "==> Timing (tests that depend on a budget or timeout, when the machine is not busy)"
+timing
+
+echo
+echo "==> Summary"
+printf '%s\n' "${results[@]}"
+if ((failed)); then
+  echo "Some steps failed."
   exit 1
 fi
-echo "engine isolation check catches a leak: ok"
-
 echo "All tests passed."

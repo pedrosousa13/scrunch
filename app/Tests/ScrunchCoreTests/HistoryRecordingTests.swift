@@ -13,7 +13,7 @@ import Testing
         try await withHistory { history in
             let pasteboard = FakePasteboard(png: Fixture.compressible)
 
-            let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), metadata: MetadataPolicy(), history: history)
+            let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), clock: TestClock(), metadata: MetadataPolicy(), history: history)
                 .run(quality: .smallest)
             await history.finishWrites()
 
@@ -37,10 +37,10 @@ import Testing
     @Test func aRunThatShrinksTheClipboardNamesTheEntryItRecords() async throws {
         try await withHistory { history in
             let pasteboard = FakePasteboard(png: Fixture.compressible)
-            _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), metadata: MetadataPolicy(), history: history)
+            _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), clock: TestClock(), metadata: MetadataPolicy(), history: history)
                 .run(quality: .balanced)
 
-            let outcome = await ClipboardOptimizer(pasteboard: FakePasteboard(png: Fixture.compressible), engine: LocalEngine(), metadata: MetadataPolicy(), history: history)
+            let outcome = await ClipboardOptimizer(pasteboard: FakePasteboard(png: Fixture.compressible), engine: LocalEngine(), clock: TestClock(), metadata: MetadataPolicy(), history: history)
                 .run(quality: .smallest)
 
             let id = try #require(outcome.historyEntry, "expected a shrink that names its entry, got \(outcome)")
@@ -54,7 +54,7 @@ import Testing
         try await withHistory { history in
             let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
 
-            _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), metadata: MetadataPolicy(), history: history).run(quality: .balanced)
+            _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), clock: TestClock(), metadata: MetadataPolicy(), history: history).run(quality: .balanced)
             await history.finishWrites()
 
             let entry = try #require(await history.pruneAndList().first)
@@ -70,7 +70,7 @@ import Testing
             let fast = Data(repeating: 1, count: 20)
             let engine = TwoTierEngine(fast: .changed(fast, transparent: false), final: .unchanged(.alreadyOptimal))
 
-            _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy(), history: history).run(quality: .balanced)
+            _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy(), history: history).run(quality: .balanced)
             await history.finishWrites()
 
             let entry = try #require(await history.pruneAndList().first)
@@ -83,7 +83,7 @@ import Testing
         await withHistory { history in
             let pasteboard = FakePasteboard(png: Fixture.minimal)
 
-            let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), metadata: MetadataPolicy(), history: history)
+            let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), clock: TestClock(), metadata: MetadataPolicy(), history: history)
                 .run(quality: .balanced)
             await history.finishWrites()
 

@@ -62,10 +62,10 @@ final class Frontmost: Sendable {
     static let figma = "com.figma.Desktop"
     let frontmost = Frontmost()
 
-    private func withPrivatePasteboard(_ body: (NSPasteboard) async throws -> Void) async rethrows {
+    private func withPrivatePasteboard<T>(_ body: (NSPasteboard) async throws -> T) async rethrows -> T {
         let pasteboard = NSPasteboard(name: .init("scrunch-test-\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
-        try await body(pasteboard)
+        return try await body(pasteboard)
     }
 
     /// Copies `original` with a caption, then writes it the way the optimizer does: every image
@@ -149,7 +149,8 @@ final class Frontmost: Sendable {
     @Test func theFirstPasteTargetChoosesAndLaterPastesGetTheSameBytes() async throws {
         try await withPrivatePasteboard { nsPasteboard in
             frontmost.set(Self.figma)
-            await copyAndWrite(Fixture.compressible, type: .png, engine: FakeConverter(), to: nsPasteboard)
+            let (promise, _) = await copyAndWrite(Fixture.compressible, type: .png, engine: FakeConverter(), to: nsPasteboard)
+            await promise.prepared()  // Ready before the paste, so the wait budget plays no part.
             let item = try item(nsPasteboard)
 
             let first = item.data(forType: .png)
@@ -167,7 +168,10 @@ final class Frontmost: Sendable {
         try await withPrivatePasteboard { nsPasteboard in
             frontmost.set(Self.figma)
             let engine = FakeConverter()
-            await copyAndWrite(Fixture.compressible, type: .png, engine: engine, metadata: Self.keepEverything, to: nsPasteboard)
+            let (promise, _) = await copyAndWrite(
+                Fixture.compressible, type: .png, engine: engine, metadata: Self.keepEverything, to: nsPasteboard
+            )
+            await promise.prepared()  // Ready before the paste, so the wait budget plays no part.
 
             let item = try item(nsPasteboard)
 
@@ -187,7 +191,8 @@ final class Frontmost: Sendable {
         }
     }
 
-    @Test func aSmallPNGCopyWithEveryMetadataKeptGetsTheOriginalWhenItsLosslessPNGIsLate() async throws {
+    /// Returns how long the paste took.
+    func pasteASmallPNGCopyWithEveryMetadataKeptWhenItsLosslessPNGIsLate() async throws -> Duration {
         try await withPrivatePasteboard { nsPasteboard in
             frontmost.set(Self.figma)
             let engine = FakeConverter(delay: .seconds(3))
@@ -200,11 +205,16 @@ final class Frontmost: Sendable {
             let (png, elapsed) = timed { item.data(forType: .png) }
 
             #expect(png == Fixture.compressible)
-            #expect(elapsed < .seconds(1))
+            return elapsed
         }
     }
 
-    @Test func aLargePNGCopyWithEveryMetadataKeptIsNotWarmedAndGetsTheOriginalAtOnce() async throws {
+    @Test func aSmallPNGCopyWithEveryMetadataKeptGetsTheOriginalWhenItsLosslessPNGIsLate() async throws {
+        _ = try await pasteASmallPNGCopyWithEveryMetadataKeptWhenItsLosslessPNGIsLate()
+    }
+
+    /// Returns how long the paste took.
+    func pasteALargePNGCopyWithEveryMetadataKept() async throws -> Duration {
         try await withPrivatePasteboard { nsPasteboard in
             frontmost.set(Self.figma)
             let engine = FakeConverter(delay: .milliseconds(200))
@@ -215,19 +225,24 @@ final class Frontmost: Sendable {
             let (png, elapsed) = timed { item.data(forType: .png) }
 
             #expect(png == original)
-            #expect(elapsed < .milliseconds(50))
             // Every started conversion has recorded its request once these have all ended.
             await promise.prepared()
             #expect(!engine.recorded.contains("png lossless"))
             promise.finish()
+            return elapsed
         }
+    }
+
+    @Test func aLargePNGCopyWithEveryMetadataKeptIsNotWarmedAndGetsTheOriginal() async throws {
+        _ = try await pasteALargePNGCopyWithEveryMetadataKept()
     }
 
     @Test func aLosslessPNGOfAPNGCopyIsConvertedWhenMetadataIsRemoved() async throws {
         try await withPrivatePasteboard { nsPasteboard in
             frontmost.set(Self.figma)
             let engine = FakeConverter()
-            await copyAndWrite(Fixture.compressible, type: .png, engine: engine, to: nsPasteboard)
+            let (promise, _) = await copyAndWrite(Fixture.compressible, type: .png, engine: engine, to: nsPasteboard)
+            await promise.prepared()  // Ready before the paste, so the wait budget plays no part.
 
             let item = try item(nsPasteboard)
 
@@ -265,7 +280,8 @@ final class Frontmost: Sendable {
         }
     }
 
-    @Test func anotherTypeThatIsNotReadyInTimeGetsNothing() async throws {
+    /// Returns how long the paste took.
+    func pasteAnotherTypeThatIsNotReadyInTime() async throws -> Duration {
         try await withPrivatePasteboard { nsPasteboard in
             await copyAndWrite(
                 Fixture.compressible, type: .png, engine: FakeConverter(delay: .seconds(3)),
@@ -276,8 +292,12 @@ final class Frontmost: Sendable {
             let (jpeg, elapsed) = timed { item.data(forType: .init("public.jpeg")) }
 
             #expect(jpeg == nil)
-            #expect(elapsed < .seconds(1))
+            return elapsed
         }
+    }
+
+    @Test func anotherTypeThatIsNotReadyInTimeGetsNothing() async throws {
+        _ = try await pasteAnotherTypeThatIsNotReadyInTime()
     }
 
     @Test func anotherTypeThatFailsGetsNothing() async throws {
@@ -333,12 +353,16 @@ final class Frontmost: Sendable {
         }
     }
 
-    /// Also shows the main thread waiting on the helper does not deadlock.
-    @Test func aLosslessPNGOfAJPEGIsWarmedForFigmaAndServedWithinTheDefaultBudget() async throws {
+    /// Pastes the lossless PNG of a JPEG copy into Figma, right after the copy. Returns how long
+    /// the paste took.
+    func pasteALosslessPNGOfAJPEGIntoFigma(waitBudget: Duration) async throws -> Duration {
         try await withPrivatePasteboard { nsPasteboard in
             frontmost.set(Self.figma)
             let engine = InProcessHelper().engine()
-            await copyAndWrite(Fixture.photoJPEG, type: .jpeg, optimized: Fixture.photoJPEG, engine: engine, to: nsPasteboard)
+            await copyAndWrite(
+                Fixture.photoJPEG, type: .jpeg, optimized: Fixture.photoJPEG, engine: engine, waitBudget: waitBudget,
+                to: nsPasteboard
+            )
 
             let item = try item(nsPasteboard)
             let (png, elapsed) = timed { item.data(forType: .png) }
@@ -346,14 +370,21 @@ final class Frontmost: Sendable {
             let pasted = try #require(png)
             #expect(pasted.starts(with: pngSignature))
             #expect(try await engine.decode(pasted) == engine.decode(Fixture.photoJPEG))
-            #expect(elapsed < PasteContext.defaultWaitBudget)
             print("Figma-style lossless PNG paste of the JPEG fixture, right after the copy: \(elapsed)")
+            return elapsed
         }
+    }
+
+    /// Also shows the main thread waiting on the helper does not deadlock. With a wait budget
+    /// long enough for a loaded machine; the Timing step checks the default one.
+    @Test func aLosslessPNGOfAJPEGIsWarmedForFigmaAndServed() async throws {
+        _ = try await pasteALosslessPNGOfAJPEGIntoFigma(waitBudget: .seconds(30))
     }
 
     // MARK: Scrunch's own reads, quitting and moving on
 
-    @Test func scrunchReadsItsOwnClipboardFromMemoryWithoutWaiting() async throws {
+    /// Returns how long the read took.
+    func readOwnClipboard() async throws -> Duration {
         try await withPrivatePasteboard { nsPasteboard in
             frontmost.set(Self.figma)
             let engine = FakeConverter(delay: .seconds(3))
@@ -361,14 +392,20 @@ final class Frontmost: Sendable {
 
             let start = ContinuousClock.now
             let read = try #require(await pasteboard.readImage())
+            let elapsed = ContinuousClock.now - start
 
-            #expect(ContinuousClock.now - start < .milliseconds(100))
             #expect(read.data == Fixture.compressible)
             #expect(read.type == .png)
+            return elapsed
         }
     }
 
-    @Test func quittingResolvesPromisesWithWhatIsReadyWithoutWaiting() async throws {
+    @Test func scrunchReadsItsOwnClipboardAsTheOriginal() async throws {
+        _ = try await readOwnClipboard()
+    }
+
+    /// Returns how long resolving the promises took.
+    func quitWhileConversionsRun() async throws -> Duration {
         try await withPrivatePasteboard { nsPasteboard in
             let optimized = Data(pngSignature) + Data("optimized".utf8)
             let (_, pasteboard) = await copyAndWrite(
@@ -377,16 +414,21 @@ final class Frontmost: Sendable {
 
             let ((), elapsed) = timed { pasteboard.resolvePromises() }
 
-            #expect(elapsed < .milliseconds(100))
             let item = try item(nsPasteboard)
             #expect(item.data(forType: .png) == optimized)
             #expect(item.data(forType: .init("public.jpeg")) == nil)
+            return elapsed
         }
+    }
+
+    @Test func quittingResolvesPromisesWithWhatIsReady() async throws {
+        _ = try await quitWhileConversionsRun()
     }
 
     /// NSPasteboard is safe from one thread at a time only. Quitting while a write is under way
     /// on the pasteboard's queue waits for that write, then resolves what it promised.
-    @Test func quittingDuringAWriteWaitsForItAndResolvesItsPromises() async throws {
+    /// Returns how long a paste took after quitting.
+    func quitDuringAWrite() async throws -> Duration {
         try await withPrivatePasteboard { nsPasteboard in
             let (_, pasteboard) = await copyAndWrite(Fixture.compressible, type: .png, engine: FakeConverter(), to: nsPasteboard)
             let writing = Mutex<(started: Bool, done: Bool)>((false, false))
@@ -411,8 +453,12 @@ final class Frontmost: Sendable {
             let item = try item(nsPasteboard)
             let (jpeg, elapsed) = timed { item.data(forType: .init("public.jpeg")) }
             #expect(jpeg == nil)
-            #expect(elapsed < .milliseconds(100))
+            return elapsed
         }
+    }
+
+    @Test func quittingDuringAWriteWaitsForItAndResolvesItsPromises() async throws {
+        _ = try await quitDuringAWrite()
     }
 
     @Test func aCopyThatRacesInBetweenClearingAndWritingIsNotTakenForScrunchs() async throws {
@@ -451,5 +497,41 @@ final class Frontmost: Sendable {
 
             #expect(promise.isFinished)
         }
+    }
+}
+
+/// The wall-clock halves of the PromisedFormatsTests above. A Swift timing test lives in a suite whose name ends in `TimingTests`: scripts/test.sh
+/// skips those suites in the main run and runs them only in its Timing step.
+@MainActor
+@Suite(.serialized) struct PromisedFormatsTimingTests {
+    let tests = PromisedFormatsTests()
+
+    @Test func aSmallPNGCopyWithEveryMetadataKeptGetsTheOriginalWithinASecondWhenItsLosslessPNGIsLate() async throws {
+        #expect(try await tests.pasteASmallPNGCopyWithEveryMetadataKeptWhenItsLosslessPNGIsLate() < .seconds(1))
+    }
+
+    @Test func aLargePNGCopyWithEveryMetadataKeptGetsTheOriginalAtOnce() async throws {
+        #expect(try await tests.pasteALargePNGCopyWithEveryMetadataKept() < .milliseconds(50))
+    }
+
+    @Test func anotherTypeThatIsNotReadyInTimeGetsNothingWithinASecond() async throws {
+        #expect(try await tests.pasteAnotherTypeThatIsNotReadyInTime() < .seconds(1))
+    }
+
+    @Test func aLosslessPNGOfAJPEGIsWarmedForFigmaAndServedWithinTheDefaultBudget() async throws {
+        let budget = PasteContext.defaultWaitBudget
+        #expect(try await tests.pasteALosslessPNGOfAJPEGIntoFigma(waitBudget: budget) < budget)
+    }
+
+    @Test func scrunchReadsItsOwnClipboardFromMemoryWithoutWaiting() async throws {
+        #expect(try await tests.readOwnClipboard() < .milliseconds(100))
+    }
+
+    @Test func quittingResolvesPromisesWithoutWaiting() async throws {
+        #expect(try await tests.quitWhileConversionsRun() < .milliseconds(100))
+    }
+
+    @Test func afterQuittingDuringAWriteAPasteDoesNotWait() async throws {
+        #expect(try await tests.quitDuringAWrite() < .milliseconds(100))
     }
 }
