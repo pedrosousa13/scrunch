@@ -76,38 +76,43 @@ final class InProcessHelper: NSObject, NSXPCListenerDelegate, @unchecked Sendabl
     }
 }
 
-/// Never answers its first request, or answers it only after `answerAfter`; answers later ones
-/// like the real helper.
+/// Holds its first request unanswered until `answerTheFirst()`; answers later ones like the
+/// real helper.
 final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
     private let lock = NSLock()
-    private var stalled: [Any] = []
+    private var held = false
+    /// Answers the first request; it keeps that request's reply, so XPC does not complain that
+    /// the reply was dropped.
+    private var first: (@Sendable () -> Void)?
     private let real = DecoderService()
-    private let answerAfter: Duration?
 
-    init(answerAfter: Duration? = nil) {
-        self.answerAfter = answerAfter
+    /// Whether the first request has arrived.
+    var holdsTheFirst: Bool { lock.withLock { held } }
+
+    func answerTheFirst() {
+        let answer = lock.withLock {
+            defer { first = nil }
+            return first
+        }
+        answer?()
     }
 
     /// Runs `answer` now, unless this is the first request.
-    private func answer(_ reply: Any, _ answer: @escaping @Sendable () -> Void) {
-        let first = lock.withLock {
-            guard stalled.isEmpty else { return false }
-            stalled.append(reply)  // Kept, so XPC does not complain that the reply was dropped.
+    private func answer(_ answer: @escaping @Sendable () -> Void) {
+        let isFirst = lock.withLock {
+            guard !held else { return false }
+            held = true
+            first = answer
             return true
         }
-        guard first else { return answer() }
-        if let answerAfter {
-            let (seconds, attoseconds) = answerAfter.components
-            let delay = Double(seconds) + Double(attoseconds) / 1e18
-            DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: answer)
-        }
+        if !isFirst { answer() }
     }
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
-        answer(reply) {
+        answer {
             self.real.optimize(
                 image, id: id, quality: quality, budgetMilliseconds: budgetMilliseconds, removeLocation: removeLocation,
                 keepOtherMetadata: keepOtherMetadata, reply: reply
@@ -122,7 +127,7 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
     func optimizeFast(
         _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
-        answer(reply) {
+        answer {
             self.real.optimizeFast(image, removeLocation: removeLocation, keepOtherMetadata: keepOtherMetadata, reply: reply)
         }
     }
@@ -131,7 +136,7 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
         reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
-        answer(reply) {
+        answer {
             self.real.convert(
                 image, format: format, quality: quality, removeLocation: removeLocation,
                 keepOtherMetadata: keepOtherMetadata, reply: reply
@@ -140,7 +145,7 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
-        answer(reply) { self.real.decode(image, reply: reply) }
+        answer { self.real.decode(image, reply: reply) }
     }
 
     #if DEBUG
@@ -287,20 +292,21 @@ extension XPCEngineTests {
 
 extension XPCEngineTests {
     /// Cancels a request the helper does not answer. Returns how long it took to fail.
-    static func cancelARequest() async -> Duration {
-        let engine = InProcessHelper(StallsOnce()).engine(timeout: .seconds(30))
+    static func cancelARequest() async throws -> Duration {
+        let helper = StallsOnce()
+        let engine = InProcessHelper(helper).engine(timeout: .seconds(30))
 
         let start = ContinuousClock.now
         let task = Task { try await engine.optimize(Fixture.compressible, quality: .balanced, metadata: MetadataPolicy()) }
-        try? await Task.sleep(for: .milliseconds(50))
+        try await eventually { helper.holdsTheFirst }
         task.cancel()
 
         await #expect(throws: EngineFailure.cancelled) { try await task.value }
         return ContinuousClock.now - start
     }
 
-    @Test func aCancelledRequestFailsAsCancelled() async {
-        _ = await Self.cancelARequest()
+    @Test func aCancelledRequestFailsAsCancelled() async throws {
+        _ = try await Self.cancelARequest()
     }
 
     /// Cancels a request that waits for a stuck helper to exit. Returns how long it took to fail.
@@ -326,14 +332,18 @@ extension XPCEngineTests {
     /// the next took.
     static func requestAfterACancelledRequestTheHelperFinishes() async throws -> Duration {
         // The helper never exits, so waiting for it would take the whole watchdog.
-        let engine = InProcessHelper(StallsOnce(answerAfter: .milliseconds(300))).engine(helperWatchdog: .seconds(30))
+        let helper = StallsOnce()
+        let engine = InProcessHelper(helper).engine(helperWatchdog: .seconds(30))
         let task = Task { try await engine.decode(Fixture.minimal) }
-        try? await Task.sleep(for: .milliseconds(50))
+        try await eventually { helper.holdsTheFirst }
         task.cancel()
         await #expect(throws: EngineFailure.cancelled) { try await task.value }
 
         let start = ContinuousClock.now
-        let image = try await engine.decode(Fixture.minimal)
+        let next = Task { try await engine.decode(Fixture.minimal) }
+        try await eventually { engine.requestsWaitingForAStuckHelperForTesting == 1 }
+        helper.answerTheFirst()
+        let image = try await next.value
         #expect(image.width == 1)
         return ContinuousClock.now - start
     }
@@ -412,8 +422,8 @@ extension XPCEngineTests {
         #expect(smallest.starts(with: [0xFF, 0xD8, 0xFF]))
     }
 
-    @Test func aCancelledRequestReturnsAtOnce() async {
-        #expect(await XPCEngineTests.cancelARequest() < .seconds(2))
+    @Test func aCancelledRequestReturnsAtOnce() async throws {
+        #expect(try await XPCEngineTests.cancelARequest() < .seconds(2))
     }
 
     @Test func aRequestWaitingForAStuckHelperReturnsAtOnceWhenCancelled() async throws {
