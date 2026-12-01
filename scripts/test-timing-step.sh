@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Tests the Timing step's scripts: timing-step.sh (the load gate, the retry and the result it
 # reports), timing-summary.sh (its line in the summary of scripts/test.sh) and
-# check-timing-tests.sh (the Rust timing test names). The load reader and the timing commands
-# are stand-ins; nothing here builds.
+# check-timing-tests.sh (the Rust timing test names and the integration timing suites'
+# declarations). The load reader and the timing commands are stand-ins; nothing here builds.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -183,5 +183,30 @@ names "a timing ignore on a function that is not a test" nonzero "not a #\[test\
 #[ignore = "timing"]
 fn timing_helper() {}'
 names "the repository" zero "" "$(cat engine/tests/time_budget.rs)"
+
+echo "--> Integration timing suites are declared where scripts/test.sh finds them"
+# suites <what> <zero|nonzero> <message regex or ""> <Swift source>
+suites() {
+  local what="$1" want="$2" message="$3" out code=0
+  printf '%s\n' "$4" >"$tmp/case.swift"
+  out="$(scripts/check-timing-tests.sh "$tmp/case.swift" 2>&1)" || code=$?
+  if [[ "$want" == zero && "$code" -ne 0 ]] || [[ "$want" == nonzero && "$code" -eq 0 ]]; then
+    flunk "$what: exit $code, expected $want; output: $out"
+  elif [[ -n "$message" ]] && ! grep -qE -- "$message" <<<"$out"; then
+    flunk "$what: expected /$message/, got: $out"
+  else
+    pass "$what"
+  fi
+}
+suites "a suite struct with attributes" zero "" '
+@Suite(.serialized) struct HelperTimingTests {}
+extension HelperTimingTests {}'
+suites "a suite declared as a class" nonzero "must be declared as" '
+@Suite final class HelperTimingTests {}'
+suites "an indented suite" nonzero "must be declared as" '
+enum Outer {
+    @Suite struct HelperTimingTests {}
+}'
+suites "the integration tests" zero "" "$(cat app/IntegrationTests/DecoderHelperTests.swift)"
 
 exit $fail

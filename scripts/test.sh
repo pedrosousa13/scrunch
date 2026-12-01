@@ -35,7 +35,8 @@ step() {
 project=(-project app/Scrunch.xcodeproj -scheme Scrunch -configuration Debug)
 # The timing suites of the integration target, run in the Timing step only. As in the Swift
 # package, a Swift timing test lives in a suite whose name ends in TimingTests; xcodebuild
-# selects by name only, so the suites are found here.
+# selects by name only, so the suites are found here, with the pattern
+# scripts/check-timing-tests.sh checks every such suite matches.
 skip_timing=()
 only_timing=()
 while IFS= read -r suite; do
@@ -109,7 +110,7 @@ timing() {
 
 step "Release script (cask rendering and preconditions)" scripts/release/test-release.sh
 step "Timing step scripts (load gate, retry, summary and Rust test names)" scripts/test-timing-step.sh
-step "Rust timing test names" scripts/check-timing-tests.sh
+step "Timing test names (Rust tests, integration suites)" scripts/check-timing-tests.sh
 step "Licenses" cargo deny check licenses
 step "Rust tests (includes replaying the fuzz corpus; timing tests run last)" cargo test --workspace
 step "Engine for Swift" scripts/build-engine.sh

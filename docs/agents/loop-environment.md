@@ -37,7 +37,10 @@ machine's speed fail under load. `scripts/test.sh` keeps them apart (#6):
   test in every target, and never a benchmark.
 - A Swift timing test lives in a suite whose name ends in `TimingTests`, in the package or the
   integration target. The main runs skip those suites by name; Timing runs only them. Split a
-  test that also checks behaviour: the behaviour half stays in a main suite.
+  test that also checks behaviour: the behaviour half stays in a main suite. Declare an
+  integration timing suite as `@Suite struct <Name>TimingTests` at the start of a line:
+  `scripts/test.sh` finds those suites by that pattern, and `scripts/check-timing-tests.sh`
+  fails on any other declaration.
 - Every step runs, even after one fails; the summary at the end lists each step's result.
   `BUSY  Timing: skipped: machine busy (load N)` means the load stayed high: the exit status is
   non-zero, but it is not a test failure. Re-run Timing later; it is not a Park.
