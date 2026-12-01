@@ -71,29 +71,25 @@ engine_isolation() {
   return "$status"
 }
 
-# Waits for the load to drop, then runs each group of timing tests, once more if it fails. The
-# result is the last line timing-step.sh prints.
+# Waits for the load to drop, then runs each group of timing tests, once more if it fails.
+# Rust timing tests are #[ignore = "timing"] and named timing_ (scripts/check-timing-tests.sh
+# enforces both); Swift timing tests live in suites whose names end in TimingTests.
 timing() {
-  local log status=0 result
+  local log status=0 line
   log="$(mktemp)"
   scripts/timing-step.sh \
-    "cargo test -p scrunch-engine --test time_budget -- --ignored" \
+    "cargo test --workspace --all-targets -- --ignored timing_" \
     "swift test --package-path app --filter TimingTests --no-parallel" \
     "xcodebuild ${project[*]} -derivedDataPath build/DerivedDataTests -quiet test -only-testing:$integration_timing" \
     | tee "$log" || status=$?
-  result="$(tail -1 "$log")"
+  line="$(scripts/timing-summary.sh "$status" "$log")" || failed=1
+  results+=("$line")
   rm -f "$log"
-  case "$result" in
-    "Timing: skipped (CI)") results+=("SKIPPED  $result") ;;
-    "Timing: skipped: machine busy"*) results+=("BUSY     $result"); failed=1 ;;
-    *)
-      if ((status == 0)); then results+=("ok       $result"); else results+=("FAILED   $result"); failed=1; fi
-      ;;
-  esac
 }
 
 step "Release script (cask rendering and preconditions)" scripts/release/test-release.sh
-step "Timing step script (load gate and retry)" scripts/test-timing-step.sh
+step "Timing step scripts (load gate, retry, summary and Rust test names)" scripts/test-timing-step.sh
+step "Rust timing test names" scripts/check-timing-tests.sh
 step "Licenses" cargo deny check licenses
 step "Rust tests (includes replaying the fuzz corpus; timing tests run last)" cargo test --workspace
 step "Engine for Swift" scripts/build-engine.sh
