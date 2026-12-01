@@ -154,8 +154,8 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
 extension XPCEngineTests {
     /// A request the helper does not answer times out, and the next one works. Returns how long
     /// the request that timed out took.
-    static func timeOutARequest() async throws -> Duration {
-        let engine = InProcessHelper(StallsOnce()).engine(timeout: .milliseconds(200))
+    static func timeOutARequest(timeout: Duration) async throws -> Duration {
+        let engine = InProcessHelper(StallsOnce()).engine(timeout: timeout)
 
         let start = ContinuousClock.now
         await #expect(throws: EngineFailure.timedOut) { try await engine.decode(Fixture.minimal) }
@@ -167,7 +167,8 @@ extension XPCEngineTests {
     }
 
     @Test func aRequestTheHelperDoesNotAnswerTimesOutAndTheNextOneWorks() async throws {
-        _ = try await Self.timeOutARequest()
+        // A timeout long enough that the next request, on a busy Mac, does not time out too.
+        _ = try await Self.timeOutARequest(timeout: .seconds(2))
     }
 
     @Test func invalidInputIsRejectedWithAReadableReason() async {
@@ -400,7 +401,7 @@ extension XPCEngineTests {
 /// skips those suites in the main run and runs them only in its Timing step.
 @Suite struct XPCEngineTimingTests {
     @Test func aRequestTheHelperDoesNotAnswerTimesOutWithinTwoSeconds() async throws {
-        #expect(try await XPCEngineTests.timeOutARequest() < .seconds(2))
+        #expect(try await XPCEngineTests.timeOutARequest(timeout: .milliseconds(200)) < .seconds(2))
     }
 
     @Test func aCancelledRequestReturnsAtOnce() async {
