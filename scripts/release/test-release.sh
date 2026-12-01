@@ -193,5 +193,14 @@ else
 fi
 refuses "keychain key other than SPARKLE_PUBLIC_ED_KEY" "account barista.*is not SPARKLE_PUBLIC_ED_KEY" \
   scripts/release/sparkle.sh "$stub" check-key "$(printf 'L%.0s' {1..43})="
+# The stubs prove sparkle.sh; this proves release.sh calls Sparkle's tools only through it. The
+# one other use of the bin folder is the check that each tool exists.
+direct_calls="$(grep -nE 'sparkle_bin\}?/' scripts/release.sh | grep -vE '^[0-9]+:[[:space:]]*#' \
+  | grep -vF '[[ -x "$sparkle_bin/$tool" ]] || die "Sparkle'"'"'s $tool is missing from $sparkle_bin"')" || true
+if [[ -n "$direct_calls" ]]; then
+  flunk "release.sh calls a Sparkle tool directly, not through sparkle.sh: $direct_calls"
+else
+  pass "release.sh calls Sparkle's tools only through sparkle.sh"
+fi
 
 exit $fail

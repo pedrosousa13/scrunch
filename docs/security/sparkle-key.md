@@ -9,8 +9,8 @@ appcast against the public half, `SUPublicEDKey`, which comes from `SPARKLE_PUBL
 - **Private key:** the maintainer's login keychain, under the Sparkle account `barista`. Only
   the maintainer's macOS user can read it, and the keychain may ask for permission on first
   use. It is never written to the repo, a log or any file, and no agent reads or exports it.
-- **Public key:** `SPARKLE_PUBLIC_ED_KEY` in `app/project.yml`,
-  `wPsYoF0DxVJl6bs638rnenLadUVrd2VvrEi6v9gizrA=`. Print it from the keychain with
+- **Public key:** `SPARKLE_PUBLIC_ED_KEY` in `app/project.yml`, the one place it is written
+  down. Print it from the keychain with
   `generate_keys --account barista -p`. That command only reads; `generate_keys` without `-p`
   makes a new key, so never run it to "check" the key.
 - **Who uses it:** `scripts/release.sh`, through `scripts/release/sparkle.sh`, which passes

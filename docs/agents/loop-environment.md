@@ -59,7 +59,8 @@ machine's speed fail under load. `scripts/test.sh` keeps them apart (#6):
 profile from the login keychain. The Bash sandbox hides the keychain, so run it outside the
 sandbox. It signs updates with the Sparkle key under keychain account `barista`, shared with
 the maintainer's barista app; never run `generate_keys` without `-p`, and never export the
-key. Backup, loss and rotation: `docs/security/sparkle-key.md`. A full run takes about 15 minutes, mostly notarization.
+key. Backup, loss and rotation: `docs/security/sparkle-key.md`. A full run takes about 15
+minutes, mostly notarization.
 
 ## Loop decisions
 
