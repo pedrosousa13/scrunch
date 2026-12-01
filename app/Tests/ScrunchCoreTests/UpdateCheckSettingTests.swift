@@ -5,6 +5,11 @@ import Testing
 /// An updater that only records what it was told, for update check tests.
 final class FakeUpdater: Updater {
     var automaticallyChecksForUpdates = false
+    /// False as when Sparkle failed to start, or while a check is already running.
+    var canCheckForUpdates = true {
+        didSet { canCheckForUpdatesChanged?(canCheckForUpdates) }
+    }
+    var canCheckForUpdatesChanged: (@MainActor (Bool) -> Void)?
     private(set) var checks = 0
 
     func checkForUpdates() {
@@ -98,5 +103,29 @@ final class FakeUpdater: Updater {
         #expect(updater.checks == 1)
         #expect(!updater.automaticallyChecksForUpdates)
         #expect(!setting.isOn)
+    }
+
+    @Test func checkForUpdatesIsUnavailableWhenTheUpdaterCannotCheck() {
+        // Sparkle did not start: a build with no public key.
+        defer { cleanUp() }
+        updater.canCheckForUpdates = false
+        let setting = setting()
+
+        #expect(!setting.canCheckNow)
+        setting.checkNow()
+        #expect(updater.checks == 0)
+    }
+
+    @Test func checkForUpdatesFollowsTheUpdater() {
+        // Unavailable while a check runs, available again after it.
+        defer { cleanUp() }
+        let setting = setting()
+        #expect(setting.canCheckNow)
+
+        updater.canCheckForUpdates = false
+        #expect(!setting.canCheckNow)
+
+        updater.canCheckForUpdates = true
+        #expect(setting.canCheckNow)
     }
 }

@@ -11,6 +11,14 @@ final class SparkleUpdater: Updater {
         startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil
     )
     private let log = Logger(subsystem: "me.pedrosousa.scrunch", category: "updates")
+    private var started = false
+    private var canCheckObservation: NSKeyValueObservation?
+    var canCheckForUpdatesChanged: (@MainActor (Bool) -> Void)?
+
+    /// False until Sparkle has started, and while Sparkle runs a check.
+    var canCheckForUpdates: Bool {
+        started && controller.updater.canCheckForUpdates
+    }
 
     var automaticallyChecksForUpdates: Bool {
         get { controller.updater.automaticallyChecksForUpdates }
@@ -25,6 +33,16 @@ final class SparkleUpdater: Updater {
             try controller.updater.start()
         } catch {
             log.error("Sparkle did not start: \(error.localizedDescription, privacy: .public)")
+            return
+        }
+        started = true
+        // Sparkle changes canCheckForUpdates on the main thread.
+        canCheckObservation = controller.updater.observe(\.canCheckForUpdates, options: [.initial]) {
+            [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.canCheckForUpdatesChanged?(self.canCheckForUpdates)
+            }
         }
     }
 

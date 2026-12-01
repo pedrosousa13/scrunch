@@ -404,8 +404,6 @@ final class AppModel {
         onboardingWindow = nil
     }
 
-    /// Reads the paste permission again. With Always Deny, automatic mode stops polling
-    /// instead of failing on every copy; it starts again when access comes back.
     /// Asks once whether to check for updates, for a user who finished onboarding before it
     /// asked. Either answer is final; Settings > Advanced changes it.
     func askAboutUpdateChecks() {
@@ -421,6 +419,8 @@ final class AppModel {
         updates.set(alert.runModal() == .alertFirstButtonReturn)
     }
 
+    /// Reads the paste permission again. With Always Deny, automatic mode stops polling
+    /// instead of failing on every copy; it starts again when access comes back.
     func refreshPasteAccess() {
         Task { await accessMonitor?.refresh() }
     }
@@ -635,6 +635,7 @@ struct MenuView: View {
                 .keyboardShortcut("y")
                 Divider()
                 row("Check for Updates…", shortcut: "") { model.updates.checkNow() }
+                    .disabled(!model.updates.canCheckNow)
                 row("Settings…", shortcut: "⌘,", action: model.showSettings)
                     .keyboardShortcut(",")
                 row("Quit Scrunch", shortcut: "⌘Q") { NSApplication.shared.terminate(nil) }

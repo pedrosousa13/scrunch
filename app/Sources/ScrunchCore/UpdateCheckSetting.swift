@@ -15,6 +15,9 @@ public final class UpdateCheckSetting {
     public private(set) var isOn: Bool
     /// True until the user has answered once: at first launch only.
     public private(set) var shouldAsk: Bool
+    /// Whether "Check for Updates…" can check now: false when the updater did not start (a
+    /// build with no public key) and while a check is already running.
+    public private(set) var canCheckNow: Bool
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let updater: any Updater
 
@@ -23,7 +26,9 @@ public final class UpdateCheckSetting {
         self.updater = updater
         isOn = defaults.bool(forKey: Self.checkForUpdatesKey)
         shouldAsk = !defaults.bool(forKey: Self.askedKey)
+        canCheckNow = updater.canCheckForUpdates
         updater.automaticallyChecksForUpdates = isOn
+        updater.canCheckForUpdatesChanged = { [weak self] canCheck in self?.canCheckNow = canCheck }
     }
 
     /// The user's answer at first launch, or the switch in Settings. Either way, the user is not
@@ -37,8 +42,9 @@ public final class UpdateCheckSetting {
     }
 
     /// The menu's "Check for Updates…": the user asked, so it checks now, also while automatic
-    /// checks are off.
+    /// checks are off. Does nothing while `canCheckNow` is false.
     public func checkNow() {
+        guard canCheckNow else { return }
         updater.checkForUpdates()
     }
 }
@@ -48,6 +54,10 @@ public final class UpdateCheckSetting {
 public protocol Updater: AnyObject {
     /// Sparkle checks about once a day while this is on.
     var automaticallyChecksForUpdates: Bool { get set }
+    /// False when the updater did not start, and while a check is running.
+    var canCheckForUpdates: Bool { get }
+    /// Called on the main actor each time `canCheckForUpdates` changes.
+    var canCheckForUpdatesChanged: (@MainActor (Bool) -> Void)? { get set }
     /// Checks now and shows the result.
     func checkForUpdates()
 }
