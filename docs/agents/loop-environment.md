@@ -48,7 +48,10 @@ machine's speed fail under load. `scripts/test.sh` keeps them apart (#6):
 - Implementers run `scripts/typecheck.sh` and targeted `swift test --filter` or
   `cargo test` runs only, never the full suite, and never wait for load themselves.
 - `scripts/typecheck.sh`, `scripts/test.sh` and `scripts/release.sh` all rebuild
-  `app/Frameworks`; run them one at a time (#8 tracks a lock).
+  `app/Frameworks` through `scripts/build-engine.sh`, which takes the lock
+  `build/.engine.lock` (#8). They can run at once in the same checkout: a second run prints
+  `Waiting for PID N`, then reuses the build the first one finished. A lock left by a killed
+  run is taken over. A wait longer than 30 minutes fails and names the PID that holds the lock.
 
 ## Releases
 
