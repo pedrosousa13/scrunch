@@ -1,0 +1,47 @@
+# Loop environment
+
+Facts about this repo and machine that a Loop Session needs and cannot find in the code.
+Read this file at Session start.
+
+## Repository
+
+- **Two repos.** `pedrosousa13/scrunch` is public. It holds history rewritten on 2026-12-01
+  with the noreply author email, and issues from #1 on. `pedrosousa13/scrunch-archive` is
+  private. It holds the original history, every PR up to #70, and the closed issues. In
+  commit messages before 2026-12-01, `#N` means `pedrosousa13/scrunch-archive#N`.
+- **Author email.** Commit as `4235827+pedrosousa13@users.noreply.github.com`. The repo-local
+  `user.email` is set to it; keep it that way in every clone and worktree.
+- **Remotes.** `origin` is HTTPS with the `gh` credential helper. Fetch and push with plain
+  `git fetch origin` and `git push -u origin HEAD`. SSH to GitHub fails on this machine.
+- **Merging.** `main` requires the CI check `test` (`.github/workflows/ci.yml`, runs on pull
+  requests). Merge with auto-merge and wait for green. Branches are deleted on merge.
+- **Closing issues.** `Closes #N` in a PR body closes the issue on merge. Remove `in-progress`
+  in its own `gh issue edit` call; it is skipped when chained after a failed `gh issue close`.
+
+## Checks under load
+
+Other sessions on this machine keep the load average high, and wall-clock tests fail under
+load (#6 tracks isolating them). Until #6 lands:
+
+- Run the full suite in the background behind a load gate:
+  `while [ "$(sysctl -n vm.loadavg | awk '{print int($3)}')" -ge 10 ]; do sleep 30; done; scripts/test.sh`
+- `scripts/test.sh` stops at the first failure. A known timing flake there is a re-run, not
+  a Park.
+- Implementers run `scripts/typecheck.sh` and targeted `swift test --filter` or
+  `cargo test` runs only, never the full suite, and never wait for load themselves.
+- `scripts/typecheck.sh`, `scripts/test.sh` and `scripts/release.sh` all rebuild
+  `app/Frameworks`; run them one at a time (#8 tracks a lock).
+
+## Releases
+
+`scripts/release.sh` reads the Developer ID identity and the `scrunch-notary` notarytool
+profile from the login keychain. The Bash sandbox hides the keychain, so run it outside the
+sandbox. A full run takes about 15 minutes, mostly notarization.
+
+## Loop decisions
+
+- **Review cap (maintainer, 2026-11-30).** A finding "still open after round 2" means one
+  the loop cannot fix. Fix round-2 findings, re-run tests and typecheck, and land with no
+  third review. Park only on a finding the loop cannot fix.
+- **Push notifications** are not available in this harness. A Ping is the tracker comment
+  plus the deadline timer.
