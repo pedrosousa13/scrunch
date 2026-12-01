@@ -89,7 +89,7 @@ timing() {
   fi
   log="$(mktemp)"
   scripts/timing-step.sh \
-    "cargo test --workspace --all-targets -- --ignored timing_" \
+    "cargo test --workspace --all-targets --no-fail-fast -- --ignored timing_" \
     "swift test --package-path app --filter TimingTests --no-parallel" \
     "$integration_timing" \
     | tee "$log" || status=$?

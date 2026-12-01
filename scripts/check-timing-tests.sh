@@ -2,7 +2,7 @@
 # Checks the naming rule that selects the Rust timing tests: tests that assert on wall-clock
 # time, which run only in the Timing step of scripts/test.sh, with
 #
-#   cargo test --workspace --all-targets -- --ignored timing_
+#   cargo test --workspace --all-targets --no-fail-fast -- --ignored timing_
 #
 # The rule, for every #[test] in the given files (default: every Rust file git tracks):
 #   - a timing test is #[ignore = "timing"] and its name starts with timing_;
