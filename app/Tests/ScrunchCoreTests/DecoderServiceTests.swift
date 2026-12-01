@@ -147,8 +147,9 @@ import Testing
     }
 
     /// At most one cancelled step runs on at a time, however fast copies come: a new search
-    /// waits until the cancelled one has left the engine (#42).
-    @Test func aSearchWaitsUntilACancelledSearchHasLeftTheEngine() async throws {
+    /// waits until the cancelled one has left the engine (#42). Returns the later search's
+    /// result.
+    static func searchAfterACancelledSearch() async throws -> Data? {
         let service = DecoderService()
         let (image, id) = (Fixture.noise, UUID())
         let left = Overruns()  // Counts the cancelled search's `optimize` call returning.
@@ -167,7 +168,11 @@ import Testing
         let (later, _, _) = await Self.optimize(Fixture.compressible, on: service)
 
         #expect(left.value == 1)
-        #expect(later.map { $0.count < Fixture.compressible.count } == true)
+        return later
+    }
+
+    @Test func aSearchWaitsUntilACancelledSearchHasLeftTheEngine() async throws {
+        _ = try await Self.searchAfterACancelledSearch()
     }
 
     /// The wait for a cancelled search counts against the waiting search's budget, as the app's
@@ -200,7 +205,7 @@ import Testing
     }
 }
 
-/// The wall-clock halves of the cancel tests above; run only in the Timing step.
+/// The wall-clock halves of the tests above; run only in the Timing step.
 @Suite(.tags(.timing)) struct DecoderServiceTimingTests {
     @Test func cancelOptimizeEndsTheSearchInFlightEarly() async throws {
         // Uncancelled, the search runs the whole budget.
@@ -210,5 +215,12 @@ import Testing
     @Test func aCancelThatArrivesBeforeItsSearchEndsItWithoutSearching() async {
         // Uncancelled, the search runs the whole budget; this one does not start.
         #expect(await DecoderServiceTests.cancelASearchBeforeItArrives() < DecoderHelper.optimizerBudget / 2)
+    }
+
+    /// The wait for the cancelled search comes off the later one's budget, so the later one
+    /// has a result only when the cancelled step ends well within the budget.
+    @Test func aSearchAfterACancelledSearchStillHasTimeForAResult() async throws {
+        let later = try await DecoderServiceTests.searchAfterACancelledSearch()
+        #expect(later.map { $0.count < Fixture.compressible.count } == true)
     }
 }
