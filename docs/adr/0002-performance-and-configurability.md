@@ -33,6 +33,7 @@ The maintainer rule (2026-11-28) is "no user info ever".
 - Sparkle update checks (#19, not built yet) will be the only exception. They will be opt-in and will send no user data.
 - Local data (settings, statistics, history) stays in the sandbox container.
 - Local data never records source apps, file names, paths or image contents, except what Restore needs.
+- Amendment (2026-12-01): Sparkle update checks are built (#4). They are off until the user turns them on (asked once at first launch, changeable in Settings > Advanced) or picks "Check for Updates…". The app has no network entitlement: Sparkle's sandboxed downloader service makes the request, with system profiling off. This is the only network traffic.
 - Amendment (2026-11-30): the XMP of an **HDR image** JPEG keeps all but its **Location**, even when **Keep other metadata** is off, because the gain map's own settings are in the XMP. This matches `GLOSSARY.md`.
 - Amendment (2026-11-30): for the same reason, the EXIF maker note of an **HDR image** JPEG with an Apple gain map is kept too, because the gain map's headroom is in it (iOS 14 to 17). It holds no **Location**: GPS data is in the GPS IFD, which still goes.
 

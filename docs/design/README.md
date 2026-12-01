@@ -147,10 +147,10 @@ A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped ro
 
 ### Onboarding
 
-One glass window, three steps and a finish screen, with page dots. It opens once, on first launch. If the user closes it early, the defaults stay: Balanced, ⌃⇧C, open at login.
+One glass window, three steps and a finish screen, with page dots. It opens once, on first launch. If the user closes it early, the defaults stay: Balanced, ⌃⇧C, open at login. Update checks stay off; if the window closes before step 2, an alert asks about them once.
 
 1. **What Scrunch does.** Icon, "Scrunch shrinks the images you copy", the 2.4 MB → **380 KB** example. Continue only.
-2. **Privacy promise.** "Your images stay on your Mac": Sandboxed, No network, No telemetry. Back and Continue.
+2. **Privacy promise.** "Your images stay on your Mac": Sandboxed, No uploads, No telemetry. "No uploads" says Scrunch goes online only to check for updates, if the user lets it. Below them, "Check for updates automatically" (unchecked, #4). Back and Continue.
 3. **Preset and hotkey.** "Choose how small": the three presets (Balanced selected), the hotkey recorder, "Open Scrunch at login" (checked).
 4. **Finish.** "Copy an image to try it". Shows the menu bar glyph and a capsule preview. Done.
 
@@ -160,7 +160,8 @@ The finish screen tells the user about the paste permission (#22). Use: "If macO
 
 The approved mockups came before these changes. Build from this note, not from the mock, in these places:
 
-- **Menu.** Add "History…" (⌘Y) after Recent (#24).
+- **Menu.** Add "History…" (⌘Y) after Recent (#24). Add "Check for Updates…" before "Settings…" (#4).
+- **Onboarding privacy step.** "No network" is now "No uploads", with the "Check for updates automatically" checkbox (#4).
 - **Settings > General.** Add "Show in menu bar" (on) and "Show in Dock" (off), with the line about how to get back (#23).
 - **Settings > Advanced.** "Keep originals for: 7 days" is replaced by "Keep history" and "Maximum stored" (#24).
 - **Onboarding finish.** Tell the user to choose "Always Allow", not "Allow" (#22).
