@@ -80,6 +80,16 @@ for tool in "${tools[@]}"; do
   command -v "$tool" >/dev/null || die "${tool##*/} is missing; it is needed to release"
 done
 
+# The public EdDSA key the app checks every update against (#4), checked before the keychain so
+# a machine with no signing identity (CI) still refuses for this reason. Without it Sparkle installs
+# nothing, so a release without it could never update.
+public_ed_key="$(sed -nE 's/^[[:space:]]*SPARKLE_PUBLIC_ED_KEY:[[:space:]]*"?([^"]*)"?[[:space:]]*$/\1/p' app/project.yml)"
+if [[ -z "$public_ed_key" ]]; then
+  die "no Sparkle public key: SPARKLE_PUBLIC_ED_KEY in app/project.yml is empty. Make the key once, outside the Bash sandbox: run Sparkle's generate_keys (it stores the private key in the login keychain and prints the public key; put that in SPARKLE_PUBLIC_ED_KEY and commit), then back the private key up with generate_keys -x <file> and keep that file offline. generate_keys is in build/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin after any app build."
+fi
+[[ "$public_ed_key" =~ ^[A-Za-z0-9+/]{43}=$ ]] \
+  || die "SPARKLE_PUBLIC_ED_KEY $public_ed_key in app/project.yml is not an EdDSA public key (44 base64 characters, as generate_keys prints it)"
+
 identity="${SCRUNCH_SIGN_IDENTITY:-}"
 identities="$(security find-identity -v -p codesigning)" \
   || die "cannot read code signing identities from the keychain"
@@ -90,14 +100,6 @@ else
   grep -q " $identity \"Developer ID Application: " <<<"$identities" \
     || die "SCRUNCH_SIGN_IDENTITY $identity is not a valid Developer ID Application identity in the keychain"
 fi
-# The public EdDSA key the app checks every update against (#4). Without it Sparkle installs
-# nothing, so a release without it could never update.
-public_ed_key="$(sed -nE 's/^[[:space:]]*SPARKLE_PUBLIC_ED_KEY:[[:space:]]*"?([^"]*)"?[[:space:]]*$/\1/p' app/project.yml)"
-if [[ -z "$public_ed_key" ]]; then
-  die "no Sparkle public key: SPARKLE_PUBLIC_ED_KEY in app/project.yml is empty. Make the key once, outside the Bash sandbox: run Sparkle's generate_keys (it stores the private key in the login keychain and prints the public key; put that in SPARKLE_PUBLIC_ED_KEY and commit), then back the private key up with generate_keys -x <file> and keep that file offline. generate_keys is in build/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin after any app build."
-fi
-[[ "$public_ed_key" =~ ^[A-Za-z0-9+/]{43}=$ ]] \
-  || die "SPARKLE_PUBLIC_ED_KEY $public_ed_key in app/project.yml is not an EdDSA public key (44 base64 characters, as generate_keys prints it)"
 
 echo "Signing identity: $(grep -m1 " $identity " <<<"$identities" | sed -E 's/^ *[0-9]+\) //')"
 
