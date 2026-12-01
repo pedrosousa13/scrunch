@@ -149,7 +149,8 @@ final class Frontmost: Sendable {
     @Test func theFirstPasteTargetChoosesAndLaterPastesGetTheSameBytes() async throws {
         try await withPrivatePasteboard { nsPasteboard in
             frontmost.set(Self.figma)
-            await copyAndWrite(Fixture.compressible, type: .png, engine: FakeConverter(), to: nsPasteboard)
+            let (promise, _) = await copyAndWrite(Fixture.compressible, type: .png, engine: FakeConverter(), to: nsPasteboard)
+            await promise.prepared()  // Ready before the paste, so the wait budget plays no part.
             let item = try item(nsPasteboard)
 
             let first = item.data(forType: .png)
@@ -167,7 +168,10 @@ final class Frontmost: Sendable {
         try await withPrivatePasteboard { nsPasteboard in
             frontmost.set(Self.figma)
             let engine = FakeConverter()
-            await copyAndWrite(Fixture.compressible, type: .png, engine: engine, metadata: Self.keepEverything, to: nsPasteboard)
+            let (promise, _) = await copyAndWrite(
+                Fixture.compressible, type: .png, engine: engine, metadata: Self.keepEverything, to: nsPasteboard
+            )
+            await promise.prepared()  // Ready before the paste, so the wait budget plays no part.
 
             let item = try item(nsPasteboard)
 
@@ -237,7 +241,8 @@ final class Frontmost: Sendable {
         try await withPrivatePasteboard { nsPasteboard in
             frontmost.set(Self.figma)
             let engine = FakeConverter()
-            await copyAndWrite(Fixture.compressible, type: .png, engine: engine, to: nsPasteboard)
+            let (promise, _) = await copyAndWrite(Fixture.compressible, type: .png, engine: engine, to: nsPasteboard)
+            await promise.prepared()  // Ready before the paste, so the wait budget plays no part.
 
             let item = try item(nsPasteboard)
 
