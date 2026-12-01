@@ -124,7 +124,7 @@ final class ProvidesNothing: NSObject, NSPasteboardItemDataProvider {
             let pasteboard = SystemPasteboard(name: nsPasteboard.name)
             let original = OriginalKeeper(pasteboard: pasteboard)
             let shrinks = TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: .changed(Fixture.minimal, transparent: false))
-            _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, original: original, metadata: MetadataPolicy()).run(quality: .balanced)
+            _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, clock: TestClock(), original: original, metadata: MetadataPolicy()).run(quality: .balanced)
 
             #expect(await original.restore())
 
@@ -146,7 +146,7 @@ final class ProvidesNothing: NSObject, NSPasteboardItemDataProvider {
             let original = OriginalKeeper(pasteboard: pasteboard)
             let shrinks = TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: .changed(Fixture.minimal, transparent: false))
 
-            let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, original: original, metadata: MetadataPolicy()).run(quality: .balanced)
+            let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: shrinks, clock: TestClock(), original: original, metadata: MetadataPolicy()).run(quality: .balanced)
 
             #expect(outcome == .replaced(before: Fixture.compressible.count, after: Fixture.minimal.count))
             #expect(await !original.canRestore)
@@ -194,7 +194,7 @@ final class ProvidesNothing: NSObject, NSPasteboardItemDataProvider {
             text.setString("first item", forType: .string)
             copy([text, imageWithText()], to: nsPasteboard)
 
-            let outcome = await ClipboardOptimizer(pasteboard: SystemPasteboard(name: nsPasteboard.name), engine: LocalEngine(), metadata: MetadataPolicy()).run(quality: .lossless)
+            let outcome = await ClipboardOptimizer(pasteboard: SystemPasteboard(name: nsPasteboard.name), engine: LocalEngine(), clock: TestClock(), metadata: MetadataPolicy()).run(quality: .lossless)
 
             let items = try #require(nsPasteboard.pasteboardItems)
             #expect(items.count == 2)
