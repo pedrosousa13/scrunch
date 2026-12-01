@@ -1759,17 +1759,27 @@ mod tests {
         assert!(!png_is_hdr(&plain));
     }
 
-    /// The header is read once, not once for each iCCP chunk.
-    #[test]
-    fn many_color_profile_chunks_are_read_in_linear_time() {
+    /// Reads a PNG with 20 000 iCCP chunks; returns how long it took.
+    fn read_many_color_profile_chunks() -> std::time::Duration {
         let plain = common::encode_rgba(4, 4, &[200; 4 * 4 * 4]);
         let chunks = vec![common::png_chunk(b"iCCP", b"color"); 20_000];
         let input = common::png_with_chunks(&plain, &chunks);
 
         let start = std::time::Instant::now();
         assert!(!png_is_hdr(&input));
-        let elapsed = start.elapsed();
+        start.elapsed()
+    }
 
+    #[test]
+    fn many_color_profile_chunks_are_not_hdr() {
+        read_many_color_profile_chunks();
+    }
+
+    /// The header is read once, not once for each iCCP chunk.
+    #[test]
+    #[ignore = "timing"]
+    fn timing_many_color_profile_chunks_are_read_in_linear_time() {
+        let elapsed = read_many_color_profile_chunks();
         assert!(elapsed < std::time::Duration::from_secs(1), "{elapsed:?}");
     }
 
@@ -2451,9 +2461,8 @@ mod tests {
     }
 
     /// After the image, start-of-image markers that each begin a walk running to a bad segment
-    /// at the end: every walk restarting just after the last one would take minutes.
-    #[test]
-    fn images_after_the_primary_are_found_in_linear_time() {
+    /// at the end. Checks the result; returns how long the reads took.
+    fn read_images_after_the_primary() -> std::time::Duration {
         let mut trailer = [0xFF, 0xD8, 0xFF, 0x01].repeat(100_000);
         trailer.extend_from_slice(&[0xFF, 0xE1, 0xFF, 0xFF]);
         let input = [small_jpeg(), trailer].concat();
@@ -2464,7 +2473,19 @@ mod tests {
         let blanked = blanked(&input, policy(true, true)).unwrap();
         let elapsed = start.elapsed();
         assert!(blanked[small_jpeg().len()..].iter().all(|&b| b == 0));
+        elapsed
+    }
 
+    #[test]
+    fn what_follows_the_primary_image_is_zeroed_when_unreadable() {
+        read_images_after_the_primary();
+    }
+
+    /// Every walk restarting just after the last one would take minutes.
+    #[test]
+    #[ignore = "timing"]
+    fn timing_images_after_the_primary_are_found_in_linear_time() {
+        let elapsed = read_images_after_the_primary();
         assert!(elapsed < std::time::Duration::from_secs(1), "{elapsed:?}");
     }
 

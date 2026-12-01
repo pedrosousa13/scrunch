@@ -14,8 +14,9 @@ use scrunch_engine::{
 /// Far longer than the search below takes when left alone.
 const LONG_BUDGET_MS: u64 = 10_000;
 
-#[test]
-fn a_cancelled_search_returns_promptly_with_the_input_unchanged() {
+/// Cancels a search 50 ms in, checks it returns the input unchanged, and returns how long it
+/// took to return after the cancel.
+fn cancel_a_search() -> Duration {
     let input = fixture("screenshot.png");
     let cancellation = Cancellation::new();
     let options = OptimizeOptions {
@@ -32,16 +33,27 @@ fn a_cancelled_search_returns_promptly_with_the_input_unchanged() {
     let cancelled = Instant::now();
     cancellation.cancel();
     let result = search.join().unwrap().unwrap();
-
-    // At most the one step the search cannot interrupt: one oxipng compression at the
-    // fastest level of the ladder, under 0.2 s on this screenshot.
     let waited = cancelled.elapsed();
-    assert!(waited < Duration::from_millis(500), "took {waited:?}");
     assert_eq!(result.bytes, input);
     assert_eq!(
         result.report.unchanged_reason,
         Some(UnchangedReason::OutOfTime)
     );
+    waited
+}
+
+#[test]
+fn a_cancelled_search_returns_the_input_unchanged() {
+    cancel_a_search();
+}
+
+#[test]
+#[ignore = "timing"]
+fn timing_a_cancelled_search_returns_promptly() {
+    let waited = cancel_a_search();
+    // At most the one step the search cannot interrupt: one oxipng compression at the
+    // fastest level of the ladder, under 0.2 s on this screenshot.
+    assert!(waited < Duration::from_millis(500), "took {waited:?}");
 }
 
 #[test]

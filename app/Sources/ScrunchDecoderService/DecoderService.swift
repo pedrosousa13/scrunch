@@ -11,17 +11,24 @@ import Synchronization
 /// and slow every later request. The app's next request relaunches the helper.
 public final class DecoderService: NSObject, DecoderXPC, Sendable {
     private let watchdog: Duration
+    private let budgetLimit: Duration
     private let onOverrun: @Sendable () -> Void
     /// The `optimize` searches running now, and the cancels that came first, for
     /// `cancelOptimize` (#28, #42).
     private let searches = Searches()
 
-    /// - Parameter onOverrun: called when a request runs past `watchdog`; exits the helper.
+    /// - Parameters:
+    ///   - watchdog: how long a request may run before the helper exits.
+    ///   - budgetLimit: the most budget an `optimize` request gets, whatever it asks for; the
+    ///     watchdog allows for no more. Tests raise both so a search outlasts any delay.
+    ///   - onOverrun: called when a request runs past `watchdog`; exits the helper.
     public init(
         watchdog: Duration = DecoderHelper.watchdogTimeout,
+        budgetLimit: Duration = DecoderHelper.optimizerBudget,
         onOverrun: @escaping @Sendable () -> Void = { _exit(EXIT_FAILURE) }
     ) {
         self.watchdog = watchdog
+        self.budgetLimit = budgetLimit
         self.onOverrun = onOverrun
     }
 
@@ -52,7 +59,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         watched {
             do {
                 // Never more than the watchdog allows for.
-                let most = Int(DecoderHelper.optimizerBudget / .milliseconds(1))
+                let most = Int(budgetLimit / .milliseconds(1))
                 let budget = UInt64(max(min(budgetMilliseconds, most) - waited, 0))
                 let options = OptimizeOptions(
                     quality: preset.engineQuality, timeBudgetMs: budget,
