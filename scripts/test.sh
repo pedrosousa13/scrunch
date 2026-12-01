@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests the release script's cask and preconditions, checks dependency licenses, builds the
+# Tests the release script's cask and preconditions, tests the entitlements check, checks dependency licenses, builds the
 # engine and the app, runs Rust and Swift tests, runs the integration tests against the real
 # decoder helper, and checks entitlements.
 set -euo pipefail
@@ -12,6 +12,9 @@ fi
 
 echo "==> Release script (cask rendering and preconditions)"
 scripts/release/test-release.sh
+
+echo "==> Entitlements check (fake apps: network only in Sparkle's downloader)"
+scripts/test-check-entitlements.sh
 
 echo "==> Licenses"
 cargo deny check licenses
