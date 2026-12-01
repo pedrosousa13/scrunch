@@ -1,6 +1,6 @@
 # 0003: Scrunch is GPL-3.0-or-later
 
-Status: accepted (2026-11-28). Supersedes the license section of [ADR-0001](0001-engine-and-ui-stack.md).
+Status: accepted (2026-11-28), amended (2026-12-01): Sparkle is built. Supersedes the license section of [ADR-0001](0001-engine-and-ui-stack.md).
 
 ## Context
 
@@ -23,3 +23,7 @@ Scrunch is licensed under GPL-3.0-or-later. The full text is in [`LICENSE`](../.
 - Distribution is a notarized DMG and a Homebrew cask. Sparkle 2 will add in-app updates (#19, not built yet). See the 2026-11-28 amendment to ADR-0001.
 - Each new dependency still needs a license check. The check now asks "is it compatible with GPL-3.0?", not "is it permissive?". After a dependency change, run `scripts/acknowledgements.sh` to update `ACKNOWLEDGEMENTS.md`.
 - The ADR-0001 alternatives that existed only to avoid copyleft can now be replaced. Examples: libimagequant for PNG, gifski for GIF, Ghostscript for PDF and LAME for MP3. Each change needs its own issue.
+
+## Amendment (2026-12-01)
+
+- Sparkle 2 (MIT) is built (#4; #19 in the archive repo). This replaces "not built yet" in the Consequences. Its license and the licenses of the code inside it (bsdiff and its signature verifier: BSD-2-Clause; sais-lite: MIT; ed25519: Zlib) are compatible with GPL-3.0 and are in `ACKNOWLEDGEMENTS.md`.

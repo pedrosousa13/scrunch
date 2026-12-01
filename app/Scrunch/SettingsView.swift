@@ -416,6 +416,14 @@ struct AdvancedPane: View {
             } header: {
                 Text("History")
             }
+            Section {
+                Toggle(isOn: Binding { model.updates.isOn } set: { model.updates.set($0) }) {
+                    Text("Check for updates")
+                    Text("About once a day, from scrunch.pedrosousa.me. Sends nothing about you or your images.")
+                }
+            } header: {
+                Text("Updates")
+            }
         }
         .formStyle(.grouped)
         .navigationTitle("Advanced")

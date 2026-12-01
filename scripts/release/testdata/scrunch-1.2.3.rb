@@ -10,6 +10,9 @@ cask "scrunch" do
   depends_on arch: :arm64
   depends_on macos: :tahoe
 
+  # Sparkle updates the app in place (#4), so brew upgrade leaves it alone.
+  auto_updates true
+
   app "Scrunch.app"
 
   uninstall quit: "me.pedrosousa.scrunch"
