@@ -45,53 +45,79 @@ build() {
 }
 
 lock="${SCRUNCH_ENGINE_LOCK:-build/.engine.lock}"
-# Written by each run whose build succeeds; a waiting run that sees it change reuses that build.
+# The token of the last build, written when it succeeds and removed when the next one starts.
+# So it exists only while the latest build succeeded; a waiting run that finds a token it did
+# not see before reuses that build.
 done_file="$lock.done"
 timeout="${SCRUNCH_ENGINE_LOCK_TIMEOUT:-1800}"
 poll="${SCRUNCH_ENGINE_LOCK_POLL:-1}"
 mkdir -p "$(dirname "$lock")"
 
-holder() { cat "$lock/pid" 2>/dev/null || true; }
+# rename(2), which mv does not give for directories: it fails if <to> is a directory that is not
+# empty, where mv would move <from> into it.
+rename() { perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' "$1" "$2"; }
 running() { ps -p "$1" >/dev/null 2>&1; }
+# pid_in <dir>: the PID recorded in a lock directory, or nothing.
+pid_in() { cat "$1/pid" 2>/dev/null || true; }
+holder() { pid_in "$lock"; }
+
+# take <dir>: creates the lock directory <dir> with this run's PID inside, or fails if it
+# exists. The directory is written in full first, then renamed into place, so a lock never
+# exists without its PID; and as a lock is never empty, the rename fails if one exists.
+take() {
+  rm -rf "$1.new.$$"
+  mkdir "$1.new.$$"
+  echo "$$" >"$1.new.$$/pid"
+  if rename "$1.new.$$" "$1"; then return 0; fi
+  rm -rf "$1.new.$$"
+  return 1
+}
+
+# Removes the lock of a PID that is no longer running. Takeovers go one at a time, under
+# $lock.takeover, and each checks the PID again under it: the lock can then only have changed
+# by its holder removing it, so no run removes a lock another run has just taken. A takeover
+# lock whose PID is gone (a run killed in those few instructions) is removed as it is.
+take_over() {
+  local dead="$1" pid
+  if ! take "$lock.takeover"; then
+    pid="$(pid_in "$lock.takeover")"
+    if [[ -n "$pid" ]] && ! running "$pid"; then rm -rf "$lock.takeover"; fi
+    return 0
+  fi
+  if [[ "$(holder)" == "$dead" ]]; then
+    rm -rf "$lock"
+    echo "Took over the engine build lock $lock from PID $dead, which is no longer running." >&2
+  fi
+  rm -rf "$lock.takeover"
+}
 
 release() {
+  if [[ "$(pid_in "$lock.takeover")" == "$$" ]]; then rm -rf "$lock.takeover"; fi
   if [[ "$(holder)" == "$$" ]]; then rm -rf "$lock"; fi
+  rm -rf "$lock.new.$$" "$lock.takeover.new.$$"
 }
 
 # Takes the lock, waiting while a live run holds it. Sets $waited to the PID it waited for.
 acquire() {
-  local pid start=$SECONDS no_pid=""
+  local pid start=$SECONDS
   waited=""
-  until mkdir "$lock" 2>/dev/null; do
+  until take "$lock"; do
     pid="$(holder)"
-    if [[ -z "$pid" ]]; then
-      # The holder writes its PID just after mkdir; a lock that stays without one was left by
-      # a run killed in between.
-      if [[ -z "$no_pid" ]]; then
-        no_pid=$SECONDS
-      elif ((SECONDS - no_pid >= 3)); then
-        echo "Taking over the engine build lock $lock: it has no PID." >&2
-        rm -rf "$lock"
-      fi
-    elif ! running "$pid"; then
-      echo "Taking over the engine build lock $lock from PID $pid, which is no longer running." >&2
-      # Only if no other run took it over in the meantime.
-      if [[ "$(holder)" == "$pid" ]]; then rm -rf "$lock"; fi
-    else
-      no_pid=""
-      if [[ "$waited" != "$pid" ]]; then
-        echo "Waiting for PID $pid, which is building the engine (lock: $lock)." >&2
-        waited="$pid"
-      fi
-      if ((SECONDS - start >= timeout)); then
-        echo "Timed out after ${timeout} s waiting for the engine build lock $lock, held by PID $pid." >&2
-        echo "If PID $pid is stuck, stop it; its lock is taken over once it is gone." >&2
-        exit 1
-      fi
+    if [[ -n "$pid" ]] && ! running "$pid"; then
+      take_over "$pid"
+      continue
+    fi
+    if [[ "$waited" != "${pid:-?}" ]]; then
+      echo "Waiting for PID ${pid:-?}, which is building the engine (lock: $lock)." >&2
+      waited="${pid:-?}"
+    fi
+    if ((SECONDS - start >= timeout)); then
+      echo "Timed out after ${timeout} s waiting for the engine build lock $lock, held by PID ${pid:-?}." >&2
+      echo "If PID ${pid:-?} is stuck, stop it; its lock is taken over once it is gone." >&2
+      exit 1
     fi
     sleep "$poll"
   done
-  echo "$$" >"$lock/pid"
 }
 
 trap release EXIT
@@ -102,13 +128,14 @@ before="$(cat "$done_file" 2>/dev/null || true)"
 acquire
 after="$(cat "$done_file" 2>/dev/null || true)"
 if [[ -n "$waited" && -n "$after" && "$after" != "$before" ]]; then
-  echo "Reusing the engine build PID $waited just finished."
+  echo "Reusing the engine build PID ${after%% *} just finished."
   exit 0
 fi
 
+rm -f "$done_file"
 if [[ -n "${SCRUNCH_ENGINE_BUILD_CMD:-}" ]]; then
   bash -c "$SCRUNCH_ENGINE_BUILD_CMD"
 else
   build
 fi
-echo "$$ $(date +%s) $RANDOM" >"$done_file"
+echo "$$ $(date +%s) $RANDOM$RANDOM" >"$done_file"
