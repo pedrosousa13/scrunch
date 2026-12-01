@@ -1,5 +1,8 @@
 //! The time budget is honored on the fixture set: every call returns within the budget plus
 //! one step the search cannot interrupt (one encode), with valid output.
+//!
+//! The wall-clock tests are ignored as "timing": they fail on a loaded machine, so they run
+//! only in the Timing step of scripts/test.sh (`cargo test --test time_budget -- --ignored`).
 mod common;
 
 use std::time::{Duration, Instant};
@@ -15,6 +18,7 @@ const BUDGET: Duration = Duration::from_millis(1000);
 const OVERRUN: Duration = Duration::from_millis(500);
 
 #[test]
+#[ignore = "timing"]
 fn every_preset_returns_within_the_budget_on_the_fixture_set() {
     let inputs = ["screenshot.png", "photo.png", "photo-12mp.jpg"]
         .map(|name| (name, fixture(name)))
@@ -98,6 +102,7 @@ fn screenshot_6k() -> Vec<u8> {
 }
 
 #[test]
+#[ignore = "timing"]
 fn webp_and_avif_conversions_return_within_the_budget_up_to_6k() {
     let inputs = [
         ("screenshot.png", fixture("screenshot.png")),
