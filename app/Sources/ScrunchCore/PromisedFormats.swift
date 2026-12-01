@@ -24,6 +24,99 @@ public struct PasteContext: Sendable {
     }
 }
 
+/// What the engine is asked to make from the original.
+struct ConversionRequest: Hashable {
+    let type: ImageType
+    let quality: QualityPreset
+}
+
+/// One conversion, which any number of pastes can wait for.
+final class ConversionJob: @unchecked Sendable {
+    private let lock = NSLock()
+    private let done = DispatchGroup()
+    private var result: Data?
+    var task: Task<Void, Never>?
+
+    init() { done.enter() }
+
+    init(finished data: Data?) {
+        result = data
+    }
+
+    func finish(_ data: Data?) {
+        lock.withLock { result = data }
+        done.leave()
+    }
+
+    /// The result now, without waiting; nil while it is being made or when it failed.
+    var ready: Data? { lock.withLock { result } }
+
+    /// The result, or nil when the conversion failed or is not done within `budget`.
+    func wait(_ budget: Duration) -> Data? {
+        let nanoseconds = Int(budget / .nanoseconds(1))
+        guard done.wait(timeout: .now() + .nanoseconds(nanoseconds)) == .success else { return nil }
+        return ready
+    }
+}
+
+/// The conversions of one copy, shared by the promised formats of each write of its run (the
+/// fast tier, then the final result), so the helper makes each one once per copy (#5). Every
+/// conversion here has the same inputs apart from its request: the original copy and the
+/// metadata policy are fixed, and the request holds the format and the preset. Bytes made from
+/// anything else, such as a write's optimized bytes, stay with that write.
+///
+/// A conversion runs while at least one write's promised formats hold it. When the last one
+/// lets go (the clipboard moved on, or the write never happened), it is cancelled and forgotten.
+/// One run makes one of these; nothing survives into the next copy.
+final class CopyConversions: @unchecked Sendable {
+    let original: Data
+    let metadata: MetadataPolicy
+    private let engine: any Engine
+    private let lock = NSLock()
+    private var held: [ConversionRequest: (job: ConversionJob, holders: Int)] = [:]
+
+    init(original: Data, metadata: MetadataPolicy, engine: any Engine) {
+        self.original = original
+        self.metadata = metadata
+        self.engine = engine
+    }
+
+    /// The conversion for `request`, started now unless it is already finished or in flight.
+    /// Each call must be balanced by one `release`.
+    func hold(_ request: ConversionRequest) -> ConversionJob {
+        lock.withLock {
+            if let entry = held[request] {
+                held[request] = (entry.job, entry.holders + 1)
+                return entry.job
+            }
+            let job = ConversionJob()
+            let (engine, original, metadata) = (engine, original, metadata)
+            // Detached, so it never runs on the main actor that a paste may be blocking.
+            job.task = Task.detached(priority: .userInitiated) {
+                job.finish(try? await engine.convert(original, to: request.type, quality: request.quality, metadata: metadata))
+            }
+            held[request] = (job, 1)
+            return job
+        }
+    }
+
+    /// Lets go of each request once; a conversion nobody holds any more is cancelled.
+    func release(_ requests: some Sequence<ConversionRequest>) {
+        let dropped = lock.withLock {
+            requests.compactMap { request -> Task<Void, Never>? in
+                guard let entry = held[request] else { return nil }
+                guard entry.holders <= 1 else {
+                    held[request] = (entry.job, entry.holders - 1)
+                    return nil
+                }
+                held[request] = nil
+                return entry.job.task
+            }
+        }
+        dropped.forEach { $0.cancel() }
+    }
+}
+
 /// Makes every image type Scrunch promises on the clipboard when an app pastes it, in the
 /// format the paste target prefers (`PasteTargetFormats`). Each is made from the original copy
 /// in the decoder helper, and keeps of its metadata only what the metadata policy keeps: the
@@ -53,54 +146,23 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     /// a PNG copy with all metadata kept goes out as the original.
     public static let losslessWarmLimit = 1_000_000
 
-    /// What the engine is asked to make.
-    private struct Request: Hashable {
-        let type: ImageType
-        let quality: QualityPreset
-    }
-
-    /// One conversion, which any number of pastes can wait for.
-    private final class Job: @unchecked Sendable {
-        private let lock = NSLock()
-        private let done = DispatchGroup()
-        private var result: Data?
-        var task: Task<Void, Never>?
-
-        init() { done.enter() }
-
-        init(finished data: Data) {
-            result = data
-        }
-
-        func finish(_ data: Data?) {
-            lock.withLock { result = data }
-            done.leave()
-        }
-
-        /// The result now, without waiting; nil while it is being made or when it failed.
-        var ready: Data? { lock.withLock { result } }
-
-        /// The result, or nil when the conversion failed or is not done within `budget`.
-        func wait(_ budget: Duration) -> Data? {
-            let nanoseconds = Int(budget / .nanoseconds(1))
-            guard done.wait(timeout: .now() + .nanoseconds(nanoseconds)) == .success else { return nil }
-            return ready
-        }
-    }
-
     public let copied: ImageType
     /// The copied type first, then each other type the image can become without loss of
     /// transparency.
     public let promisedTypes: [ImageType]
     private let quality: QualityPreset
     private let metadata: MetadataPolicy
-    private let engine: any Engine
     private let context: PasteContext
+    /// The copied type at the preset: this write's optimized bytes, never shared.
+    private let optimizedRequest: ConversionRequest
     private let lock = NSLock()
     /// Nil once the clipboard has moved on.
     private var originalData: Data?
     private var optimizedData: Data?
-    private var jobs: [Request: Job] = [:]
+    /// Nil once the clipboard has moved on.
+    private var conversions: CopyConversions?
+    /// The optimized bytes, and every conversion this write holds.
+    private var jobs: [ConversionRequest: ConversionJob] = [:]
     /// Quitting: answer with what is ready, and start nothing.
     private var resolving = false
 
@@ -110,19 +172,32 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     ///   - opaque: false when the image has transparency, so it is not promised as a JPEG.
     ///   - quality: the user's preset, for formats the target takes at the preset.
     ///   - metadata: what every format keeps of the original's metadata.
-    public init(
+    public convenience init(
         original: Data, copied: ImageType, optimized: Data, opaque: Bool,
         quality: QualityPreset, metadata: MetadataPolicy, engine: any Engine, context: PasteContext
     ) {
-        originalData = original
+        self.init(
+            conversions: CopyConversions(original: original, metadata: metadata, engine: engine),
+            copied: copied, optimized: optimized, opaque: opaque, quality: quality, context: context
+        )
+    }
+
+    /// One write of a run: `conversions` holds the copy's conversions, shared with the run's
+    /// other write.
+    init(
+        conversions: CopyConversions, copied: ImageType, optimized: Data, opaque: Bool,
+        quality: QualityPreset, context: PasteContext
+    ) {
+        self.conversions = conversions
+        originalData = conversions.original
         optimizedData = optimized
         self.copied = copied
         promisedTypes = [copied] + ImageType.allCases.filter { $0 != copied && ($0 != .jpeg || opaque) }
         self.quality = quality
-        self.metadata = metadata
-        self.engine = engine
+        metadata = conversions.metadata
         self.context = context
-        jobs[Request(type: copied, quality: quality)] = Job(finished: optimized)
+        optimizedRequest = ConversionRequest(type: copied, quality: quality)
+        jobs[optimizedRequest] = ConversionJob(finished: optimized)
     }
 
     /// The original copy, for Scrunch's own reads of its clipboard; nil once it has moved on.
@@ -141,7 +216,7 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
         }
         // Measured in docs/benchmarks/2026-11-30-promised-formats.md: no other warming is needed.
         if promisedTypes.contains(.png), (original?.count ?? .max) <= Self.losslessWarmLimit {
-            _ = job(for: Request(type: .png, quality: .lossless))
+            _ = job(for: ConversionRequest(type: .png, quality: .lossless))
         }
     }
 
@@ -175,7 +250,7 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
             if originalIsLosslessPNG, context.formats.format(for: type, copied: copied, target: target) == .losslessPNG {
                 // A PNG copy is lossless already. Its lossless PNG, warmed only when the copy is
                 // small, is served instead when it is ready in time and smaller.
-                let warmed = lock.withLock { jobs[Request(type: .png, quality: .lossless)] }
+                let warmed = lock.withLock { jobs[ConversionRequest(type: .png, quality: .lossless)] }
                 let lossless = warmed?.wait(context.waitBudget)
                 made = lossless.map { $0.count < original.count ? $0 : original } ?? original
             } else {
@@ -195,14 +270,14 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
         finish()
     }
 
-    /// Stops every conversion and frees the images: the clipboard moved on, or the promise never
-    /// went on it.
+    /// Stops every conversion no other write of the run still holds, and frees the images: the
+    /// clipboard moved on, or the promise never went on it.
     public func finish() {
-        let dropped = lock.withLock {
-            defer { jobs = [:]; originalData = nil; optimizedData = nil }
-            return jobs.values.compactMap(\.task)
+        let (conversions, held) = lock.withLock {
+            defer { jobs = [:]; originalData = nil; optimizedData = nil; self.conversions = nil }
+            return (self.conversions, jobs.keys.filter { $0 != optimizedRequest })
         }
-        dropped.forEach { $0.cancel() }
+        conversions?.release(held)
     }
 
     /// True when a PNG copy is already a valid lossless PNG: the policy keeps all of its
@@ -211,27 +286,21 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
         copied == .png && metadata.keepsEverything
     }
 
-    private func request(for type: ImageType, target: String?) -> Request {
+    private func request(for type: ImageType, target: String?) -> ConversionRequest {
         switch context.formats.format(for: type, copied: copied, target: target) {
-        case .png: return Request(type: .png, quality: quality)
-        case .losslessPNG: return Request(type: .png, quality: .lossless)
-        case .jpeg: return Request(type: .jpeg, quality: quality)
+        case .png: return ConversionRequest(type: .png, quality: quality)
+        case .losslessPNG: return ConversionRequest(type: .png, quality: .lossless)
+        case .jpeg: return ConversionRequest(type: .jpeg, quality: quality)
         }
     }
 
-    private func job(for request: Request) -> Job {
+    /// This write's job for `request`: one it holds already, or the copy's conversion, started
+    /// only when no write of the run has started it.
+    private func job(for request: ConversionRequest) -> ConversionJob {
         lock.withLock {
             if let job = jobs[request] { return job }
-            let job = Job()
-            guard let original = originalData, !resolving else {
-                job.finish(nil)
-                return job
-            }
-            let (engine, metadata) = (engine, metadata)
-            // Detached, so it never runs on the main actor that a paste may be blocking.
-            job.task = Task.detached(priority: .userInitiated) {
-                job.finish(try? await engine.convert(original, to: request.type, quality: request.quality, metadata: metadata))
-            }
+            guard let conversions, !resolving else { return ConversionJob(finished: nil) }
+            let job = conversions.hold(request)
             jobs[request] = job
             return job
         }
