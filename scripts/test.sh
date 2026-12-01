@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Checks dependency licenses, builds the engine and the app, runs Rust and Swift tests,
-# runs the integration tests against the real decoder helper, and checks entitlements.
+# Tests the release script's cask and preconditions, checks dependency licenses, builds the
+# engine and the app, runs Rust and Swift tests, runs the integration tests against the real
+# decoder helper, and checks entitlements.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -8,6 +9,9 @@ if ! command -v cargo-deny >/dev/null; then
   echo "cargo-deny is missing. Install it with: cargo install cargo-deny --locked" >&2
   exit 1
 fi
+
+echo "==> Release script (cask rendering and preconditions)"
+scripts/release/test-release.sh
 
 echo "==> Licenses"
 cargo deny check licenses

@@ -13,3 +13,19 @@ Headline: Scrunch does not beat Clop or Squish on size where the quality is comp
 - At the most aggressive settings, Clop and Squish make smaller files at much lower scores. The exception is the JPEG, where Squish ignored `-q` and its file is bigger than Scrunch Smallest.
 - Losslessly, Scrunch and Squish are within 0.5% on PNG; Scrunch does not shrink JPEGs losslessly, and Squish saves 6%.
 - Speed: with the app's 1 s budget Scrunch takes 0.05 to 1.07 s; Smallest on the PNGs hits the budget, which cuts the search short. With no budget it is slower than both competitors' defaults (1.6 to 3.2 s), except Balanced on the photo PNG.
+
+## Releasing
+
+Bump `MARKETING_VERSION` in `app/project.yml`, commit and push, then run:
+
+```sh
+scripts/release.sh 0.1.0
+```
+
+It builds the Release app, signs it and its decoder helper with the Developer ID Application certificate in the login keychain, notarizes and staples it, then does the same for `Scrunch-0.1.0.dmg`, and checks both with `spctl` and `stapler validate`. It needs the notarytool keychain profile `scrunch-notary`. Outputs go to `build/release`.
+
+It then creates a draft GitHub release `v0.1.0` with the DMG and opens a PR on `pedrosousa13/homebrew-tap` with `Casks/scrunch.rb`. Nothing is published: the maintainer publishes the draft release, then merges the cask PR.
+
+`scripts/release.sh 0.1.0 --local` stops after the verified DMG, with no draft release and no PR.
+
+If the draft release is created but the cask PR fails, the script says how to recover: open the PR by hand (from the pushed `scrunch-0.1.0` branch on the tap, or from `build/release/scrunch.rb`), or delete that branch with `gh api -X DELETE repos/pedrosousa13/homebrew-tap/git/refs/heads/scrunch-0.1.0` if it was pushed, delete the draft with `gh release delete v0.1.0 --yes`, and run it again.
