@@ -609,15 +609,19 @@ struct MenuView: View {
         .frame(width: 292)
         .onAppear {
             highlight.menuOpened(focusedRow: focusedRow)
+            applyFocus()
             model.refreshPasteAccess()
             model.refreshRestore()
             model.refreshHistory()
         }
         .onChange(of: focusedRow) { _, row in highlight.focusMoved(to: row) }
-        // The pointer's row also takes keyboard focus, so Return and Space act on the highlighted row.
-        .onChange(of: highlight.row) { _, row in
-            if let row { focusedRow = row }
-        }
+        .onChange(of: highlight) { applyFocus() }
+    }
+
+    /// Keyboard focus follows the highlight, so Return and Space act only on the row the user sees
+    /// selected, and on none when no row is selected.
+    private func applyFocus() {
+        if focusedRow != highlight.focusedRow { focusedRow = highlight.focusedRow }
     }
 
     /// The last three results, each with Restore.

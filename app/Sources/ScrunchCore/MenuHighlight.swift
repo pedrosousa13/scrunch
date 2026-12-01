@@ -2,12 +2,19 @@
 ///
 /// A native menu has one selection. The pointer and keyboard focus both move it, so two rows never
 /// highlight at once. Nothing is highlighted when the menu opens.
+///
+/// Keyboard focus follows the highlight: the view gives focus to `focusedRow` after every event. The
+/// focused row and the highlighted row are then always the same row, or both nil, so Return and Space
+/// act only on a row the user sees selected.
 public struct MenuHighlight<Row: Hashable>: Equatable {
     /// The highlighted row, or `nil` when no row is highlighted.
     public private(set) var row: Row?
 
+    /// The row that should have keyboard focus, or `nil` for no row. Always the highlighted row.
+    public var focusedRow: Row? { row }
+
     /// When the menu opens, the panel can give keyboard focus to a row by itself. The user did not
-    /// move the selection, so that focus does not highlight.
+    /// move the selection, so that focus does not highlight, and the view takes it back.
     private var awaitsInitialFocus = true
 
     public init() {}
@@ -31,9 +38,12 @@ public struct MenuHighlight<Row: Hashable>: Equatable {
         if self.row == row { self.row = nil }
     }
 
-    /// Keyboard focus moved to a row, or off every row (`nil`, which changes nothing).
+    /// Keyboard focus moved to a row, or off every row (`nil`, which clears the highlight).
     public mutating func focusMoved(to row: Row?) {
-        guard let row else { return }
+        guard let row else {
+            self.row = nil
+            return
+        }
         if awaitsInitialFocus {
             awaitsInitialFocus = false
             return
