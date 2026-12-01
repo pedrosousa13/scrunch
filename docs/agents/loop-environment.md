@@ -21,12 +21,16 @@ Read this file at Session start.
 ## Checks under load
 
 Other sessions on this machine keep the load average high, and wall-clock tests fail under
-load (#6 tracks isolating them). Until #6 lands:
+load. `scripts/test.sh` keeps them apart (#6):
 
-- Run the full suite in the background behind a load gate:
-  `while [ "$(sysctl -n vm.loadavg | awk '{print int($3)}')" -ge 10 ]; do sleep 30; done; scripts/test.sh`
-- `scripts/test.sh` stops at the first failure. A known timing flake there is a re-run, not
-  a Park.
+- Tests that assert on elapsed time run only in the last step, Timing: Rust tests ignored as
+  `"timing"`, and Swift suites named `…TimingTests` (tag `.timing`). Timing waits until the
+  1-minute load average is below 10 (`SCRUNCH_TIMING_MAX_LOAD`), for up to 10 minutes, and
+  runs a failed group once more.
+- Every step runs, even after one fails; the summary at the end lists each step's result.
+  `BUSY  Timing: skipped: machine busy (load N)` means the load stayed high: the exit status is
+  non-zero, but it is not a test failure. Re-run Timing later; it is not a Park.
+- CI sets `SCRUNCH_SKIP_TIMING=1`: Timing reports `skipped (CI)` and does not fail.
 - Implementers run `scripts/typecheck.sh` and targeted `swift test --filter` or
   `cargo test` runs only, never the full suite, and never wait for load themselves.
 - `scripts/typecheck.sh`, `scripts/test.sh` and `scripts/release.sh` all rebuild
