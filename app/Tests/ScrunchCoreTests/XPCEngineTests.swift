@@ -396,8 +396,9 @@ extension XPCEngineTests {
     }
 }
 
-/// The wall-clock halves of the tests above; run only in the Timing step.
-@Suite(.tags(.timing)) struct XPCEngineTimingTests {
+/// The wall-clock halves of the tests above. A Swift timing test lives in a suite whose name ends in `TimingTests`: scripts/test.sh
+/// skips those suites in the main run and runs them only in its Timing step.
+@Suite struct XPCEngineTimingTests {
     @Test func aRequestTheHelperDoesNotAnswerTimesOutWithinTwoSeconds() async throws {
         #expect(try await XPCEngineTests.timeOutARequest() < .seconds(2))
     }

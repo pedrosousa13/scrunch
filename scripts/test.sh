@@ -33,8 +33,15 @@ step() {
 }
 
 project=(-project app/Scrunch.xcodeproj -scheme Scrunch -configuration Debug)
-# The timing tests of the integration target: run in the Timing step only.
-integration_timing=ScrunchIntegrationTests/DecoderHelperTimingTests
+# The timing suites of the integration target, run in the Timing step only. As in the Swift
+# package, a Swift timing test lives in a suite whose name ends in TimingTests; xcodebuild
+# selects by name only, so the suites are found here.
+skip_timing=()
+only_timing=()
+while IFS= read -r suite; do
+  skip_timing+=("-skip-testing:ScrunchIntegrationTests/$suite")
+  only_timing+=("-only-testing:ScrunchIntegrationTests/$suite")
+done < <(grep -ohE '^(@[^ ]+ )*struct [A-Za-z0-9_]+TimingTests' app/IntegrationTests/*.swift | awk '{print $NF}')
 app=build/DerivedData/Build/Products/Debug/Scrunch.app
 
 app_build() {
@@ -46,7 +53,7 @@ app_build() {
 # the whole disk, that the entitlements check must not see.
 integration_tests() {
   xcodebuild "${project[@]}" -derivedDataPath build/DerivedDataTests -quiet test \
-    "-skip-testing:$integration_timing"
+    ${skip_timing[@]+"${skip_timing[@]}"}
 }
 
 entitlements() {
@@ -73,14 +80,18 @@ engine_isolation() {
 
 # Waits for the load to drop, then runs each group of timing tests, once more if it fails.
 # Rust timing tests are #[ignore = "timing"] and named timing_ (scripts/check-timing-tests.sh
-# enforces both); Swift timing tests live in suites whose names end in TimingTests.
+# enforces both); a Swift timing test lives in a suite whose name ends in TimingTests.
 timing() {
-  local log status=0 line
+  local log status=0 line integration_timing="true"
+  # With no timing suite, -only-testing would select nothing and xcodebuild would run them all.
+  if ((${#only_timing[@]})); then
+    integration_timing="xcodebuild ${project[*]} -derivedDataPath build/DerivedDataTests -quiet test ${only_timing[*]}"
+  fi
   log="$(mktemp)"
   scripts/timing-step.sh \
     "cargo test --workspace --all-targets -- --ignored timing_" \
     "swift test --package-path app --filter TimingTests --no-parallel" \
-    "xcodebuild ${project[*]} -derivedDataPath build/DerivedDataTests -quiet test -only-testing:$integration_timing" \
+    "$integration_timing" \
     | tee "$log" || status=$?
   line="$(scripts/timing-summary.sh "$status" "$log")" || failed=1
   results+=("$line")

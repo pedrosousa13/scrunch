@@ -370,9 +370,10 @@ private func failure<T>(of body: () async throws -> T) async -> EngineFailure? {
     }
 }
 
-/// The wall-clock halves of `DecoderHelperTests`: they fail on a loaded machine, so the main
-/// integration run skips this suite, and the Timing step of scripts/test.sh runs it alone.
-@Suite(.serialized, .tags(.timing)) struct DecoderHelperTimingTests {
+/// The wall-clock halves of `DecoderHelperTests`: they fail on a loaded machine. A Swift timing
+/// test lives in a suite whose name ends in `TimingTests`: scripts/test.sh skips those suites
+/// in the main integration run and runs them only in its Timing step.
+@Suite(.serialized) struct DecoderHelperTimingTests {
     let tests = DecoderHelperTests()
 
     @Test func aRequestThatRunsTooLongTimesOutInTimeAndTheNextGetsAFreshHelperSoon() async throws {

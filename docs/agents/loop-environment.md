@@ -23,10 +23,15 @@ Read this file at Session start.
 Other sessions on this machine keep the load average high, and wall-clock tests fail under
 load. `scripts/test.sh` keeps them apart (#6):
 
-- Tests that assert on elapsed time run only in the last step, Timing: Rust tests ignored as
-  `"timing"`, and Swift suites named `…TimingTests` (tag `.timing`). Timing waits until the
+- Tests that assert on elapsed time run only in the last step, Timing. Timing waits until the
   1-minute load average is below 10 (`SCRUNCH_TIMING_MAX_LOAD`), for up to 10 minutes, and
-  runs a failed group once more.
+  runs a failed group once more. An unreadable load counts as busy.
+- A Rust timing test is `#[ignore = "timing"]` and its name starts with `timing_`; no other
+  test has `timing_` in its name. `scripts/check-timing-tests.sh` enforces this, and Timing
+  runs `cargo test --workspace --all-targets -- --ignored timing_`, so a benchmark never runs.
+- A Swift timing test lives in a suite whose name ends in `TimingTests`, in the package or the
+  integration target. The main runs skip those suites by name; Timing runs only them. Split a
+  test that also checks behaviour: the behaviour half stays in a main suite.
 - Every step runs, even after one fails; the summary at the end lists each step's result.
   `BUSY  Timing: skipped: machine busy (load N)` means the load stayed high: the exit status is
   non-zero, but it is not a test failure. Re-run Timing later; it is not a Park.

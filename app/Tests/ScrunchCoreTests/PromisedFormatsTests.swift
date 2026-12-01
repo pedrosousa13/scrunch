@@ -495,9 +495,10 @@ final class Frontmost: Sendable {
     }
 }
 
-/// The wall-clock halves of the PromisedFormatsTests above; run only in the Timing step.
+/// The wall-clock halves of the PromisedFormatsTests above. A Swift timing test lives in a suite whose name ends in `TimingTests`: scripts/test.sh
+/// skips those suites in the main run and runs them only in its Timing step.
 @MainActor
-@Suite(.serialized, .tags(.timing)) struct PromisedFormatsTimingTests {
+@Suite(.serialized) struct PromisedFormatsTimingTests {
     let tests = PromisedFormatsTests()
 
     @Test func aSmallPNGCopyWithEveryMetadataKeptGetsTheOriginalWithinASecondWhenItsLosslessPNGIsLate() async throws {
