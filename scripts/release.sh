@@ -1,0 +1,304 @@
+#!/usr/bin/env bash
+# Builds, signs, notarizes and staples Scrunch.app and Scrunch-<version>.dmg, then leaves a
+# draft GitHub release and a Homebrew cask PR for the maintainer to publish and merge.
+#
+# Usage: scripts/release.sh <version> [--local] [--allow-dirty]
+#   <version>      must equal MARKETING_VERSION in app/project.yml, for example 0.1.0.
+#   --local        stop after the verified DMG: no draft release, no cask PR.
+#   --allow-dirty  build from a tree with uncommitted changes (for testing; never with a real
+#                  release, as the draft release points at HEAD).
+#
+# Environment:
+#   SCRUNCH_SIGN_IDENTITY  SHA-1 hash of the signing identity. Defaults to the first
+#                          "Developer ID Application" identity in the keychain. A hash, not the
+#                          name: the keychain can hold two certificates with the same name.
+#
+# Needs keychain access: codesign and notarytool use the login keychain, and notarytool uses
+# the stored profile "scrunch-notary" (xcrun notarytool store-credentials scrunch-notary).
+# Everything is written under build/release.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+repo=pedrosousa13/scrunch
+tap=pedrosousa13/homebrew-tap
+notary_profile=scrunch-notary
+
+die() {
+  echo "release.sh: $*" >&2
+  exit 1
+}
+usage() {
+  echo "Usage: scripts/release.sh <version> [--local] [--allow-dirty]" >&2
+  exit 2
+}
+step() { echo "==> $*"; }
+
+version=""
+local_only=0
+allow_dirty=0
+for arg in "$@"; do
+  case "$arg" in
+    --local) local_only=1 ;;
+    --allow-dirty) allow_dirty=1 ;;
+    -*) echo "release.sh: unknown option: $arg" >&2; usage ;;
+    *)
+      [[ -z "$version" ]] || { echo "release.sh: more than one version given" >&2; usage; }
+      version="$arg"
+      ;;
+  esac
+done
+[[ -n "$version" ]] || usage
+[[ $allow_dirty -eq 0 || $local_only -eq 1 ]] \
+  || die "--allow-dirty only works with --local: a draft release must point at a committed tree"
+
+# --- Preconditions: everything that can fail before the build, fails before the build. ---
+
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "version must look like 1.2.3, got: $version"
+
+marketing_version="$(sed -nE 's/^[[:space:]]*MARKETING_VERSION:[[:space:]]*"?([^"]*)"?[[:space:]]*$/\1/p' app/project.yml)"
+[[ -n "$marketing_version" ]] || die "no MARKETING_VERSION in app/project.yml"
+[[ "$version" == "$marketing_version" ]] \
+  || die "version $version does not match MARKETING_VERSION $marketing_version in app/project.yml; bump it there and commit first"
+
+command -v git >/dev/null || die "git is missing; it is needed to release"
+tree_status="$(git status --porcelain)" || die "git status failed; run this from the scrunch checkout"
+if [[ -n "$tree_status" ]]; then
+  if [[ $allow_dirty -eq 1 ]]; then
+    echo "release.sh: warning: building with uncommitted changes (--allow-dirty)" >&2
+  else
+    die "the tree has uncommitted changes; commit or stash them (or pass --allow-dirty to test)"
+  fi
+fi
+
+tools=(xcodegen xcodebuild cargo cmake codesign xcrun hdiutil ditto spctl security shasum git
+  file /usr/libexec/PlistBuddy /usr/bin/python3)
+[[ $local_only -eq 1 ]] || tools+=(gh)
+for tool in "${tools[@]}"; do
+  command -v "$tool" >/dev/null || die "${tool##*/} is missing; it is needed to release"
+done
+
+identity="${SCRUNCH_SIGN_IDENTITY:-}"
+identities="$(security find-identity -v -p codesigning)" \
+  || die "cannot read code signing identities from the keychain"
+if [[ -z "$identity" ]]; then
+  identity="$(awk '/"Developer ID Application: / { print $2; exit }' <<<"$identities")"
+  [[ -n "$identity" ]] || die "no valid \"Developer ID Application\" identity in the keychain"
+else
+  grep -q " $identity \"Developer ID Application: " <<<"$identities" \
+    || die "SCRUNCH_SIGN_IDENTITY $identity is not a valid Developer ID Application identity in the keychain"
+fi
+echo "Signing identity: $(grep -m1 " $identity " <<<"$identities" | sed -E 's/^ *[0-9]+\) //')"
+
+xcrun notarytool history --keychain-profile "$notary_profile" >/dev/null 2>&1 \
+  || die "notarytool cannot use keychain profile $notary_profile; store it with: xcrun notarytool store-credentials $notary_profile"
+
+head="$(git rev-parse HEAD)"
+tag="v$version"
+branch="scrunch-$version"
+if [[ $local_only -eq 0 ]]; then
+  gh auth status >/dev/null 2>&1 || die "gh is not signed in; run: gh auth login"
+  gh api "repos/$repo/commits/$head" >/dev/null 2>&1 \
+    || die "HEAD $head is not on GitHub; push it first, as the draft release points at it"
+  # Listed, not viewed by tag: a draft release has no tag yet, and must block too.
+  releases="$(gh api --paginate "repos/$repo/releases" --jq '.[].tag_name')" \
+    || die "cannot list the releases on $repo"
+  if grep -qxF -- "$tag" <<<"$releases"; then
+    die "a release $tag (maybe a draft) already exists on $repo; delete it with: gh release delete $tag -R $repo --yes"
+  fi
+  if gh api "repos/$repo/git/ref/tags/$tag" >/dev/null 2>&1; then
+    die "tag $tag already exists on $repo"
+  fi
+  if gh api "repos/$tap/branches/$branch" >/dev/null 2>&1; then
+    die "branch $branch already exists on $tap; close its PR and delete it first"
+  fi
+fi
+
+# --- Build ---
+
+out=build/release
+app="$out/Scrunch.app"
+dmg="$out/Scrunch-$version.dmg"
+rm -rf "$out"
+mkdir -p "$out"
+
+step "Engine"
+scripts/build-engine.sh
+
+step "Release build"
+(cd app && xcodegen generate --quiet)
+# Built ad hoc signed, as the project says; signed for real below, inside out.
+xcodebuild -project app/Scrunch.xcodeproj -scheme Scrunch -configuration Release \
+  -derivedDataPath "$out/DerivedData" -destination 'generic/platform=macOS' -quiet ARCHS=arm64 ONLY_ACTIVE_ARCH=NO build
+ditto "$out/DerivedData/Build/Products/Release/Scrunch.app" "$app"
+
+built_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+[[ "$built_version" == "$version" ]] || die "the built app says version $built_version, not $version"
+
+# --- Sign ---
+
+step "Sign Scrunch.app with Developer ID, inside out"
+sign() {
+  codesign --force --timestamp --options runtime --sign "$identity" "$@" \
+    || die "codesign failed on ${*: -1}"
+}
+# The bundle a Contents/MacOS executable is the main executable of, if any.
+is_main_executable() {
+  local file="$1" contents bundle_exe
+  [[ "$(basename "$(dirname "$file")")" == MacOS ]] || return 1
+  contents="$(dirname "$(dirname "$file")")"
+  bundle_exe="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$contents/Info.plist" 2>/dev/null)" \
+    || return 1
+  [[ "$bundle_exe" == "$(basename "$file")" ]]
+}
+# find -depth lists a directory's contents before the directory, so nested code is signed
+# before the bundle that seals it. Bundle main executables are signed with their bundle.
+while IFS= read -r -d '' path; do
+  case "$path" in
+    */ScrunchDecoder.xpc)
+      sign --entitlements app/Decoder/Decoder.entitlements "$path" ;;
+    *.xpc | *.app | *.appex | *.framework | *.bundle | *.plugin)
+      [[ -d "$path" ]] && sign "$path" ;;
+    *)
+      if [[ -f "$path" && ! -L "$path" ]] && [[ "$(file -b "$path")" == *Mach-O* ]] \
+        && ! is_main_executable "$path"; then
+        sign "$path"
+      fi
+      ;;
+  esac
+done < <(find "$app/Contents" -depth -print0)
+sign --entitlements app/Scrunch/Scrunch.entitlements "$app"
+
+step "Check the signature"
+codesign --verify --deep --strict --verbose=2 "$app"
+# Read into a variable, not piped into grep -q, so an early exit cannot fail the pipe.
+for code in "$app" "$app/Contents/XPCServices/ScrunchDecoder.xpc"; do
+  details="$(codesign -dvv "$code" 2>&1)"
+  grep -q "^Authority=Developer ID Application: " <<<"$details" \
+    || die "$code is not signed by a Developer ID Application certificate"
+  grep -q "^Timestamp=" <<<"$details" || die "$code has no secure timestamp"
+  grep -q "flags=.*runtime" <<<"$details" || die "$code lacks the hardened runtime"
+done
+scripts/check-entitlements.sh "$app"
+scripts/check-engine-isolation.sh "$app"
+
+# --- Notarize ---
+
+# notarize <file>: submits it, waits, and fails with Apple's log unless it is accepted.
+notarize() {
+  local file="$1" result submitted=0 id status
+  result="$(xcrun notarytool submit "$file" --keychain-profile "$notary_profile" \
+    --wait --timeout 1h --output-format json)" && submitted=1
+  { read -r id; read -r status; } < <(/usr/bin/python3 -I -c '
+import json, sys
+try:
+    result = json.load(sys.stdin)
+    id, status = str(result.get("id", "")), str(result.get("status", ""))
+except Exception:
+    id, status = "", ""
+print(id)
+print(status)
+' <<<"$result")
+  echo "notarization ${id:-(no id)}: ${status:-(no status)}"
+  if [[ $submitted -eq 0 || "$status" != Accepted ]]; then
+    echo "notarytool output:" >&2
+    echo "${result:-(none)}" >&2
+    if [[ -n "$id" ]]; then
+      xcrun notarytool log "$id" --keychain-profile "$notary_profile" >&2 \
+        || echo "release.sh: could not fetch the notarization log for $id" >&2
+    fi
+    die "notarization of $file failed (status: ${status:-none})"
+  fi
+}
+
+step "Notarize Scrunch.app"
+ditto -c -k --keepParent "$app" "$out/Scrunch.zip"
+notarize "$out/Scrunch.zip"
+rm "$out/Scrunch.zip"
+xcrun stapler staple "$app"
+
+step "Verify Scrunch.app"
+xcrun stapler validate "$app"
+spctl -a -vv -t exec "$app"
+
+# --- DMG ---
+
+step "Build $(basename "$dmg")"
+staging="$out/dmg"
+mkdir -p "$staging"
+ditto "$app" "$staging/Scrunch.app"
+ln -s /Applications "$staging/Applications"
+hdiutil create -volname Scrunch -srcfolder "$staging" -fs HFS+ -format UDZO -ov "$dmg" >/dev/null
+rm -rf "$staging"
+codesign --force --timestamp --sign "$identity" "$dmg" || die "codesign failed on $dmg"
+
+step "Notarize $(basename "$dmg")"
+notarize "$dmg"
+xcrun stapler staple "$dmg"
+
+step "Verify $(basename "$dmg")"
+xcrun stapler validate "$dmg"
+spctl -a -vv -t open --context context:primary-signature "$dmg"
+
+sha256="$(shasum -a 256 "$dmg" | awk '{ print $1 }')"
+scripts/release/render-cask.sh "$version" "$sha256" >"$out/scrunch.rb"
+echo "$dmg"
+echo "sha256 $sha256"
+echo "cask: $out/scrunch.rb"
+
+if [[ $local_only -eq 1 ]]; then
+  echo "Done (--local): no draft release, no cask PR."
+  exit 0
+fi
+
+# --- Publish drafts: the maintainer publishes the release and merges the cask PR. ---
+
+step "Draft release $tag on $repo"
+release_url="$(gh release create "$tag" "$dmg" -R "$repo" --draft --target "$head" \
+  --title "Scrunch $version" \
+  --notes "Install with \`brew install --cask pedrosousa13/tap/scrunch\` or open $(basename "$dmg"). Needs macOS 26 on Apple silicon.
+
+sha256: \`$sha256\`")" || die "gh release create failed"
+
+step "Cask PR on $tap"
+# The draft release exists from here on: say how to finish or undo it if the PR fails.
+pushed=0
+tap_failed() {
+  echo "release.sh: $1" >&2
+  echo "The draft release $tag exists on $repo, but the cask PR on $tap does not. Either:" >&2
+  if [[ $pushed -eq 1 ]]; then
+    cat >&2 <<EOF
+  - open the PR by hand from the pushed branch $branch on $tap (title "scrunch $version"), or
+  - delete the branch and the draft, then run this again:
+      gh api -X DELETE repos/$tap/git/refs/heads/$branch
+      gh release delete $tag -R $repo --yes
+EOF
+  else
+    cat >&2 <<EOF
+  - open the PR by hand with the rendered cask $out/scrunch.rb as Casks/scrunch.rb
+    (branch $branch, title "scrunch $version"), or
+  - delete the draft and run this again: gh release delete $tag -R $repo --yes
+EOF
+  fi
+  exit 1
+}
+tap_dir="$(mktemp -d)"
+trap 'rm -rf "$tap_dir"' EXIT
+git clone --quiet --depth 1 "https://github.com/$tap.git" "$tap_dir/tap" \
+  || tap_failed "cannot clone $tap"
+git -C "$tap_dir/tap" switch --quiet -c "$branch" || tap_failed "cannot create branch $branch"
+mkdir -p "$tap_dir/tap/Casks" || tap_failed "cannot create Casks in the tap clone"
+cp "$out/scrunch.rb" "$tap_dir/tap/Casks/scrunch.rb" || tap_failed "cannot copy the cask"
+git -C "$tap_dir/tap" add Casks/scrunch.rb || tap_failed "cannot stage the cask"
+git -C "$tap_dir/tap" commit --quiet -m "scrunch $version" || tap_failed "cannot commit the cask"
+git -C "$tap_dir/tap" -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+  push --quiet origin "$branch" || tap_failed "cannot push $branch to $tap"
+pushed=1
+pr_url="$(cd "$tap_dir/tap" && gh pr create -R "$tap" --base main --head "$branch" \
+  --title "scrunch $version" \
+  --body "Cask for Scrunch $version. Merge after publishing the draft release: $release_url")" \
+  || tap_failed "gh pr create failed (the branch $branch is pushed)"
+
+echo
+echo "Draft release: $release_url"
+echo "Cask PR:       $pr_url"
+echo "Publish the draft release first, then merge the cask PR."
