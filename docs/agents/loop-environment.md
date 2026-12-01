@@ -20,13 +20,31 @@ Read this file at Session start.
 
 ## Checks under load
 
-Other sessions on this machine keep the load average high, and wall-clock tests fail under
-load (#6 tracks isolating them). Until #6 lands:
+Other sessions on this machine keep the load average high, and tests that depend on the
+machine's speed fail under load. `scripts/test.sh` keeps them apart (#6):
 
-- Run the full suite in the background behind a load gate:
-  `while [ "$(sysctl -n vm.loadavg | awk '{print int($3)}')" -ge 10 ]; do sleep 30; done; scripts/test.sh`
-- `scripts/test.sh` stops at the first failure. A known timing flake there is a re-run, not
-  a Park.
+- A test that depends on a budget or timeout runs only in the last step, Timing: one that
+  asserts on elapsed time, and one that needs the machine to finish work within a fixed budget,
+  timeout, watchdog or wait (a search that must find a smaller image in its 1 s budget, a
+  request that must end before its timeout). The main runs check only behaviour that does not
+  depend on speed. A test that can drop the dependency stays in the main run instead: give it
+  a `TestClock` that stands still, or wait until the work is ready. Timing waits until the
+  1-minute load average is below 10 (`SCRUNCH_TIMING_MAX_LOAD`), for up to 10 minutes, and
+  runs a failed group once more. An unreadable load counts as busy.
+- A Rust timing test is `#[ignore = "timing"]` and its name starts with `timing_`; no other
+  test has `timing_` in its name. `scripts/check-timing-tests.sh` enforces this. Timing runs
+  `cargo test --workspace --all-targets --no-fail-fast -- --ignored timing_`: every timing
+  test in every target, and never a benchmark.
+- A Swift timing test lives in a suite whose name ends in `TimingTests`, in the package or the
+  integration target. The main runs skip those suites by name; Timing runs only them. Split a
+  test that also checks behaviour: the behaviour half stays in a main suite. Declare an
+  integration timing suite as `@Suite struct <Name>TimingTests` at the start of a line:
+  `scripts/test.sh` finds those suites by that pattern, and `scripts/check-timing-tests.sh`
+  fails on any other declaration.
+- Every step runs, even after one fails; the summary at the end lists each step's result.
+  `BUSY  Timing: skipped: machine busy (load N)` means the load stayed high: the exit status is
+  non-zero, but it is not a test failure. Re-run Timing later; it is not a Park.
+- CI sets `SCRUNCH_SKIP_TIMING=1`: Timing reports `skipped (CI)` and does not fail.
 - Implementers run `scripts/typecheck.sh` and targeted `swift test --filter` or
   `cargo test` runs only, never the full suite, and never wait for load themselves.
 - `scripts/typecheck.sh`, `scripts/test.sh` and `scripts/release.sh` all rebuild

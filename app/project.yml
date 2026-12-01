@@ -31,7 +31,9 @@ targets:
       path: Scrunch/Info.plist
       properties:
         LSUIElement: true
-        CFBundleDisplayName: Scrunch
+        # "Scrunch Debug" in Debug, so the two builds tell apart in the menu bar and System
+        # Settings (#7).
+        CFBundleDisplayName: $(SCRUNCH_DISPLAY_NAME)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # Sparkle (#4). Update checks are Scrunch's opt-in setting (UpdateCheckSetting), so
@@ -70,11 +72,20 @@ targets:
         SPARKLE_PUBLIC_ED_KEY: ""
         # The post-build script below signs inside the built product.
         ENABLE_USER_SCRIPT_SANDBOXING: NO
+        SCRUNCH_DISPLAY_NAME: Scrunch
         # Scrunch/Assets.xcassets, rendered by scripts/render-app-icon.sh (#52).
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"
         ENABLE_HARDENED_RUNTIME: YES
+      configs:
+        # Debug builds have their own bundle ID, so a test or live run never touches the
+        # installed Release app's defaults, container (History) or login item, and does not
+        # quit it (#7). The sandboxed app's defaults and Application Support follow the bundle
+        # ID; the helper's XPC service name follows it in DecoderHelper.serviceName.
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: me.pedrosousa.scrunch.debug
+          SCRUNCH_DISPLAY_NAME: Scrunch Debug
     postBuildScripts:
       # Sparkle ships its downloader service signed ad hoc with an empty entitlements dict, so
       # outside the App Sandbox (checked on the 2.10.1 artifact with codesign -d --entitlements).
@@ -121,6 +132,10 @@ targets:
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"
         ENABLE_HARDENED_RUNTIME: YES
+      configs:
+        # The app's Debug bundle ID plus .decoder, as DecoderHelper.serviceName expects (#7).
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: me.pedrosousa.scrunch.debug.decoder
   ScrunchIntegrationTests:
     # Runs inside Scrunch.app, against the real decoder helper.
     type: bundle.unit-test

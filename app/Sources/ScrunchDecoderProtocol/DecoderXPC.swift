@@ -52,8 +52,16 @@ import Foundation
 }
 
 public enum DecoderHelper {
-    /// The bundle ID of the XPC service embedded in Scrunch.app.
-    public static let serviceName = "me.pedrosousa.scrunch.decoder"
+    /// The bundle ID of the XPC service embedded in the running app. It follows the app's own
+    /// bundle ID, so a Debug build (`me.pedrosousa.scrunch.debug`) connects to its own helper,
+    /// never to an installed Release app's (#7).
+    public static var serviceName: String { serviceName(appBundleID: Bundle.main.bundleIdentifier) }
+
+    /// The helper's bundle ID for an app with this bundle ID: the app's, with `.decoder` added,
+    /// as `app/project.yml` sets it. With no bundle ID, the Release app's helper.
+    public static func serviceName(appBundleID: String?) -> String {
+        "\(appBundleID ?? "me.pedrosousa.scrunch").decoder"
+    }
     /// The engine's time budget for one optimization or conversion, and the most an optimization
     /// may ask for: ADR-0002's 1 s to the final result. An optimization after a fast first result
     /// gets only what is left of it since the run started (#28). The budget starts when the
