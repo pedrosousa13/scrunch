@@ -148,8 +148,8 @@ import Testing
 
     /// At most one cancelled step runs on at a time, however fast copies come: a new search
     /// waits until the cancelled one has left the engine (#42). Returns the later search's
-    /// result.
-    static func searchAfterACancelledSearch() async throws -> Data? {
+    /// reply: the result, the unchanged reason and the error.
+    static func searchAfterACancelledSearch() async throws -> (Data?, String?, String?) {
         let service = DecoderService()
         let (image, id) = (Fixture.noise, UUID())
         let left = Overruns()  // Counts the cancelled search's `optimize` call returning.
@@ -165,14 +165,23 @@ import Testing
         await Self.cancel(id, on: service)
         #expect(left.value == 0)
 
-        let (later, _, _) = await Self.optimize(Fixture.compressible, on: service)
+        let later = await Self.optimize(Fixture.compressible, on: service)
 
         #expect(left.value == 1)
         return later
     }
 
     @Test func aSearchWaitsUntilACancelledSearchHasLeftTheEngine() async throws {
-        _ = try await Self.searchAfterACancelledSearch()
+        let (data, reason, error) = try await Self.searchAfterACancelledSearch()
+        // The wait comes off its budget, so how much time the later search has left depends on
+        // the machine: it ends with a smaller image, or out of time, and never fails.
+        #expect(error == nil)
+        if let data {
+            #expect(data.count < Fixture.compressible.count)
+            #expect(data.starts(with: pngSignature))
+        } else {
+            #expect(reason == UnchangedReason.outOfTime.rawValue)
+        }
     }
 
     /// The wait for a cancelled search counts against the waiting search's budget, as the app's
@@ -205,8 +214,9 @@ import Testing
     }
 }
 
-/// The wall-clock halves of the tests above; run only in the Timing step.
-@Suite(.tags(.timing)) struct DecoderServiceTimingTests {
+/// The wall-clock halves of the tests above. A Swift timing test lives in a suite whose name ends in `TimingTests`: scripts/test.sh
+/// skips those suites in the main run and runs them only in its Timing step.
+@Suite struct DecoderServiceTimingTests {
     @Test func cancelOptimizeEndsTheSearchInFlightEarly() async throws {
         // Uncancelled, the search runs the whole budget.
         #expect(try await DecoderServiceTests.cancelASearchInFlight() < DecoderHelper.optimizerBudget / 2)
@@ -220,7 +230,7 @@ import Testing
     /// The wait for the cancelled search comes off the later one's budget, so the later one
     /// has a result only when the cancelled step ends well within the budget.
     @Test func aSearchAfterACancelledSearchStillHasTimeForAResult() async throws {
-        let later = try await DecoderServiceTests.searchAfterACancelledSearch()
+        let (later, _, _) = try await DecoderServiceTests.searchAfterACancelledSearch()
         #expect(later.map { $0.count < Fixture.compressible.count } == true)
     }
 }
