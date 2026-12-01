@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Scrunch</title>
+    <link>https://scrunch.pedrosousa.me/appcast.xml</link>
+    <description>Scrunch updates</description>
+    <language>en</language>
+    <item>
+      <title>Scrunch 1.2.3</title>
+      <link>https://github.com/pedrosousa13/scrunch/releases/tag/v1.2.3</link>
+      <sparkle:version>1.2.3</sparkle:version>
+      <sparkle:shortVersionString>1.2.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <pubDate>Tue, 01 Dec 2026 12:00:00 +0000</pubDate>
+      <enclosure url="https://github.com/pedrosousa13/scrunch/releases/download/v1.2.3/Scrunch-1.2.3.dmg" length="4567890" type="application/x-apple-diskimage" sparkle:edSignature="SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS=="/>
+    </item>
+  </channel>
+</rss>
