@@ -51,9 +51,15 @@ app_build() {
 
 # A separate build: building for testing adds test-only entitlements, such as read access to
 # the whole disk, that the entitlements check must not see.
+# The run writes a result bundle; on a failure, the failing tests and their messages are
+# printed from it, as -quiet lists failing Swift Testing tests as blank lines.
 integration_tests() {
+  local bundle=build/IntegrationTests.xcresult status=0
+  rm -rf "$bundle"
   xcodebuild "${project[@]}" -derivedDataPath build/DerivedDataTests -quiet test \
-    ${skip_timing[@]+"${skip_timing[@]}"}
+    -resultBundlePath "$bundle" ${skip_timing[@]+"${skip_timing[@]}"} || status=$?
+  if ((status != 0)); then scripts/xcresult-failures.sh "$bundle"; fi
+  return "$status"
 }
 
 entitlements() {
@@ -85,7 +91,10 @@ timing() {
   local log status=0 line integration_timing="true"
   # With no timing suite, -only-testing would select nothing and xcodebuild would run them all.
   if ((${#only_timing[@]})); then
-    integration_timing="xcodebuild ${project[*]} -derivedDataPath build/DerivedDataTests -quiet test ${only_timing[*]}"
+    local bundle=build/IntegrationTimingTests.xcresult
+    integration_timing="rm -rf $bundle; xcodebuild ${project[*]} -derivedDataPath build/DerivedDataTests -quiet test"
+    integration_timing+=" -resultBundlePath $bundle ${only_timing[*]}"
+    integration_timing+=" || { status=\$?; scripts/xcresult-failures.sh $bundle; exit \$status; }"
   fi
   log="$(mktemp)"
   scripts/timing-step.sh \
