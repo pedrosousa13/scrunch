@@ -13,6 +13,11 @@ import UniformTypeIdentifiers
 
     let engine = XPCEngine()
 
+    /// For a request right after a helper was retired, crashed or left busy: it may wait for a
+    /// fresh helper to launch, which on a busy Mac can take longer than the default timeout.
+    /// Still far under the 60 s stall the tests use, so a request held up by it would fail.
+    static func patientEngine() -> XPCEngine { XPCEngine(timeout: .seconds(30)) }
+
     static func resource(_ folder: String, _ name: String) throws -> Data {
         try Data(contentsOf: resources.appending(components: folder, name))
     }
@@ -60,6 +65,7 @@ import UniformTypeIdentifiers
     }
 
     @Test func aCrashedHelperFailsTheRequestAndTheNextRequestGetsAFreshHelper() async throws {
+        let engine = Self.patientEngine()
         _ = try await engine.decode(try Self.resource("Fixtures", "minimal.png"))
 
         let crash = await failure(of: { try await engine.crashHelperForTesting() })
@@ -92,6 +98,7 @@ import UniformTypeIdentifiers
     }
 
     @Test func aCancelledRequestNeitherHoldsUpNorFailsTheNext() async throws {
+        let engine = Self.patientEngine()
         let task = Task { try await engine.stallHelperForTesting(seconds: 60) }
         // Cancel only once the helper is blocked in the stall. Asked on a second connection to
         // the same helper process, since the first one queues behind the stall.
@@ -113,12 +120,14 @@ import UniformTypeIdentifiers
     }
 
     /// A new copy cancels the second tier; the next copy's first tier must not wait until the
-    /// cancelled search has used its budget (#28). Returns how long the next request took.
-    func cancelASearchThenRequest() async throws -> Duration {
-        let png = try Self.screenshotLikePNG(width: 2880, height: 1800)
+    /// cancelled search has used its budget (#28). Cancels a search of `png` at `quality` on
+    /// `engine` 200 ms in. Returns how long the next request took.
+    func cancelASearchThenRequest(
+        _ png: Data, quality: QualityPreset = .smallest, on engine: XPCEngine
+    ) async throws -> Duration {
         let next = try Self.resource("Fixtures", "compressible.png")
         let helper = try await engine.helperProcessIDForTesting()
-        let task = Task { try await engine.optimize(png, quality: .smallest, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }
+        let task = Task { try await engine.optimize(png, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }
         try await Task.sleep(for: .milliseconds(200))
         task.cancel()
         #expect(await failure(of: { try await task.value }) == .cancelled)
@@ -132,8 +141,11 @@ import UniformTypeIdentifiers
         return waited
     }
 
+    /// A 12 MP PNG of noise at Lossless: one oxipng compression takes over a second, so the
+    /// search is still running when the cancel lands, however late.
     @Test func aCancelledSearchEndsInTheHelperWithoutEndingTheHelper() async throws {
-        _ = try await cancelASearchThenRequest()
+        _ = try await cancelASearchThenRequest(Self.noisyPNG(width: 4000, height: 3000), quality: .lossless, on: Self.patientEngine())
+        try await untilCompressionsEnd(waitingUpTo: .seconds(60))
     }
 
     /// ADR-0002: the first result is on the clipboard within 150 ms of the copy.
@@ -389,7 +401,8 @@ private func failure<T>(of body: () async throws -> T) async -> EngineFailure? {
 
     @Test func aCancelledSearchEndsInTheHelperSoTheNextRequestStartsAtOnce() async throws {
         // Measured: about 30 ms; 0.5 s when the search runs on to the end of its budget.
-        #expect(try await tests.cancelASearchThenRequest() < .milliseconds(250))
+        let png = try DecoderHelperTests.screenshotLikePNG(width: 2880, height: 1800)
+        #expect(try await tests.cancelASearchThenRequest(png, on: engine) < .milliseconds(250))
     }
 
     @Test func aCancelWhileOxipngCompressesIsAnsweredWithin50Milliseconds() async throws {

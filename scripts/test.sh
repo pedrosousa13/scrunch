@@ -35,14 +35,14 @@ step() {
 project=(-project app/Scrunch.xcodeproj -scheme Scrunch -configuration Debug)
 # The timing suites of the integration target, run in the Timing step only. As in the Swift
 # package, a Swift timing test lives in a suite whose name ends in TimingTests; xcodebuild
-# selects by name only, so the suites are found here, with the pattern
-# scripts/check-timing-tests.sh checks every such suite matches.
+# selects by name only, so the suites are found here, in the files and with the pattern
+# scripts/check-timing-tests.sh checks every such suite against.
 skip_timing=()
 only_timing=()
 while IFS= read -r suite; do
   skip_timing+=("-skip-testing:ScrunchIntegrationTests/$suite")
   only_timing+=("-only-testing:ScrunchIntegrationTests/$suite")
-done < <(grep -ohE '^(@[^ ]+ )*struct [A-Za-z0-9_]+TimingTests' app/IntegrationTests/*.swift | awk '{print $NF}')
+done < <(git ls-files -z 'app/IntegrationTests/*.swift' | xargs -0 grep -ohE '^(@[^ ]+ )*struct [A-Za-z0-9_]+TimingTests' | awk '{print $NF}')
 app=build/DerivedData/Build/Products/Debug/Scrunch.app
 
 app_build() {
