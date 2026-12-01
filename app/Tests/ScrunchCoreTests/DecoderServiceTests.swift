@@ -184,25 +184,6 @@ import Testing
         }
     }
 
-    /// The wait for a cancelled search counts against the waiting search's budget, as the app's
-    /// request timeout does, so the request still ends within the budget plus the last step
-    /// (#42). Here the wait, about a second, outlasts the whole budget.
-    @Test func theWaitForACancelledSearchComesOffTheBudget() async throws {
-        let service = DecoderService()
-        let (image, id) = (Fixture.noise, UUID())
-        async let cancelled = Self.optimize(image, id: id, quality: .lossless, on: service)
-        // Decoding takes about 0.1 s, then one compression about 1.2 s.
-        try await Task.sleep(for: .milliseconds(250))
-        await Self.cancel(id, on: service)
-        _ = await cancelled
-
-        let (data, reason, error) = await Self.optimize(
-            Fixture.compressible, quality: .lossless, budget: .milliseconds(300), on: service)
-
-        #expect(data == nil && error == nil)
-        #expect(reason == UnchangedReason.outOfTime.rawValue)
-    }
-
     /// The engine lets the first step of a kind end up to its slack past the budget (#40); the
     /// app's margin past the budget must be longer, or such a step would time out.
     @Test func theLastStepMarginIsLongerThanTheEnginesSlack() {
@@ -225,6 +206,26 @@ import Testing
     @Test func aCancelThatArrivesBeforeItsSearchEndsItWithoutSearching() async {
         // Uncancelled, the search runs the whole budget; this one does not start.
         #expect(await DecoderServiceTests.cancelASearchBeforeItArrives() < DecoderHelper.optimizerBudget / 2)
+    }
+
+    /// The wait for a cancelled search counts against the waiting search's budget, as the app's
+    /// request timeout does, so the request still ends within the budget plus the last step
+    /// (#42). Here the wait, about a second, outlasts the whole budget. A timing test: on a busy
+    /// Mac the cancel can reach the search before its compression starts, and the wait is short.
+    @Test func theWaitForACancelledSearchComesOffTheBudget() async throws {
+        let service = DecoderService()
+        let (image, id) = (Fixture.noise, UUID())
+        async let cancelled = DecoderServiceTests.optimize(image, id: id, quality: .lossless, on: service)
+        // Decoding takes about 0.1 s, then one compression about 1.2 s.
+        try await Task.sleep(for: .milliseconds(250))
+        await DecoderServiceTests.cancel(id, on: service)
+        _ = await cancelled
+
+        let (data, reason, error) = await DecoderServiceTests.optimize(
+            Fixture.compressible, quality: .lossless, budget: .milliseconds(300), on: service)
+
+        #expect(data == nil && error == nil)
+        #expect(reason == UnchangedReason.outOfTime.rawValue)
     }
 
     /// The wait for the cancelled search comes off the later one's budget, so the later one
