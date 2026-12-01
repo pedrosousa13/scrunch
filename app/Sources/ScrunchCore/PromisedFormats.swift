@@ -35,6 +35,7 @@ final class ConversionJob: @unchecked Sendable {
     private let lock = NSLock()
     private let done = DispatchGroup()
     private var result: Data?
+    /// Set before `CopyConversions.hold` hands the job out, and never again, so it needs no lock.
     var task: Task<Void, Never>?
 
     init() { done.enter() }
@@ -151,16 +152,14 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     /// transparency.
     public let promisedTypes: [ImageType]
     private let quality: QualityPreset
-    private let metadata: MetadataPolicy
     private let context: PasteContext
     /// The copied type at the preset: this write's optimized bytes, never shared.
     private let optimizedRequest: ConversionRequest
     private let lock = NSLock()
-    /// Nil once the clipboard has moved on.
-    private var originalData: Data?
-    private var optimizedData: Data?
-    /// Nil once the clipboard has moved on.
+    /// The copy's original, metadata policy and conversions. Nil once the clipboard has moved on.
     private var conversions: CopyConversions?
+    /// Nil once the clipboard has moved on.
+    private var optimizedData: Data?
     /// The optimized bytes, and every conversion this write holds.
     private var jobs: [ConversionRequest: ConversionJob] = [:]
     /// Quitting: answer with what is ready, and start nothing.
@@ -189,19 +188,17 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
         quality: QualityPreset, context: PasteContext
     ) {
         self.conversions = conversions
-        originalData = conversions.original
         optimizedData = optimized
         self.copied = copied
         promisedTypes = [copied] + ImageType.allCases.filter { $0 != copied && ($0 != .jpeg || opaque) }
         self.quality = quality
-        metadata = conversions.metadata
         self.context = context
         optimizedRequest = ConversionRequest(type: copied, quality: quality)
         jobs[optimizedRequest] = ConversionJob(finished: optimized)
     }
 
     /// The original copy, for Scrunch's own reads of its clipboard; nil once it has moved on.
-    public var original: Data? { lock.withLock { originalData } }
+    public var original: Data? { lock.withLock { conversions?.original } }
 
     /// True once the clipboard has moved on and the images are freed.
     public var isFinished: Bool { original == nil }
@@ -236,8 +233,9 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     /// The bytes for `type`, in the format the frontmost app prefers. Waits up to the budget.
     /// Nil only for a type other than the copied one: bytes never carry another type's label.
     public func data(for type: ImageType) -> Data? {
-        let (original, optimized, resolving) = lock.withLock { (originalData, optimizedData, self.resolving) }
-        guard let original else { return nil }
+        let (conversions, optimized, resolving) = lock.withLock { (self.conversions, optimizedData, self.resolving) }
+        guard let conversions else { return nil }
+        let original = conversions.original
         let made: Data?
         if resolving {
             // What an unknown app would get, else any other result of that type.
@@ -247,9 +245,11 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
             }
         } else {
             let target = context.frontmostApp()
-            if originalIsLosslessPNG, context.formats.format(for: type, copied: copied, target: target) == .losslessPNG {
-                // A PNG copy is lossless already. Its lossless PNG, warmed only when the copy is
-                // small, is served instead when it is ready in time and smaller.
+            if copied == .png, conversions.metadata.keepsEverything,
+               context.formats.format(for: type, copied: copied, target: target) == .losslessPNG {
+                // A PNG copy whose policy keeps all of its metadata is a lossless PNG already.
+                // Its lossless PNG, warmed only when the copy is small, is served instead when it
+                // is ready in time and smaller.
                 let warmed = lock.withLock { jobs[ConversionRequest(type: .png, quality: .lossless)] }
                 let lossless = warmed?.wait(context.waitBudget)
                 made = lossless.map { $0.count < original.count ? $0 : original } ?? original
@@ -273,17 +273,11 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     /// Stops every conversion no other write of the run still holds, and frees the images: the
     /// clipboard moved on, or the promise never went on it.
     public func finish() {
-        let (conversions, held) = lock.withLock {
-            defer { jobs = [:]; originalData = nil; optimizedData = nil; self.conversions = nil }
+        let (conversions, shared) = lock.withLock {
+            defer { jobs = [:]; optimizedData = nil; self.conversions = nil }
             return (self.conversions, jobs.keys.filter { $0 != optimizedRequest })
         }
-        conversions?.release(held)
-    }
-
-    /// True when a PNG copy is already a valid lossless PNG: the policy keeps all of its
-    /// metadata, so the original can go out to a lossless target when nothing smaller is ready.
-    private var originalIsLosslessPNG: Bool {
-        copied == .png && metadata.keepsEverything
+        conversions?.release(shared)
     }
 
     private func request(for type: ImageType, target: String?) -> ConversionRequest {
