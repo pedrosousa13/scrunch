@@ -3,7 +3,10 @@
 # which parses untrusted image bytes, has the App Sandbox and no other entitlement at all.
 # The one network entitlement allowed is the network client on Sparkle's downloader XPC
 # service, which downloads updates in its own sandbox (#4); no other code in the app may have
-# a network entitlement.
+# a network entitlement. The app's other keys are not checked here; they open no network:
+# the user-selected read-only file access (#8), and the two Mach lookup exceptions
+# me.pedrosousa.scrunch-spks and -spki that let the sandboxed app reach Sparkle's installer
+# (ADR-0001, amendment 2026-12-01).
 # Usage: check-entitlements.sh [Scrunch.app]
 #   With no argument, checks the entitlements files in the source tree.
 #   With an app, checks the signed app, the helper and every other bundle or executable in it.

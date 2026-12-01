@@ -1,6 +1,6 @@
 # 0002: Performance budgets, configurability and privacy
 
-Status: accepted (2026-11-28), amended (2026-11-29): a JPEG gets a fast tier to remove metadata; amended (2026-11-30): HDR JPEG XMP keeps all but its location, and an Apple gain map JPEG keeps its maker note
+Status: accepted (2026-11-28), amended (2026-11-29): a JPEG gets a fast tier to remove metadata; amended (2026-11-30): HDR JPEG XMP keeps all but its location, and an Apple gain map JPEG keeps its maker note; amended (2026-12-01): opt-in Sparkle update checks are built
 
 ## Context
 
@@ -33,9 +33,9 @@ The maintainer rule (2026-11-28) is "no user info ever".
 - Sparkle update checks (#19, not built yet) will be the only exception. They will be opt-in and will send no user data.
 - Local data (settings, statistics, history) stays in the sandbox container.
 - Local data never records source apps, file names, paths or image contents, except what Restore needs.
-- Amendment (2026-12-01): Sparkle update checks are built (#4). They are off until the user turns them on (asked once at first launch, changeable in Settings > Advanced) or picks "Check for Updates…". The app has no network entitlement: Sparkle's sandboxed downloader service makes the request, with system profiling off. This is the only network traffic.
 - Amendment (2026-11-30): the XMP of an **HDR image** JPEG keeps all but its **Location**, even when **Keep other metadata** is off, because the gain map's own settings are in the XMP. This matches `GLOSSARY.md`.
 - Amendment (2026-11-30): for the same reason, the EXIF maker note of an **HDR image** JPEG with an Apple gain map is kept too, because the gain map's headroom is in it (iOS 14 to 17). It holds no **Location**: GPS data is in the GPS IFD, which still goes.
+- Amendment (2026-12-01): Sparkle update checks are built (#4). They are off until the user turns them on (asked once at first launch, changeable in Settings > Advanced) or picks "Check for Updates…". The app has no network entitlement: Sparkle's sandboxed downloader service makes the request, with system profiling off. This replaces "Today the app makes no network traffic at all" and "not built yet" above: the update check is the only network traffic.
 
 ## Consequences
 
