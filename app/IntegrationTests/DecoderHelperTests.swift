@@ -17,13 +17,12 @@ import UniformTypeIdentifiers
         try Data(contentsOf: resources.appending(components: folder, name))
     }
 
-    /// Fails the test if `body` takes longer than the engine's timeout plus some slack.
-    @discardableResult
-    func withinTimeout<T>(_ body: () async throws -> T) async rethrows -> T {
-        let start = ContinuousClock.now
-        let result = try await body()
-        #expect(ContinuousClock.now - start < XPCEngine.defaultTimeout + .seconds(1))
-        return result
+    /// Expects `body` to fail, and not by timing out: an input that hangs the helper fails as
+    /// `.timedOut`. That the timeout itself ends a request in time is a timing test
+    /// (`DecoderHelperTimingTests`).
+    func expectRejected<T>(_ what: String, _ body: () async throws -> T) async {
+        let failure = await failure(of: body)
+        #expect(failure != nil && failure != .timedOut, "\(what): \(String(describing: failure))")
     }
 
     @Test func aValidPNGDecodesInTheHelper() async throws {
@@ -48,35 +47,31 @@ import UniformTypeIdentifiers
     @Test(arguments: ["truncated.png", "huge-header-100000x100000.png", "truncated.jpg", "huge-header-60000x60000.jpg"])
     func malformedAndHugeInputsAreRejected(_ name: String) async throws {
         let input = try Self.resource("untrusted_input", name)
-        await withinTimeout {
-            await #expect(throws: EngineFailure.self) { try await engine.decode(input) }
-            await #expect(throws: EngineFailure.self) { try await engine.optimize(input, quality: .balanced, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }
+        await expectRejected("decode \(name)") { try await engine.decode(input) }
+        await expectRejected("optimize \(name)") {
+            try await engine.optimize(input, quality: .balanced, metadata: ScrunchDecoderProtocol.MetadataPolicy())
         }
     }
 
     @Test func garbageAndEmptyInputsAreRejected() async {
         for input in [Data(), Data("not an image".utf8), Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])] {
-            await withinTimeout {
-                await #expect(throws: EngineFailure.self) { try await engine.decode(input) }
-            }
+            await expectRejected("decode \(input.count) bytes") { try await engine.decode(input) }
         }
     }
 
-    /// Valid seeds decode and broken ones fail; either way each returns within the timeout and
-    /// the helper keeps serving.
+    /// Valid seeds decode and broken ones fail; either way none times out and the helper keeps
+    /// serving.
     @Test func everyFuzzCorpusInputReturnsWithinTheTimeout() async throws {
         let corpus = try FileManager.default.contentsOfDirectory(
             at: Self.resources.appending(component: "untrusted_input"), includingPropertiesForKeys: nil)
         #expect(corpus.count >= 5)
         for url in corpus {
             let input = try Data(contentsOf: url)
-            await withinTimeout {
-                if case .timedOut? = await failure(of: { try await engine.decode(input) }) {
-                    Issue.record("\(url.lastPathComponent): decode timed out")
-                }
-                if case .timedOut? = await failure(of: { try await engine.optimize(input, quality: .smallest, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }) {
-                    Issue.record("\(url.lastPathComponent): optimize timed out")
-                }
+            if case .timedOut? = await failure(of: { try await engine.decode(input) }) {
+                Issue.record("\(url.lastPathComponent): decode timed out")
+            }
+            if case .timedOut? = await failure(of: { try await engine.optimize(input, quality: .smallest, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }) {
+                Issue.record("\(url.lastPathComponent): optimize timed out")
             }
         }
         _ = try await engine.decode(try Self.resource("Fixtures", "minimal.png"))
@@ -85,7 +80,7 @@ import UniformTypeIdentifiers
     @Test func aCrashedHelperFailsTheRequestAndTheNextRequestGetsAFreshHelper() async throws {
         _ = try await engine.decode(try Self.resource("Fixtures", "minimal.png"))
 
-        let crash = await withinTimeout { await failure(of: { try await engine.crashHelperForTesting() }) }
+        let crash = await failure(of: { try await engine.crashHelperForTesting() })
         guard case .helperFailed? = crash else {
             Issue.record("expected .helperFailed, got \(String(describing: crash))")
             return
@@ -95,25 +90,27 @@ import UniformTypeIdentifiers
         #expect(image.width == 1)
     }
 
-    @Test func aRequestThatRunsTooLongTimesOutAndTheNextGetsAFreshHelper() async throws {
+    /// Stalls the helper until the request times out, then sends the next request. Returns how
+    /// long the stalled request took, and how long the next one waited.
+    func stallUntilTimeout() async throws -> (stalled: Duration, next: Duration) {
         let stuckHelper = try await engine.helperProcessIDForTesting()
 
         let start = ContinuousClock.now
         let stall = await failure(of: { try await engine.stallHelperForTesting(seconds: 60) })
+        let stalled = ContinuousClock.now - start
         #expect(stall == .timedOut)
-        #expect(ContinuousClock.now - start < XPCEngine.defaultTimeout + .seconds(1))
 
         let next = ContinuousClock.now
         let image = try await engine.decode(try Self.resource("Fixtures", "minimal.png"))
         let waited = ContinuousClock.now - next
         #expect(image.width == 1)
-        // The next request waits for the stuck helper's watchdog to end it, then for launchd,
-        // which relaunches a service no sooner than 10 s after its previous launch. The crash
-        // test just relaunched the helper, so here that can add up to 10 s; measured: 1.5 s
-        // when the stuck helper had run for over 10 s, 5.5 s right after a relaunch.
-        #expect(waited < DecoderHelper.watchdogTimeout - XPCEngine.defaultTimeout + .seconds(11))
         #expect(try await engine.helperProcessIDForTesting() != stuckHelper)
         print("After a timeout, the next request took \(waited) and reached a new helper process")
+        return (stalled, waited)
+    }
+
+    @Test func aRequestThatRunsTooLongTimesOutAndTheNextGetsAFreshHelper() async throws {
+        _ = try await stallUntilTimeout()
     }
 
     @Test func aCancelledRequestNeitherHoldsUpNorFailsTheNext() async throws {
@@ -138,8 +135,8 @@ import UniformTypeIdentifiers
     }
 
     /// A new copy cancels the second tier; the next copy's first tier must not wait until the
-    /// cancelled search has used its budget (#28).
-    @Test func aCancelledSearchEndsInTheHelperSoTheNextRequestStartsAtOnce() async throws {
+    /// cancelled search has used its budget (#28). Returns how long the next request took.
+    func cancelASearchThenRequest() async throws -> Duration {
         let png = try Self.screenshotLikePNG(width: 2880, height: 1800)
         let next = try Self.resource("Fixtures", "compressible.png")
         let helper = try await engine.helperProcessIDForTesting()
@@ -151,11 +148,14 @@ import UniformTypeIdentifiers
         let start = ContinuousClock.now
         _ = try await engine.optimizeFast(next, metadata: ScrunchDecoderProtocol.MetadataPolicy())
         let waited = ContinuousClock.now - start
-        // Measured: about 30 ms; 0.5 s when the search runs on to the end of its budget.
-        #expect(waited < .milliseconds(250))
         // The helper went idle; it was not ended and relaunched.
         #expect(try await engine.helperProcessIDForTesting() == helper)
         print("After a cancelled search, the next request took \(waited)")
+        return waited
+    }
+
+    @Test func aCancelledSearchEndsInTheHelperWithoutEndingTheHelper() async throws {
+        _ = try await cancelASearchThenRequest()
     }
 
     /// ADR-0002: the first result is on the clipboard within 150 ms of the copy.
@@ -188,9 +188,9 @@ import UniformTypeIdentifiers
         }
     }
 
-    /// The helper answers a cancel that arrives while oxipng compresses within 50 ms, though
-    /// the compression runs on (#42). This measures the reply, not the end of the search.
-    @Test func aCancelWhileOxipngCompressesIsAnsweredWithin50Milliseconds() async throws {
+    /// The helper answers a cancel that arrives while oxipng compresses, though the compression
+    /// runs on (#42). Returns how long the answer took: the reply, not the end of the search.
+    func cancelWhileOxipngCompresses() async throws -> Duration {
         let helper = try await engine.helperProcessIDForTesting()
         let task = try await searchInOxipng()
 
@@ -198,53 +198,32 @@ import UniformTypeIdentifiers
         task.cancel()
         #expect(await failure(of: { try await task.value }) == .cancelled)
         // The engine sends this only once the helper has answered the cancelled search.
-        // Measured from the cancel, so it includes the cancel's own XPC connection, the
-        // search's reply and this request's round trip, with no margin added: about 0.5 ms
-        // (load average 7). Before #42: 0.76 s, the rest of the oxipng step.
         _ = try await engine.helperProcessIDForTesting()
         let answered = ContinuousClock.now - cancelled
-        #expect(answered < .milliseconds(50))
         #expect(try await engine.helperProcessIDForTesting() == helper)
         print("A cancel during oxipng was answered after \(answered)")
         try await untilCompressionsEnd()
+        return answered
     }
 
-    /// The next copy's first tier meets its 150 ms while the cancelled search's oxipng
-    /// compression still runs in the helper (#42). Balanced, the default, also runs the lossy
-    /// search, whose cancelled work fills rayon's global pool for a while. Measured on an M3 Pro
-    /// at load average 66: 65 to 92 ms. Before the fast tier had threads of its own, 3 runs in 5
-    /// took 0.87 to 1.16 s.
-    @Test func theNextFirstTierMeetsItsBudgetWhileACancelledCompressionRuns() async throws {
-        let copy = try Self.screenshotLikePNG(width: 2880, height: 1800)
-        let task = try await searchInOxipng(.balanced)
-        task.cancel()
-        #expect(await failure(of: { try await task.value }) == .cancelled)
-
-        let start = ContinuousClock.now
-        _ = try await engine.optimizeFast(copy, metadata: ScrunchDecoderProtocol.MetadataPolicy())
-        let firstTier = ContinuousClock.now - start
-        // Else the cancelled compression did not overlap the first tier, and this tests nothing.
-        #expect(try await engine.helperCompressionsRunningForTesting() > 0)
-        // On a Mac much busier than that, this can run long, like the other timings here.
-        #expect(firstTier < Self.firstResultBudget)
-        print("While a cancelled compression ran, the first tier took \(firstTier)")
-        try await untilCompressionsEnd()
+    @Test func aCancelWhileOxipngCompressesIsAnsweredWithoutEndingTheHelper() async throws {
+        _ = try await cancelWhileOxipngCompresses()
     }
 
     /// The engine's budget covers validation and the search, and may overrun by the one step it
     /// cannot interrupt; the helper's watchdog allows for both. Noise is the worst case for every
     /// step, and 6016 × 3384 (a 6K display) is the largest screenshot a Mac makes.
-    @Test func theWatchdogNeverEndsTheHelperOnALargeNoisyPNG() async throws {
+    /// Returns how long each request took, by name.
+    func optimizeALargeNoisyPNG() async throws -> [(String, Duration)] {
         let png = try Self.noisyPNG(width: 6016, height: 3384)
         let helper = try await engine.helperProcessIDForTesting()
-        let limit = DecoderHelper.optimizerBudget + DecoderHelper.lastStepMargin
-        #expect(DecoderHelper.watchdogTimeout > limit)
+        var took: [(String, Duration)] = []
 
         func measure(_ name: String, _ body: () async throws -> Void) async throws {
             let start = ContinuousClock.now
             try await body()
             let elapsed = ContinuousClock.now - start
-            #expect(elapsed < limit, "\(name)")
+            took.append((name, elapsed))
             print("6016x3384 noisy PNG (\(png.count) bytes), \(name): \(elapsed)")
         }
         for quality in QualityPreset.allCases {
@@ -254,7 +233,16 @@ import UniformTypeIdentifiers
         try await measure("decode") { _ = try await engine.decode(png) }
 
         #expect(try await engine.helperProcessIDForTesting() == helper)
+        return took
     }
+
+    @Test func theWatchdogNeverEndsTheHelperOnALargeNoisyPNG() async throws {
+        #expect(DecoderHelper.watchdogTimeout > Self.requestLimit)
+        _ = try await optimizeALargeNoisyPNG()
+    }
+
+    /// The longest a request may take: the budget plus the step the engine cannot interrupt.
+    static let requestLimit = DecoderHelper.optimizerBudget + DecoderHelper.lastStepMargin
 
     /// At the engine's maximum (100 MP), one uninterruptible step alone takes longer than the
     /// budget plus the margin, so the engine does not start a step whose worst-case estimate
@@ -262,17 +250,17 @@ import UniformTypeIdentifiers
     /// original, out of time; every conversion returns the fallback, the JPEG at the search's
     /// top quality. Each request ends within the limit, and the helper is never ended by its
     /// watchdog.
-    @Test func theWatchdogNeverEndsTheHelperOnA100MegapixelNoisyPNG() async throws {
+    /// Returns how long each request took, by name.
+    func optimizeA100MegapixelNoisyPNG() async throws -> [(String, Duration)] {
         let png = try Self.noisyPNG(width: 10_000, height: 10_000)
         let helper = try await engine.helperProcessIDForTesting()
-        let limit = DecoderHelper.optimizerBudget + DecoderHelper.lastStepMargin
-        #expect(DecoderHelper.watchdogTimeout > limit)
+        var took: [(String, Duration)] = []
 
         func measure<T>(_ name: String, _ body: () async throws -> T) async throws -> T {
             let start = ContinuousClock.now
             let result = try await body()
             let elapsed = ContinuousClock.now - start
-            #expect(elapsed < limit, "\(name)")
+            took.append((name, elapsed))
             print("10000x10000 noisy PNG (\(png.count) bytes), \(name): \(elapsed)")
             return result
         }
@@ -292,6 +280,12 @@ import UniformTypeIdentifiers
         }
 
         #expect(try await engine.helperProcessIDForTesting() == helper)
+        return took
+    }
+
+    @Test func theWatchdogNeverEndsTheHelperOnA100MegapixelNoisyPNG() async throws {
+        #expect(DecoderHelper.watchdogTimeout > Self.requestLimit)
+        _ = try await optimizeA100MegapixelNoisyPNG()
     }
 
     /// Prints how much an XPC round trip adds to decoding a typical screenshot.
@@ -373,5 +367,69 @@ private func failure<T>(of body: () async throws -> T) async -> EngineFailure? {
         return nil
     } catch {
         return error as? EngineFailure ?? .helperFailed("unexpected error \(error)")
+    }
+}
+
+/// The wall-clock halves of `DecoderHelperTests`: they fail on a loaded machine, so the main
+/// integration run skips this suite, and the Timing step of scripts/test.sh runs it alone.
+@Suite(.serialized, .tags(.timing)) struct DecoderHelperTimingTests {
+    let tests = DecoderHelperTests()
+
+    @Test func aRequestThatRunsTooLongTimesOutInTimeAndTheNextGetsAFreshHelperSoon() async throws {
+        let (stalled, next) = try await tests.stallUntilTimeout()
+        #expect(stalled < XPCEngine.defaultTimeout + .seconds(1))
+        // The next request waits for the stuck helper's watchdog to end it, then for launchd,
+        // which relaunches a service no sooner than 10 s after its previous launch. A test
+        // before this one may just have relaunched the helper, so that can add up to 10 s;
+        // measured: 1.5 s when the stuck helper had run for over 10 s, 5.5 s right after a
+        // relaunch.
+        #expect(next < DecoderHelper.watchdogTimeout - XPCEngine.defaultTimeout + .seconds(11))
+    }
+
+    @Test func aCancelledSearchEndsInTheHelperSoTheNextRequestStartsAtOnce() async throws {
+        // Measured: about 30 ms; 0.5 s when the search runs on to the end of its budget.
+        #expect(try await tests.cancelASearchThenRequest() < .milliseconds(250))
+    }
+
+    @Test func aCancelWhileOxipngCompressesIsAnsweredWithin50Milliseconds() async throws {
+        // Measured from the cancel, so it includes the cancel's own XPC connection, the
+        // search's reply and this request's round trip, with no margin added: about 0.5 ms
+        // (load average 7). Before #42: 0.76 s, the rest of the oxipng step.
+        #expect(try await tests.cancelWhileOxipngCompresses() < .milliseconds(50))
+    }
+
+    /// The next copy's first tier meets its 150 ms while the cancelled search's oxipng
+    /// compression still runs in the helper (#42). Balanced, the default, also runs the lossy
+    /// search, whose cancelled work fills rayon's global pool for a while. Measured on an M3 Pro
+    /// at load average 66: 65 to 92 ms. Before the fast tier had threads of its own, 3 runs in 5
+    /// took 0.87 to 1.16 s.
+    @Test func theNextFirstTierMeetsItsBudgetWhileACancelledCompressionRuns() async throws {
+        let engine = tests.engine
+        let copy = try DecoderHelperTests.screenshotLikePNG(width: 2880, height: 1800)
+        let task = try await tests.searchInOxipng(.balanced)
+        task.cancel()
+        #expect(await failure(of: { try await task.value }) == .cancelled)
+
+        let start = ContinuousClock.now
+        _ = try await engine.optimizeFast(copy, metadata: ScrunchDecoderProtocol.MetadataPolicy())
+        let firstTier = ContinuousClock.now - start
+        // Else the cancelled compression did not overlap the first tier, and this tests nothing.
+        #expect(try await engine.helperCompressionsRunningForTesting() > 0)
+        // On a Mac much busier than that, this can run long, like the other timings here.
+        #expect(firstTier < DecoderHelperTests.firstResultBudget)
+        print("While a cancelled compression ran, the first tier took \(firstTier)")
+        try await tests.untilCompressionsEnd()
+    }
+
+    @Test func everyRequestOnALargeNoisyPNGEndsWithinTheBudgetPlusTheLastStep() async throws {
+        for (name, took) in try await tests.optimizeALargeNoisyPNG() {
+            #expect(took < DecoderHelperTests.requestLimit, "\(name)")
+        }
+    }
+
+    @Test func everyRequestOnA100MegapixelNoisyPNGEndsWithinTheBudgetPlusTheLastStep() async throws {
+        for (name, took) in try await tests.optimizeA100MegapixelNoisyPNG() {
+            #expect(took < DecoderHelperTests.requestLimit, "\(name)")
+        }
     }
 }
