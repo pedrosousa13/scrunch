@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Tests the release script's cask and preconditions, tests the entitlements check, checks dependency licenses, builds the
-# engine and the app, runs Rust and Swift tests, runs the integration tests against the real
-# decoder helper, and checks entitlements.
+# Tests the release script's cask, appcast and preconditions, tests the entitlements check,
+# checks dependency licenses, builds the engine and the app, proves that a badly signed update
+# is rejected, runs Rust and Swift tests, runs the integration tests against the real decoder
+# helper, and checks entitlements.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -32,6 +33,9 @@ echo "==> App build"
 (cd app && xcodegen generate --quiet)
 xcodebuild -project app/Scrunch.xcodeproj -scheme Scrunch -configuration Debug \
   -derivedDataPath build/DerivedData -quiet build
+
+echo "==> Sparkle rejects unsigned and badly signed updates (throwaway key, no keychain)"
+scripts/release/test-update-signature.sh
 
 echo "==> Integration tests (inside Scrunch.app, against the real decoder helper)"
 # A separate build: building for testing adds test-only entitlements, such as read access to
