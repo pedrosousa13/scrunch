@@ -222,7 +222,16 @@ fn lossy_search(
         deadline,
         |quality| encode(rgba, *width, *height, quality),
         || Scorer::for_rgba(rgba, *width, *height, profile, deadline),
-        |scorer, bytes| scorer.score_rgba(&decode(bytes)?, deadline),
+        |scorer, bytes| {
+            let dbg = std::env::var_os("DBG57").is_some() && std::thread::current().name().is_some_and(|n| (n.contains("webp_and_avif") || n.contains("measure57")));
+            let t = std::time::Instant::now();
+            let d = decode(bytes)?;
+            if dbg { eprintln!("D57      decode {:?} left {:?}", t.elapsed(), deadline.remaining()); }
+            let t = std::time::Instant::now();
+            let r = scorer.score_rgba(&d, deadline);
+            if dbg { eprintln!("D57      metric {:?} left {:?}", t.elapsed(), deadline.remaining()); }
+            r
+        },
     );
     let passed = search
         .candidates
@@ -256,6 +265,7 @@ fn to_webp(
             lossy,
             webp::decode,
         );
+        if std::env::var_os("DBG57").is_some() && std::thread::current().name().is_some_and(|n| (n.contains("webp_and_avif") || n.contains("measure57"))) { eprintln!("D57  webp search done passed {} highest {} cut {} left {:?}", found.passed.is_some(), found.highest.is_some(), deadline.cut_short(), deadline.remaining()); }
         if let Some(passed) = found.passed {
             return Ok(passed);
         }

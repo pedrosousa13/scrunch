@@ -176,10 +176,16 @@ impl Scorer {
     /// The score of `pixels`, in the reference's layout, against the reference. None when the
     /// budget runs out first.
     pub fn score(&self, pixels: &[u8], deadline: &Deadline) -> Option<f64> {
+        let dbg = std::env::var_os("DBG57").is_some() && std::thread::current().name().is_some_and(|n| (n.contains("webp_and_avif") || n.contains("measure57")));
+        let t = std::time::Instant::now();
         let pixels = self.to_srgb.apply(pixels)?;
+        if dbg { eprintln!("D57        to_srgb {:?} transform {}", t.elapsed(), self.to_srgb.transform.is_some()); }
         let slice = slice(&pixels, self.layout, self.width, self.height)?;
         let config = Ssimulacra2Config::default().with_stop(deadline);
-        self.reference.compare_with_config(&slice, &config).ok()
+        let t = std::time::Instant::now();
+        let r = self.reference.compare_with_config(&slice, &config).ok();
+        if dbg { eprintln!("D57        compare {:?} -> {r:?}", t.elapsed()); }
+        r
     }
 }
 

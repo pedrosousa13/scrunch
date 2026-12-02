@@ -75,13 +75,16 @@ pub(crate) fn search<R>(
         encode(quality)
     };
     let first_mid = min + (max - min).div_ceil(2);
+    let t0 = std::time::Instant::now();
+    let dbg = std::env::var_os("DBG57").is_some() && std::thread::current().name().is_some_and(|n| (n.contains("webp_and_avif") || n.contains("measure57")));
     let (reference, mut encode_time, mut prepared) = if parallel {
         // The first two trials' encodes run alongside the metric's reference side, which takes
         // about as long.
         std::thread::scope(|scope| {
             let mid = scope.spawn(|| encode_unless_cancelled(first_mid));
             let top = scope.spawn(|| timed(|| encode_unless_cancelled(max)));
-            let reference = reference();
+            let (reference, rt) = timed(reference);
+            if dbg { eprintln!("D57  reference {rt:?}"); }
             let (top, encode_time) = top.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
             let mid = mid.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
             (reference, encode_time, vec![(max, top), (first_mid, mid)])
@@ -89,6 +92,7 @@ pub(crate) fn search<R>(
     } else {
         (reference(), Duration::ZERO, Vec::new())
     };
+    if dbg { eprintln!("D57  prep {:?} encode {:?} left {:?}", t0.elapsed(), encode_time, deadline.remaining()); }
     // The output at the highest quality made so far, when it did not pass.
     let mut highest: Option<(u8, Vec<u8>)> = None;
     let mut keep = |quality: u8, bytes: Vec<u8>| {
@@ -115,6 +119,7 @@ pub(crate) fn search<R>(
             } else {
                 encode_time
             };
+        if dbg { eprintln!("D57  trial q{quality} est {estimate:?} left {:?} ready {}", deadline.remaining(), ready.is_some()); }
         if !deadline.allows(estimate) {
             return Trial::OutOfTime(None);
         }
@@ -135,6 +140,7 @@ pub(crate) fn search<R>(
         };
         let (scored, elapsed) = timed(|| score(&reference, &bytes));
         score_time = elapsed;
+        if dbg { eprintln!("D57    encode {encode_time:?} score {elapsed:?} -> {scored:?} left {:?}", deadline.remaining()); }
         match scored {
             Some(score) => Trial::Scored(Candidate { bytes, score }),
             None if deadline.cut_short() => Trial::OutOfTime(Some(bytes)),

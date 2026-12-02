@@ -111,6 +111,7 @@ fn timing_webp_and_avif_conversions_return_within_the_budget_up_to_6k() {
     for (name, input) in &inputs {
         for format in [ImageFormat::WebP, ImageFormat::Avif] {
             for quality in [Quality::Lossless, Quality::Balanced, Quality::Smallest] {
+                eprintln!("D57 START {name} {format:?} {quality:?}");
                 let start = Instant::now();
                 let output = convert(
                     input.clone(),
@@ -123,6 +124,7 @@ fn timing_webp_and_avif_conversions_return_within_the_budget_up_to_6k() {
                 )
                 .unwrap();
                 let elapsed = start.elapsed();
+                eprintln!("M57|{name} {format:?} {quality:?}|{}", elapsed.as_millis());
 
                 if elapsed > BUDGET + OVERRUN {
                     slow.push(format!("{name} {format:?} {quality:?}: {elapsed:?}"));
