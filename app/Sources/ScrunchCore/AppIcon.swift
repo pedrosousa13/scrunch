@@ -1,6 +1,6 @@
 import AppKit
 
-/// The Scrunch app icon, for any surface that shows it (onboarding; later About, Settings).
+/// The Scrunch app icon, for any surface that shows it (the onboarding welcome step).
 public enum AppIcon {
     /// The icon set's name in Assets.xcassets, and the `.icns` the build compiles from it.
     static let name = "AppIcon"
