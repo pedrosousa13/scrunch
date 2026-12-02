@@ -3,9 +3,8 @@ import Synchronization
 
 /// One past run that changed the clipboard: it shrank the image, or blanked an HDR image's
 /// metadata at the same size (#13). Only sizes, formats, the preset, the time and which HDR
-/// outcome it was; the
-/// image data lives in files named by `id`. Never the source app, a window title, a file name,
-/// a path or text in the image (privacy rule in docs/design/README.md).
+/// outcome it was; the image data lives in files named by `id`. Never the source app, a window
+/// title, a file name, a path or text in the image (privacy rule in docs/design/README.md).
 public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     public let date: Date

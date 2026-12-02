@@ -127,14 +127,14 @@ public struct ClipboardOptimizer: Sendable {
         }
         /// The run ends with the HDR image `blanked` on the clipboard, the same size as the
         /// original: records it in History with what happened to its HDR.
-        func hdr(_ blanked: Data, lost: Bool) -> ClipboardOutcome {
+        func hdr(_ blanked: Data, _ hdr: HistoryEntry.HDR) -> ClipboardOutcome {
             let entry = history?.recordLater(
-                original: input, originalType: image.type, optimized: blanked, optimizedType: image.type, preset: quality,
-                hdr: lost ? .lost : .kept
+                original: input, originalType: image.type, optimized: blanked, optimizedType: image.type, preset: quality, hdr: hdr
             )
-            return lost
-                ? .hdrFlattened(size: input.count, historyEntry: entry)
-                : .hdrMetadataRemoved(size: input.count, historyEntry: entry)
+            switch hdr {
+            case .kept: return .hdrMetadataRemoved(size: input.count, historyEntry: entry)
+            case .lost: return .hdrFlattened(size: input.count, historyEntry: entry)
+            }
         }
 
         /// Writes `data` over what the clipboard holds now; returns the new change count, or nil
@@ -175,11 +175,11 @@ public struct ClipboardOptimizer: Sendable {
             case let .hdrMetadataRemoved(blanked):
                 guard let written = await write(blanked, over: current.changeCount) else { return .clipboardChanged }
                 current = (blanked.count, written)
-                firstWrite = { hdr(blanked, lost: false) }
+                firstWrite = { hdr(blanked, .kept) }
             case let .hdrFlattened(blanked):
                 guard let written = await write(blanked, over: current.changeCount) else { return .clipboardChanged }
                 current = (blanked.count, written)
-                firstWrite = { hdr(blanked, lost: true) }
+                firstWrite = { hdr(blanked, .lost) }
             }
         }
 
@@ -201,10 +201,10 @@ public struct ClipboardOptimizer: Sendable {
             return replaced(by: optimized)
         case let .hdrMetadataRemoved(blanked)? where firstWrite == nil:
             guard await write(blanked, over: current.changeCount) != nil else { return .clipboardChanged }
-            return hdr(blanked, lost: false)
+            return hdr(blanked, .kept)
         case let .hdrFlattened(blanked)? where firstWrite == nil:
             guard await write(blanked, over: current.changeCount) != nil else { return .clipboardChanged }
-            return hdr(blanked, lost: true)
+            return hdr(blanked, .lost)
         default:
             break
         }

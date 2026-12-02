@@ -30,8 +30,9 @@ import Testing
         ] {
             let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
             let original = OriginalKeeper(pasteboard: pasteboard)
-            let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, clock: TestClock(), original: original, metadata: MetadataPolicy())
-                .run(quality: .balanced)
+            let outcome = await ClipboardOptimizer(
+                pasteboard: pasteboard, engine: engine, clock: TestClock(), original: original, metadata: MetadataPolicy()
+            ).run(quality: .balanced)
             #expect(outcome == .hdrFlattened(size: Fixture.photoJPEG.count))
             #expect(await pasteboard.image == blanked)
 

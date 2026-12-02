@@ -683,23 +683,25 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         #expect(await history.optimizedData(of: entry) == blanked)
     }
 
-    @Test func anHDRRunRecordsNothingWithHistoryOff() async {
+    @Test(arguments: [true, false], [true, false])
+    func anHDRRunRecordsNothingWithHistoryOff(lost: Bool, inFastTier: Bool) async {
         let directory = FileManager.default.temporaryDirectory.appending(path: "scrunch-history-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let history = HistoryStore(directory: directory, limits: HistoryLimits(retention: .off, maximumSize: 500_000_000))
         var blanked = Fixture.photoJPEG
         blanked[blanked.count - 3] ^= 0xFF
-        for engine in [
-            TwoTierEngine(fast: .hdrFlattened(blanked), final: .unchanged(.alreadyOptimal)),
-            TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: .hdrMetadataRemoved(blanked)),
-        ] {
-            let outcome = await ClipboardOptimizer(
-                pasteboard: FakePasteboard(jpeg: Fixture.photoJPEG), engine: engine, clock: TestClock(), metadata: MetadataPolicy(),
-                history: history
-            ).run(quality: .balanced)
+        let hdr: OptimizeOutcome = lost ? .hdrFlattened(blanked) : .hdrMetadataRemoved(blanked)
+        let engine = inFastTier
+            ? TwoTierEngine(fast: hdr, final: .unchanged(.alreadyOptimal))
+            : TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: hdr)
 
-            #expect(outcome.historyEntry == nil, "\(outcome)")
-        }
+        let outcome = await ClipboardOptimizer(
+            pasteboard: FakePasteboard(jpeg: Fixture.photoJPEG), engine: engine, clock: TestClock(), metadata: MetadataPolicy(),
+            history: history
+        ).run(quality: .balanced)
+
+        let size = Fixture.photoJPEG.count
+        #expect(outcome == (lost ? .hdrFlattened(size: size) : .hdrMetadataRemoved(size: size)))
         #expect(await history.pruneAndList().isEmpty)
     }
 
