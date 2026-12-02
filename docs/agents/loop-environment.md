@@ -72,6 +72,14 @@ machine's speed fail under load. `scripts/test.sh` keeps them apart (#6):
   the load was high after it. The exit status is non-zero, but it is not a test failure. Re-run
   Timing later; it is not a Park. `Timing: failed` means a group failed twice at a low load.
 - CI sets `SCRUNCH_SKIP_TIMING=1`: Timing reports `skipped (CI)` and does not fail.
+- **Line width.** Comment and doc lines that a branch adds are at most 100 characters (#56).
+  `scripts/check-line-width.sh [<base-ref>]` checks the lines added since the merge-base with
+  `origin/main` (or `<base-ref>`): comment lines (`//`, `///`, `//!`, `#`) in `.swift`, `.rs`
+  and `.sh` files, and every line in `.md` files. Code lines are not checked. A line that is
+  mostly a URL (URLs make up at least half of it), a Markdown table row and a line in a fenced
+  code block are exempt. Each failure is printed as `file:line (N chars)`. With no merge-base,
+  or on `main` itself, it passes. `scripts/typecheck.sh` runs it; CI does not, as CI runs only
+  `scripts/test.sh`, which tests the script.
 - Implementer checks: see "Implementer brief" below.
 - `scripts/typecheck.sh`, `scripts/test.sh` and `scripts/release.sh` all rebuild
   `app/Frameworks` through `scripts/build-engine.sh`, which takes the lock
