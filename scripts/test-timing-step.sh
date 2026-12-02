@@ -117,6 +117,35 @@ settings=(SCRUNCH_TIMING_POLL=0 SCRUNCH_TIMING_WAIT_CAP=2)
 step 15 "$(counts zero-poll)"
 expect "a poll of 0 s still reaches the cap" nonzero "Timing: skipped: machine busy (load 15)" zero-poll 0
 
+echo "--> After a failure, the load is read again: a machine that got busy during the run is busy"
+# loads <name> <load...>: a load reader that prints the given loads one per reading, and
+# counts its readings in <name>-reads.
+loads() {
+  local name="$1"
+  shift
+  printf '%s\n' "$@" >"$tmp/$name-loads"
+  echo "n=\$(wc -l <'$tmp/$name-reads' 2>/dev/null || echo 0); echo r >>'$tmp/$name-reads'; sed -n \"\$((n + 1))p\" '$tmp/$name-loads'"
+}
+settings+=(SCRUNCH_TIMING_LOAD_CMD="$(loads calm 2.5 3)")
+step unused "$(counts calm-fail 1)"
+expect "low load before and after a failure" nonzero "Timing: failed" calm-fail 2
+settings+=(SCRUNCH_TIMING_LOAD_CMD="$(loads rose 2.5 28)")
+step unused "$(counts rose-fail 1)"
+expect "load rose to 28 during a failing run" nonzero \
+  "Timing: skipped: machine busy during the run (load 28)" rose-fail 2
+settings+=(SCRUNCH_TIMING_LOAD_CMD="$(loads lost 2.5 n/a)")
+step unused "$(counts lost-fail 1)"
+expect "unreadable load after a failure" nonzero \
+  "Timing: skipped: machine busy during the run (load unreadable: 'n/a')" lost-fail 2
+settings+=(SCRUNCH_TIMING_LOAD_CMD="$(loads rose-pass 2.5 28)")
+step unused "$(counts rose-pass)"
+expect "load rose during a passing run" zero "Timing: passed" rose-pass 1
+if [[ "$(runs rose-pass-reads)" == 1 ]]; then
+  pass "a passing run reads the load only before it"
+else
+  flunk "a passing run read the load $(runs rose-pass-reads) times"
+fi
+
 echo "--> By default the step waits up to 10 minutes"
 settings=()
 step 1 "$(counts default-cap)"
@@ -139,6 +168,8 @@ summary() {
 summary "passed" zero "ok       Timing: passed" 0 $'Load 1\nTiming: passed\n'
 summary "failed" nonzero "FAILED   Timing: failed" 1 $'Load 1\nTiming: failed\n'
 summary "busy" nonzero "BUSY     Timing: skipped: machine busy (load 12)" 1 $'Timing: skipped: machine busy (load 12)\n'
+summary "busy during the run" nonzero "BUSY     Timing: skipped: machine busy during the run (load 28)" 1 \
+  $'Failed twice: cargo test\nTiming: skipped: machine busy during the run (load 28)\n'
 summary "skipped on CI" zero "SKIPPED  Timing: skipped (CI)" 0 $'Timing: skipped (CI)\n'
 summary "no output" nonzero "FAILED   Timing: no output (exit 127)" 127
 summary "no result line" nonzero "FAILED   Timing: no result line (exit 0)" 0 $'Load 1\n--> cargo test\n'
