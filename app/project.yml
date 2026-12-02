@@ -64,12 +64,12 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.pedrosousa.scrunch
-        # The public half of the Sparkle EdDSA key that signs every update (#4): the one place
-        # it lives. Empty until the maintainer makes the key; Sparkle then refuses every update,
-        # and scripts/release.sh refuses to release. To set it, outside the Bash sandbox:
-        #   Sparkle's generate_keys      makes the key in the login keychain, prints this value
-        #   Sparkle's generate_keys -x <file>   backs up the private key; keep it offline
-        SPARKLE_PUBLIC_ED_KEY: ""
+        # The public half of the Sparkle EdDSA key that signs every update (#4, #26): the one
+        # place it lives. The key is shared with the maintainer's barista app; its private half
+        # stays in the login keychain under account "barista" and is never written to the repo
+        # or any file. Print this value with Sparkle's generate_keys --account barista -p.
+        # Backup, loss and rotation: docs/security/sparkle-key.md.
+        SPARKLE_PUBLIC_ED_KEY: "wPsYoF0DxVJl6bs638rnenLadUVrd2VvrEi6v9gizrA="
         # The post-build script below signs inside the built product.
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         SCRUNCH_DISPLAY_NAME: Scrunch
