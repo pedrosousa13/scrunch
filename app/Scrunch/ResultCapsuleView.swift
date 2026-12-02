@@ -209,6 +209,10 @@ private struct ResultCapsuleView: View {
                         content, symbol: "exclamationmark.triangle.fill", symbolStyle: .orange,
                         text: ResultCapsule.hdrLostText
                     )
+                    // The original, with its HDR, goes back on the clipboard (#13). No Compare:
+                    // both images are the same pixels.
+                    CapsuleButton(title: "Undo", action: undo)
+                        .accessibilityFocused($focused, equals: .undo)
                 }
             }
             .resultCapsuleShape(content)
@@ -226,20 +230,6 @@ private struct ResultCapsuleView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(content.accessibilityLabel)
         .accessibilityFocused($focused, equals: .result)
-    }
-}
-
-private extension ResultCapsule {
-    var hasButtons: Bool {
-        if case .shrunk = self { return true } else { return false }
-    }
-
-    /// The smaller, quieter capsule.
-    var isCompact: Bool {
-        switch self {
-        case .skipped, .hdrLost: return true
-        case .shrunk, .alreadyOptimal: return false
-        }
     }
 }
 
@@ -285,11 +275,12 @@ struct CapsuleButton: View {
 }
 
 extension View {
-    /// The capsule's padding, height and glass for `content` (docs/design/README.md).
+    /// The capsule's padding, height and glass for `content` (docs/design/README.md). A compact
+    /// capsule with a button (HDR lost) is as tall as Shrunk, so the button fits inside it.
     func resultCapsuleShape(_ content: ResultCapsule) -> some View {
         padding(.leading, content.isCompact ? 10 : 14)
             .padding(.trailing, content.hasButtons ? 5 : content.isCompact ? 12 : 14)
-            .frame(height: content.isCompact ? 28 : 38)
+            .frame(height: content.isCompact && !content.hasButtons ? 28 : 38)
             .glassEffect(.regular, in: .capsule)
     }
 }

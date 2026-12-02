@@ -1,9 +1,10 @@
 import Foundation
 import Synchronization
 
-/// One past run that shrank the clipboard. Only sizes, formats, the preset and the time; the
-/// image data lives in files named by `id`. Never the source app, a window title, a file name,
-/// a path or text in the image (privacy rule in docs/design/README.md).
+/// One past run that changed the clipboard: it shrank the image, or blanked an HDR image's
+/// metadata at the same size (#13). Only sizes, formats, the preset, the time and which HDR
+/// outcome it was; the image data lives in files named by `id`. Never the source app, a window
+/// title, a file name, a path or text in the image (privacy rule in docs/design/README.md).
 public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     public let date: Date
@@ -12,6 +13,31 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     public let originalSize: Int
     public let optimizedType: ImageType
     public let optimizedSize: Int
+    /// Set when the run was an HDR image with its metadata blanked: the same size on both sides.
+    /// Nil for a shrink, and in an index written before this field existed (#13).
+    public let hdr: HDR?
+
+    /// What an HDR run did to the image (GLOSSARY.md, "HDR image").
+    public enum HDR: String, Codable, Sendable {
+        /// The metadata was removed and the image is still HDR.
+        case kept
+        /// What made it HDR went with the metadata: it shows as SDR.
+        case lost
+    }
+
+    public init(
+        id: UUID, date: Date, preset: QualityPreset, originalType: ImageType, originalSize: Int, optimizedType: ImageType,
+        optimizedSize: Int, hdr: HDR? = nil
+    ) {
+        self.id = id
+        self.date = date
+        self.preset = preset
+        self.originalType = originalType
+        self.originalSize = originalSize
+        self.optimizedType = optimizedType
+        self.optimizedSize = optimizedSize
+        self.hdr = hdr
+    }
 
     /// The image data this entry keeps on disk, for Maximum stored.
     public var storedSize: Int { originalSize + optimizedSize }
@@ -52,12 +78,13 @@ public actor HistoryStore {
         return loaded ?? []
     }
 
-    /// Stores a run that shrank the clipboard without making the caller wait for the disk, so a
+    /// Stores a run that shrank the clipboard, or an HDR run (`hdr`), without making the caller wait for the disk, so a
     /// run's result shows at once (ADR-0002). Writes happen in order; `finishWrites` waits for them.
     /// Returns the id the entry will have, for `entry(_:)`; nil with retention Off.
     @discardableResult
     public nonisolated func recordLater(
-        original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset
+        original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
+        hdr: HistoryEntry.HDR? = nil
     ) -> HistoryEntry.ID? {
         guard !isOff.withLock({ $0 }) else { return nil }
         let id = UUID()
@@ -67,7 +94,7 @@ public actor HistoryStore {
                 await previous?.value
                 await self.record(
                     original: original, originalType: originalType, optimized: optimized, optimizedType: optimizedType, preset: preset,
-                    id: id
+                    hdr: hdr, id: id
                 )
             }
         }
@@ -90,17 +117,17 @@ public actor HistoryStore {
         load().first { $0.id == id }
     }
 
-    /// Stores a run that shrank the clipboard. With retention Off, writes nothing and returns nil.
+    /// Stores a run that shrank the clipboard, or an HDR run (`hdr`). With retention Off, writes nothing and returns nil.
     @discardableResult
     public func record(
         original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
-        id: HistoryEntry.ID = UUID()
+        hdr: HistoryEntry.HDR? = nil, id: HistoryEntry.ID = UUID()
     ) -> HistoryEntry? {
         var entries = load()
         guard limits.retention != .off else { return nil }
         let entry = HistoryEntry(
             id: id, date: now(), preset: preset, originalType: originalType, originalSize: original.count,
-            optimizedType: optimizedType, optimizedSize: optimized.count
+            optimizedType: optimizedType, optimizedSize: optimized.count, hdr: hdr
         )
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
