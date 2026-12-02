@@ -28,6 +28,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # wrangler runs third-party code with the Cloudflare token; keep the GitHub token out
+          # of .git/config.
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -45,6 +49,15 @@ jobs:
           if [[ ! -s site/appcast.xml ]]; then
             echo "::error::Release $TAG has no appcast.xml asset."
             exit 1
+          fi
+          # A published release deploys only if it is the latest, so publishing an older release
+          # or a pre-release cannot take the feed backwards. A run by hand deploys the tag given.
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            latest="$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+            if [[ "$latest" != "$TAG" ]]; then
+              echo "::error::$TAG is not the latest release ($latest); not deploying. Run the workflow by hand to deploy it anyway."
+              exit 1
+            fi
           fi
       - name: Check the appcast is well-formed and signed
         run: |

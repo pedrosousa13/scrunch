@@ -15,7 +15,7 @@ file="$1"
 [[ -f "$file" ]] || die "no such file: $file"
 command -v xmllint >/dev/null || die "xmllint is missing"
 
-xmllint --noout "$file" 2>/dev/null || die "$file is not well-formed XML"
+xmllint --noout "$file" || die "$file is not well-formed XML"
 
 sparkle_ns=http://www.andymatuschak.org/xml-namespaces/sparkle
 enclosures="//*[local-name()='enclosure']"
