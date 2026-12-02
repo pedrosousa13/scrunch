@@ -18,6 +18,14 @@ Read this file at Session start.
 - **Closing issues.** `Closes #N` in a PR body closes the issue on merge. Remove `in-progress`
   in its own `gh issue edit` call; it is skipped when chained after a failed `gh issue close`.
 
+## Temp files
+
+- **Temp files go only in the session scratchpad.** Delete them by exact name. Never delete
+  with a glob outside the scratchpad: other sessions on this machine keep files in `/tmp`,
+  `/private/tmp` and `$TMPDIR`, and a glob delete there once removed 22 of their files (#35).
+  The hook `.claude/hooks/block-tmp-glob-rm.sh` (wired in `.claude/settings.json`) blocks
+  such a command.
+
 ## Checks under load
 
 Other sessions on this machine keep the load average high, and tests that depend on the
