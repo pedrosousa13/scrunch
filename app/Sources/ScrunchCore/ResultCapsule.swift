@@ -9,7 +9,7 @@ public enum ResultCapsule: Equatable, Sendable {
     case alreadyOptimal(size: String)
     /// Smaller and quieter: "Skipped: Figma rule". No buttons.
     case skipped(reason: String)
-    /// Quiet, like Skipped: "HDR image: metadata removed, HDR lost". No buttons.
+    /// Quiet, like Skipped: "HDR image: metadata removed, HDR lost", with Undo (#13). No Compare.
     case hdrLost
 
     /// What the HDR lost capsule shows and VoiceOver reads.
@@ -51,6 +51,23 @@ public enum ResultCapsule: Equatable, Sendable {
             return "Skipped: \(reason)"
         case .hdrLost:
             return Self.hdrLostText
+        }
+    }
+
+    /// The capsule has buttons: Undo, and Compare for Shrunk. Undo puts the original back on the
+    /// clipboard: for HDR lost, the original with its HDR (#13).
+    public var hasButtons: Bool {
+        switch self {
+        case .shrunk, .hdrLost: return true
+        case .alreadyOptimal, .skipped: return false
+        }
+    }
+
+    /// The smaller, quieter capsule: a symbol and one line.
+    public var isCompact: Bool {
+        switch self {
+        case .skipped, .hdrLost: return true
+        case .shrunk, .alreadyOptimal: return false
         }
     }
 
