@@ -94,13 +94,19 @@ engine_isolation() {
 # Checks a lockfile against the RustSec advisories (an unmaintained or yanked crate fails too,
 # unless deny.toml ignores its advisory), and the bans and sources in deny.toml. The database
 # is fetched first, so a network failure is reported as one and never passes silently.
-# advisories [cargo-deny option...]: extra options, such as --manifest-path, for the check.
+# advisories [--manifest-path <Cargo.toml>] [check option...]: the manifest whose lockfile is
+# checked (default: the root workspace), then options for cargo deny check, such as --allow.
 advisories() {
+  local manifest=()
+  if [[ "${1:-}" == --manifest-path ]]; then
+    manifest=("$1" "$2")
+    shift 2
+  fi
   if ! cargo deny fetch db; then
     echo "FAIL: could not fetch the RustSec advisory database from GitHub; this step needs network (see the error above)." >&2
     return 1
   fi
-  cargo deny --locked "$@" check advisories bans sources
+  cargo deny --locked ${manifest[@]+"${manifest[@]}"} check "$@" advisories bans sources
 }
 
 # Waits for the load to drop, then runs each group of timing tests, once more if it fails.
