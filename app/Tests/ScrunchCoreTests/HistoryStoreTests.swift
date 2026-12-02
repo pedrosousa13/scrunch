@@ -56,6 +56,40 @@ private let optimized = Data(repeating: 3, count: 200)
         }
     }
 
+    /// An index written before entries knew about HDR (#13) still lists every entry, unchanged.
+    @Test func anIndexWrittenBeforeTheHDRFieldListsItsEntriesUnchanged() async throws {
+        try await withHistoryDirectory { directory in
+            let id = UUID(uuidString: "6F9619FF-8B86-D011-B42D-00C04FC964FF")!
+            let index = """
+            [{"id":"\(id.uuidString)","date":800000000,"preset":"balanced","originalType":"public.png",\
+            "originalSize":1000,"optimizedType":"public.png","optimizedSize":200}]
+            """
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data(index.utf8).write(to: directory.appending(path: "index.json"))
+            try original.write(to: directory.appending(path: "\(id.uuidString).original"))
+            try optimized.write(to: directory.appending(path: "\(id.uuidString).optimized"))
+
+            let entries = await store(directory).pruneAndList()
+
+            #expect(entries == [HistoryEntry(
+                id: id, date: Date(timeIntervalSinceReferenceDate: 800_000_000), preset: .balanced, originalType: .png,
+                originalSize: 1_000, optimizedType: .png, optimizedSize: 200
+            )])
+            #expect(entries.first?.hdr == nil)
+        }
+    }
+
+    @Test func anHDREntryKeepsItsHDROutcomeAcrossAReload() async throws {
+        try await withHistoryDirectory { directory in
+            let recorded = try #require(await store(directory).record(
+                original: original, originalType: .jpeg, optimized: original, optimizedType: .jpeg, preset: .balanced, hdr: .lost
+            ))
+
+            #expect(await store(directory).pruneAndList() == [recorded])
+            #expect(recorded.hdr == .lost)
+        }
+    }
+
     @Test func atLaunchExpiredEntriesAreDeletedFromDisk() async throws {
         try await withHistoryDirectory { directory in
             let old = try #require(await record(store(directory, retention: .oneDay)))
@@ -216,8 +250,9 @@ private let optimized = Data(repeating: 3, count: 200)
 
             let fields = Set(Mirror(reflecting: entry).children.compactMap(\.label))
 
-            // Sizes, formats, the preset, the time, and the id that names its data files. Nothing else.
-            #expect(fields == ["id", "date", "preset", "originalType", "originalSize", "optimizedType", "optimizedSize"])
+            // Sizes, formats, the preset, the time, which HDR outcome it was (#13), and the id that
+            // names its data files. Nothing else.
+            #expect(fields == ["id", "date", "preset", "originalType", "originalSize", "optimizedType", "optimizedSize", "hdr"])
         }
     }
 

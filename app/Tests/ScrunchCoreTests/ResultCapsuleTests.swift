@@ -47,6 +47,21 @@ import Testing
         #expect(capsule?.accessibilityLabel == "HDR image: metadata removed, HDR lost")
     }
 
+    /// Undo puts the original, with its HDR, back on the clipboard: the HDR lost capsule has a
+    /// button, like Shrunk. Already optimal and Skipped have none.
+    @Test func theHDRLostCapsuleHasButtonsLikeShrunk() {
+        #expect(ResultCapsule.hdrLost.hasButtons)
+        #expect(ResultCapsule.shrunk(before: "2 MB", after: "1 MB", change: "−50%").hasButtons)
+        #expect(!ResultCapsule.skipped(reason: "Figma rule").hasButtons)
+        #expect(!ResultCapsule.alreadyOptimal(size: "512 KB").hasButtons)
+    }
+
+    /// It stays the smaller, quieter form: a symbol and one line.
+    @Test func theHDRLostCapsuleStaysCompact() {
+        #expect(ResultCapsule.hdrLost.isCompact)
+        #expect(!ResultCapsule.shrunk(before: "2 MB", after: "1 MB", change: "−50%").isCompact)
+    }
+
     @Test func aSkippedCopyShowsTheReason() {
         #expect(ResultCapsule(.skipped(.ignoredSourceApp("Figma"))) == .skipped(reason: "Figma rule"))
     }

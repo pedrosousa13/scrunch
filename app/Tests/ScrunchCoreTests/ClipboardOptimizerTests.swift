@@ -653,6 +653,58 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         #expect(outcome == .hdrFlattened(size: Fixture.photoJPEG.count))
     }
 
+    /// An HDR run records one History entry of the same size on both sides, remembering which
+    /// HDR outcome it was, whether tier 1's write or tier 2's ends the run (#13).
+    @Test(arguments: [true, false], [true, false])
+    func anHDRRunRecordsItsHistoryEntry(lost: Bool, inFastTier: Bool) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "scrunch-history-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let history = HistoryStore(directory: directory, limits: HistoryLimits(retention: .sevenDays, maximumSize: 500_000_000))
+        var blanked = Fixture.photoJPEG
+        blanked[blanked.count - 3] ^= 0xFF
+        let hdr: OptimizeOutcome = lost ? .hdrFlattened(blanked) : .hdrMetadataRemoved(blanked)
+        let engine = inFastTier
+            ? TwoTierEngine(fast: hdr, final: .unchanged(.alreadyOptimal))
+            : TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: hdr)
+
+        let outcome = await ClipboardOptimizer(
+            pasteboard: FakePasteboard(jpeg: Fixture.photoJPEG), engine: engine, clock: TestClock(), metadata: MetadataPolicy(),
+            history: history
+        ).run(quality: .balanced)
+
+        let id = try #require(outcome.historyEntry, "expected an entry, got \(outcome)")
+        let size = Fixture.photoJPEG.count
+        #expect(outcome == (lost ? .hdrFlattened(size: size, historyEntry: id) : .hdrMetadataRemoved(size: size, historyEntry: id)))
+        let entry = try #require(await history.entry(id))
+        #expect(entry.originalSize == size)
+        #expect(entry.optimizedSize == size)
+        #expect(entry.hdr == (lost ? .lost : .kept))
+        #expect(await history.originalData(of: entry) == Fixture.photoJPEG)
+        #expect(await history.optimizedData(of: entry) == blanked)
+    }
+
+    @Test(arguments: [true, false], [true, false])
+    func anHDRRunRecordsNothingWithHistoryOff(lost: Bool, inFastTier: Bool) async {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "scrunch-history-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let history = HistoryStore(directory: directory, limits: HistoryLimits(retention: .off, maximumSize: 500_000_000))
+        var blanked = Fixture.photoJPEG
+        blanked[blanked.count - 3] ^= 0xFF
+        let hdr: OptimizeOutcome = lost ? .hdrFlattened(blanked) : .hdrMetadataRemoved(blanked)
+        let engine = inFastTier
+            ? TwoTierEngine(fast: hdr, final: .unchanged(.alreadyOptimal))
+            : TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: hdr)
+
+        let outcome = await ClipboardOptimizer(
+            pasteboard: FakePasteboard(jpeg: Fixture.photoJPEG), engine: engine, clock: TestClock(), metadata: MetadataPolicy(),
+            history: history
+        ).run(quality: .balanced)
+
+        let size = Fixture.photoJPEG.count
+        #expect(outcome == (lost ? .hdrFlattened(size: size) : .hdrMetadataRemoved(size: size)))
+        #expect(await history.pruneAndList().isEmpty)
+    }
+
     /// A JPEG has no fast lossless step, so with every metadata kept the fast tier has nothing to do.
     @Test func aJPEGSkipsTheFastTierWhenEveryMetadataIsKept() async {
         let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)

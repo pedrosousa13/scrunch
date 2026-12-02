@@ -20,6 +20,29 @@ import Testing
         #expect(await pasteboard.types == [["public.jpeg", ClipboardPolicy.markerType]])
     }
 
+    /// The HDR lost capsule's Undo (#13): the original, with its HDR, goes back, in either tier.
+    @Test func restoreAfterAnHDRLostRunPutsTheHDROriginalBack() async {
+        var blanked = Fixture.photoJPEG
+        blanked[blanked.count - 3] ^= 0xFF
+        for engine in [
+            TwoTierEngine(fast: .hdrFlattened(blanked), final: .hdrFlattened(blanked)),
+            TwoTierEngine(fast: .unchanged(.alreadyOptimal), final: .hdrFlattened(blanked)),
+        ] {
+            let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
+            let original = OriginalKeeper(pasteboard: pasteboard)
+            let outcome = await ClipboardOptimizer(
+                pasteboard: pasteboard, engine: engine, clock: TestClock(), original: original, metadata: MetadataPolicy()
+            ).run(quality: .balanced)
+            #expect(outcome == .hdrFlattened(size: Fixture.photoJPEG.count))
+            #expect(await pasteboard.image == blanked)
+
+            #expect(await original.restore())
+
+            #expect(await pasteboard.image == Fixture.photoJPEG)
+            #expect(await pasteboard.imageType == .jpeg)
+        }
+    }
+
     @Test func restorePutsBackEveryTypeOfTheOriginalByteForByte() async {
         let item = [
             PasteboardEntry(type: "public.png", data: Fixture.compressible),

@@ -22,7 +22,7 @@ Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-
 
 - No accounts, telemetry, analytics, crash reporting or identifiers.
 - Nothing leaves the Mac, except update checks that the user turns on.
-- History and Recent never show or store the source app name, window titles, file names, paths, or text in images. An entry has only sizes, formats, preset, time, a thumbnail and the image data for Restore and Compare (#24).
+- History and Recent never show or store the source app name, window titles, file names, paths, or text in images. An entry has only sizes, formats, preset, time, whether HDR was kept or lost (#13), a thumbnail and the image data for Restore and Compare (#24).
 - Do not add UI that asks for, shows or exports such data.
 
 ## Materials
@@ -73,6 +73,7 @@ Values come from the mock CSS. 1 CSS px = 1 pt. Use native control sizes; do not
 | Capsule | height 38, full capsule shape, padding 14 leading / 5 trailing, gap 6 |
 | Capsule button | height 28, padding 11, capsule shape |
 | Skipped capsule | height 28, padding 10 leading / 12 trailing, icon 14 |
+| HDR lost capsule | as Skipped, with Undo: height 38, padding 10 leading / 5 trailing |
 | Windows | corner radius 16 (system default on macOS 26) |
 | Settings window | width 640, sidebar 178, sidebar item height 28 |
 | Settings toolbar | height 50, pane padding 22 |
@@ -105,7 +106,7 @@ After each shrink, automatic or from the hotkey, a capsule drops from under the 
 - **Shrunk.** "2.4 MB → **380 KB** −84%", then Undo and Compare. Undo puts the original back on the clipboard.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
-- **HDR lost.** The same form as Skipped, with a warning symbol: "HDR image: metadata removed, HDR lost". Removing the metadata also removed what makes the image HDR (#10).
+- **HDR lost.** The same form as Skipped, with a warning symbol: "HDR image: metadata removed, HDR lost", then Undo. Removing the metadata also removed what makes the image HDR (#10). Undo is the same action as in Shrunk: the original, with its HDR, goes back on the clipboard (#13). The capsule is as tall as Shrunk, so the button fits. No Compare. An HDR image that keeps its HDR shows no capsule.
 
 When the menu bar icon is hidden (#23), the capsule shows at the top-right of the screen with the menu bar, just below the menu bar, where the icon would be. The "Show result capsule" setting still turns it off.
 
@@ -118,7 +119,8 @@ A window with the original and the optimized image in one frame and a divider at
 A window that lists past results, newest first. Open it from the menu ("History…", ⌘Y) and from Settings. It extends Recent.
 
 - Each row: thumbnail, "2.4 MB → **380 KB**", "−84%", format (for example "PNG"), time. No app name, file name or path.
-- Row actions: Restore (original to the clipboard), Compare, Copy Again (optimized to the clipboard), Delete.
+- An HDR image with its metadata removed is also an entry, the same size on both sides (#13). Its row shows the sizes and, in place of the percent change, "HDR kept, metadata removed" or "HDR lost". VoiceOver reads the sizes as "2.4 megabytes, same size". Recent rows follow the same rule.
+- Row actions: Restore (original to the clipboard), Compare, Copy Again (optimized to the clipboard), Delete. An HDR entry has no Compare: both images have the same pixels, and Compare cannot show HDR.
 - "Clear History…" removes all entries. Ask for confirmation first.
 - Empty state: one line, for example "Images you shrink show here."
 - With Keep history set to Off, the window says that history is off and links to Settings > Advanced.

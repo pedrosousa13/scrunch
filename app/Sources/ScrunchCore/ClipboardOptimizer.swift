@@ -8,11 +8,12 @@ public enum ClipboardOutcome: Equatable, Sendable {
     /// History entry the run records; nil without History or with History Off.
     case replaced(before: Int, after: Int, historyEntry: HistoryEntry.ID? = nil)
     /// The clipboard holds the HDR image with the metadata the policy removes blanked where it
-    /// was, the same size, every other byte as it was.
-    case hdrMetadataRemoved(size: Int)
+    /// was, the same size, every other byte as it was. `historyEntry` as for `replaced` (#13).
+    case hdrMetadataRemoved(size: Int, historyEntry: HistoryEntry.ID? = nil)
     /// The clipboard holds the HDR image with the metadata the policy removes blanked where it
     /// was, the same size, but what made it HDR went with that metadata: it shows as SDR.
-    case hdrFlattened(size: Int)
+    /// `historyEntry` as for `replaced` (#13).
+    case hdrFlattened(size: Int, historyEntry: HistoryEntry.ID? = nil)
     /// The engine left the image as it was, for this reason; the pasteboard is untouched.
     case unchanged(size: Int, reason: UnchangedReason)
     case noImage
@@ -31,7 +32,10 @@ public enum ClipboardOutcome: Equatable, Sendable {
 extension ClipboardOutcome {
     /// The History entry the run records; nil when it records none.
     public var historyEntry: HistoryEntry.ID? {
-        if case let .replaced(_, _, entry) = self { entry } else { nil }
+        switch self {
+        case let .replaced(_, _, entry), let .hdrMetadataRemoved(_, entry), let .hdrFlattened(_, entry): entry
+        default: nil
+        }
     }
 }
 
@@ -58,8 +62,9 @@ public struct ClipboardOptimizer: Sendable {
     ///   - original: when set, keeps the original of each image this run shrinks, for Restore Original.
     ///   - metadata: what every image this run writes keeps of the original's metadata, the
     ///     promised formats included.
-    ///   - history: when set, records each run that shrinks the clipboard: the original and the
-    ///     image the clipboard holds at the end, with the preset. Never the source app.
+    ///   - history: when set, records each run that shrinks the clipboard or blanks an HDR image's
+    ///     metadata (#13): the original and the image the clipboard holds at the end, with the
+    ///     preset. Never the source app.
     public init(
         pasteboard: any Pasteboard, engine: any Engine, pasteContext: PasteContext? = nil,
         clock: some Clock<Duration> = ContinuousClock(), original: OriginalKeeper? = nil,
@@ -120,6 +125,17 @@ public struct ClipboardOptimizer: Sendable {
             )
             return .replaced(before: input.count, after: written.count, historyEntry: entry)
         }
+        /// The run ends with the HDR image `blanked` on the clipboard, the same size as the
+        /// original: records it in History with what happened to its HDR.
+        func hdr(_ blanked: Data, _ hdr: HistoryEntry.HDR) -> ClipboardOutcome {
+            let entry = history?.recordLater(
+                original: input, originalType: image.type, optimized: blanked, optimizedType: image.type, preset: quality, hdr: hdr
+            )
+            switch hdr {
+            case .kept: return .hdrMetadataRemoved(size: input.count, historyEntry: entry)
+            case .lost: return .hdrFlattened(size: input.count, historyEntry: entry)
+            }
+        }
 
         /// Writes `data` over what the clipboard holds now; returns the new change count, or nil
         /// when the clipboard changed. `transparent` is from the engine's result; HDR results are
@@ -159,11 +175,11 @@ public struct ClipboardOptimizer: Sendable {
             case let .hdrMetadataRemoved(blanked):
                 guard let written = await write(blanked, over: current.changeCount) else { return .clipboardChanged }
                 current = (blanked.count, written)
-                firstWrite = { .hdrMetadataRemoved(size: input.count) }
+                firstWrite = { hdr(blanked, .kept) }
             case let .hdrFlattened(blanked):
                 guard let written = await write(blanked, over: current.changeCount) else { return .clipboardChanged }
                 current = (blanked.count, written)
-                firstWrite = { .hdrFlattened(size: input.count) }
+                firstWrite = { hdr(blanked, .lost) }
             }
         }
 
@@ -185,10 +201,10 @@ public struct ClipboardOptimizer: Sendable {
             return replaced(by: optimized)
         case let .hdrMetadataRemoved(blanked)? where firstWrite == nil:
             guard await write(blanked, over: current.changeCount) != nil else { return .clipboardChanged }
-            return .hdrMetadataRemoved(size: input.count)
+            return hdr(blanked, .kept)
         case let .hdrFlattened(blanked)? where firstWrite == nil:
             guard await write(blanked, over: current.changeCount) != nil else { return .clipboardChanged }
-            return .hdrFlattened(size: input.count)
+            return hdr(blanked, .lost)
         default:
             break
         }
