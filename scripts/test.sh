@@ -4,9 +4,8 @@
 # temp folders, checks dependency licenses and that the fuzz crate's lockfile is current,
 # builds the engine and the app, runs Rust and Swift tests, proves that a badly signed update
 # is rejected, runs the integration tests against the real decoder helper, and checks
-# entitlements. Last, the Timing step runs the tests that
-# depend on a budget or timeout, once the machine is not busy (scripts/timing-step.sh;
-# SCRUNCH_SKIP_TIMING=1 skips it).
+# entitlements. Last, the Timing step runs the tests that depend on a budget or timeout, once
+# the machine is not busy (scripts/timing-step.sh; SCRUNCH_SKIP_TIMING=1 skips it).
 #
 # Every step runs, even after one fails. The summary at the end lists each step's result; the
 # exit status is non-zero if any step failed, or if the machine stayed too busy to time.
@@ -66,17 +65,6 @@ integration_tests() {
   return "$status"
 }
 
-# The fuzz crate is its own workspace with its own lockfile. A stale one is rewritten by the
-# next fuzz build and shows up as an unrelated diff (#14).
-fuzz_lockfile() {
-  if ! cargo metadata --locked --format-version 1 --manifest-path engine/fuzz/Cargo.toml >/dev/null; then
-    echo "engine/fuzz/Cargo.lock is stale. Refresh it without bumping shared crates:" >&2
-    echo "  cp Cargo.lock engine/fuzz/Cargo.lock && cargo metadata --format-version 1 --manifest-path engine/fuzz/Cargo.toml >/dev/null" >&2
-    echo "or add only what is missing with: cargo update --manifest-path engine/fuzz/Cargo.toml -p <crate>" >&2
-    return 1
-  fi
-}
-
 entitlements() {
   scripts/check-entitlements.sh && scripts/check-entitlements.sh "$app"
 }
@@ -129,7 +117,7 @@ step "Engine build lock (concurrent runs wait and reuse; stale locks are taken o
 step "Temp glob delete hook (rm with a glob in /tmp or \$TMPDIR is blocked, outside a scratchpad)" scripts/test-block-tmp-glob-rm.sh
 step "Timing test names (Rust tests, integration suites)" scripts/check-timing-tests.sh
 step "Licenses" cargo deny check licenses
-step "Fuzz crate lockfile is current (cargo metadata --locked)" fuzz_lockfile
+step "Fuzz crate lockfile is current" scripts/check-fuzz-lockfile.sh
 step "Rust tests (includes replaying the fuzz corpus; timing tests run last)" cargo test --workspace
 step "Engine for Swift" scripts/build-engine.sh
 step "Swift tests (timing tests run last)" swift test --package-path app --skip TimingTests
