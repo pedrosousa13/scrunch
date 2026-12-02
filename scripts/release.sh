@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Builds, signs, notarizes and staples Scrunch.app and Scrunch-<version>.dmg, signs the DMG
-# for Sparkle and writes the signed appcast, then leaves a draft GitHub release and a Homebrew
-# cask PR for the maintainer to publish and merge, and the appcast to upload.
+# for Sparkle and writes the signed appcast, then leaves a draft GitHub release (the DMG and
+# the appcast) and a Homebrew cask PR for the maintainer to publish and merge. Publishing the
+# release deploys its appcast to https://scrunch.pedrosousa.me/appcast.xml
+# (.github/workflows/appcast.yml).
 #
 # Usage: scripts/release.sh <version> [--local] [--allow-dirty]
 #   <version>      must equal MARKETING_VERSION in app/project.yml, for example 0.1.0.
@@ -294,7 +296,7 @@ fi
 # --- Publish drafts: the maintainer publishes the release and merges the cask PR. ---
 
 step "Draft release $tag on $repo"
-release_url="$(gh release create "$tag" "$dmg" -R "$repo" --draft --target "$head" \
+release_url="$(gh release create "$tag" "$dmg" "$out/appcast.xml" -R "$repo" --draft --target "$head" \
   --title "Scrunch $version" \
   --notes "Install with \`brew install --cask pedrosousa13/tap/scrunch\` or open $(basename "$dmg"). Needs macOS 26 on Apple silicon.
 
@@ -342,5 +344,5 @@ pr_url="$(cd "$tap_dir/tap" && gh pr create -R "$tap" --base main --head "$branc
 echo
 echo "Draft release: $release_url"
 echo "Cask PR:       $pr_url"
-echo "Publish the draft release first, then merge the cask PR, then upload"
-echo "$out/appcast.xml to https://scrunch.pedrosousa.me/appcast.xml."
+echo "Publish the draft release first, then merge the cask PR. Publishing the release"
+echo "deploys its appcast.xml to Cloudflare Pages (.github/workflows/appcast.yml)."
