@@ -70,9 +70,41 @@ impl Deadline {
 
     /// Whether the first step of a kind, expected to take `estimate` ([`Step`]), may start:
     /// some budget is left, and the step is expected to end no more than [`LAST_STEP_SLACK`]
-    /// past the budget. When it may not, records that the search was cut short.
+    /// past the budget ([`Deadline::would_end_within_slack`]). When it may not, records that the
+    /// search was cut short.
     pub fn allows_first(&self, estimate: Duration) -> bool {
-        self.allows(estimate.saturating_sub(LAST_STEP_SLACK))
+        if !self.allows(Duration::ZERO) {
+            return false;
+        }
+        let fits = self.would_end_within_slack(estimate);
+        if !fits {
+            self.cut_short.store(true, Ordering::Relaxed);
+        }
+        fits
+    }
+
+    /// Whether a step expected to take `estimate`, started now, would end no more than
+    /// [`LAST_STEP_SLACK`] past the budget, counting any time already spent past it. Always with
+    /// no budget, even when cancelled; otherwise never once cancelled, as a cancelled caller
+    /// wants no more work. It records
+    /// nothing: a step that must run anyway (`convert`'s fallback encode, #10) uses it to choose
+    /// how, and a conversion has no report to say it was cut short.
+    pub fn would_end_within_slack(&self, estimate: Duration) -> bool {
+        match self.end {
+            None => true,
+            Some(_) if self.cancelled() => false,
+            Some(end) => Instant::now() + estimate <= end + LAST_STEP_SLACK,
+        }
+    }
+
+    /// A deadline whose budget ran out `ago`, as after a search that ran past it.
+    #[cfg(test)]
+    pub fn overrun_by(ago: Duration) -> Self {
+        Self {
+            end: Some(Instant::now() - ago),
+            cut_short: AtomicBool::new(false),
+            cancellation: Cancellation::new(),
+        }
     }
 
     pub fn cut_short(&self) -> bool {
@@ -131,6 +163,10 @@ pub(crate) enum Step {
     JpegEncode,
     /// The lossless JPEG rewrite (#30).
     JpegRewrite,
+    /// `convert`'s JPEG when the search found none (out of time, or at Lossless): one jpegli
+    /// encode at the top quality the search uses, which must run whether or not budget is
+    /// left ([`Deadline::would_end_within_slack`]).
+    JpegFallback,
     /// One WebP encode.
     WebpEncode,
     /// One AVIF encode.
@@ -138,17 +174,24 @@ pub(crate) enum Step {
 }
 
 /// The pixels of a 6K display, 6016 × 3384: the largest screenshot a Mac makes.
-const SIX_K_PIXELS: u64 = 6016 * 3384;
+pub(crate) const SIX_K_PIXELS: u64 = 6016 * 3384;
 
 impl Step {
     /// Nanoseconds per pixel, for the worst case: opaque noise, which no step compresses
     /// well. Measured on an M3 Pro (release build, the machine otherwise busy, load average 30
     /// to 70) with temporary timing code around each step (not kept), on noise from 5 to
     /// 100 MP and on the realistic fixtures (screenshot.png, photo.png, photo-12mp.jpg and a
-    /// 6016 × 3384 window screenshot). Two rates: the first for the pixels up to 6K, kept
-    /// under what a 6K image allows (189 ns: 0.85 s left after decoding plus the slack) so that
-    /// up to 6K no step is skipped that ran before; the second, the slowest measured, for each
-    /// pixel beyond.
+    /// 6016 × 3384 window screenshot). Two rates: the first for an image up to 6K, kept under
+    /// what a 6K image allows (189 ns: 0.85 s left after decoding plus the slack) so that up to
+    /// 6K no step is skipped that ran before; the second, the slowest measured, for every pixel
+    /// of a larger image ([`estimate`]).
+    ///
+    /// Remeasured for #10 on noise just above 6K, the same way (M3 Pro, release build, load
+    /// average 5 to 8): a palette trial (reference, then the first trial) 1.5 to 1.7 s at 20.4
+    /// to 22.5 MP (68 to 83 ns), the lossless rewrite 2.6 to 2.9 s at 20.4 to 21 MP (128 to 136
+    /// ns). Both under the worst-case rates, which were measured on a busier Mac; but with the
+    /// first rate for the first 20.4 MP, an image just above 6K was estimated at no more than
+    /// a 6K one, and started steps that could end past the slack.
     const fn nanos_per_pixel(self) -> (u64, u64) {
         match self {
             // Noise 68 to 109 (6.8 s at 100 MP); the photos 60 to 82, screenshots 27 to 38.
@@ -165,6 +208,15 @@ impl Step {
             Step::JpegEncode => (36, 36),
             // Noise 140 to 200 (15 s at 100 MP), the fixtures 22 to 45.
             Step::JpegRewrite => (150, 200),
+            // Quality 95 on noise (#10, M3 Pro, release build, load average 5 to 8): 19 to 23
+            // at 49 and 100 MP. A whole 100 MP conversion took 3.6 to 4.3 s on a busier Mac;
+            // the slowest of those, 43 ns, counted all as the encode, so that at 100 MP the full
+            // encode is never chosen, even with the whole budget left after decoding (4.3 s
+            // against 1 s plus the slack). The fast encode `convert` makes instead (sequential
+            // scans, standard Huffman tables) took 0.66 to 0.71 s at 100 MP (7 ns) and 0.32 to
+            // 0.35 s at 49 MP on the same noise and load: a file 26% larger. Up to 6K the
+            // search's own encode rate; `convert` makes the full encode there regardless.
+            Step::JpegFallback => (36, 43),
             // Fast lossless: noise 27 to 41, the fixtures 10 to 32.
             Step::WebpEncode => (45, 45),
             // Quality 95: noise 144 to 153, the fixtures 23 to 43.
@@ -173,15 +225,20 @@ impl Step {
     }
 }
 
-/// How long `step` is expected to take on an image of `pixels` pixels: the pixels up to 6K at
-/// the step's first rate, the rest at its second ([`Step::nanos_per_pixel`]).
+/// How long `step` is expected to take on an image of `pixels` pixels: up to 6K at the step's
+/// first rate, above 6K every pixel at its second, the worst case ([`Step::nanos_per_pixel`]).
+/// The first rate is below the worst case only so that images up to 6K run every step they ran
+/// before #40. An image above 6K gets no such allowance (#10): counting only its pixels beyond
+/// 6K at the worst case, a noisy PNG of up to 22.5 MP still started a palette trial, and a noisy
+/// JPEG just above 6K the lossless rewrite, that could end past the slack.
 pub(crate) fn estimate(step: Step, pixels: u64) -> Duration {
     let (up_to_6k, beyond) = step.nanos_per_pixel();
-    let first = pixels.min(SIX_K_PIXELS);
-    let nanos = up_to_6k
-        .saturating_mul(first)
-        .saturating_add(beyond.saturating_mul(pixels - first));
-    Duration::from_nanos(nanos)
+    let rate = if pixels <= SIX_K_PIXELS {
+        up_to_6k
+    } else {
+        beyond
+    };
+    Duration::from_nanos(rate.saturating_mul(pixels))
 }
 
 #[cfg(test)]
@@ -190,13 +247,14 @@ mod tests {
 
     use super::{Deadline, LAST_STEP_SLACK, Step, estimate};
 
-    const STEPS: [Step; 8] = [
+    const STEPS: [Step; 9] = [
         Step::Compression,
         Step::PaletteCompression,
         Step::PaletteTrial,
         Step::MetricReference,
         Step::JpegEncode,
         Step::JpegRewrite,
+        Step::JpegFallback,
         Step::WebpEncode,
         Step::AvifEncode,
     ];
@@ -259,8 +317,8 @@ mod tests {
     }
 
     /// Above 6K each pixel counts at the worst case measured: a 24 MP image with 0.75 s left
-    /// does not start a palette trial (estimated at about 4.4 s) or a rewrite (about 3.78 s, only
-    /// 32 ms past what the slack allows), either of which would end past the slack.
+    /// does not start a palette trial (estimated at about 8.9 s) or a rewrite (4.8 s), either of
+    /// which would end past the slack.
     #[test]
     fn at_24_mp_the_steps_that_would_overrun_the_slack_are_skipped() {
         let deadline = Deadline::new(Some(Duration::from_millis(750)));
@@ -271,6 +329,105 @@ mod tests {
                 estimate(step, 24_000_000)
             );
         }
+    }
+
+    /// What a decode leaves of the 1 s budget, measured on noise (#10, M3 Pro, release build,
+    /// load average 5 to 8): a 22.5 MP PNG leaves about 0.92 s (the decode takes 80 ms), a 20.4
+    /// to 24 MP JPEG 0.46 to 0.59 s. Rounded up, for a faster Mac.
+    const LEFT_AFTER_PNG_DECODE: Duration = Duration::from_millis(950);
+    const LEFT_AFTER_JPEG_DECODE: Duration = Duration::from_millis(800);
+    /// The fewest pixels above 6K: one more row of a 6K display, 6016 × 3385.
+    const JUST_ABOVE_6K: u64 = 6016 * 3385;
+
+    /// A noisy PNG just above 6K (up to 22.5 MP) does not start a palette trial: on noise one
+    /// can take several seconds on a busy Mac, past the slack (#10).
+    #[test]
+    fn above_6k_a_png_does_not_start_a_palette_trial() {
+        for pixels in [JUST_ABOVE_6K, 22_500_000] {
+            let deadline = Deadline::new(Some(LEFT_AFTER_PNG_DECODE));
+            assert!(
+                !deadline.allows_first(estimate(Step::PaletteTrial, pixels)),
+                "{pixels}: {:?}",
+                estimate(Step::PaletteTrial, pixels)
+            );
+            assert!(deadline.cut_short());
+        }
+    }
+
+    /// A noisy JPEG just above 6K (about 20 MP) to 24 MP does not start the lossless rewrite:
+    /// on noise it takes 2.6 to 2.9 s at 20 to 21 MP on a lightly loaded Mac, and longer on a
+    /// busy one (#10).
+    #[test]
+    fn above_6k_a_jpeg_does_not_start_the_lossless_rewrite() {
+        for pixels in [JUST_ABOVE_6K, 24_000_000] {
+            let deadline = Deadline::new(Some(LEFT_AFTER_JPEG_DECODE));
+            assert!(
+                !deadline.allows_first(estimate(Step::JpegRewrite, pixels)),
+                "{pixels}: {:?}",
+                estimate(Step::JpegRewrite, pixels)
+            );
+            assert!(deadline.cut_short());
+        }
+    }
+
+    /// At 6016 × 3384 every step still starts with what a decode leaves.
+    #[test]
+    fn at_6k_every_step_still_starts() {
+        for step in STEPS {
+            let deadline = Deadline::new(Some(Duration::from_millis(850)));
+            assert!(deadline.allows_first(estimate(step, SIX_K)), "{step:?}");
+        }
+    }
+
+    /// What a decode leaves of the 1 s budget before `convert`'s fallback encode, measured on
+    /// 100 MP noise (#10, M3 Pro, release build, load average 5 to 8): 0.54 to 0.65 s. Rounded
+    /// up, for a faster Mac.
+    const LEFT_AFTER_100_MP_DECODE: Duration = Duration::from_millis(800);
+
+    /// At 100 MP the full fallback encode, 2 s on noise on a lightly loaded Mac and up to 4.3 s
+    /// on a busy one, could end past the slack (#10), even with the whole budget left.
+    #[test]
+    fn at_100_mp_the_full_fallback_encode_would_end_past_the_slack() {
+        for left in [LEFT_AFTER_100_MP_DECODE, BUDGET] {
+            let deadline = Deadline::new(Some(left));
+            let estimate = estimate(Step::JpegFallback, crate::MAX_PIXELS);
+            assert!(!deadline.would_end_within_slack(estimate), "{left:?}");
+        }
+    }
+
+    /// The fallback encode runs after the search, when the budget may be spent.
+    #[test]
+    fn at_6k_the_full_fallback_encode_ends_within_the_slack_with_no_budget_left() {
+        let spent = Deadline::new(Some(Duration::ZERO));
+        assert!(spent.would_end_within_slack(estimate(Step::JpegFallback, SIX_K)));
+    }
+
+    /// Counting the time the search already ran past the budget; recording nothing.
+    #[test]
+    fn a_step_ends_within_the_slack_counting_any_overrun() {
+        let deadline = Deadline::new(Some(BUDGET));
+        assert!(
+            deadline.would_end_within_slack(BUDGET + LAST_STEP_SLACK - Duration::from_millis(100))
+        );
+        assert!(
+            !deadline.would_end_within_slack(BUDGET + LAST_STEP_SLACK + Duration::from_millis(100))
+        );
+        assert!(!deadline.cut_short());
+        assert!(Deadline::new(None).would_end_within_slack(Duration::from_secs(3600)));
+
+        let overrun = Deadline::overrun_by(Duration::from_millis(200));
+        assert!(!overrun.would_end_within_slack(LAST_STEP_SLACK - Duration::from_millis(100)));
+        assert!(overrun.would_end_within_slack(LAST_STEP_SLACK - Duration::from_millis(300)));
+    }
+
+    #[test]
+    fn a_cancelled_deadline_has_no_room_for_any_step() {
+        let cancellation = super::Cancellation::new();
+        let deadline = Deadline::cancellable(None, cancellation.clone());
+        cancellation.cancel();
+        assert!(deadline.would_end_within_slack(Duration::ZERO));
+        let deadline = Deadline::cancellable(Some(BUDGET), cancellation);
+        assert!(!deadline.would_end_within_slack(Duration::ZERO));
     }
 
     /// At the engine's maximum, the first step of each search would end past the slack.

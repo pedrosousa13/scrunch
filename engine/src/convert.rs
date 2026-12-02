@@ -6,9 +6,9 @@ use std::borrow::Cow;
 
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 
-use crate::budget::{Deadline, Step, estimate};
+use crate::budget::{Deadline, SIX_K_PIXELS, Step, estimate};
 use crate::jpeg::{self, ICC_TAG, QUALITY_MAX, icc_profile};
-use crate::jpeg_encode::{Image, encode};
+use crate::jpeg_encode::{EncodeSpeed, Image, encode_at};
 use crate::metadata::EXIF_TAG;
 use crate::score::Scorer;
 use crate::{
@@ -25,7 +25,9 @@ const SEGMENT_MAX: usize = 65_533;
 /// formats the output may be larger than the input: the caller asked for that format. JPEG has
 /// no transparency, so a PNG with any transparent pixel is refused rather than flattened.
 /// When the budget runs out, or at Lossless (JPEG cannot be lossless), a JPEG is encoded at the
-/// highest quality the search uses.
+/// highest quality the search uses. Above 6K, when that encode could end more than the slack
+/// (3 s) past the budget, as near 100 MP, it uses the encoder's faster sequential settings
+/// instead: the same quality, a larger file (#10).
 ///
 /// WebP: a graphic ([`ContentKind`]) is lossless, and so is anything at Lossless. A photo gets
 /// the lossy quality search, and is lossless when nothing lossy passes, or at the highest
@@ -375,7 +377,25 @@ fn png_to_jpeg(
         height,
         gray,
     };
-    encode(&image, QUALITY_MAX, &markers).map_err(|_| cannot("the JPEG encoder failed"))
+    let pixels = u64::from(width) * u64::from(height);
+    let speed = fallback_speed(deadline, pixels);
+    let encoded = encode_at(&image, QUALITY_MAX, &markers, speed);
+    encoded.map_err(|_| cannot("the JPEG encoder failed"))
+}
+
+/// How `png_to_jpeg` makes its fallback JPEG of `pixels` pixels, which it must make, budget or
+/// not. Up to 6K, the full encode, as before #10. Above, when the full encode could end more
+/// than the slack past the budget (near 100 MP it takes 2 to 4.3 s on noise), the fast one at
+/// the same quality (about a third of the time, a larger file) keeps the conversion inside the
+/// app's limit.
+fn fallback_speed(deadline: &Deadline, pixels: u64) -> EncodeSpeed {
+    if pixels <= SIX_K_PIXELS
+        || deadline.would_end_within_slack(estimate(Step::JpegFallback, pixels))
+    {
+        EncodeSpeed::Full
+    } else {
+        EncodeSpeed::Fast
+    }
 }
 
 /// The PNG's ICC profile as APP2 segments, when it fits the JPEG's pixels, and its EXIF as an
@@ -462,4 +482,39 @@ fn jpeg_to_png(
         Some(best) if best.len() < plain.len() => best,
         _ => plain,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::fallback_speed;
+    use crate::budget::{Deadline, SIX_K_PIXELS};
+    use crate::jpeg_encode::EncodeSpeed;
+
+    /// Up to 6K the fallback is the full encode, as before #10, even when the search already
+    /// ran well past the budget: results up to 6K do not change.
+    #[test]
+    fn up_to_6k_the_fallback_is_the_full_encode_even_after_the_search_overran() {
+        let overrun = Deadline::overrun_by(Duration::from_millis(2500));
+        assert_eq!(fallback_speed(&overrun, SIX_K_PIXELS), EncodeSpeed::Full);
+    }
+
+    /// At 100 MP the full encode could end past the slack whatever the decode left of the
+    /// budget, even all of it.
+    #[test]
+    fn at_100_mp_the_fallback_is_the_fast_encode_even_with_the_whole_budget_left() {
+        let whole = Deadline::new(Some(Duration::from_secs(1)));
+        assert_eq!(fallback_speed(&whole, crate::MAX_PIXELS), EncodeSpeed::Fast);
+    }
+
+    /// Just above 6K the full encode ends well within the slack.
+    #[test]
+    fn just_above_6k_the_fallback_is_the_full_encode() {
+        let left = Deadline::new(Some(Duration::from_millis(500)));
+        assert_eq!(
+            fallback_speed(&left, SIX_K_PIXELS + 6016),
+            EncodeSpeed::Full
+        );
+    }
 }

@@ -8,6 +8,11 @@
 
 #define ENC(name) jpeg_##name
 #define SHIM_NAME scrunch_mozjpeg_encode
+/* mozjpeg's fastest profile, as libjpeg-turbo encodes: baseline scans, no trellis
+ * quantization, the standard Huffman tables. */
+#define FAST_BEFORE_DEFAULTS(cinfo) \
+  jpeg_c_set_int_param((cinfo), JINT_COMPRESS_PROFILE, JCP_FASTEST)
+#define FAST_AFTER_DEFAULTS(cinfo) ((cinfo)->optimize_coding = FALSE)
 #include "encode_template.h"
 
 /* The lossless rewrite (scrunch_jpeg.h). It reuses the template's state, error handler and

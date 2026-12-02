@@ -100,7 +100,9 @@ pub struct OptimizeOptions {
     /// call can overrun by about one step. A later step of a kind starts only when it is
     /// expected to fit what is left, from how long the last one took. The first starts while
     /// any budget is left, unless its worst-case estimate from the pixel count would end more
-    /// than 3 s past the budget (#40). None means no budget.
+    /// than 3 s past the budget (#40). A conversion's JPEG fallback, which is made whether or
+    /// not budget is left, uses the encoder's faster settings above 6K when the full encode
+    /// would end more than 3 s past the budget (#10). None means no budget.
     #[uniffi(default = None)]
     pub time_budget_ms: Option<u64>,
     /// What the output keeps of the input's metadata.
