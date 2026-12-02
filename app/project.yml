@@ -6,11 +6,15 @@ options:
 packages:
   ScrunchCore:
     path: .
-  # The in-app updater (#4, ADR-0001 amendment 2026-11-28). MIT. Pinned: bump it on purpose,
-  # with scripts/acknowledgements.sh run again.
+  # The in-app updater (#4, ADR-0001 amendment 2026-11-28). MIT. Pinned by commit, not by tag,
+  # so a moved upstream tag cannot change it (#27). Bump it on purpose: update the version line
+  # and the revision together, the revision being the commit of the version's tag from
+  # `git ls-remote https://github.com/sparkle-project/Sparkle refs/tags/<version>`, then run
+  # scripts/acknowledgements.sh again. That script reads both lines and checks the checkout.
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
-    exactVersion: 2.10.1
+    # version: 2.10.1
+    revision: ab7d71291238df6e0492143b120c9b696a35f603
 settings:
   base:
     SWIFT_VERSION: "6.0"
