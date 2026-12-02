@@ -26,9 +26,10 @@ Read this file at Session start.
     `gh pr view <n> -R pedrosousa13/scrunch --json state,mergeCommit` must show `MERGED` and
     a merge commit. A tool's "merged" answer is a hint, not proof: T3's `watch_pull_request`
     said "already merged" for open PRs #34 and #39.
-  - `gh event listen` returns 403 for this account (event subscriptions are not enabled). To
-    wait for a PR's required check, run `gh run watch <run-id> --exit-status` in the
-    background, then confirm with `gh pr view`.
+  - `gh event listen` returned 403 on 2026-12-02 ("Event subscriptions are not enabled for
+    this account"). To wait for a PR's required check, find the run with
+    `gh run list -R pedrosousa13/scrunch --branch <branch> --limit 1`, run
+    `gh run watch <run-id> --exit-status` in the background, then confirm with `gh pr view`.
 - **Closing issues.** `Closes #N` in a PR body closes the issue on merge. Remove `in-progress`
   in its own `gh issue edit` call; it is skipped when chained after a failed `gh issue close`.
 
