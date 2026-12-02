@@ -51,8 +51,17 @@ in_scratchpad() {
 # in_temp <path>: the path is in a shared temp folder, and not in a scratchpad. A variable in
 # the path is written as ${NAME}.
 in_temp() {
-  local p="$1"
+  local p="$1" head root
   in_scratchpad "$p" && return 1
+  # A glob in the temp folder's own name (/private/tmp*, /tm?/x) can match the folder itself.
+  if has_glob "$p"; then
+    head="${p%%[\*\?\[]*}"
+    if [[ "$head" == /?* ]]; then
+      for root in /tmp/ /private/tmp/ /var/folders/ /private/var/folders/; do
+        [[ "$root" == "$head"* ]] && return 0
+      done
+    fi
+  fi
   case "$p" in
     /tmp | /tmp/* | /private/tmp | /private/tmp/* | '${TMPDIR}'*) return 0 ;;
     /var/folders/*/*/T | /var/folders/*/*/T/* | /private/var/folders/*/*/T | /private/var/folders/*/*/T/*) return 0 ;;
