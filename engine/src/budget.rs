@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// Ends a [`crate::optimize_cancellable`] search from another thread, as if its budget ran out
-/// (#28). The search stops at its next check, after the step already running.
+/// (#28). The search stops at its next check: between the stages of the step it is in where
+/// the library allows it (#11), or else after that step.
 #[derive(Debug, Default, uniffi::Object)]
 pub struct Cancellation {
     cancelled: AtomicBool,
@@ -20,6 +21,12 @@ impl Cancellation {
 
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Cancellation {
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
     }
 }
 
@@ -55,7 +62,23 @@ impl Deadline {
     }
 
     pub fn cancelled(&self) -> bool {
-        self.cancellation.cancelled.load(Ordering::Relaxed)
+        self.cancellation.is_cancelled()
+    }
+
+    /// Whether the search was cancelled, for a check between the stages of a step (#11). When
+    /// it was, records that the search was cut short. Unlike [`Deadline::allows`], a budget that
+    /// ran out does not stop the step here, so an uncancelled search runs as it did.
+    pub fn stop_if_cancelled(&self) -> bool {
+        let cancelled = self.cancelled();
+        if cancelled {
+            self.cut_short.store(true, Ordering::Relaxed);
+        }
+        cancelled
+    }
+
+    /// The cancellation, for a library's progress callback that outlives the borrow of `self`.
+    pub fn cancellation(&self) -> Arc<Cancellation> {
+        Arc::clone(&self.cancellation)
     }
 
     /// Whether a step expected to take `estimate` still fits. When it does not, records that
