@@ -89,6 +89,15 @@ the maintainer's barista app; never run `generate_keys` without `-p`, and never 
 key. Backup, loss and rotation: `docs/security/sparkle-key.md`. A full run takes about 15
 minutes, mostly notarization.
 
+The appcast (Sparkle's update feed) is served at `https://scrunch.pedrosousa.me/appcast.xml`
+from the Cloudflare Pages project `scrunch`. `release.sh` attaches the signed `appcast.xml` to
+the draft release next to the DMG. Publishing the draft runs `.github/workflows/appcast.yml`:
+it downloads that asset, checks it with `scripts/release/check-appcast.sh` (well-formed XML,
+every enclosure has a `sparkle:edSignature`), and deploys it with a pinned wrangler and a
+`_headers` file that serves it as `application/xml`. It needs the repo secrets
+`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. To redeploy a release's appcast, run the
+workflow by hand: `gh workflow run appcast.yml -R pedrosousa13/scrunch -f tag=v<version>`.
+
 ## Loop decisions
 
 - **Review cap (maintainer, 2026-11-30).** A finding "still open after round 2" means one
