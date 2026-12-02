@@ -1,0 +1,7 @@
+# The Rust toolchain for the workspace, pinned so CI and local builds use the same compiler
+# (#23). Bump it by hand to a stable release at least two weeks old. The fuzz crate runs on
+# nightly through `cargo +nightly` (scripts/fuzz.sh), which overrides this file.
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

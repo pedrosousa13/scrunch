@@ -1,0 +1,16 @@
+# Bumps the actions in .github/workflows (#23). They are pinned to commit SHAs with the version
+# in a comment; Dependabot updates both. scripts/check-pinned-actions.sh fails on any action
+# that is not pinned this way.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Only releases at least two weeks old, so a bad or compromised release has time to be
+    # found and pulled first.
+    cooldown:
+      default-days: 14
+    groups:
+      github-actions:
+        patterns: ["*"]
