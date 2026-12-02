@@ -62,8 +62,9 @@ public struct ClipboardOptimizer: Sendable {
     ///   - original: when set, keeps the original of each image this run shrinks, for Restore Original.
     ///   - metadata: what every image this run writes keeps of the original's metadata, the
     ///     promised formats included.
-    ///   - history: when set, records each run that shrinks the clipboard: the original and the
-    ///     image the clipboard holds at the end, with the preset. Never the source app.
+    ///   - history: when set, records each run that shrinks the clipboard or blanks an HDR image's
+    ///     metadata (#13): the original and the image the clipboard holds at the end, with the
+    ///     preset. Never the source app.
     public init(
         pasteboard: any Pasteboard, engine: any Engine, pasteContext: PasteContext? = nil,
         clock: some Clock<Duration> = ContinuousClock(), original: OriginalKeeper? = nil,
