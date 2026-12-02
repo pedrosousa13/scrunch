@@ -58,8 +58,8 @@ machine's speed fail under load. `scripts/test.sh` keeps them apart (#6):
   as busy.
 - A Rust timing test is `#[ignore = "timing"]` and its name starts with `timing_`; no other
   test has `timing_` in its name. `scripts/check-timing-tests.sh` enforces this. Timing runs
-  `cargo test --workspace --all-targets --no-fail-fast -- --ignored timing_`: every timing
-  test in every target, and never a benchmark.
+  `cargo test --locked --workspace --all-targets --no-fail-fast -- --ignored timing_`: every
+  timing test in every target, and never a benchmark.
 - A Swift timing test lives in a suite whose name ends in `TimingTests`, in the package or the
   integration target. The main runs skip those suites by name; Timing runs only them. Split a
   test that also checks behaviour: the behaviour half stays in a main suite. Declare an

@@ -5,7 +5,7 @@
 # Rust, for every #[test] in the given .rs files (default: every Rust file git tracks). Timing
 # runs them with
 #
-#   cargo test --workspace --all-targets --no-fail-fast -- --ignored timing_
+#   cargo test --locked --workspace --all-targets --no-fail-fast -- --ignored timing_
 #
 #   - a timing test is #[ignore = "timing"] and its name starts with timing_;
 #   - every other test's name does not contain timing_, so no benchmark or other ignored test

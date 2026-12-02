@@ -172,6 +172,7 @@ summary "busy during the run" nonzero "BUSY     Timing: skipped: machine busy du
   $'Failed twice: cargo test\nTiming: skipped: machine busy during the run (load 28)\n'
 summary "skipped on CI" zero "SKIPPED  Timing: skipped (CI)" 0 $'Timing: skipped (CI)\n'
 summary "no output" nonzero "FAILED   Timing: no output (exit 127)" 127
+# "cargo test" here is a line of fake log text, not a command, so it takes no --locked.
 summary "no result line" nonzero "FAILED   Timing: no result line (exit 0)" 0 $'Load 1\n--> cargo test\n'
 
 echo "--> Rust timing tests are ignored as timing and named timing_, and only they"

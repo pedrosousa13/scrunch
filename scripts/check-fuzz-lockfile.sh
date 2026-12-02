@@ -8,6 +8,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# The refresh command in the message has no --locked on purpose: it is the one that rewrites
+# the lockfile.
 if ! cargo metadata --locked --format-version 1 --manifest-path engine/fuzz/Cargo.toml >/dev/null; then
   cat >&2 <<'MSG'
 engine/fuzz/Cargo.lock is stale, or crates.io could not be reached (see cargo's error above).

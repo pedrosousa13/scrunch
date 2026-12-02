@@ -57,3 +57,14 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+
+# RustSec advisories (#24), checked by scripts/test.sh for Cargo.lock and engine/fuzz/Cargo.lock.
+# Any advisory fails the check, including an unmaintained crate anywhere in the graph, so each
+# entry in ignore is an accepted exception with the condition that ends it.
+[advisories]
+unmaintained = "all"
+yanked = "deny"
+ignore = [
+    { id = "RUSTSEC-2026-0374", reason = "basic-toml 0.1.10 is unmaintained. It is compile-time only: askama_derive uses it in the uniffi-bindgen build path, and it is not in the shipped binary. Remove this entry when a uniffi release drops basic-toml." },
+    { id = "RUSTSEC-2024-0436", reason = "paste 1.0.15 is unmaintained. It is compile-time only: a proc-macro that rav1d and rav1e use, so it is not in the shipped binary. Remove this entry when rav1d and rav1e releases drop paste." },
+]
