@@ -29,6 +29,20 @@ private = { ignore = true }
 # mozjpeg-sys vendors C sources whose comment headers carry license notices, so a scan picks whole
 # C files (#ifdef, #define) as license texts. Point cargo-about at the crate's LICENSE file instead
 # (#36). Update the checksum when a mozjpeg-sys upgrade changes that file.
+#
+# What each mozjpeg license asks of a binary distribution like the app (#12):
+#   - IJG: the product documentation must say the software is "based in part on the work of the
+#     Independent JPEG Group". ACKNOWLEDGEMENTS.md says it in its header. The IJG README text is
+#     required only with source.
+#   - BSD-3-Clause (libjpeg-turbo, mozjpeg; also libwebp, libjxl, Highway): the binary must
+#     reproduce the copyright notice, the conditions and the disclaimer. So every BSD-3-Clause
+#     text in ACKNOWLEDGEMENTS.md carries its own copyright lines.
+#   - Zlib (the libjpeg-turbo SIMD code): no notice is required in binary form; the notice may not
+#     be removed from source. We still print the copyright lines of the Zlib-licensed sources that
+#     the aarch64 build compiles, above the Zlib text (licenses.hbs). scripts/acknowledgements.sh
+#     checks that each of those lines is in the vendored sources.
+# The crate's LICENSE file (IJG README and the libjpeg-turbo BSD-3-Clause notice) is printed once,
+# as the BSD-3-Clause text below. scripts/acknowledgements.sh does not print it again.
 [mozjpeg-sys.clarify]
 license = "IJG AND Zlib AND BSD-3-Clause"
 

@@ -201,7 +201,7 @@ This list comes from the dependency tree of the engine, the only Rust code in th
 
 ### C and C++ libraries
 
-mozjpeg is a fork of libjpeg-turbo, which is based on the IJG's libjpeg. It carries the IJG and libjpeg-turbo terms below. The libjpeg-turbo license and IJG README texts apply to both libjpeg-turbo and mozjpeg.
+mozjpeg is a fork of libjpeg-turbo, which is based on the IJG's libjpeg. It carries the IJG and libjpeg-turbo terms below. The libjpeg-turbo license and IJG README texts apply to both libjpeg-turbo and mozjpeg. The license file of the mozjpeg-sys crate is under Rust crates below, as its BSD-3-Clause text; the copyright lines of its Zlib-licensed code are there with the Zlib text.
 
 #### libjxl: BSD-3-Clause
 
@@ -704,57 +704,6 @@ TO DO
 =====
 
 Please send bug reports, offers of help, etc. to jpeg-info@jpegclub.org.
-
-```
-
-#### mozjpeg: license file of the mozjpeg-sys crate
-
-From `mozjpeg-sys 2.2.3/LICENSE`.
-
-```text
-The Independent JPEG Group's JPEG software
-==========================================
-
-This distribution contains a release of the Independent JPEG Group's free JPEG
-software.  You are welcome to redistribute this software and to use it for any
-purpose, subject to the conditions under LEGAL ISSUES, below.
-
-This software is the work of Tom Lane, Guido Vollbeding, Philip Gladstone,
-Bill Allombert, Jim Boucher, Lee Crocker, Bob Friesenhahn, Ben Jackson,
-Julian Minguillon, Luis Ortiz, George Phillips, Davide Rossi, Ge' Weijers,
-and other members of the Independent JPEG Group.
-
-IJG is not affiliated with the ISO/IEC JTC1/SC29/WG1 standards committee
-(also known as JPEG, together with ITU-T SG16).
-
-----
-
-Copyright (C)2009-2023 D. R. Commander.  All Rights Reserved.<br>
-Copyright (C)2015 Viktor Szathmáry.  All Rights Reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-- Redistributions of source code must retain the above copyright notice,
-  this list of conditions and the following disclaimer.
-- Redistributions in binary form must reproduce the above copyright notice,
-  this list of conditions and the following disclaimer in the documentation
-  and/or other materials provided with the distribution.
-- Neither the name of the libjpeg-turbo Project nor the names of its
-  contributors may be used to endorse or promote products derived from this
-  software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS",
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-ARE DISCLAIMED.  IN NO EVENT SHALL THE COPYRIGHT HOLDERS OR CONTRIBUTORS BE
-LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
-CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
-SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
-INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
-CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
-ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
-POSSIBILITY OF SUCH DAMAGE.
 
 ```
 
@@ -6069,6 +6018,31 @@ authorization of the copyright holder.
 Used by: mozjpeg-sys 2.2.3
 
 ```text
+In mozjpeg-sys, the Zlib-licensed code is the libjpeg-turbo SIMD code. The
+copyright lines below are from the headers of those sources that the Apple
+Silicon build compiles (vendor/simd/arm and vendor/simd/jsimd.h):
+
+Copyright 2009 Pierre Ossman <ossman@cendio.se> for Cendio AB
+Copyright (C) 1999-2006, MIYASAKA Masaru.
+Copyright (C) 2009-2011, 2013-2014, 2016, 2018, 2020, 2022, D. R. Commander.
+Copyright (C) 2011, 2014-2016, 2018, 2020, 2022, D. R. Commander.
+Copyright (C) 2014-2016, 2020, D. R. Commander.  All Rights Reserved.
+Copyright (C) 2020, D. R. Commander.  All Rights Reserved.
+Copyright (C) 2022, D. R. Commander.  All Rights Reserved.
+Copyright (C) 2009-2011, Nokia Corporation and/or its subsidiary(-ies).
+Copyright (C) 2011, Nokia Corporation and/or its subsidiary(-ies).
+Copyright (C) 2013-2014, Linaro Limited.  All Rights Reserved.
+Copyright (C) 2014, Linaro Limited.
+Copyright (C) 2013-2014, MIPS Technologies, Inc., California.
+Copyright (C) 2015-2016, 2018, 2022, Matthieu Darbois.
+Copyright (C) 2015-2016, 2018, Matthieu Darbois.  All Rights Reserved.
+Copyright (C) 2022, Matthieu Darbois.  All Rights Reserved.
+Copyright (C) 2016, Siarhei Siamashka.  All Rights Reserved.
+Copyright (C) 2016-2018, Loongson Technology Corporation Limited, BeiJing.
+Copyright (C) 2020, Arm Limited.
+Copyright (C) 2020, Arm Limited.  All Rights Reserved.
+Copyright (C) 2020-2021, Arm Limited.  All Rights Reserved.
+
 zlib License
 
 This software is provided 'as-is', without any express or implied warranty.  In no event will the authors be held liable for any damages arising from the use of this software.
