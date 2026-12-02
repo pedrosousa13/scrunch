@@ -59,7 +59,7 @@ too_long() {
       my $fence = "";    # The open code fence of a .md file, such as ``` or ~~~~.
       open my $fh, "<:encoding(UTF-8)", $file or next;
       while (my $line = <$fh>) {
-        chomp $line;
+        $line =~ s{\r?\n\z}{};
         my $code = 0;
         if ($markdown) {
           if ($fence eq "" && $line =~ /^ {0,3}(`{3,}|~{3,})/) {

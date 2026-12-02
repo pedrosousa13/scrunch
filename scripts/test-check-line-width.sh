@@ -99,6 +99,12 @@ add "docs/tab"$'\t'"name.md" "$long_prose"
 expect fail "long lines in file names that git quotes" 'docs/q"uote.md:1 (110 chars)' \
   'docs/back\slash.md:2 (110 chars)' "docs/tab"$'\t'"name.md:1 (110 chars)"
 
+new_repo
+add docs/crlf.md "$(printf 'x%.0s' {1..100})"$'\r'
+expect pass "a 100-character line that ends with CRLF"
+add docs/crlf.md "$long_prose"$'\r'
+expect fail "lines that end with CRLF" "docs/crlf.md:2 (110 chars)"
+
 url="https://github.com/pedrosousa13/scrunch/blob/main/docs/agents/loop-environment.md#checks-under-load-and-timing"
 new_repo
 add docs/b.md "See [the checks]($url)." "- $url"
