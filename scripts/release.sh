@@ -16,8 +16,11 @@
 #
 # Needs keychain access: codesign and notarytool use the login keychain, and notarytool uses
 # the stored profile "scrunch-notary" (xcrun notarytool store-credentials scrunch-notary).
-# Sparkle's sign_update uses the private EdDSA key that generate_keys stored in the login
-# keychain; its public half must be SPARKLE_PUBLIC_ED_KEY in app/project.yml.
+# Sparkle's sign_update uses the private EdDSA key in the login keychain under the account in
+# sparkle_account below (shared with the maintainer's barista app); its public half must be
+# SPARKLE_PUBLIC_ED_KEY in app/project.yml. Every Sparkle call goes through
+# scripts/release/sparkle.sh, which is given that account. Key backup, loss and rotation:
+# docs/security/sparkle-key.md.
 # Everything is written under build/release.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -25,6 +28,8 @@ cd "$(dirname "$0")/.."
 repo=pedrosousa13/scrunch
 tap=pedrosousa13/homebrew-tap
 notary_profile=scrunch-notary
+# The login keychain account that holds the Sparkle EdDSA key, named here only.
+sparkle_account=barista
 
 die() {
   echo "release.sh: $*" >&2
@@ -85,7 +90,7 @@ done
 # nothing, so a release without it could never update.
 public_ed_key="$(sed -nE 's/^[[:space:]]*SPARKLE_PUBLIC_ED_KEY:[[:space:]]*"?([^"]*)"?[[:space:]]*$/\1/p' app/project.yml)"
 if [[ -z "$public_ed_key" ]]; then
-  die "no Sparkle public key: SPARKLE_PUBLIC_ED_KEY in app/project.yml is empty. Make the key once, outside the Bash sandbox: run Sparkle's generate_keys (it stores the private key in the login keychain and prints the public key; put that in SPARKLE_PUBLIC_ED_KEY and commit), then back the private key up with generate_keys -x <file> and keep that file offline. generate_keys is in build/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin after any app build."
+  die "no Sparkle public key: SPARKLE_PUBLIC_ED_KEY in app/project.yml is empty. It is the public half of the key in the login keychain under account $sparkle_account; outside the Bash sandbox, print it with Sparkle's generate_keys --account $sparkle_account -p, put it back in SPARKLE_PUBLIC_ED_KEY and commit. Never run generate_keys without -p: that makes a new key. generate_keys is in build/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin after any app build; see docs/security/sparkle-key.md."
 fi
 [[ "$public_ed_key" =~ ^[A-Za-z0-9+/]{43}=$ ]] \
   || die "SPARKLE_PUBLIC_ED_KEY $public_ed_key in app/project.yml is not an EdDSA public key (44 base64 characters, as generate_keys prints it)"
@@ -158,10 +163,7 @@ sparkle_bin="$out/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin"
 for tool in sign_update generate_keys; do
   [[ -x "$sparkle_bin/$tool" ]] || die "Sparkle's $tool is missing from $sparkle_bin"
 done
-keychain_key="$("$sparkle_bin/generate_keys" -p 2>/dev/null)" \
-  || die "no Sparkle private key in the login keychain; restore it with: $sparkle_bin/generate_keys -f <backup file>"
-[[ "$keychain_key" == "$public_ed_key" ]] \
-  || die "the Sparkle key in the login keychain (public key $keychain_key) is not SPARKLE_PUBLIC_ED_KEY $public_ed_key; updates signed with it would be rejected"
+scripts/release/sparkle.sh "$sparkle_bin" "$sparkle_account" check-key "$public_ed_key"
 
 # --- Sign ---
 
@@ -278,16 +280,11 @@ scripts/release/render-cask.sh "$version" "$sha256" >"$out/scrunch.rb"
 # --- Sparkle: sign the final DMG and the appcast (#4) ---
 
 step "Sign $(basename "$dmg") and the appcast for Sparkle"
-ed_signature="$("$sparkle_bin/sign_update" -p "$dmg")" || die "sign_update failed on $dmg"
-"$sparkle_bin/sign_update" --verify "$dmg" "$ed_signature" >/dev/null \
-  || die "the EdDSA signature of $dmg does not verify"
+ed_signature="$(scripts/release/sparkle.sh "$sparkle_bin" "$sparkle_account" sign-update "$dmg")"
 length="$(stat -f %z "$dmg")"
 scripts/release/render-appcast.sh "$version" "$ed_signature" "$length" \
   "$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')" >"$out/appcast.xml"
-# The app requires a signed feed (SURequireSignedFeed): sign_update embeds the signature.
-"$sparkle_bin/sign_update" "$out/appcast.xml" || die "sign_update failed on the appcast"
-"$sparkle_bin/sign_update" --verify "$out/appcast.xml" >/dev/null \
-  || die "the appcast signature does not verify"
+scripts/release/sparkle.sh "$sparkle_bin" "$sparkle_account" sign-appcast "$out/appcast.xml"
 
 echo "$dmg"
 echo "sha256 $sha256"
