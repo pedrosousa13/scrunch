@@ -22,6 +22,6 @@ enclosures="//*[local-name()='enclosure']"
 signature="@*[local-name()='edSignature' and namespace-uri()='$sparkle_ns' and normalize-space(.) != '']"
 count() { xmllint --xpath "count($1)" "$file"; }
 [[ "$(count "$enclosures")" -gt 0 ]] || die "$file has no enclosure, so no sparkle:edSignature"
-unsigned="$(count "$enclosures[not($signature)]")"
+unsigned="$(count "${enclosures}[not(${signature})]")"
 [[ "$unsigned" -eq 0 ]] || die "$file has $unsigned enclosure(s) with no sparkle:edSignature"
 echo "ok: $file is well-formed and every enclosure carries a sparkle:edSignature"
