@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # Runs the timing tests: the tests that depend on a budget or timeout, and so fail on a loaded
 # machine. Waits until the 1-minute load average is below a threshold, then runs each command,
-# and runs a failed one once more. The last line of output is the result:
+# and runs a failed one once more. If a command fails both times, it reads the load again: a
+# machine that got busy during the run is reported as busy, not as a failure. The last line of
+# output is the result:
 #
 #   Timing: passed
-#   Timing: failed
+#   Timing: failed                           a command failed twice, and the load after the
+#                                            run is below the threshold
 #   Timing: skipped: machine busy (load N)   the load stayed high, or unreadable, until the
 #                                            cap; exits 1
+#   Timing: skipped: machine busy during the run (load N)
+#                                            a command failed twice, and the load after the
+#                                            run is high, or unreadable; exits 1
 #   Timing: skipped (CI)                     SCRUNCH_SKIP_TIMING=1; exits 0
 #
 # Usage: scripts/timing-step.sh <command> [<command>...]   (each command is run by bash -c)
@@ -84,6 +90,14 @@ done
 
 if ((${#failed[@]})); then
   printf 'Failed twice: %s\n' "${failed[@]}"
+  # Other sessions can raise the load during the run, and that makes budgets overrun: read it
+  # again, and report a machine that got busy as busy, not as a failure.
+  load="$(read_load)"
+  echo "Load after the run $load (threshold $max_load)"
+  if busy "$load"; then
+    echo "Timing: skipped: machine busy during the run ($(shown "$load"))"
+    exit 1
+  fi
   echo "Timing: failed"
   exit 1
 fi

@@ -8,7 +8,7 @@
 # SCRUNCH_SKIP_TIMING=1 skips it).
 #
 # Every step runs, even after one fails. The summary at the end lists each step's result; the
-# exit status is non-zero if any step failed, or if the machine stayed too busy to time.
+# exit status is non-zero if any step failed, or if the machine was too busy to time.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit
 
