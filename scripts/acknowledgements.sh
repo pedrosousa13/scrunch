@@ -43,7 +43,20 @@ license_file() {
   printf '\n```\n\n'
 }
 
+# The Zlib copyright lines in licenses.hbs (its mozjpeg-sys block) are copied from the vendored
+# mozjpeg SIMD sources the Apple Silicon build compiles (#12). Fail if one of them is not there
+# any more, for example after a mozjpeg-sys upgrade. A holder that an upgrade adds is not caught:
+# re-read the headers of vendor/simd/arm and vendor/simd/jsimd.h when mozjpeg-sys changes.
+check_zlib_notices() {
+  local simd="$1/vendor/simd" line
+  while IFS= read -r line; do
+    grep -rqF -- "$line" "$simd/arm" "$simd/jsimd.h" \
+      || { echo "licenses.hbs: '$line' is not in the mozjpeg-sys sources; update the Zlib copyright lines" >&2; exit 1; }
+  done < <(sed -n '/crate.name "mozjpeg-sys"/,/{{\/if}}/p' "$dir/licenses.hbs" | grep '^Copyright')
+}
+
 mozjpeg="$(crate_dir mozjpeg-sys)"
+check_zlib_notices "$mozjpeg"
 libdeflate="$(crate_dir libdeflate-sys)/libdeflate"
 libdeflate_version="$(sed -n 's/^#define LIBDEFLATE_VERSION_STRING[[:space:]]*"\(.*\)"/\1/p' "$libdeflate/libdeflate.h")"
 libwebp="$(crate_dir libwebp-sys)/vendor"
@@ -101,7 +114,7 @@ EOF
 
 ### C and C++ libraries
 
-mozjpeg is a fork of libjpeg-turbo, which is based on the IJG's libjpeg. It carries the IJG and libjpeg-turbo terms below. The libjpeg-turbo license and IJG README texts apply to both libjpeg-turbo and mozjpeg.
+mozjpeg is a fork of libjpeg-turbo, which is based on the IJG's libjpeg. It carries the IJG and libjpeg-turbo terms below. The libjpeg-turbo license and IJG README texts apply to both libjpeg-turbo and mozjpeg. The license file of the mozjpeg-sys crate is under Rust crates below, as its BSD-3-Clause text; the copyright lines of its Zlib-licensed code are there with the Zlib text.
 
 EOF
   license_file "libjxl: BSD-3-Clause" "$third_party/libjxl/LICENSE" "engine/third_party/libjxl/LICENSE"
@@ -111,8 +124,6 @@ EOF
     "$third_party/libjpeg-turbo/LICENSE.md" "engine/third_party/libjpeg-turbo/LICENSE.md"
   license_file "libjpeg-turbo and mozjpeg: IJG README" \
     "$third_party/libjpeg-turbo/README.ijg" "engine/third_party/libjpeg-turbo/README.ijg"
-  license_file "mozjpeg: license file of the mozjpeg-sys crate" \
-    "$mozjpeg/LICENSE" "mozjpeg-sys $(crate_version mozjpeg-sys)/LICENSE"
   license_file "libdeflate: MIT" "$libdeflate/COPYING" "libdeflate-sys $(crate_version libdeflate-sys)/libdeflate/COPYING"
   license_file "libwebp: BSD-3-Clause" "$libwebp/COPYING" "libwebp-sys $(crate_version libwebp-sys)/vendor/COPYING"
   license_file "libwebp: patent grant" "$libwebp/PATENTS" "libwebp-sys $(crate_version libwebp-sys)/vendor/PATENTS"
