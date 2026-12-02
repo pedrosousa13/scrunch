@@ -72,13 +72,38 @@ machine's speed fail under load. `scripts/test.sh` keeps them apart (#6):
   the load was high after it. The exit status is non-zero, but it is not a test failure. Re-run
   Timing later; it is not a Park. `Timing: failed` means a group failed twice at a low load.
 - CI sets `SCRUNCH_SKIP_TIMING=1`: Timing reports `skipped (CI)` and does not fail.
-- Implementers run `scripts/typecheck.sh` and targeted `swift test --filter` or
-  `cargo test` runs only, never the full suite, and never wait for load themselves.
+- Implementers do not run the full suite; the Landing gate runs it once. Their checks are in
+  the template under "Implementer brief" below.
 - `scripts/typecheck.sh`, `scripts/test.sh` and `scripts/release.sh` all rebuild
   `app/Frameworks` through `scripts/build-engine.sh`, which takes the lock
   `build/.engine.lock` (#8). They can run at once in the same checkout: a second run prints
   `Waiting for PID N`, then reuses the build the first one finished. A lock left by a killed
   run is taken over. A wait longer than 30 minutes fails and names the PID that holds the lock.
+
+## Implementer brief
+
+The orchestrator fills in this template for each issue and sends it to the implementer. Copy
+it as it is and fill in the slots in `<>`. Do not write a brief from scratch: a hand-written
+brief once told 12 of 14 implementers to run `scripts/test.sh`, and each issue paid for the
+full suite twice (#55).
+
+```
+You are the implementer for issue #<n> on pedrosousa13/scrunch. Work in <worktree path> on
+the branch `<branch>`, which is already checked out.
+
+Read the brief first: `gh issue view <n> -R pedrosousa13/scrunch --json title,body,comments`.
+
+Agreed seams: <the seams agreed for this issue, and the tests that go through them>.
+
+Checks: run `scripts/typecheck.sh`, plus targeted `swift test --filter <suite>` or
+`cargo test <name>` runs for the code you changed. Never run `scripts/test.sh`: the Landing
+gate runs the full suite once. Do not wait for the load average to drop.
+
+Commit to the branch. Each commit message references #<n>. Do not push, do not call the
+tracker, and do not ask the maintainer anything.
+
+Return a short report: what changed, and the output of each check you ran.
+```
 
 ## Releases
 
