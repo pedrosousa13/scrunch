@@ -84,7 +84,7 @@ private struct HistoryRow: View {
             // An HDR entry has no Compare: HistoryRowText.hasCompare.
             if text.hasCompare { Button("Compare", action: compare) }
             Button("Copy Again") { model.copyAgain(entry) }
-                .help("Put the smaller image on the clipboard again")
+                .help(text.copyAgainHelp)
             Button {
                 model.deleteFromHistory(entry)
             } label: {
@@ -114,17 +114,19 @@ struct EntryRowLabel: View {
     let model: AppModel
     let showsFormat: Bool
 
+    private var text: HistoryRowText { HistoryRowText(entry) }
+
     var body: some View {
         HStack(spacing: 10) {
             EntryThumbnail(entry: entry, model: model)
             VStack(alignment: .leading, spacing: 1) {
                 EntrySizes(entry: entry)
                 TimelineView(.everyMinute) { context in
-                    Text(HistoryRowText(entry).detail(showsFormat: showsFormat, now: context.date))
+                    Text(text.detail(showsFormat: showsFormat, now: context.date))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
-                        .accessibilityLabel(HistoryRowText(entry).spokenDetail(showsFormat: showsFormat, now: context.date))
+                        .accessibilityLabel(text.spokenDetail(showsFormat: showsFormat, now: context.date))
                 }
             }
         }

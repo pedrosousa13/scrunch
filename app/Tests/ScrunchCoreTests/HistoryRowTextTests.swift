@@ -20,6 +20,7 @@ import Testing
         #expect(text.spokenDetail(showsFormat: true, now: now) == "84 percent smaller, PNG, just now")
         #expect(text.sizesLabel == "Shrunk from 2.4 megabytes to 380 kilobytes, 84 percent smaller")
         #expect(text.hasCompare)
+        #expect(text.copyAgainHelp == "Put the smaller image on the clipboard again")
     }
 
     /// The same size on both sides: no percent change, no "smaller", and the HDR outcome (#13).
@@ -31,9 +32,12 @@ import Testing
         #expect(text.detail(showsFormat: false, now: now) == "\(label), just now")
         #expect(text.spokenDetail(showsFormat: true, now: now) == "\(label), JPEG, just now")
         #expect(text.sizesLabel == "2.4 megabytes, same size")
-        for shown in [text.detail(showsFormat: true, now: now), text.spokenDetail(showsFormat: true, now: now), text.sizesLabel] {
+        for shown in [
+            text.detail(showsFormat: true, now: now), text.spokenDetail(showsFormat: true, now: now), text.sizesLabel, text.copyAgainHelp,
+        ] {
             #expect(!shown.contains("%") && !shown.contains("percent") && !shown.contains("smaller"), "\(shown)")
         }
         #expect(!text.hasCompare)
+        #expect(text.copyAgainHelp == "Put the image with its metadata removed on the clipboard again")
     }
 }

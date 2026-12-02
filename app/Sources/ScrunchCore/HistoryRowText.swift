@@ -37,6 +37,13 @@ public struct HistoryRowText: Sendable {
         return ResultCapsule(.replaced(before: entry.originalSize, after: entry.optimizedSize))?.accessibilityLabel ?? ""
     }
 
+    /// Copy Again's tooltip. An HDR entry is no smaller, so it does not say "smaller".
+    public var copyAgainHelp: String {
+        entry.hdr == nil
+            ? "Put the smaller image on the clipboard again"
+            : "Put the image with its metadata removed on the clipboard again"
+    }
+
     /// Compare shows the two images side by side to judge a lossy change. An HDR entry's images
     /// have the same pixels, only metadata differs, and Compare shows decoded pixels, which do
     /// not show the HDR: both sides would look the same. So an HDR entry has no Compare.
