@@ -149,7 +149,7 @@ struct OnboardingView: View {
 
     private var welcome: some View {
         VStack(spacing: 10) {
-            Image(nsImage: NSApp.applicationIconImage)
+            Image(nsImage: AppIcon.image())
                 .resizable()
                 .frame(width: 92, height: 92)
                 .accessibilityHidden(true)
