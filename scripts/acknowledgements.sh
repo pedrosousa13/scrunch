@@ -43,13 +43,20 @@ license_file() {
   printf '\n```\n\n'
 }
 
+# The Zlib copyright lines in licenses.hbs (its mozjpeg-sys block) are copied from the vendored
+# mozjpeg SIMD sources the Apple Silicon build compiles (#12). Fail if one of them is not there
+# any more, for example after a mozjpeg-sys upgrade. A holder that an upgrade adds is not caught:
+# re-read the headers of vendor/simd/arm and vendor/simd/jsimd.h when mozjpeg-sys changes.
+check_zlib_notices() {
+  local simd="$1/vendor/simd" line
+  while IFS= read -r line; do
+    grep -rqF -- "$line" "$simd/arm" "$simd/jsimd.h" \
+      || { echo "licenses.hbs: '$line' is not in the mozjpeg-sys sources; update the Zlib copyright lines" >&2; exit 1; }
+  done < <(sed -n '/crate.name "mozjpeg-sys"/,/{{\/if}}/p' "$dir/licenses.hbs" | grep '^Copyright')
+}
+
 mozjpeg="$(crate_dir mozjpeg-sys)"
-# The Zlib copyright lines in licenses.hbs are copied from the vendored mozjpeg SIMD sources (#12).
-# Fail if one of them is not there any more, for example after a mozjpeg-sys upgrade.
-while IFS= read -r line; do
-  grep -rqF -- "$line" "$mozjpeg/vendor/simd" \
-    || { echo "licenses.hbs: '$line' is not in the mozjpeg-sys sources; update the Zlib copyright lines" >&2; exit 1; }
-done < <(grep '^Copyright' "$dir/licenses.hbs")
+check_zlib_notices "$mozjpeg"
 libdeflate="$(crate_dir libdeflate-sys)/libdeflate"
 libdeflate_version="$(sed -n 's/^#define LIBDEFLATE_VERSION_STRING[[:space:]]*"\(.*\)"/\1/p' "$libdeflate/libdeflate.h")"
 libwebp="$(crate_dir libwebp-sys)/vendor"
