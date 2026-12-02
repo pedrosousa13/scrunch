@@ -5,8 +5,9 @@
 # checks both lockfiles (Cargo.lock and engine/fuzz/Cargo.lock) against the RustSec
 # advisories, bans and sources in deny.toml, builds the engine and the app, runs Rust and Swift
 # tests, proves that a badly signed update is rejected, runs the integration tests against the
-# real decoder helper, and checks entitlements. Last, the Timing step runs the tests that depend on a budget or timeout, once
-# the machine is not busy (scripts/timing-step.sh; SCRUNCH_SKIP_TIMING=1 skips it).
+# real decoder helper, and checks entitlements. Last, the Timing step runs the tests that
+# depend on a budget or timeout, once the machine is not busy (scripts/timing-step.sh;
+# SCRUNCH_SKIP_TIMING=1 skips it).
 #
 # Every step runs, even after one fails. The summary at the end lists each step's result; the
 # exit status is non-zero if any step failed, or if the machine was too busy to time.
