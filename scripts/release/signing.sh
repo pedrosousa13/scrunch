@@ -15,24 +15,29 @@ is_main_executable() {
 
 # signed_code <app>: prints, NUL-separated, everything release.sh signs in the app: every
 # nested bundle (*.xpc, *.app, *.appex, *.framework, *.bundle, *.plugin), every Mach-O file
-# that is not a bundle's main executable (Sparkle's Autoupdate, a framework's binary), then the
-# app itself. find -depth lists a directory's contents before the directory, so nested code
-# comes before the bundle that seals it. The signing loop and the signature check both read
-# this list, so nothing can be signed and left unchecked.
+# that is not a bundle's main executable (Sparkle's Autoupdate, a framework's binary, a dylib),
+# then the app itself. find -depth lists a directory's contents before the directory, so nested
+# code comes before the bundle that seals it. The signing loop and the signature check both read
+# this list, so nothing can be signed and left unchecked. Fails if find or file fails, so a
+# caller that saves the list before reading it never works from a short one.
 signed_code() {
-  local app="$1" path
-  while IFS= read -r -d '' path; do
+  local app="$1" path kind pipe
+  find "$app/Contents" -depth -print0 | while IFS= read -r -d '' path; do
     case "$path" in
       *.xpc | *.app | *.appex | *.framework | *.bundle | *.plugin)
-        [[ -d "$path" && ! -L "$path" ]] && printf '%s\0' "$path" ;;
+        if [[ -d "$path" && ! -L "$path" ]]; then printf '%s\0' "$path"; fi ;;
       *)
-        if [[ -f "$path" && ! -L "$path" ]] && [[ "$(file -b "$path")" == *Mach-O* ]] \
-          && ! is_main_executable "$path"; then
-          printf '%s\0' "$path"
+        if [[ -f "$path" && ! -L "$path" ]]; then
+          kind="$(file -b "$path")" || exit 1
+          if [[ "$kind" == *Mach-O* ]] && ! is_main_executable "$path"; then
+            printf '%s\0' "$path"
+          fi
         fi
         ;;
     esac
-  done < <(find "$app/Contents" -depth -print0)
+  done
+  pipe=("${PIPESTATUS[@]}")
+  [[ ${pipe[0]} -eq 0 && ${pipe[1]} -eq 0 ]] || return 1
   printf '%s\0' "$app"
 }
 
@@ -40,20 +45,20 @@ signed_code() {
 # the signature that output describes, and fails if there is any: no Developer ID Application
 # authority, no secure timestamp, no hardened runtime.
 signature_details_problems() {
-  local path="$1" details="$2" ok=0
+  local path="$1" details="$2" status=0
   if ! grep -q "^Authority=Developer ID Application: " <<<"$details"; then
     echo "$path is not signed by a Developer ID Application certificate"
-    ok=1
+    status=1
   fi
   if ! grep -q "^Timestamp=" <<<"$details"; then
     echo "$path has no secure timestamp"
-    ok=1
+    status=1
   fi
   if ! grep -q "flags=.*runtime" <<<"$details"; then
     echo "$path lacks the hardened runtime"
-    ok=1
+    status=1
   fi
-  return $ok
+  return $status
 }
 
 # signature_problems <path>: signature_details_problems on the path's codesign -dvv output.
@@ -86,7 +91,8 @@ def expand(value):
     if isinstance(value, dict):
         return {key: expand(item) for key, item in value.items()}
     return value
-entitlements = expand(plistlib.load(open(source, "rb")))
+with open(source, "rb") as f:
+    entitlements = expand(plistlib.load(f))
 with open(destination, "wb") as out:
     plistlib.dump(entitlements, out)
 ' "$1" "$2" "$3"

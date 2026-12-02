@@ -182,7 +182,10 @@ bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Conten
 app_entitlements="$out/Scrunch.entitlements"
 expand_entitlements app/Scrunch/Scrunch.entitlements "$bundle_id" "$app_entitlements" \
   || die "cannot expand the app's entitlements for $bundle_id"
-# signed_code lists the app last, after everything nested in it.
+# signed_code lists the app last, after everything nested in it. Saved once, so a failure to
+# list stops the release and both loops below read the same list.
+signed_list="$out/signed-code"
+signed_code "$app" >"$signed_list" || die "cannot list the code to sign in $app"
 while IFS= read -r -d '' path; do
   case "$path" in
     "$app")
@@ -196,7 +199,7 @@ while IFS= read -r -d '' path; do
     *)
       sign "$path" ;;
   esac
-done < <(signed_code "$app")
+done <"$signed_list"
 
 step "Check the signature"
 codesign --verify --deep --strict --verbose=2 "$app"
@@ -204,7 +207,7 @@ codesign --verify --deep --strict --verbose=2 "$app"
 # hardened runtime (#25).
 while IFS= read -r -d '' code; do
   problems="$(signature_problems "$code")" || die "$problems"
-done < <(signed_code "$app")
+done <"$signed_list"
 scripts/check-entitlements.sh --release "$app"
 scripts/check-engine-isolation.sh "$app"
 

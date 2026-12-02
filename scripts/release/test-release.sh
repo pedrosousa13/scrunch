@@ -296,15 +296,23 @@ else
   flunk "signed_code listed: $listed"
 fi
 if [[ "$(tail -n1 <<<"$listed")" == Fake.app ]]; then pass "the app is signed last"; else flunk "the app is not last: $listed"; fi
+if signed_code "$tmp/signed-code/Missing.app" >/dev/null 2>&1; then
+  flunk "signed_code succeeds on an app that is not there"
+else
+  pass "signed_code fails when it cannot list the app's contents"
+fi
 inside_out=1
 while IFS= read -r path; do
   # Nothing inside a path may come after it.
-  if sed -n "\|^$path\$|,\$p" <<<"$listed" | tail -n +2 | grep -q "^$path/"; then inside_out=0; fi
+  # Fixed strings, not regexes: ENVIRON, unlike awk -v, takes the path as written.
+  if P="$path" awk 'found && index($0, ENVIRON["P"] "/") == 1 { bad = 1 }
+    $0 == ENVIRON["P"] { found = 1 } END { exit !bad }' <<<"$listed"; then inside_out=0; fi
 done <<<"$listed"
 if [[ $inside_out -eq 1 ]]; then pass "nested code comes before the bundle that seals it"; else flunk "not inside out: $listed"; fi
-if [[ "$(grep -cF 'done < <(signed_code "$app")' scripts/release.sh)" -eq 2 ]] \
+if grep -qF 'signed_code "$app" >"$signed_list" || die' scripts/release.sh \
+  && [[ "$(grep -cxF 'done <"$signed_list"' scripts/release.sh)" -eq 2 ]] \
   && ! grep -qE '^[^#]*find .*\$app' scripts/release.sh; then
-  pass "release.sh signs and checks the same list: both loops read signed_code, neither runs find"
+  pass "release.sh signs and checks the same list: both loops read one saved signed_code list, neither runs find"
 else
   flunk "release.sh does not both sign and check what signed_code lists"
 fi

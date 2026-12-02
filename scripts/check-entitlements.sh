@@ -13,12 +13,14 @@
 # off part of the hardened runtime, and nothing in the app needs one.
 # Usage: check-entitlements.sh [--release] [Scrunch.app]
 #   With no app, checks the entitlements files in the source tree.
-#   With an app, checks the signed app, the helper and every other bundle or executable in it.
+#   With an app, checks the signed app, the helper and every other bundle or Mach-O in it.
 #   --release: signed mode, for a Developer ID release build. Also fails on get-task-allow in
-#              any bundle or executable, the app included.
+#              any bundle or Mach-O, the app included.
 # scripts/test-check-entitlements.sh tests it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=scripts/release/signing.sh
+source scripts/release/signing.sh
 
 release=0
 args=()
@@ -33,7 +35,8 @@ done
 
 fail=0
 plist="$(mktemp)"
-trap 'rm -f "$plist"' EXIT
+list="$(mktemp)"
+trap 'rm -f "$plist" "$list"' EXIT
 
 # Prints the entitlement keys of an .entitlements file or a signed bundle, one per line; then
 # "true=<key>" for each key whose value is true, and "mach-lookup=<name>" for each Mach lookup
@@ -122,6 +125,12 @@ app_check() {
         ok=0
       fi
     done < <(sed -n 's/^mach-lookup=//p' <<<"$all")
+    while read -r name; do
+      if [[ -n "$name" ]]; then
+        echo "FAIL: $target: $mach: $name is listed more than once"
+        ok=0
+      fi
+    done < <(sed -n 's/^mach-lookup=//p' <<<"$all" | sort | uniq -d)
     for name in "$id-spks" "$id-spki"; do
       if ! grep -qxF "mach-lookup=$name" <<<"$all"; then
         echo "FAIL: $target: $mach: $name is missing"
@@ -187,19 +196,19 @@ else
     echo "FAIL: $downloader: missing; Sparkle must download updates in its downloader service"
     fail=1
   fi
-  # Every other bundle, and every executable outside a bundle's MacOS folder (Sparkle's
-  # Autoupdate): no network or cs.* key, and in signed mode no get-task-allow. The app, the
-  # helper and the downloader are checked above.
+  # Every other bundle and every Mach-O that release.sh signs (signed_code: frameworks, dylibs,
+  # Sparkle's Autoupdate): no network or cs.* key, and in signed mode no get-task-allow. A main
+  # executable is checked with its bundle. The app, the helper and the downloader are checked
+  # above.
+  if ! signed_code "$app" >"$list"; then
+    echo "FAIL: $app: cannot list the code in it"
+    fail=1
+  fi
   while IFS= read -r -d '' path; do
     case "$path" in
-      "$downloader" | "$downloader"/* | "$app/Contents/XPCServices/ScrunchDecoder.xpc") continue ;;
-      */Contents/MacOS/*) continue ;;
+      "$app" | "$downloader" | "$downloader"/* | "$app/Contents/XPCServices/ScrunchDecoder.xpc") continue ;;
     esac
-    if [[ -d "$path" ]]; then
-      forbidden "$path"
-    elif [[ -f "$path" && ! -L "$path" && "$(file -b "$path")" == *Mach-O*executable* ]]; then
-      forbidden "$path"
-    fi
-  done < <(find "$app/Contents" \( -name '*.app' -o -name '*.xpc' -o -name '*.appex' -o -type f \) -print0)
+    forbidden "$path"
+  done <"$list"
 fi
 exit $fail

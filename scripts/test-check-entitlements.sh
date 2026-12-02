@@ -112,7 +112,14 @@ EOF
   ln -s B "$framework/Versions/Current"
   ln -s Versions/Current/Sparkle "$framework/Sparkle"
   ln -s Versions/Current/Resources "$framework/Resources"
-  codesign --force --sign - "$framework" 2>/dev/null
+  if [[ -n "${FRAMEWORK-}" ]]; then
+    entitlements "$tmp/Sparkle.entitlements" $FRAMEWORK
+    codesign --force --sign - --entitlements "$tmp/Sparkle.entitlements" "$framework" 2>/dev/null
+  else
+    codesign --force --sign - "$framework" 2>/dev/null
+  fi
+  # A loadable bundle, which no find for *.app, *.xpc or *.appex would see.
+  bundle "$root/Contents/PlugIns/Extra.bundle" Extra ${BUNDLE-}
   bundle "$root" Scrunch ${APP-$good_app}
   echo "$root"
 }
@@ -172,6 +179,8 @@ done
 fails "app with a third Mach lookup name" "Scrunch.app: $mach: test.Scrunch-other must not be present" \
   "$(APP="$sandbox $user_selected $mach=$spks,$spki,test.Scrunch-other" app mach-third)"
 other_id_app="$(APP="$sandbox $user_selected $mach=other.app-spks,$spki" app mach-other)"
+fails "app with a Mach lookup name listed twice" "Scrunch.app: $mach: $spks is listed more than once" \
+  "$(APP="$sandbox $user_selected $mach=$spks,$spks,$spki" app mach-twice)"
 fails "app with a Mach lookup name for another bundle id" \
   "Scrunch.app: $mach: other.app-spks must not be present" "$other_id_app"
 fails "app with a Mach lookup name for another bundle id: the right name is missing" \
@@ -201,6 +210,12 @@ CHECK_OPTIONS=--release fails "cs.* key on Sparkle's Updater.app" "Updater.app: 
   "$(UPDATER="$library_validation" app release-updater-cs)"
 CHECK_OPTIONS=--release fails "cs.* key on Sparkle's Autoupdate" "Autoupdate: $library_validation must not be present" \
   "$(AUTOUPDATE="$library_validation" app release-autoupdate-cs)"
+CHECK_OPTIONS=--release fails "cs.* key on Sparkle.framework" "Sparkle.framework: $library_validation must not be present" \
+  "$(FRAMEWORK="$library_validation" app release-framework-cs)"
+CHECK_OPTIONS=--release fails "cs.* key on a loadable bundle" "Extra.bundle: $library_validation must not be present" \
+  "$(BUNDLE="$library_validation" app release-bundle-cs)"
+CHECK_OPTIONS=--release fails "get-task-allow on a loadable bundle" "Extra.bundle: $get_task_allow must not be present" \
+  "$(BUNDLE="$get_task_allow" app release-bundle-gta)"
 CHECK_OPTIONS=--release fails "get-task-allow on Sparkle's Autoupdate" "Autoupdate: $get_task_allow must not be present" \
   "$(AUTOUPDATE="$get_task_allow" app release-autoupdate-gta)"
 
