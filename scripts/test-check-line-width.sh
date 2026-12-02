@@ -118,6 +118,17 @@ add Sources/D.swift "struct D {}"
 expect pass "long lines already at the base"
 
 new_repo
+git -C "$repo" checkout -q main
+add docs/old.md "$long_prose" "short"
+git -C "$repo" update-ref refs/remotes/origin/main HEAD
+git -C "$repo" checkout -q -b branch3
+git -C "$repo" mv docs/old.md docs/new.md
+git -C "$repo" commit -q -m "rename"
+expect pass "a renamed file with long lines already at the base"
+add docs/new.md "$long_prose"
+expect fail "a long line added to a renamed file" "docs/new.md:3 (110 chars)"
+
+new_repo
 git -C "$repo" checkout -q --orphan unrelated
 git -C "$repo" commit -q --allow-empty -m unrelated
 git -C "$repo" update-ref refs/remotes/origin/main HEAD

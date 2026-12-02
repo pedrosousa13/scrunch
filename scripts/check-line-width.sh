@@ -24,8 +24,8 @@ cd "$(git rev-parse --show-toplevel)"
 # The added lines of each file, as "<file>\t<line number>", from the hunk headers of a diff
 # with no context.
 added_lines() {
-  git -c core.quotePath=false diff --no-ext-diff --no-color --no-renames --src-prefix=a/ \
-    --dst-prefix=b/ -U0 --diff-filter=AM "$merge_base" -- \
+  git -c core.quotePath=false diff --no-ext-diff --no-color -M --src-prefix=a/ \
+    --dst-prefix=b/ -U0 --diff-filter=AMR "$merge_base" -- \
     '*.swift' '*.rs' '*.sh' '*.md' |
     perl -ne '
       if (m{^\+\+\+ b/(.*)$}) { $file = $1; next }
