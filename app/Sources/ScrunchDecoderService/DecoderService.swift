@@ -13,23 +13,30 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     private let watchdog: Duration
     private let budgetLimit: Duration
     private let onOverrun: @Sendable () -> Void
+    private let search: Search
     /// The `optimize` searches running now, and the cancels that came first, for
     /// `cancelOptimize` (#28, #42).
     private let searches = Searches()
+
+    /// The engine call an `optimize` request makes.
+    public typealias Search = @Sendable (Data, OptimizeOptions, Cancellation) throws -> OptimizeResult
 
     /// - Parameters:
     ///   - watchdog: how long a request may run before the helper exits.
     ///   - budgetLimit: the most budget an `optimize` request gets, whatever it asks for; the
     ///     watchdog allows for no more. Tests raise both so a search outlasts any delay.
     ///   - onOverrun: called when a request runs past `watchdog`; exits the helper.
+    ///   - search: the engine's search. Tests replace it to hold a search in the engine.
     public init(
         watchdog: Duration = DecoderHelper.watchdogTimeout,
         budgetLimit: Duration = DecoderHelper.optimizerBudget,
-        onOverrun: @escaping @Sendable () -> Void = { _exit(EXIT_FAILURE) }
+        onOverrun: @escaping @Sendable () -> Void = { _exit(EXIT_FAILURE) },
+        search: @escaping Search = { try optimizeCancellable(input: $0, options: $1, cancellation: $2) }
     ) {
         self.watchdog = watchdog
         self.budgetLimit = budgetLimit
         self.onOverrun = onOverrun
+        self.search = search
     }
 
     /// Sets up a connection accepted by the helper's listener to serve `exported`.
@@ -47,25 +54,24 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             return reply(nil, false, nil, "unknown quality preset \(quality)")
         }
         let reply = OptimizeReply(reply)
-        // Waits while a cancelled search is still in the engine, before this request's watchdog
-        // starts: that search's own watchdog bounds the wait (#42).
-        let arrived = ContinuousClock.now
-        guard let cancellation = searches.start(id, reply) else { return reply.outOfTime() }
+        // Waits while two cancelled searches are still in the engine, before this request's
+        // watchdog starts: their own watchdogs bound the wait (#11, #42).
+        guard let (cancellation, waited) = searches.start(id, reply) else { return reply.outOfTime() }
         defer { searches.end(id) }
-        // The app's timeout runs from when it sent the request, so the wait comes off the
+        // The app's timeout runs from when it sent the request, so any wait comes off the
         // budget, and the request still ends within the budget plus the last step. With nothing
         // left the engine searches nothing, but still removes the metadata the policy removes.
-        let waited = Int((ContinuousClock.now - arrived) / .milliseconds(1))
+        let waitedMilliseconds = Int(waited / .milliseconds(1))
         watched {
             do {
                 // Never more than the watchdog allows for.
                 let most = Int(budgetLimit / .milliseconds(1))
-                let budget = UInt64(max(min(budgetMilliseconds, most) - waited, 0))
+                let budget = UInt64(max(min(budgetMilliseconds, most) - waitedMilliseconds, 0))
                 let options = OptimizeOptions(
                     quality: preset.engineQuality, timeBudgetMs: budget,
                     metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
                 )
-                Self.reply(try optimizeCancellable(input: image, options: options, cancellation: cancellation), reply.send)
+                Self.reply(try search(image, options, cancellation), reply.send)
             } catch {
                 reply.send(nil, false, nil, Self.message(error))
             }
@@ -74,7 +80,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     public func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) {
         // Answered now: the engine returns only after the step it is in, which can take a second.
-        // Until then the search stays under the watchdog, in `optimize` (#42).
+        // Until then the search stays under the watchdog, in `optimize` (#42), and a new search
+        // may enter the engine beside it (#11).
         searches.cancel(id)?.outOfTime()
         reply()
     }
@@ -204,9 +211,12 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 /// The `optimize` searches of one helper process, by request ID.
 ///
 /// A cancelled search is answered at once, but its engine call ends only after the step it is
-/// in, up to a second or more later. So that cancelled steps never pile up when copies come fast,
-/// a search does not enter the engine while a cancelled one is still there (#42). The fast tier
-/// never waits here.
+/// in: an oxipng compression runs to its end, up to a second or more later. A new search does
+/// not wait for that one to drain: it enters the engine at once, with all of its budget (#11).
+/// So that cancelled steps never pile up when copies come fast, it waits only while two
+/// cancelled searches are still in the engine, as when the search beside a draining one is
+/// cancelled too: a search enters only beside at most one draining (#42). The fast tier never
+/// waits here.
 private final class Searches: @unchecked Sendable {
     /// How many cancels to keep for requests that have not arrived. A cancel is kept until its
     /// request arrives, so this holds only the cancels that came after their request ended or
@@ -227,11 +237,14 @@ private final class Searches: @unchecked Sendable {
     private var earlyCancels: [UUID] = []
     /// Cancelled searches whose engine call has not returned yet.
     private var leaving: Set<UUID> = []
+    /// How many cancelled searches a search may enter the engine beside.
+    static let drainingKept = 1
 
-    /// A request starts: waits until no cancelled search is in the engine, then returns the
-    /// cancellation for its engine call; or nil when it was cancelled first, before it arrived
-    /// or while it waited.
-    func start(_ id: UUID, _ reply: OptimizeReply) -> Cancellation? {
+    /// A request starts: waits while more than `drainingKept` cancelled searches are in the
+    /// engine, then returns the cancellation for its engine call and how long it waited (zero
+    /// when it did not); or nil when it was cancelled first, before it arrived or while it
+    /// waited.
+    func start(_ id: UUID, _ reply: OptimizeReply) -> (Cancellation, Duration)? {
         condition.withLock {
             if let index = earlyCancels.firstIndex(of: id) {
                 earlyCancels.remove(at: index)
@@ -239,10 +252,15 @@ private final class Searches: @unchecked Sendable {
             }
             let cancellation = Cancellation()
             running[id] = Search(cancellation: cancellation, reply: reply)
-            while !leaving.isEmpty, running[id] != nil { condition.wait() }
+            var waited = Duration.zero
+            if leaving.count > Self.drainingKept {
+                let arrived = ContinuousClock.now
+                while leaving.count > Self.drainingKept, running[id] != nil { condition.wait() }
+                waited = ContinuousClock.now - arrived
+            }
             guard running[id] != nil else { return nil }
             running[id]?.inEngine = true
-            return cancellation
+            return (cancellation, waited)
         }
     }
 

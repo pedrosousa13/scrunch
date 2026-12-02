@@ -98,9 +98,9 @@ import Testing
         #expect(await Self.optimize(Fixture.compressible, id: cancelled, on: service).1 == UnchangedReason.outOfTime.rawValue)
     }
 
-    /// At most one cancelled step runs on at a time, however fast copies come: a new search
-    /// waits until the cancelled one has left the engine (#42). Returns the later search's
-    /// reply: the result, the unchanged reason and the error.
+    /// A search right after a cancelled one, while the cancelled one's compression runs on in
+    /// the engine (#11). Returns the later search's reply: the result, the unchanged reason and
+    /// the error.
     static func searchAfterACancelledSearch() async throws -> (Data?, String?, String?) {
         let service = DecoderService()
         let (image, id) = (Fixture.noise, UUID())
@@ -119,8 +119,122 @@ import Testing
 
         let later = await Self.optimize(Fixture.compressible, on: service)
 
-        #expect(left.value == 1)
+        // The later search did not wait for the cancelled one to leave the engine.
+        #expect(left.value == 0)
         return later
+    }
+
+    /// An engine for `DecoderService` whose searches the test holds in the engine until it lets
+    /// them go. It records each search's budget, and answers every search with its input,
+    /// unchanged.
+    final class HeldEngine: @unchecked Sendable {
+        private let lock = NSLock()
+        private var gates: [Data: DispatchSemaphore] = [:]
+        private var budgets: [Data: UInt64] = [:]
+
+        /// Searches of `image` stay in the engine until `release(image)`.
+        func hold(_ image: Data) { lock.withLock { gates[image] = DispatchSemaphore(value: 0) } }
+
+        func release(_ image: Data) { lock.withLock { gates[image] }?.signal() }
+
+        /// The budget a search of `image` entered the engine with; nil until one entered.
+        func budget(of image: Data) -> UInt64? { lock.withLock { budgets[image] } }
+
+        func search(_ image: Data, _ options: OptimizeOptions, _: Cancellation) -> OptimizeResult {
+            let gate = lock.withLock {
+                budgets[image] = options.timeBudgetMs
+                return gates[image]
+            }
+            gate?.wait()
+            let report = OptimizeReport(
+                inputSize: UInt64(image.count), outputSize: UInt64(image.count), format: .png, score: 100,
+                changed: false, unchangedReason: .alreadyOptimal, content: nil)
+            return OptimizeResult(bytes: image, report: report, transparent: false)
+        }
+
+        /// Waits until a search of `image` is in the engine, for up to 10 s. False if none came.
+        func untilEntered(_ image: Data) async throws -> Bool {
+            let giveUp = ContinuousClock.now + .seconds(10)
+            while budget(of: image) == nil {
+                guard ContinuousClock.now < giveUp else { return false }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            return true
+        }
+    }
+
+    /// A service over `engine`, whose watchdog outlasts any search the test holds.
+    static func service(over engine: HeldEngine) -> DecoderService {
+        DecoderService(watchdog: .seconds(60), search: engine.search)
+    }
+
+    /// Distinct images, to tell the held engine's searches apart.
+    static func image(_ name: String) -> Data { Data(name.utf8) }
+
+    /// Starts a search of `image` on `service` that `engine` holds, waits until it is in the
+    /// engine, then cancels it. Returns its reply.
+    static func cancelAHeldSearch(_ image: Data, id: UUID = UUID(), engine: HeldEngine, on service: DecoderService)
+        async throws -> (Data?, String?, String?)
+    {
+        engine.hold(image)
+        async let search = Self.optimize(image, id: id, on: service)
+        try #require(try await engine.untilEntered(image))
+        await Self.cancel(id, on: service)
+        return await search
+    }
+
+    /// A later search enters the engine while a cancelled one drains there (#11), with all of
+    /// its budget.
+    @Test func aSearchDoesNotWaitForACancelledSearchToLeaveTheEngine() async throws {
+        let engine = HeldEngine()
+        let service = Self.service(over: engine)
+        let (cancelled, later) = (Self.image("cancelled"), Self.image("later"))
+        #expect(try await Self.cancelAHeldSearch(cancelled, engine: engine, on: service).1 == UnchangedReason.outOfTime.rawValue)
+
+        let laterSearch = Task { await Self.optimize(later, budget: .milliseconds(800), on: service) }
+        let entered = try await engine.untilEntered(later)
+        engine.release(cancelled)
+        _ = await laterSearch.value
+
+        #expect(entered)
+        #expect(engine.budget(of: later) == 800)
+    }
+
+    /// Two searches cancelled while in the engine, then a third: it enters only once one of the
+    /// two has left, so that no more than one cancelled search drains beside a search (#11).
+    /// The time it waited comes off its budget, as the app's request timeout runs from when it
+    /// sent the request (#42). Returns the engine, the third search's image and whether it
+    /// entered the engine while both cancelled searches were still there.
+    static func searchWhileTwoCancelledSearchesDrain(
+        budget: Duration, waiting wait: Duration
+    ) async throws -> (HeldEngine, Data, Bool) {
+        let engine = HeldEngine()
+        let service = Self.service(over: engine)
+        let (first, second, third) = (Self.image("first"), Self.image("second"), Self.image("third"))
+        _ = try await Self.cancelAHeldSearch(first, engine: engine, on: service)
+        _ = try await Self.cancelAHeldSearch(second, engine: engine, on: service)
+
+        let thirdSearch = Task { await Self.optimize(third, budget: budget, on: service) }
+        try await Task.sleep(for: wait)
+        let enteredEarly = engine.budget(of: third) != nil
+        engine.release(first)
+        #expect(try await engine.untilEntered(third))
+        _ = await thirdSearch.value
+        engine.release(second)
+        return (engine, third, enteredEarly)
+    }
+
+    @Test func aSearchWaitsWhileTwoCancelledSearchesAreInTheEngine() async throws {
+        let (_, _, enteredEarly) = try await Self.searchWhileTwoCancelledSearchesDrain(
+            budget: .seconds(1), waiting: .milliseconds(100))
+        #expect(!enteredEarly)
+    }
+
+    @Test func theWaitForACancelledSearchComesOffTheBudget() async throws {
+        let (engine, third, _) = try await Self.searchWhileTwoCancelledSearchesDrain(
+            budget: .seconds(1), waiting: .milliseconds(300))
+        let budget = try #require(engine.budget(of: third))
+        #expect(budget <= 700)
     }
 
     /// The engine lets the first step of a kind end up to its slack past the budget (#40); the
@@ -215,50 +329,17 @@ import Testing
         #expect(data.map { $0.count < Fixture.compressible.count } == true)
     }
 
-    /// The cancelled search must still be in the engine when the later one arrives: the cancel
-    /// lands 250 ms in, during a compression of about 1.2 s.
-    @Test func aSearchWaitsUntilACancelledSearchHasLeftTheEngine() async throws {
-        let (data, reason, error) = try await DecoderServiceTests.searchAfterACancelledSearch()
-        // The wait comes off its budget, so how much time the later search has left depends on
-        // the machine: it ends with a smaller image, or out of time, and never fails.
+    /// The cancel lands 250 ms in, during a compression of about a second. The later search does
+    /// not wait for it, so it has its whole budget and finds a smaller image on every run (#11).
+    @Test func aSearchAfterACancelledSearchFindsASmallerImage() async throws {
+        let (data, _, error) = try await DecoderServiceTests.searchAfterACancelledSearch()
         #expect(error == nil)
-        if let data {
-            #expect(data.count < Fixture.compressible.count)
-            #expect(data.starts(with: pngSignature))
-        } else {
-            #expect(reason == UnchangedReason.outOfTime.rawValue)
-        }
+        #expect(data.map { $0.count < Fixture.compressible.count } == true)
+        #expect(data?.starts(with: pngSignature) == true)
     }
 
     @Test func aCancelThatArrivesBeforeItsSearchEndsItWithoutSearching() async {
         // Uncancelled, the search runs the whole budget; this one does not start.
         #expect(await DecoderServiceTests.cancelASearchBeforeItArrives() < DecoderHelper.optimizerBudget / 2)
-    }
-
-    /// The wait for a cancelled search counts against the waiting search's budget, as the app's
-    /// request timeout does, so the request still ends within the budget plus the last step
-    /// (#42). Here the wait, about a second, outlasts the whole budget. A timing test: on a busy
-    /// Mac the cancel can reach the search before its compression starts, and the wait is short.
-    @Test func theWaitForACancelledSearchComesOffTheBudget() async throws {
-        let service = DecoderService()
-        let (image, id) = (Fixture.noise, UUID())
-        async let cancelled = DecoderServiceTests.optimize(image, id: id, quality: .lossless, on: service)
-        // Decoding takes about 0.1 s, then one compression about 1.2 s.
-        try await Task.sleep(for: .milliseconds(250))
-        await DecoderServiceTests.cancel(id, on: service)
-        _ = await cancelled
-
-        let (data, reason, error) = await DecoderServiceTests.optimize(
-            Fixture.compressible, quality: .lossless, budget: .milliseconds(300), on: service)
-
-        #expect(data == nil && error == nil)
-        #expect(reason == UnchangedReason.outOfTime.rawValue)
-    }
-
-    /// The wait for the cancelled search comes off the later one's budget, so the later one
-    /// has a result only when the cancelled step ends well within the budget.
-    @Test func aSearchAfterACancelledSearchStillHasTimeForAResult() async throws {
-        let (later, _, _) = try await DecoderServiceTests.searchAfterACancelledSearch()
-        #expect(later.map { $0.count < Fixture.compressible.count } == true)
     }
 }
