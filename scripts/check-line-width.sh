@@ -21,27 +21,39 @@ if [[ "$merge_base" == "$(git rev-parse HEAD)" ]]; then
 fi
 cd "$(git rev-parse --show-toplevel)"
 
-# The added lines of each file, as "<file>\t<line number>", from the hunk headers of a diff
-# with no context.
+# The added lines of each file, as "<line number>\t<file>\0" records, from the hunk headers of
+# a diff with no context. Git ends a "+++ b/<file>" header with a tab when the name has a space,
+# and quotes the name in C style when it has a quote, a backslash or a control character.
 added_lines() {
   git -c core.quotePath=false diff --no-ext-diff --no-color -M --src-prefix=a/ \
     --dst-prefix=b/ -U0 --diff-filter=AMR "$merge_base" -- \
     '*.swift' '*.rs' '*.sh' '*.md' |
     perl -ne '
-      if (m{^\+\+\+ b/(.*)$}) { $file = $1; next }
+      BEGIN { %esc = (a => "\a", b => "\b", t => "\t", n => "\n", v => "\013", f => "\f",
+                      r => "\r", "\"" => "\"", "\\" => "\\") }
+      if (/^diff --git /) { undef $file; next }
+      if (/^\+\+\+ "b\/(.*)"$/) {
+        ($file = $1) =~ s{\\([0-7]{3}|.)}{length $1 == 3 ? chr oct $1 : $esc{$1}}ge;
+        next;
+      }
+      if (/^\+\+\+ b\/(.*?)\t?$/) { $file = $1; next }
+      if (/^\+\+\+ /) { die "Line width: cannot read the file name in: $_" }
       if (/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/) {
+        die "Line width: a diff hunk has no file name\n" unless defined $file;
         my ($start, $count) = ($1, defined $2 ? $2 : 1);
-        print "$file\t$_\n" for $start .. $start + $count - 1;
+        print "$_\t$file\0" for $start .. $start + $count - 1;
       }'
 }
 
-# Reads "<file>\t<line number>" lines and prints "<file>:<line> (N chars)" for each one that is
-# too long and checked.
+# Reads "<line number>\t<file>\0" records and prints "<file>:<line> (N chars)" for each one
+# that is too long and checked.
 too_long() {
   perl -CSD -e '
     my $limit = shift;
     my %added;
-    while (<STDIN>) { chomp; my ($f, $n) = split /\t/; $added{$f}{$n} = 1 }
+    local $/ = "\0";
+    while (<STDIN>) { chomp; my ($n, $f) = split /\t/, $_, 2; $added{$f}{$n} = 1 }
+    $/ = "\n";
     for my $file (sort keys %added) {
       my $markdown = $file =~ /\.md$/;
       my $fence = "";    # The open code fence of a .md file, such as ``` or ~~~~.

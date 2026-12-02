@@ -87,6 +87,18 @@ new_repo
 add docs/a.md "# Title" "" "$long_prose"
 expect fail "long added Markdown line" "docs/a.md:3 (110 chars)"
 
+new_repo
+add "docs/sp ace.md" "$long_prose"
+expect fail "a long line in a file name with a space" "docs/sp ace.md:1 (110 chars)"
+
+new_repo
+add docs/a.md "short"
+add 'docs/q"uote.md' "$long_prose"
+add 'docs/back\slash.md' "short" "$long_prose"
+add "docs/tab"$'\t'"name.md" "$long_prose"
+expect fail "long lines in file names that git quotes" 'docs/q"uote.md:1 (110 chars)' \
+  'docs/back\slash.md:2 (110 chars)' "docs/tab"$'\t'"name.md:1 (110 chars)"
+
 url="https://github.com/pedrosousa13/scrunch/blob/main/docs/agents/loop-environment.md#checks-under-load-and-timing"
 new_repo
 add docs/b.md "See [the checks]($url)." "- $url"
