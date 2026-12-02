@@ -72,8 +72,7 @@ machine's speed fail under load. `scripts/test.sh` keeps them apart (#6):
   the load was high after it. The exit status is non-zero, but it is not a test failure. Re-run
   Timing later; it is not a Park. `Timing: failed` means a group failed twice at a low load.
 - CI sets `SCRUNCH_SKIP_TIMING=1`: Timing reports `skipped (CI)` and does not fail.
-- Implementers do not run the full suite; the Landing gate runs it once. Their checks are in
-  the template under "Implementer brief" below.
+- Implementer checks: see "Implementer brief" below.
 - `scripts/typecheck.sh`, `scripts/test.sh` and `scripts/release.sh` all rebuild
   `app/Frameworks` through `scripts/build-engine.sh`, which takes the lock
   `build/.engine.lock` (#8). They can run at once in the same checkout: a second run prints
@@ -91,16 +90,18 @@ full suite twice (#55).
 You are the implementer for issue #<n> on pedrosousa13/scrunch. Work in <worktree path> on
 the branch `<branch>`, which is already checked out.
 
-Read the brief first: `gh issue view <n> -R pedrosousa13/scrunch --json title,body,comments`.
+Read the issue first: `gh issue view <n> -R pedrosousa13/scrunch --json title,body,comments`.
 
 Agreed seams: <the seams agreed for this issue, and the tests that go through them>.
 
 Checks: run `scripts/typecheck.sh`, plus targeted `swift test --filter <suite>` or
 `cargo test <name>` runs for the code you changed. Never run `scripts/test.sh`: the Landing
-gate runs the full suite once. Do not wait for the load average to drop.
+gate (the review-gated step before the PR merges) runs the full suite once. Do not wait for
+the load average to drop.
 
-Commit to the branch. Each commit message references #<n>. Do not push, do not call the
-tracker, and do not ask the maintainer anything.
+Commit to the branch as the author email under "Author email" above. Each commit message
+references #<n>. Do not push, do not write to the tracker (no comments, labels or state
+changes), and do not ask the maintainer anything.
 
 Return a short report: what changed, and the output of each check you ran.
 ```
