@@ -66,6 +66,14 @@ pub(crate) fn search<R>(
     if !deadline.allows_first(first_step) {
         return (Search::default(), None);
     }
+    // Each encode starts only while the search is not cancelled (#11): an encode cannot be
+    // stopped once it starts.
+    let encode = |quality: u8| {
+        if deadline.stop_if_cancelled() {
+            return None;
+        }
+        encode(quality)
+    };
     let first_mid = min + (max - min).div_ceil(2);
     let (reference, mut encode_time, mut prepared) = if parallel {
         // The first two trials' encodes run alongside the metric's reference side, which takes
@@ -118,6 +126,10 @@ pub(crate) fn search<R>(
                 encoded
             }
         };
+        // Cancelled during the encode, or before it: the trial ends before the metric (#11).
+        if deadline.stop_if_cancelled() {
+            return Trial::OutOfTime(None);
+        }
         let Some(bytes) = encoded else {
             return Trial::EncodeFailed;
         };

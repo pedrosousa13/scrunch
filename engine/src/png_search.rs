@@ -12,7 +12,7 @@ use quantette::deps::palette::Srgb;
 use quantette::dither::FloydSteinberg;
 use quantette::{ImageRef, PaletteSize, Pipeline, QuantizeMethod};
 
-use crate::budget::{Deadline, Step, estimate, timed};
+use crate::budget::{Cancellation, Deadline, Step, estimate, timed};
 use crate::score::Scorer;
 use crate::{
     Candidate, DecodedImage, EngineError, PngFacts, Search, content, decode_png, has_transparency,
@@ -285,10 +285,15 @@ impl Trials {
         deadline: &Deadline,
     ) -> Result<Option<(f64, Quantized)>, EncodeFailed> {
         let quantized = match quantizer {
-            Quantizer::Libimagequant => self.quantize_with_libimagequant(size, dither),
+            Quantizer::Libimagequant => self.quantize_with_libimagequant(size, dither, deadline),
             Quantizer::Quantette => self.quantize_with_quantette(size, dither),
+        };
+        // A cancel stops libimagequant between its stages; then, or after quantette, the trial
+        // ends before the metric (#11).
+        if deadline.stop_if_cancelled() {
+            return Ok(None);
         }
-        .ok_or(EncodeFailed)?;
+        let quantized = quantized.ok_or(EncodeFailed)?;
         let pixels = quantized
             .indices
             .iter()
@@ -303,7 +308,14 @@ impl Trials {
 
     /// libimagequant at its default speed, with no quality floor, so it always returns a
     /// palette of at most `size` colors. Dithering is libimagequant's full Floyd–Steinberg.
-    fn quantize_with_libimagequant(&self, size: u16, dither: bool) -> Option<Quantized> {
+    /// None also when the search was cancelled: libimagequant then stops at its next progress
+    /// report.
+    fn quantize_with_libimagequant(
+        &self,
+        size: u16,
+        dither: bool,
+        deadline: &Deadline,
+    ) -> Option<Quantized> {
         #[cfg(test)]
         hooks::record(Quantizer::Libimagequant);
         #[cfg(test)]
@@ -317,6 +329,8 @@ impl Trials {
         let pixels =
             unsafe { std::slice::from_raw_parts(chunks.as_ptr().cast::<RGBA>(), chunks.len()) };
         let mut attr = imagequant::new();
+        let cancellation = deadline.cancellation();
+        attr.set_progress_callback(move |_| stop_when(&cancellation));
         attr.set_max_colors(u32::from(size)).ok()?;
         attr.set_quality(0, 100).ok()?;
         let mut image = attr
@@ -327,6 +341,8 @@ impl Trials {
             image.add_fixed_color(RGBA::new(0, 0, 0, 0)).ok()?;
         }
         let mut result = attr.quantize(&mut image).ok()?;
+        let cancellation = deadline.cancellation();
+        result.set_progress_callback(move |_| stop_when(&cancellation));
         result
             .set_dithering_level(if dither { 1.0 } else { 0.0 })
             .ok()?;
@@ -360,6 +376,15 @@ impl Trials {
             .map(|c| RGBA::new(c.red, c.green, c.blue, 255))
             .collect();
         Some(Quantized { palette, indices })
+    }
+}
+
+/// libimagequant's answer to a progress report: stop once the search is cancelled.
+fn stop_when(cancellation: &Cancellation) -> imagequant::ControlFlow {
+    if cancellation.is_cancelled() {
+        imagequant::ControlFlow::Break
+    } else {
+        imagequant::ControlFlow::Continue
     }
 }
 
