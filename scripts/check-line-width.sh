@@ -11,6 +11,10 @@ set -euo pipefail
 limit=100
 base="${1:-origin/main}"
 
+if ! git rev-parse --quiet --verify "$base^{commit}" >/dev/null; then
+  echo "Line width: the base ref $base is not a commit in this repo." >&2
+  exit 1
+fi
 if ! merge_base="$(git merge-base "$base" HEAD 2>/dev/null)"; then
   echo "Line width: no merge-base with $base; nothing to check."
   exit 0

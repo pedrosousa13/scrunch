@@ -155,6 +155,12 @@ add Sources/E.swift "// $long_prose"
 expect pass "no merge-base with the base"
 
 new_repo
+add Sources/H.swift "struct H {}"
+base=no-such-ref
+expect fail "a base ref that does not resolve" "no-such-ref"
+base=""
+
+new_repo
 add Sources/F.swift "// $long_prose"
 git -C "$repo" update-ref refs/remotes/origin/main HEAD
 expect pass "HEAD is the base"
