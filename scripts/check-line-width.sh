@@ -61,7 +61,8 @@ too_long() {
         next if $code || !$added{$file}{$.};
         my $len = length $line;
         next if $len <= $limit;
-        next unless $markdown || $line =~ m{^\s*(//|#)};
+        my $comment = $file =~ /\.sh$/ ? qr{^\s*#} : qr{^\s*//};
+        next unless $markdown || $line =~ $comment;
         next if $markdown && $line =~ /^\s*\|/;
         # Mostly a URL: URLs make up at least half of the line.
         my $url = 0;

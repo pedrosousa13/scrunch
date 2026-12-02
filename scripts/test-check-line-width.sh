@@ -79,6 +79,11 @@ add engine/src/b.rs "$long_code"
 expect pass "long added code lines"
 
 new_repo
+add engine/src/c.rs "#[cfg_attr(feature = \"a\", derive($(printf 'Trait, %.0s' {1..15})Debug))]"
+add Sources/G.swift "#if $(printf 'FLAG_A && %.0s' {1..10})FLAG_B"
+expect pass "long Rust attribute and Swift #if lines"
+
+new_repo
 add docs/a.md "# Title" "" "$long_prose"
 expect fail "long added Markdown line" "docs/a.md:3 (110 chars)"
 
