@@ -4,8 +4,10 @@
 #   - Rust crates: cargo-about (MIT OR Apache-2.0, a dev tool only) with the config and templates
 #     in scripts/acknowledgements/. It runs offline and reads only the crate sources in Cargo.lock.
 #   - C and C++ libraries: their license files, copied from the pinned submodules and crates.
-#   - Sparkle (#4): its license file, from the Swift package at the exactVersion pinned in
-#     app/project.yml, which xcodebuild resolves into build/SourcePackages.
+#   - Sparkle (#4): its license file, from the Swift package at the revision pinned in
+#     app/project.yml, which xcodebuild resolves into build/SourcePackages. The script checks the
+#     checkout is that commit and the commit of the tag named in the `# version:` line above it
+#     (#27), and prints that version.
 # Run it again after any dependency or submodule change.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -43,22 +45,42 @@ license_file() {
   printf '\n```\n\n'
 }
 
+# The Zlib copyright lines in licenses.hbs (its mozjpeg-sys block) are copied from the vendored
+# mozjpeg SIMD sources the Apple Silicon build compiles (#12). Fail if one of them is not there
+# any more, for example after a mozjpeg-sys upgrade. A holder that an upgrade adds is not caught:
+# re-read the headers of vendor/simd/arm and vendor/simd/jsimd.h when mozjpeg-sys changes.
+check_zlib_notices() {
+  local simd="$1/vendor/simd" line
+  while IFS= read -r line; do
+    grep -rqF -- "$line" "$simd/arm" "$simd/jsimd.h" \
+      || { echo "licenses.hbs: '$line' is not in the mozjpeg-sys sources; update the Zlib copyright lines" >&2; exit 1; }
+  done < <(sed -n '/crate.name "mozjpeg-sys"/,/{{\/if}}/p' "$dir/licenses.hbs" | grep '^Copyright')
+}
+
 mozjpeg="$(crate_dir mozjpeg-sys)"
+check_zlib_notices "$mozjpeg"
 libdeflate="$(crate_dir libdeflate-sys)/libdeflate"
 libdeflate_version="$(sed -n 's/^#define LIBDEFLATE_VERSION_STRING[[:space:]]*"\(.*\)"/\1/p' "$libdeflate/libdeflate.h")"
 libwebp="$(crate_dir libwebp-sys)/vendor"
 libwebp_version="$(sed -nE 's/^#define ENC_(MAJ|MIN|REV)_VERSION[[:space:]]+([0-9]+).*/\2/p' "$libwebp/src/enc/vp8i_enc.h" | paste -sd. -)"
 rav1e="$(crate_dir rav1e)"
 
-sparkle_version="$(sed -n '/^  Sparkle:/,/exactVersion/s/^[[:space:]]*exactVersion:[[:space:]]*//p' app/project.yml)"
-[[ -n "$sparkle_version" ]] || { echo "no Sparkle exactVersion in app/project.yml" >&2; exit 1; }
+# The Sparkle entry in app/project.yml: its revision (the pin) and its `# version:` line.
+sparkle_entry="$(awk '/^  Sparkle:/ { in_entry = 1; next } in_entry && /^[^ ]|^  [^ ]/ { exit } in_entry' app/project.yml)"
+sparkle_revision="$(sed -nE 's/^[[:space:]]*revision:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' <<<"$sparkle_entry")"
+sparkle_version="$(sed -nE 's/^[[:space:]]*#[[:space:]]*version:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p' <<<"$sparkle_entry")"
+[[ -n "$sparkle_revision" ]] || { echo "no Sparkle revision (a 40-character commit) in app/project.yml" >&2; exit 1; }
+[[ -n "$sparkle_version" ]] || { echo "no Sparkle '# version:' line in app/project.yml" >&2; exit 1; }
 (cd app && xcodegen generate --quiet)
 xcodebuild -resolvePackageDependencies -project app/Scrunch.xcodeproj \
   -clonedSourcePackagesDirPath build/SourcePackages >/dev/null
 sparkle=build/SourcePackages/checkouts/Sparkle
-resolved="$(git -C "$sparkle" describe --tags --exact-match)"
-[[ "$resolved" == "$sparkle_version" ]] \
-  || { echo "Sparkle resolved to $resolved, not $sparkle_version from app/project.yml" >&2; exit 1; }
+resolved="$(git -C "$sparkle" rev-parse HEAD)"
+[[ "$resolved" == "$sparkle_revision" ]] \
+  || { echo "Sparkle resolved to commit $resolved, not the revision $sparkle_revision in app/project.yml" >&2; exit 1; }
+# The version line must name the tag of that commit, or the Version column would be wrong.
+git -C "$sparkle" tag --points-at HEAD | grep -qxF -- "$sparkle_version" \
+  || { echo "Sparkle revision $sparkle_revision in app/project.yml is not the commit of tag $sparkle_version (its '# version:' line); update them together" >&2; exit 1; }
 
 {
   cat <<EOF
@@ -101,7 +123,7 @@ EOF
 
 ### C and C++ libraries
 
-mozjpeg is a fork of libjpeg-turbo, which is based on the IJG's libjpeg. It carries the IJG and libjpeg-turbo terms below. The libjpeg-turbo license and IJG README texts apply to both libjpeg-turbo and mozjpeg.
+mozjpeg is a fork of libjpeg-turbo, which is based on the IJG's libjpeg. It carries the IJG and libjpeg-turbo terms below. The libjpeg-turbo license and IJG README texts apply to both libjpeg-turbo and mozjpeg. The license file of the mozjpeg-sys crate is under Rust crates below, as its BSD-3-Clause text; the copyright lines of its Zlib-licensed code are there with the Zlib text.
 
 EOF
   license_file "libjxl: BSD-3-Clause" "$third_party/libjxl/LICENSE" "engine/third_party/libjxl/LICENSE"
@@ -111,8 +133,6 @@ EOF
     "$third_party/libjpeg-turbo/LICENSE.md" "engine/third_party/libjpeg-turbo/LICENSE.md"
   license_file "libjpeg-turbo and mozjpeg: IJG README" \
     "$third_party/libjpeg-turbo/README.ijg" "engine/third_party/libjpeg-turbo/README.ijg"
-  license_file "mozjpeg: license file of the mozjpeg-sys crate" \
-    "$mozjpeg/LICENSE" "mozjpeg-sys $(crate_version mozjpeg-sys)/LICENSE"
   license_file "libdeflate: MIT" "$libdeflate/COPYING" "libdeflate-sys $(crate_version libdeflate-sys)/libdeflate/COPYING"
   license_file "libwebp: BSD-3-Clause" "$libwebp/COPYING" "libwebp-sys $(crate_version libwebp-sys)/vendor/COPYING"
   license_file "libwebp: patent grant" "$libwebp/PATENTS" "libwebp-sys $(crate_version libwebp-sys)/vendor/PATENTS"

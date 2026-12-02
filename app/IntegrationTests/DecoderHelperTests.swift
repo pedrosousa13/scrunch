@@ -64,18 +64,36 @@ import UniformTypeIdentifiers
         }
     }
 
+    /// Sends the next request once the crashed helper's process is gone. The request that
+    /// crashed it can fail before then, while the crash is still being reported, and a request
+    /// sent then can reach the dying helper and fail as well (#30).
     @Test func aCrashedHelperFailsTheRequestAndTheNextRequestGetsAFreshHelper() async throws {
         let engine = Self.patientEngine()
-        _ = try await engine.decode(try Self.resource("Fixtures", "minimal.png"))
+        let crashed = try await engine.helperProcessIDForTesting()
 
         let crash = await failure(of: { try await engine.crashHelperForTesting() })
         guard case .helperFailed? = crash else {
             Issue.record("expected .helperFailed, got \(String(describing: crash))")
             return
         }
+        let giveUp = ContinuousClock.now + .seconds(30)
+        while Self.processExists(crashed) {
+            try #require(ContinuousClock.now < giveUp, "the crashed helper never exited")
+            try await Task.sleep(for: .milliseconds(10))
+        }
 
         let image = try await engine.decode(try Self.resource("Fixtures", "minimal.png"))
         #expect(image.width == 1)
+        #expect(try await engine.helperProcessIDForTesting() != crashed)
+    }
+
+    /// Whether a process with this ID exists, a zombie not yet reaped included.
+    static func processExists(_ pid: Int32) -> Bool {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0 else { return true }
+        return size > 0
     }
 
     /// Stalls the helper until the request times out, then sends the next request. Returns how

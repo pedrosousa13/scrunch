@@ -1,5 +1,7 @@
 /* The body of one shim, shared by jpegli_shim.c and mozjpeg_shim.c. Before including it,
- * define ENC(name) to the library's function name (jpegli_name or jpeg_name) and SHIM_NAME. */
+ * define ENC(name) to the library's function name (jpegli_name or jpeg_name), SHIM_NAME, and
+ * FAST_BEFORE_DEFAULTS(cinfo) and FAST_AFTER_DEFAULTS(cinfo), which choose the library's
+ * fastest settings for params->fast (before and after its set_defaults). */
 #include <setjmp.h>
 #include <stdlib.h>
 
@@ -94,10 +96,15 @@ int SHIM_NAME(const scrunch_jpeg_params *params, uint8_t **out, size_t *out_len)
   state->cinfo.image_height = params->height;
   state->cinfo.input_components = params->gray ? 1 : 3;
   state->cinfo.in_color_space = params->gray ? JCS_GRAYSCALE : JCS_RGB;
+  if (params->fast) FAST_BEFORE_DEFAULTS(&state->cinfo);
   ENC(set_defaults)(&state->cinfo);
   ENC(set_quality)(&state->cinfo, params->quality, FALSE);
-  ENC(simple_progression)(&state->cinfo);
-  state->cinfo.optimize_coding = TRUE;
+  if (params->fast) {
+    FAST_AFTER_DEFAULTS(&state->cinfo);
+  } else {
+    ENC(simple_progression)(&state->cinfo);
+    state->cinfo.optimize_coding = TRUE;
+  }
   ENC(start_compress)(&state->cinfo, TRUE);
   for (size_t i = 0; i < params->marker_count; i++) {
     const scrunch_jpeg_marker *m = &params->markers[i];

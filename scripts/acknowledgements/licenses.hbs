@@ -4,6 +4,37 @@
 Used by: {{#each used_by}}{{crate.name}} {{crate.version}}{{#unless @last}}, {{/unless}}{{/each}}
 
 ```text
+{{#if (eq id "Zlib")}}
+{{#each used_by}}
+{{#if (eq crate.name "mozjpeg-sys")}}
+In mozjpeg-sys, the Zlib-licensed code is the libjpeg-turbo SIMD code. The
+copyright lines below are from the headers of those sources that the Apple
+Silicon build compiles (vendor/simd/arm and vendor/simd/jsimd.h):
+
+Copyright 2009 Pierre Ossman <ossman@cendio.se> for Cendio AB
+Copyright (C) 1999-2006, MIYASAKA Masaru.
+Copyright (C) 2009-2011, 2013-2014, 2016, 2018, 2020, 2022, D. R. Commander.
+Copyright (C) 2011, 2014-2016, 2018, 2020, 2022, D. R. Commander.
+Copyright (C) 2014-2016, 2020, D. R. Commander.  All Rights Reserved.
+Copyright (C) 2020, D. R. Commander.  All Rights Reserved.
+Copyright (C) 2022, D. R. Commander.  All Rights Reserved.
+Copyright (C) 2009-2011, Nokia Corporation and/or its subsidiary(-ies).
+Copyright (C) 2011, Nokia Corporation and/or its subsidiary(-ies).
+Copyright (C) 2013-2014, Linaro Limited.  All Rights Reserved.
+Copyright (C) 2014, Linaro Limited.
+Copyright (C) 2013-2014, MIPS Technologies, Inc., California.
+Copyright (C) 2015-2016, 2018, 2022, Matthieu Darbois.
+Copyright (C) 2015-2016, 2018, Matthieu Darbois.  All Rights Reserved.
+Copyright (C) 2022, Matthieu Darbois.  All Rights Reserved.
+Copyright (C) 2016, Siarhei Siamashka.  All Rights Reserved.
+Copyright (C) 2016-2018, Loongson Technology Corporation Limited, BeiJing.
+Copyright (C) 2020, Arm Limited.
+Copyright (C) 2020, Arm Limited.  All Rights Reserved.
+Copyright (C) 2020-2021, Arm Limited.  All Rights Reserved.
+
+{{/if}}
+{{/each}}
+{{/if}}
 {{{text}}}
 ```
 

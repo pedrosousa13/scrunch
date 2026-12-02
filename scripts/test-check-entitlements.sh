@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Tests scripts/check-entitlements.sh on small fake apps, signed ad hoc with the entitlements
-# under test: a good app passes, and each way to open the network outside Sparkle's downloader
-# fails. Needs no keychain, no network and no build.
+# under test: a good app passes; each way to open the network outside Sparkle's downloader
+# fails; any app entitlement off the allowlist fails; and in signed (--release) mode,
+# get-task-allow and any com.apple.security.cs.* key fail in every bundle. Needs no keychain,
+# no network and no build.
 # The entitlement lists in APP, DECODER and the others split into one argument per key.
 # shellcheck disable=SC2086
 set -euo pipefail
@@ -14,15 +16,28 @@ flunk() { echo "FAIL: $1"; fail=1; }
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-# entitlements <file> <key>...: a plist with each key set to true.
+# entitlements <file> <key>...: a plist with each key set to true. A key written key=false is
+# set to false; key=a,b is set to the array of strings a and b.
 entitlements() {
-  local file="$1" key
+  local file="$1" key value name names
   shift
   {
     echo '<?xml version="1.0" encoding="UTF-8"?>'
     echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
     echo '<plist version="1.0"><dict>'
-    for key in "$@"; do echo "<key>$key</key><true/>"; done
+    for key in "$@"; do
+      if [[ "$key" != *=* ]]; then
+        echo "<key>$key</key><true/>"
+      elif [[ "${key#*=}" == false ]]; then
+        echo "<key>${key%%=*}</key><false/>"
+      else
+        value="${key#*=}"
+        echo "<key>${key%%=*}</key><array>"
+        IFS=, read -r -a names <<<"$value"
+        for name in "${names[@]}"; do echo "<string>$name</string>"; done
+        echo "</array>"
+      fi
+    done
     echo '</dict></plist>'
   } >"$file"
 }
@@ -54,6 +69,14 @@ sandbox=com.apple.security.app-sandbox
 client=com.apple.security.network.client
 server=com.apple.security.network.server
 user_selected=com.apple.security.files.user-selected.read-only
+get_task_allow=com.apple.security.get-task-allow
+library_validation=com.apple.security.cs.disable-library-validation
+# The fake app's bundle id is test.Scrunch (see bundle), so its Sparkle installer names are
+# test.Scrunch-spks and -spki.
+mach=com.apple.security.temporary-exception.mach-lookup.global-name
+spks=test.Scrunch-spks
+spki=test.Scrunch-spki
+good_app="$sandbox $user_selected $mach=$spks,$spki"
 
 # app <name> [overrides]: a fake Scrunch.app laid out like the real one. Each part's keys can
 # be changed through the variables below, set for one call.
@@ -89,19 +112,27 @@ EOF
   ln -s B "$framework/Versions/Current"
   ln -s Versions/Current/Sparkle "$framework/Sparkle"
   ln -s Versions/Current/Resources "$framework/Resources"
-  codesign --force --sign - "$framework" 2>/dev/null
-  bundle "$root" Scrunch ${APP-$sandbox $user_selected}
+  if [[ -n "${FRAMEWORK-}" ]]; then
+    entitlements "$tmp/Sparkle.entitlements" $FRAMEWORK
+    codesign --force --sign - --entitlements "$tmp/Sparkle.entitlements" "$framework" 2>/dev/null
+  else
+    codesign --force --sign - "$framework" 2>/dev/null
+  fi
+  # A loadable bundle, which no find for *.app, *.xpc or *.appex would see.
+  bundle "$root/Contents/PlugIns/Extra.bundle" Extra ${BUNDLE-}
+  bundle "$root" Scrunch ${APP-$good_app}
   echo "$root"
 }
 
-# passes <what> <app>; fails <what> <message regex> <app>
+# passes <what> <app>; fails <what> <message regex> <app>. Options for the check, such as
+# --release, go in CHECK_OPTIONS, set for one call.
 passes() {
   local out
-  if out="$(scripts/check-entitlements.sh "$2" 2>&1)"; then pass "$1"; else flunk "$1: $out"; fi
+  if out="$(scripts/check-entitlements.sh ${CHECK_OPTIONS-} "$2" 2>&1)"; then pass "$1"; else flunk "$1: $out"; fi
 }
 fails() {
   local out
-  if out="$(scripts/check-entitlements.sh "$3" 2>&1)"; then
+  if out="$(scripts/check-entitlements.sh ${CHECK_OPTIONS-} "$3" 2>&1)"; then
     flunk "$1: exited 0"
   elif ! grep -qE -- "$2" <<<"$out"; then
     flunk "$1: expected /$2/, got: $out"
@@ -121,8 +152,10 @@ fails "network client on the app" "Scrunch.app: $client must not be present" \
   "$(APP="$sandbox $client" app app-client)"
 fails "network server on the app" "Scrunch.app: $server must not be present" \
   "$(APP="$sandbox $server" app app-server)"
-fails "app without the App Sandbox" "Scrunch.app: com.apple.security.app-sandbox is not true" \
-  "$(APP="$user_selected" app app-unsandboxed)"
+fails "app without the App Sandbox" "Scrunch.app: $sandbox is missing" \
+  "$(APP="$user_selected $mach=$spks,$spki" app app-unsandboxed)"
+fails "app with the App Sandbox set to false" "Scrunch.app: $sandbox is not true" \
+  "$(APP="$sandbox=false $user_selected $mach=$spks,$spki" app app-sandbox-false)"
 fails "network client on the decoder helper" "ScrunchDecoder.xpc: $client must not be present" \
   "$(DECODER="$sandbox $client" app decoder-client)"
 fails "network client on Sparkle's installer" "Installer.xpc: $client must not be present" \
@@ -136,5 +169,54 @@ fails "network server on the downloader" "Downloader.xpc: $server must not be pr
 fails "downloader without the App Sandbox" "Downloader.xpc: com.apple.security.app-sandbox is not true" \
   "$(DOWNLOADER="$client" app downloader-unsandboxed)"
 fails "no downloader" "Downloader.xpc: missing" "$(NO_DOWNLOADER=1 app no-downloader)"
+
+echo "--> The app's entitlements must be exactly the allowlist"
+for key in "$library_validation" com.apple.security.cs.allow-dyld-environment-variables \
+  com.apple.security.cs.allow-unsigned-executable-memory com.apple.security.files.downloads.read-write; do
+  fails "app with $key" "Scrunch.app: $key must not be present" \
+    "$(APP="$good_app $key" app "app-${key##*.}")"
+done
+fails "app with a third Mach lookup name" "Scrunch.app: $mach: test.Scrunch-other must not be present" \
+  "$(APP="$sandbox $user_selected $mach=$spks,$spki,test.Scrunch-other" app mach-third)"
+other_id_app="$(APP="$sandbox $user_selected $mach=other.app-spks,$spki" app mach-other)"
+fails "app with a Mach lookup name listed twice" "Scrunch.app: $mach: $spks is listed more than once" \
+  "$(APP="$sandbox $user_selected $mach=$spks,$spks,$spki" app mach-twice)"
+fails "app with a Mach lookup name for another bundle id" \
+  "Scrunch.app: $mach: other.app-spks must not be present" "$other_id_app"
+fails "app with a Mach lookup name for another bundle id: the right name is missing" \
+  "Scrunch.app: $mach: $spks is missing" "$other_id_app"
+fails "app with no Mach lookup entry" "Scrunch.app: $mach is missing" \
+  "$(APP="$sandbox $user_selected" app mach-missing)"
+fails "app with user-selected read-only access set to false" "Scrunch.app: $user_selected is not true" \
+  "$(APP="$sandbox $user_selected=false $mach=$spks,$spki" app user-selected-false)"
+fails "app without user-selected read-only access" "Scrunch.app: $user_selected is missing" \
+  "$(APP="$sandbox $mach=$spks,$spki" app user-selected-missing)"
+fails "cs.* key on Sparkle's installer" "Installer.xpc: $library_validation must not be present" \
+  "$(INSTALLER="$library_validation" app installer-cs)"
+debug_app="$(APP="$good_app $get_task_allow" app debug)"
+passes "app with get-task-allow (a Debug build), not in signed mode" "$debug_app"
+
+echo "--> In signed mode, get-task-allow and cs.* keys fail in every bundle"
+CHECK_OPTIONS=--release passes "good app in signed mode" "$(app release-good)"
+CHECK_OPTIONS=--release fails "get-task-allow on the app" "Scrunch.app: $get_task_allow must not be present" \
+  "$debug_app"
+CHECK_OPTIONS=--release fails "cs.* key on the decoder helper" "ScrunchDecoder.xpc: $library_validation must not be present" \
+  "$(DECODER="$sandbox $library_validation" app release-decoder-cs)"
+CHECK_OPTIONS=--release fails "cs.* key on the downloader" "Downloader.xpc: $library_validation must not be present" \
+  "$(DOWNLOADER="$sandbox $client $library_validation" app release-downloader-cs)"
+CHECK_OPTIONS=--release fails "cs.* key on Sparkle's installer" "Installer.xpc: $library_validation must not be present" \
+  "$(INSTALLER="$library_validation" app release-installer-cs)"
+CHECK_OPTIONS=--release fails "cs.* key on Sparkle's Updater.app" "Updater.app: $library_validation must not be present" \
+  "$(UPDATER="$library_validation" app release-updater-cs)"
+CHECK_OPTIONS=--release fails "cs.* key on Sparkle's Autoupdate" "Autoupdate: $library_validation must not be present" \
+  "$(AUTOUPDATE="$library_validation" app release-autoupdate-cs)"
+CHECK_OPTIONS=--release fails "cs.* key on Sparkle.framework" "Sparkle.framework: $library_validation must not be present" \
+  "$(FRAMEWORK="$library_validation" app release-framework-cs)"
+CHECK_OPTIONS=--release fails "cs.* key on a loadable bundle" "Extra.bundle: $library_validation must not be present" \
+  "$(BUNDLE="$library_validation" app release-bundle-cs)"
+CHECK_OPTIONS=--release fails "get-task-allow on a loadable bundle" "Extra.bundle: $get_task_allow must not be present" \
+  "$(BUNDLE="$get_task_allow" app release-bundle-gta)"
+CHECK_OPTIONS=--release fails "get-task-allow on Sparkle's Autoupdate" "Autoupdate: $get_task_allow must not be present" \
+  "$(AUTOUPDATE="$get_task_allow" app release-autoupdate-gta)"
 
 exit $fail

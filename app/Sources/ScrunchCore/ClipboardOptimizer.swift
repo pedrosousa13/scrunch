@@ -101,12 +101,15 @@ public struct ClipboardOptimizer: Sendable {
         guard let image = await pasteboard.readImage() else { return .noImage }
         let input = image.data
         if let expected, image.changeCount != expected { return .clipboardChanged }
+        // Shared by both writes' promised formats, so a conversion started for the fast tier
+        // serves the final result too (#5). Made for this copy only.
+        let conversions = pasteContext.map { _ in CopyConversions(original: input, metadata: metadata, engine: engine) }
         /// `transparent` comes with the engine's result, read from pixels it decoded anyway.
         func promise(_ optimized: Data, transparent: Bool) -> PromisedFormats? {
-            guard let pasteContext else { return nil }
+            guard let pasteContext, let conversions else { return nil }
             return PromisedFormats(
-                original: input, copied: image.type, optimized: optimized, opaque: !transparent,
-                quality: quality, metadata: metadata, engine: engine, context: pasteContext
+                conversions: conversions, copied: image.type, optimized: optimized, opaque: !transparent,
+                quality: quality, context: pasteContext
             )
         }
         /// The run ends with `written` on the clipboard: records it in History, without waiting

@@ -26,12 +26,16 @@ typedef struct {
   int gray;
   /* 1..100, libjpeg scale. */
   int quality;
+  /* Nonzero: the encoder's fastest settings (baseline scans, the standard Huffman tables),
+   * for an image too large for the full encode to end in time. Larger output. */
+  int fast;
   const scrunch_jpeg_marker *markers;
   size_t marker_count;
 } scrunch_jpeg_params;
 
-/* Encode with jpegli or mozjpeg: progressive, optimized Huffman tables. Return 0 and set *out
- * (free with scrunch_jpeg_free) and *out_len on success; nonzero with *out NULL on failure. */
+/* Encode with jpegli or mozjpeg: progressive, optimized Huffman tables, unless params->fast.
+ * Return 0 and set *out (free with scrunch_jpeg_free) and *out_len on success; nonzero with
+ * *out NULL on failure. */
 int scrunch_jpegli_encode(const scrunch_jpeg_params *params, uint8_t **out, size_t *out_len);
 int scrunch_mozjpeg_encode(const scrunch_jpeg_params *params, uint8_t **out, size_t *out_len);
 void scrunch_jpeg_free(uint8_t *buffer);

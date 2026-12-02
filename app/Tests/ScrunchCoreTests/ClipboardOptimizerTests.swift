@@ -233,7 +233,7 @@ actor TwoTierEngine: Engine {
 }
 
 /// Stand-ins for engine output: PNGs only in name, of a given size.
-private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
+func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
 
 /// Each run gets a `TestClock`, which moves only when a test moves it: on the wall clock, a
 /// loaded machine could spend the 1 s budget before the final search, and the outcome would depend
@@ -717,7 +717,8 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         }
     }
 
-    @Test func warmingStartsBeforeEachPasteboardWrite() async {
+    /// The final write reuses the fast write's conversions (#5), so it starts none of its own.
+    @Test func warmingStartsBeforeTheFirstPasteboardWriteAndServesBoth() async {
         let pasteboard = FakePasteboard(png: pngBytes(100))
         let engine = TwoTierEngine(fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false))
         let startedAtWrite = Mutex<[Int]>([])
@@ -738,7 +739,7 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         let counts = startedAtWrite.withLock { $0 }
         #expect(counts.count == 2)
         #expect(counts.first.map { $0 > 0 } == true)
-        #expect(counts.last.map { $0 > counts[0] } == true)
+        #expect(counts.last == counts.first)
     }
 
     @Test func aWriteRefusedForANewCopyStopsItsWarming() async throws {
@@ -763,5 +764,179 @@ private func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         }
         #expect(started > 0)
         #expect(cancelled == started)
+    }
+}
+
+/// Answers the fast tier and the full search with set outcomes. Each conversion holds until
+/// `release()` or until it is cancelled, so a test sees it in flight without waiting on a clock.
+/// Records each conversion as "<type> <preset>" when it starts.
+final class HeldConversions: Engine, Sendable {
+    private struct State {
+        var released = false
+        var waiting: [UUID: CheckedContinuation<Void, Never>] = [:]
+        var requests: [String] = []
+        var cancelled = 0
+    }
+
+    private let fast: OptimizeOutcome
+    private let final: OptimizeOutcome
+    private let state = Mutex(State())
+    /// One element each time a conversion ends, cancelled or not.
+    let ended: AsyncStream<Void>
+    private let end: AsyncStream<Void>.Continuation
+
+    init(fast: OptimizeOutcome, final: OptimizeOutcome) {
+        self.fast = fast
+        self.final = final
+        (ended, end) = AsyncStream.makeStream(of: Void.self)
+    }
+
+    /// Every conversion started, as "<type> <preset>".
+    var requests: [String] { state.withLock { $0.requests } }
+    /// Conversions that ended cancelled.
+    var cancelled: Int { state.withLock { $0.cancelled } }
+
+    /// Lets every conversion, held or still to come, finish.
+    func release() {
+        let waiting = state.withLock { state in
+            state.released = true
+            defer { state.waiting = [:] }
+            return Array(state.waiting.values)
+        }
+        waiting.forEach { $0.resume() }
+    }
+
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome { fast }
+
+    func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+    ) async throws(EngineFailure) -> OptimizeOutcome { final }
+
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> Data {
+        state.withLock { $0.requests.append("\(format.rawValue) \(quality.rawValue)") }
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (held: CheckedContinuation<Void, Never>) in
+                let goOn = state.withLock { state in
+                    if state.released || Task.isCancelled { return true }
+                    state.waiting[id] = held
+                    return false
+                }
+                if goOn { held.resume() }
+            }
+        } onCancel: {
+            state.withLock { $0.waiting.removeValue(forKey: id) }?.resume()
+        }
+        defer { end.yield() }
+        if Task.isCancelled {
+            state.withLock { $0.cancelled += 1 }
+            throw .rejected("cancelled")
+        }
+        return FakeConverter.image(format, quality)
+    }
+
+    func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
+        fatalError("not used")
+    }
+}
+
+/// A run writes the clipboard twice, the fast tier and then the final result, each with its own
+/// promised formats. Conversions from the same original with the same settings are made once
+/// per copy and serve both writes (#5).
+@Suite(.timeLimit(.minutes(1))) struct SharedConversionsTests {
+    /// A 100-byte opaque PNG copy, promised to an unknown app: its JPEG at the preset and its
+    /// warmed lossless PNG are converted; the PNG at the preset is the optimized bytes.
+    static let distinctConversions = ["public.jpeg balanced", "public.png lossless"]
+
+    /// Runs one copy with a paste context; returns each write's promised formats, in order.
+    private func run(
+        _ pasteboard: FakePasteboard, engine: any Engine, quality: QualityPreset = .balanced
+    ) async -> [PromisedFormats] {
+        let promises = Mutex<[PromisedFormats]>([])
+        await pasteboard.onWrite { promise in
+            if let promise { promises.withLock { $0.append(promise) } }
+        }
+        _ = await ClipboardOptimizer(
+            pasteboard: pasteboard, engine: engine, pasteContext: PasteContext { nil }, clock: TestClock(), metadata: MetadataPolicy()
+        )
+            .run(quality: quality)
+        return promises.withLock { $0 }
+    }
+
+    @Test func aConversionInFlightForTheFastWriteServesTheFinalWrite() async throws {
+        let engine = HeldConversions(fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false))
+
+        let promises = await run(FakePasteboard(png: pngBytes(100)), engine: engine)
+        engine.release()
+        for promise in promises { await promise.prepared() }
+
+        #expect(promises.count == 2)
+        #expect(engine.requests.sorted() == Self.distinctConversions)
+        #expect(promises.last?.data(for: .jpeg) == FakeConverter.image(.jpeg, .balanced))
+    }
+
+    /// The copied type at the preset is each write's own optimized bytes, not a conversion from
+    /// the original: the final write never serves the fast result.
+    @Test func eachWriteServesItsOwnOptimizedBytesAsTheCopiedType() async throws {
+        let engine = HeldConversions(fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false))
+
+        let promises = await run(FakePasteboard(png: pngBytes(100)), engine: engine)
+        engine.release()
+
+        try #require(promises.count == 2)
+        #expect(promises[0].data(for: .png) == pngBytes(60))
+        #expect(promises[1].data(for: .png) == pngBytes(30))
+    }
+
+    /// Nothing carries over from one copy to the next, even of the same image at the same preset.
+    @Test func eachCopyMakesItsOwnConversions() async {
+        let engine = HeldConversions(fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false))
+        engine.release()
+        let pasteboard = FakePasteboard(png: pngBytes(100))
+
+        let first = await run(pasteboard, engine: engine)
+        await pasteboard.copy(pngBytes(100))
+        let second = await run(pasteboard, engine: engine, quality: .smallest)
+        for promise in first + second { await promise.prepared() }
+
+        #expect(engine.requests.sorted() == [
+            "public.jpeg balanced", "public.jpeg smallest", "public.png lossless", "public.png lossless",
+        ])
+    }
+
+    /// AppKit finishes the fast write's promised formats when the final write replaces them. The
+    /// conversions the final write holds go on.
+    @Test func replacingTheFastWriteKeepsTheConversionsTheFinalWriteHolds() async throws {
+        let engine = HeldConversions(fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false))
+
+        let promises = await run(FakePasteboard(png: pngBytes(100)), engine: engine)
+        try #require(promises.count == 2)
+        promises[0].finish()
+        engine.release()
+        await promises[1].prepared()
+
+        #expect(engine.cancelled == 0)
+        #expect(promises[1].data(for: .jpeg) == FakeConverter.image(.jpeg, .balanced))
+    }
+
+    /// A new copy finishes the final write's promised formats after the fast write's: every
+    /// conversion of the run is cancelled.
+    @Test func aNewCopyCancelsEveryConversionOfTheRun() async throws {
+        let engine = HeldConversions(fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false))
+
+        let promises = await run(FakePasteboard(png: pngBytes(100)), engine: engine)
+        try #require(promises.count == 2)
+        promises[0].finish()
+        promises[1].finish()
+        var ended = 0
+        for await _ in engine.ended {
+            ended += 1
+            if ended == Self.distinctConversions.count { break }
+        }
+
+        #expect(engine.requests.sorted() == Self.distinctConversions)
+        #expect(engine.cancelled == Self.distinctConversions.count)
     }
 }

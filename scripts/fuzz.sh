@@ -6,10 +6,14 @@
 # Seeds come from engine/fuzz/corpus/untrusted_input (committed). New inputs go to
 # engine/fuzz/target/corpus and crashes to engine/fuzz/artifacts (both ignored by git).
 # Copy a crash into the committed corpus once it is fixed, so scripts/test.sh replays it.
+# engine/fuzz/Cargo.lock is committed and must not change in a normal run. cargo fuzz run
+# (cargo-fuzz 0.13.2) has no --locked flag, so the script first checks the lockfile with
+# scripts/check-fuzz-lockfile.sh and stops if it is stale; scripts/test.sh runs it too.
 set -euo pipefail
 cd "$(dirname "$0")/../engine"
 
 seconds="${1:-60}"
+../scripts/check-fuzz-lockfile.sh
 mkdir -p fuzz/target/corpus
 # -timeout matches the app's per-request timeout; -rss_limit_mb stays above MAX_PIXELS as RGBA.
 cargo +nightly fuzz run untrusted_input fuzz/target/corpus fuzz/corpus/untrusted_input -- \

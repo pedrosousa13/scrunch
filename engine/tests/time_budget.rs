@@ -7,15 +7,12 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{decode_rgb, fixture, window_with_shadow, window_with_shadow_sized};
+use common::{OVERRUN, decode_rgb, fixture, window_with_shadow, window_with_shadow_sized};
 use scrunch_engine::{
     ImageFormat, MetadataPolicy, OptimizeOptions, Quality, UnchangedReason, convert, optimize,
 };
 
 const BUDGET: Duration = Duration::from_millis(1000);
-/// The longest step the search does not interrupt: one jpegli encode of the 12 MP fixture
-/// (about 300 ms), or one oxipng compression the estimate got wrong, plus scheduling noise.
-const OVERRUN: Duration = Duration::from_millis(500);
 
 #[test]
 #[ignore = "timing"]
