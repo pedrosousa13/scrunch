@@ -81,9 +81,7 @@ const PROMPT: Duration = Duration::from_millis(250);
 /// third (about 2 s) does not start. The cancel lands once the compressions have ended.
 fn cancel_during_a_palette_trial() -> Duration {
     cancel_a_search_of(&gradient_png(3000, 2000), 1200, || {
-        while compressions_running() == 0 {
-            thread::sleep(Duration::from_millis(1));
-        }
+        until_a_compression_runs();
         // The deflate ladder runs one compression after another; it has ended when none has
         // run for a while.
         let mut idle = Instant::now();
@@ -94,6 +92,13 @@ fn cancel_during_a_palette_trial() -> Duration {
             thread::sleep(Duration::from_millis(1));
         }
     })
+}
+
+/// Waits until an oxipng compression runs.
+fn until_a_compression_runs() {
+    while compressions_running() == 0 {
+        thread::sleep(Duration::from_millis(1));
+    }
 }
 
 /// Cancels the quality search of a 1600 × 1066 photo 100 ms in (it takes about 0.4 s), and
@@ -109,11 +114,11 @@ fn cancel_during_a_jpeg_quality_search() -> Duration {
 /// starts, alongside the first palette trial.
 #[test]
 fn a_search_cancelled_during_a_palette_trial_returns_the_input_unchanged() {
-    cancel_a_search_of(&gradient_png(3000, 2000), LONG_BUDGET_MS, || {
-        while compressions_running() == 0 {
-            thread::sleep(Duration::from_millis(1));
-        }
-    });
+    cancel_a_search_of(
+        &gradient_png(3000, 2000),
+        LONG_BUDGET_MS,
+        until_a_compression_runs,
+    );
 }
 
 #[test]

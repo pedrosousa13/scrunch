@@ -68,7 +68,7 @@ pub(crate) fn search<R>(
     }
     // Each encode starts only while the search is not cancelled (#11): an encode cannot be
     // stopped once it starts.
-    let encode = |quality: u8| {
+    let encode_unless_cancelled = |quality: u8| {
         if deadline.stop_if_cancelled() {
             return None;
         }
@@ -79,8 +79,8 @@ pub(crate) fn search<R>(
         // The first two trials' encodes run alongside the metric's reference side, which takes
         // about as long.
         std::thread::scope(|scope| {
-            let mid = scope.spawn(|| encode(first_mid));
-            let top = scope.spawn(|| timed(|| encode(max)));
+            let mid = scope.spawn(|| encode_unless_cancelled(first_mid));
+            let top = scope.spawn(|| timed(|| encode_unless_cancelled(max)));
             let reference = reference();
             let (top, encode_time) = top.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
             let mid = mid.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
@@ -121,7 +121,7 @@ pub(crate) fn search<R>(
         let encoded = match ready {
             Some(i) => prepared.swap_remove(i).1,
             None => {
-                let (encoded, elapsed) = timed(|| encode(quality));
+                let (encoded, elapsed) = timed(|| encode_unless_cancelled(quality));
                 encode_time = elapsed;
                 encoded
             }

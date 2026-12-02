@@ -54,7 +54,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             return reply(nil, false, nil, "unknown quality preset \(quality)")
         }
         let reply = OptimizeReply(reply)
-        // Waits while two cancelled searches are still in the engine, before this request's
+        // Waits while two cancelled searches are still draining, before this request's
         // watchdog starts: their own watchdogs bound the wait (#11, #42).
         guard let (cancellation, waited) = searches.start(id, reply) else { return reply.outOfTime() }
         defer { searches.end(id) }
@@ -211,12 +211,12 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 /// The `optimize` searches of one helper process, by request ID.
 ///
 /// A cancelled search is answered at once, but its engine call ends only after the step it is
-/// in: an oxipng compression runs to its end, up to a second or more later. A new search does
-/// not wait for that one to drain: it enters the engine at once, with all of its budget (#11).
-/// So that cancelled steps never pile up when copies come fast, it waits only while two
-/// cancelled searches are still in the engine, as when the search beside a draining one is
-/// cancelled too: a search enters only beside at most one draining (#42). The fast tier never
-/// waits here.
+/// in: an oxipng compression runs to its end, up to a second or more later. Until then the
+/// search is draining. A new search does not wait for one draining search: it enters the
+/// engine at once, with all of its budget (#11). So that cancelled steps never pile up when
+/// copies come fast, at most two cancelled steps drain at once, and a third search waits
+/// until one of them ends. Two drain when a search that entered beside a draining one is
+/// cancelled too (#42). The fast tier never waits here.
 private final class Searches: @unchecked Sendable {
     /// How many cancels to keep for requests that have not arrived. A cancel is kept until its
     /// request arrives, so this holds only the cancels that came after their request ended or
@@ -230,20 +230,19 @@ private final class Searches: @unchecked Sendable {
         var inEngine = false
     }
 
-    /// Guards everything below, and wakes searches waiting for cancelled ones to leave the engine.
+    /// Guards everything below, and wakes searches waiting for draining ones to end.
     private let condition = NSCondition()
     private var running: [UUID: Search] = [:]
     /// Cancels for requests not seen yet, oldest first.
     private var earlyCancels: [UUID] = []
-    /// Cancelled searches whose engine call has not returned yet.
-    private var leaving: Set<UUID> = []
-    /// How many cancelled searches a search may enter the engine beside.
-    static let drainingKept = 1
+    /// Draining searches: cancelled, and their engine call has not returned yet.
+    private var draining: Set<UUID> = []
+    /// How many draining searches a search may enter the engine beside.
+    static let drainingAllowed = 1
 
-    /// A request starts: waits while more than `drainingKept` cancelled searches are in the
-    /// engine, then returns the cancellation for its engine call and how long it waited (zero
-    /// when it did not); or nil when it was cancelled first, before it arrived or while it
-    /// waited.
+    /// A request starts: waits while more than `drainingAllowed` searches are draining, then
+    /// returns the cancellation for its engine call and how long it waited (zero when it did
+    /// not); or nil when it was cancelled first, before it arrived or while it waited.
     func start(_ id: UUID, _ reply: OptimizeReply) -> (Cancellation, Duration)? {
         condition.withLock {
             if let index = earlyCancels.firstIndex(of: id) {
@@ -253,9 +252,9 @@ private final class Searches: @unchecked Sendable {
             let cancellation = Cancellation()
             running[id] = Search(cancellation: cancellation, reply: reply)
             var waited = Duration.zero
-            if leaving.count > Self.drainingKept {
+            if draining.count > Self.drainingAllowed {
                 let arrived = ContinuousClock.now
-                while leaving.count > Self.drainingKept, running[id] != nil { condition.wait() }
+                while draining.count > Self.drainingAllowed, running[id] != nil { condition.wait() }
                 waited = ContinuousClock.now - arrived
             }
             guard running[id] != nil else { return nil }
@@ -268,7 +267,7 @@ private final class Searches: @unchecked Sendable {
     func end(_ id: UUID) {
         condition.withLock {
             running[id] = nil
-            if leaving.remove(id) != nil { condition.broadcast() }
+            if draining.remove(id) != nil { condition.broadcast() }
         }
     }
 
@@ -282,7 +281,7 @@ private final class Searches: @unchecked Sendable {
                 return nil
             }
             search.cancellation.cancel()
-            if search.inEngine { leaving.insert(id) }
+            if search.inEngine { draining.insert(id) }
             // A search waiting to enter the engine wakes and returns.
             condition.broadcast()
             return search.reply

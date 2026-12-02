@@ -276,7 +276,8 @@ impl Trials {
     }
 
     /// Quantizes to `size` colors and scores the result. Ok(None) when the budget stopped the
-    /// metric; the quantizer failing is an encode failure.
+    /// metric or the search was cancelled (#11); the quantizer failing otherwise is an encode
+    /// failure.
     fn run(
         &self,
         quantizer: Quantizer,

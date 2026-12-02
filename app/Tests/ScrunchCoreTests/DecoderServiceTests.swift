@@ -117,11 +117,10 @@ import Testing
         await Self.cancel(id, on: service)
         #expect(left.value == 0)
 
-        let later = await Self.optimize(Fixture.compressible, on: service)
-
-        // The later search did not wait for the cancelled one to leave the engine.
-        #expect(left.value == 0)
-        return later
+        // The later search does not wait for the cancelled one to finish draining. Whether it
+        // returns first depends on the machine's speed; the held engine below shows it
+        // without a race (`aSearchDoesNotWaitForACancelledSearchToDrain`).
+        return await Self.optimize(Fixture.compressible, on: service)
     }
 
     /// An engine for `DecoderService` whose searches the test holds in the engine until it lets
@@ -183,9 +182,9 @@ import Testing
         return await search
     }
 
-    /// A later search enters the engine while a cancelled one drains there (#11), with all of
-    /// its budget.
-    @Test func aSearchDoesNotWaitForACancelledSearchToLeaveTheEngine() async throws {
+    /// A later search enters the engine while a cancelled one is draining there (#11), with all
+    /// of its budget.
+    @Test func aSearchDoesNotWaitForACancelledSearchToDrain() async throws {
         let engine = HeldEngine()
         let service = Self.service(over: engine)
         let (cancelled, later) = (Self.image("cancelled"), Self.image("later"))
@@ -201,7 +200,7 @@ import Testing
     }
 
     /// Two searches cancelled while in the engine, then a third: it enters only once one of the
-    /// two has left, so that no more than one cancelled search drains beside a search (#11).
+    /// two has finished draining, so that at most two cancelled searches drain at once (#11).
     /// The time it waited comes off its budget, as the app's request timeout runs from when it
     /// sent the request (#42). Returns the engine, the third search's image and whether it
     /// entered the engine while both cancelled searches were still there.
@@ -228,13 +227,6 @@ import Testing
         let (_, _, enteredEarly) = try await Self.searchWhileTwoCancelledSearchesDrain(
             budget: .seconds(1), waiting: .milliseconds(100))
         #expect(!enteredEarly)
-    }
-
-    @Test func theWaitForACancelledSearchComesOffTheBudget() async throws {
-        let (engine, third, _) = try await Self.searchWhileTwoCancelledSearchesDrain(
-            budget: .seconds(1), waiting: .milliseconds(300))
-        let budget = try #require(engine.budget(of: third))
-        #expect(budget <= 700)
     }
 
     /// The engine lets the first step of a kind end up to its slack past the budget (#40); the
@@ -336,6 +328,16 @@ import Testing
         #expect(error == nil)
         #expect(data.map { $0.count < Fixture.compressible.count } == true)
         #expect(data?.starts(with: pngSignature) == true)
+    }
+
+    /// The third search's wait counts only from when it reaches the queue, which on a busy Mac
+    /// can be well after the test starts it: so how much of the 300 ms it waited depends on the
+    /// machine.
+    @Test func theWaitForACancelledSearchComesOffTheBudget() async throws {
+        let (engine, third, _) = try await DecoderServiceTests.searchWhileTwoCancelledSearchesDrain(
+            budget: .seconds(1), waiting: .milliseconds(300))
+        let budget = try #require(engine.budget(of: third))
+        #expect(budget <= 700)
     }
 
     @Test func aCancelThatArrivesBeforeItsSearchEndsItWithoutSearching() async {
