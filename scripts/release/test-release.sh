@@ -1,14 +1,27 @@
 #!/usr/bin/env bash
-# Tests the release script's pure parts: the cask and the appcast it renders, the
-# preconditions it checks before building, and its signing helpers (what gets signed, the
-# signature check, the expanded entitlements) on throwaway bundles signed ad hoc. Needs no
-# keychain, no network and no build.
+# Tests the release script's pure parts: the cask and the appcast it renders, the appcast check
+# the deploy workflow runs, the preconditions it checks before building, the draft release's
+# assets, and its signing helpers (what gets signed, the signature check, the expanded
+# entitlements) on throwaway bundles signed ad hoc. Needs no keychain, no network and no build.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 fail=0
 pass() { echo "ok: $1"; }
 flunk() { echo "FAIL: $1"; fail=1; }
+
+# refuses <what> <message regex> <command...>: the command exits non-zero and says why.
+refuses() {
+  local what="$1" message="$2" out
+  shift 2
+  if out="$("$@" 2>&1)"; then
+    flunk "$what: exited 0"
+  elif ! grep -qE -- "$message" <<<"$out"; then
+    flunk "$what: expected /$message/, got: $out"
+  else
+    pass "$what"
+  fi
+}
 
 echo "--> The cask matches the golden file"
 golden=scripts/release/testdata/scrunch-1.2.3.rb
@@ -44,6 +57,25 @@ for bad in "1.2.3 not-base64! 4567890" "1.2.3 $signature 12ab"; do
   fi
 done
 
+echo "--> The appcast check passes a signed feed and fails a bad one (scripts/release/check-appcast.sh)"
+if scripts/release/check-appcast.sh "$golden" >/dev/null 2>&1; then
+  pass "check-appcast.sh passes $golden"
+else
+  flunk "check-appcast.sh fails $golden"
+fi
+sed 's/ sparkle:edSignature="[^"]*"//' "$golden" >"$tmp/unsigned.xml"
+refuses "check-appcast.sh on a feed without sparkle:edSignature" "no sparkle:edSignature" \
+  scripts/release/check-appcast.sh "$tmp/unsigned.xml"
+sed 's/ sparkle:edSignature="[^"]*"/ sparkle:edSignature=""/' "$golden" >"$tmp/empty-signature.xml"
+refuses "check-appcast.sh on an empty sparkle:edSignature" "no sparkle:edSignature" \
+  scripts/release/check-appcast.sh "$tmp/empty-signature.xml"
+sed '/<\/channel>/d' "$golden" >"$tmp/malformed.xml"
+refuses "check-appcast.sh on malformed XML" "not well-formed XML" \
+  scripts/release/check-appcast.sh "$tmp/malformed.xml"
+refuses "check-appcast.sh on a missing file" "no such file" \
+  scripts/release/check-appcast.sh "$tmp/missing.xml"
+refuses "check-appcast.sh without a file" "Usage" scripts/release/check-appcast.sh
+
 
 # A throwaway git repo holding just what the release script reads before it builds, so a test
 # can dirty the tree without touching this one.
@@ -58,19 +90,6 @@ fixture() {
   git -C "$repo" add -A
   git -C "$repo" -c user.name=test -c user.email=test@example.com commit -q -m fixture
   echo "$repo"
-}
-
-# refuses <what> <message regex> <command...>: the command exits non-zero and says why.
-refuses() {
-  local what="$1" message="$2" out
-  shift 2
-  if out="$("$@" 2>&1)"; then
-    flunk "$what: exited 0"
-  elif ! grep -qE -- "$message" <<<"$out"; then
-    flunk "$what: expected /$message/, got: $out"
-  else
-    pass "$what"
-  fi
 }
 
 echo "--> The release script refuses before building"
@@ -150,6 +169,29 @@ else
   git -C "$repo" -c user.name=test -c user.email=test@example.com commit -q -am "bad key"
   refuses "malformed Sparkle public key" "SPARKLE_PUBLIC_ED_KEY .* is not an EdDSA public key" \
     "$repo/scripts/release.sh" 4.5.6 --local
+fi
+
+echo "--> The draft release carries the DMG and the signed appcast"
+# Publishing the draft starts .github/workflows/appcast.yml, which deploys the appcast it finds
+# among the release's assets. The gh release create line must list both files before its flags.
+create="$(grep -E '^[^#]*\$\(gh release create ' scripts/release.sh || true)"
+if [[ "$(grep -c . <<<"$create")" -ne 1 ]]; then
+  flunk "release.sh does not call gh release create exactly once: $create"
+elif [[ "$create" =~ gh\ release\ create\ \"\$tag\"\ \"\$dmg\"\ \"\$out/appcast.xml\"\ -R ]]; then
+  pass "gh release create uploads \$dmg and \$out/appcast.xml"
+else
+  flunk "gh release create does not upload both \$dmg and \$out/appcast.xml: $create"
+fi
+# The closing message: every echo after the cask PR is opened.
+closing="$(sed -n '/^echo "Cask PR:/,$p' scripts/release.sh)"
+if [[ -z "$closing" ]]; then
+  flunk "release.sh has no closing message"
+elif grep -qiE 'upload|scrunch\.pedrosousa\.me' <<<"$closing"; then
+  flunk "the closing message still asks for a manual appcast upload: $closing"
+elif ! tr '\n' ' ' <<<"$closing" | grep -qiE 'publish.*deploy|deploy.*publish'; then
+  flunk "the closing message does not say the appcast deploys on publish: $closing"
+else
+  pass "the closing message says publishing deploys the appcast and asks for no upload"
 fi
 
 echo "--> Every Sparkle key and signing call names the barista keychain account"
