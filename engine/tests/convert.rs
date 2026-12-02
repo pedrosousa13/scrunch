@@ -1,6 +1,6 @@
 mod common;
 
-use common::{decode_rgb, fixture, ssimulacra2};
+use common::{decode_rgb, fixture, jpeg_is_progressive, ssimulacra2};
 use scrunch_engine::{EngineError, ImageFormat, MetadataPolicy, OptimizeOptions, Quality, convert};
 
 fn options(quality: Quality) -> OptimizeOptions {
@@ -45,6 +45,23 @@ fn an_opaque_png_becomes_a_jpeg_that_meets_the_quality_target() {
     assert_eq!((after.width, after.height), (before.width, before.height));
     // A different SSIMULACRA2 implementation from the engine's: allow a little disagreement.
     assert!(ssimulacra2(&before, &after) >= 83.0);
+}
+
+/// The fallback when the budget is spent is the full encode, as with no budget, at any size up
+/// to 6K: only a larger image can get the faster encode (#10).
+#[test]
+fn a_png_up_to_6k_out_of_time_converts_to_the_full_fallback_jpeg() {
+    let input = fixture("photo.png");
+    let spent = OptimizeOptions {
+        time_budget_ms: Some(0),
+        ..options(Quality::Balanced)
+    };
+
+    let output = convert(input.clone(), ImageFormat::Jpeg, spent).unwrap();
+
+    let unlimited = convert(input, ImageFormat::Jpeg, options(Quality::Lossless)).unwrap();
+    assert!(output == unlimited);
+    assert!(jpeg_is_progressive(&output));
 }
 
 #[test]

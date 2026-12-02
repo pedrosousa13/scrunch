@@ -80,7 +80,9 @@ public enum DecoderHelper {
     /// takes 6 to 9 s, so the engine does not start the first step of a kind when its
     /// worst-case estimate from the pixel count would end more than 3 s (its slack, which must
     /// stay shorter than this margin) past the budget, and such a request ends within the
-    /// margin too (#40).
+    /// margin too (#40). Above 6K every pixel counts at the worst case, and a conversion's JPEG
+    /// fallback that could end past the slack uses the encoder's faster settings: at 100 MP
+    /// about 0.7 s instead of 2 s on noise (#10).
     public static let lastStepMargin: Duration = .seconds(4)
     /// How long the app waits for a reply before it fails the request.
     public static let requestTimeout: Duration = optimizerBudget + lastStepMargin

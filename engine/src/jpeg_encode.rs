@@ -23,6 +23,7 @@ mod ffi {
         pub height: u32,
         pub gray: c_int,
         pub quality: c_int,
+        pub fast: c_int,
         pub markers: *const Marker,
         pub marker_count: usize,
     }
@@ -79,8 +80,28 @@ pub(crate) fn encode(
     quality: u8,
     markers: &[(u8, Vec<u8>)],
 ) -> Result<Vec<u8>, EncodeFailed> {
-    encode_with(Encoder::Jpegli, image, quality, markers)
-        .or_else(|_| encode_with(Encoder::Mozjpeg, image, quality, markers))
+    encode_either(image, quality, markers, false)
+}
+
+/// Like [`encode`], with each encoder's fastest settings: sequential (baseline) scans and the
+/// standard Huffman tables, one pass over the image. For an image too large for [`encode`] to
+/// end in time; the output is larger.
+pub(crate) fn encode_fast(
+    image: &Image<'_>,
+    quality: u8,
+    markers: &[(u8, Vec<u8>)],
+) -> Result<Vec<u8>, EncodeFailed> {
+    encode_either(image, quality, markers, true)
+}
+
+fn encode_either(
+    image: &Image<'_>,
+    quality: u8,
+    markers: &[(u8, Vec<u8>)],
+    fast: bool,
+) -> Result<Vec<u8>, EncodeFailed> {
+    encode_with(Encoder::Jpegli, image, quality, markers, fast)
+        .or_else(|_| encode_with(Encoder::Mozjpeg, image, quality, markers, fast))
 }
 
 fn encode_with(
@@ -88,6 +109,7 @@ fn encode_with(
     image: &Image<'_>,
     quality: u8,
     markers: &[(u8, Vec<u8>)],
+    fast: bool,
 ) -> Result<Vec<u8>, EncodeFailed> {
     #[cfg(test)]
     if hooks::fails(encoder) {
@@ -104,6 +126,7 @@ fn encode_with(
         height: image.height,
         gray: c_int::from(image.gray),
         quality: c_int::from(quality),
+        fast: c_int::from(fast),
         markers: markers.as_ptr(),
         marker_count: markers.len(),
     };
@@ -260,7 +283,7 @@ mod tests {
         let _hooks = no_hooks();
         let pixels = gray(70_000, 1);
         for encoder in [Encoder::Jpegli, Encoder::Mozjpeg] {
-            let result = encode_with(encoder, &image(&pixels, 70_000, 1), 80, &[]);
+            let result = encode_with(encoder, &image(&pixels, 70_000, 1), 80, &[], false);
             assert!(matches!(result, Err(EncodeFailed)), "{encoder:?}");
         }
     }
@@ -278,7 +301,7 @@ mod tests {
             (0xE3, vec![3; 70_000]),
         ];
         for encoder in [Encoder::Jpegli, Encoder::Mozjpeg] {
-            let result = encode_with(encoder, &image(&pixels, 16, 16), 80, &markers);
+            let result = encode_with(encoder, &image(&pixels, 16, 16), 80, &markers, false);
             assert!(matches!(result, Err(EncodeFailed)), "{encoder:?}");
         }
     }
@@ -289,9 +312,44 @@ mod tests {
         let pixels = gray(16, 16);
         let markers = [(0xE1, vec![1; 60_000]), (0xE2, vec![2; 60_000])];
         for encoder in [Encoder::Jpegli, Encoder::Mozjpeg] {
-            let bytes = encode_with(encoder, &image(&pixels, 16, 16), 80, &markers).unwrap();
+            let bytes = encode_with(encoder, &image(&pixels, 16, 16), 80, &markers, false).unwrap();
             assert!(bytes.len() > 120_000, "{encoder:?}");
             assert!(crate::jpeg::decode_jpeg(&bytes).is_ok(), "{encoder:?}");
+        }
+    }
+
+    /// The first start-of-frame marker: 0xC0 sequential (baseline), 0xC2 progressive.
+    fn frame_marker(jpeg: &[u8]) -> u8 {
+        let mut at = 2;
+        loop {
+            let marker = jpeg[at + 1];
+            if matches!(marker, 0xC0..=0xC2) {
+                return marker;
+            }
+            at += 2 + usize::from(u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]]));
+        }
+    }
+
+    /// The fast settings (#10) give a sequential JPEG, from either encoder; the full ones a
+    /// progressive one.
+    #[test]
+    fn the_fast_settings_encode_sequential_scans_in_both_encoders() {
+        let _hooks = no_hooks();
+        let pixels: Vec<u8> = (0..64 * 64 * 3).map(|i| (i * 7 % 251) as u8).collect();
+        let image = Image {
+            pixels: &pixels,
+            width: 64,
+            height: 64,
+            gray: false,
+        };
+        for encoder in [Encoder::Jpegli, Encoder::Mozjpeg] {
+            let fast = encode_with(encoder, &image, 95, &[], true).unwrap();
+            let full = encode_with(encoder, &image, 95, &[], false).unwrap();
+
+            assert_eq!(frame_marker(&fast), 0xC0, "{encoder:?}");
+            assert_eq!(frame_marker(&full), 0xC2, "{encoder:?}");
+            let decoded = crate::jpeg::decode_jpeg(&fast).unwrap();
+            assert_eq!((decoded.width, decoded.height), (64, 64), "{encoder:?}");
         }
     }
 

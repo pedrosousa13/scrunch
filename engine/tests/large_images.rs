@@ -8,6 +8,8 @@
 //! another, so these images, 300 MB of pixels each, are not held alongside other heavy tests.
 mod common;
 
+use common::{decode_rgb, jpeg_is_progressive};
+
 use scrunch_engine::{
     ImageFormat, MAX_PIXELS, OptimizeOptions, Quality, UnchangedReason, convert, optimize,
 };
@@ -140,20 +142,30 @@ fn a_100_mp_jpeg_comes_back_unchanged_out_of_time_at_every_preset() {
     }
 }
 
-/// The search is skipped, so every preset gets the fallback: the JPEG at the top quality the
-/// search uses, which is also what Lossless makes.
+/// The search is skipped, so every preset gets the fallback. At this size the full fallback
+/// encode (jpegli's progressive scans at the top quality the search uses, about 2 s on noise
+/// here, up to 4 s on a busy Mac) could end past the slack, so it is the faster sequential
+/// encode at the same quality instead (#10): a valid JPEG, larger, made in about a third of the
+/// time.
 #[test]
-fn a_100_mp_png_converts_to_the_fallback_jpeg_at_every_preset() {
+fn a_100_mp_png_converts_to_the_fast_fallback_jpeg_at_every_preset() {
     let input = flat_png();
     let unlimited = OptimizeOptions {
         quality: Quality::Lossless,
         ..Default::default()
     };
-    let fallback = convert(input.clone(), ImageFormat::Jpeg, unlimited).unwrap();
+    let full = convert(input.clone(), ImageFormat::Jpeg, unlimited).unwrap();
+    assert!(jpeg_is_progressive(&full));
 
     for quality in [Quality::Lossless, Quality::Balanced, Quality::Smallest] {
         let output = convert(input.clone(), ImageFormat::Jpeg, under_budget(quality)).unwrap();
 
-        assert!(output == fallback, "{quality:?}");
+        assert!(!jpeg_is_progressive(&output), "{quality:?}");
+        let decoded = decode_rgb(&output);
+        assert_eq!(
+            (decoded.width, decoded.height),
+            (SIDE as usize, SIDE as usize),
+            "{quality:?}"
+        );
     }
 }

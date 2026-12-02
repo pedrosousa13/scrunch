@@ -359,6 +359,20 @@ pub fn jpeg_segment(marker: u8, data: &[u8]) -> Vec<u8> {
     [&[0xFF, marker][..], &len.to_be_bytes(), data].concat()
 }
 
+/// Whether a JPEG's frame is progressive (SOF2) rather than sequential (SOF0 or SOF1): the
+/// marker of the first start-of-frame segment.
+pub fn jpeg_is_progressive(jpeg: &[u8]) -> bool {
+    let mut at = 2;
+    while at + 4 <= jpeg.len() && jpeg[at] == 0xFF {
+        match jpeg[at + 1] {
+            0xC0 | 0xC1 => return false,
+            0xC2 => return true,
+            _ => at += 2 + usize::from(u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]])),
+        }
+    }
+    panic!("no start-of-frame segment before the scan data");
+}
+
 /// `jpeg` with `segments` inserted right after its start-of-image marker.
 pub fn jpeg_with_segments(jpeg: &[u8], segments: &[Vec<u8>]) -> Vec<u8> {
     assert!(jpeg.starts_with(&[0xFF, 0xD8]));

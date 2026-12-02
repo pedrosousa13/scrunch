@@ -8,7 +8,7 @@ use zune_jpeg::zune_core::colorspace::ColorSpace;
 
 use crate::budget::{Deadline, Step, estimate};
 use crate::jpeg::{self, ICC_TAG, QUALITY_MAX, icc_profile};
-use crate::jpeg_encode::{Image, encode};
+use crate::jpeg_encode::{Image, encode, encode_fast};
 use crate::metadata::EXIF_TAG;
 use crate::score::Scorer;
 use crate::{
@@ -25,7 +25,9 @@ const SEGMENT_MAX: usize = 65_533;
 /// formats the output may be larger than the input: the caller asked for that format. JPEG has
 /// no transparency, so a PNG with any transparent pixel is refused rather than flattened.
 /// When the budget runs out, or at Lossless (JPEG cannot be lossless), a JPEG is encoded at the
-/// highest quality the search uses.
+/// highest quality the search uses; when that encode could end more than the slack (3 s) past
+/// the budget, as near 100 MP, with the encoder's faster sequential settings, at the same
+/// quality and a larger size (#10).
 ///
 /// WebP: a graphic ([`ContentKind`]) is lossless, and so is anything at Lossless. A photo gets
 /// the lossy quality search, and is lossless when nothing lossy passes, or at the highest
@@ -375,7 +377,16 @@ fn png_to_jpeg(
         height,
         gray,
     };
-    encode(&image, QUALITY_MAX, &markers).map_err(|_| cannot("the JPEG encoder failed"))
+    // The fallback must be made, budget or not. When the full encode could end past the slack
+    // (near 100 MP it takes 2 to 4 s on noise), the faster sequential one at the same quality
+    // (about a third of the time, a larger file) keeps the conversion inside the app's limit.
+    let pixels = u64::from(width) * u64::from(height);
+    let encoded = if deadline.allows_last(estimate(Step::JpegFallback, pixels)) {
+        encode(&image, QUALITY_MAX, &markers)
+    } else {
+        encode_fast(&image, QUALITY_MAX, &markers)
+    };
+    encoded.map_err(|_| cannot("the JPEG encoder failed"))
 }
 
 /// The PNG's ICC profile as APP2 segments, when it fits the JPEG's pixels, and its EXIF as an

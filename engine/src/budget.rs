@@ -72,7 +72,23 @@ impl Deadline {
     /// some budget is left, and the step is expected to end no more than [`LAST_STEP_SLACK`]
     /// past the budget. When it may not, records that the search was cut short.
     pub fn allows_first(&self, estimate: Duration) -> bool {
-        self.allows(estimate.saturating_sub(LAST_STEP_SLACK))
+        self.allows(Duration::ZERO) && self.allows_last(estimate)
+    }
+
+    /// Whether a step that runs whether or not budget is left (`convert`'s fallback encode, #10),
+    /// expected to take `estimate` ([`Step`]), would end no more than [`LAST_STEP_SLACK`] past
+    /// the budget, counting any time the search already ran past it. When it would not, records
+    /// that the search was cut short.
+    pub fn allows_last(&self, estimate: Duration) -> bool {
+        let fits = match self.end {
+            None => true,
+            Some(_) if self.cancelled() => false,
+            Some(end) => Instant::now() + estimate <= end + LAST_STEP_SLACK,
+        };
+        if !fits {
+            self.cut_short.store(true, Ordering::Relaxed);
+        }
+        fits
     }
 
     pub fn cut_short(&self) -> bool {
@@ -131,6 +147,10 @@ pub(crate) enum Step {
     JpegEncode,
     /// The lossless JPEG rewrite (#30).
     JpegRewrite,
+    /// `convert`'s JPEG when the search found none (out of time, or at Lossless): one jpegli
+    /// encode at the top quality the search uses, which must run whether or not budget is
+    /// left ([`Deadline::allows_last`]).
+    JpegFallback,
     /// One WebP encode.
     WebpEncode,
     /// One AVIF encode.
@@ -172,6 +192,11 @@ impl Step {
             Step::JpegEncode => (36, 36),
             // Noise 140 to 200 (15 s at 100 MP), the fixtures 22 to 45.
             Step::JpegRewrite => (150, 200),
+            // Quality 95 on noise (#10, M3 Pro, release build, load average 5 to 8): 19 to 23
+            // at 49 and 100 MP. A whole 100 MP conversion took 3.6 to 4.3 s on a busier Mac,
+            // about 0.5 s of it decoding, so up to 38 for the encode. Up to 6K the search's own
+            // encode rate, so that the fallback stays the full encode there.
+            Step::JpegFallback => (36, 40),
             // Fast lossless: noise 27 to 41, the fixtures 10 to 32.
             Step::WebpEncode => (45, 45),
             // Quality 95: noise 144 to 153, the fixtures 23 to 43.
@@ -202,13 +227,14 @@ mod tests {
 
     use super::{Deadline, LAST_STEP_SLACK, Step, estimate};
 
-    const STEPS: [Step; 8] = [
+    const STEPS: [Step; 9] = [
         Step::Compression,
         Step::PaletteCompression,
         Step::PaletteTrial,
         Step::MetricReference,
         Step::JpegEncode,
         Step::JpegRewrite,
+        Step::JpegFallback,
         Step::WebpEncode,
         Step::AvifEncode,
     ];
@@ -331,6 +357,42 @@ mod tests {
             let deadline = Deadline::new(Some(Duration::from_millis(850)));
             assert!(deadline.allows_first(estimate(step, SIX_K)), "{step:?}");
         }
+    }
+
+    /// What a decode leaves of the 1 s budget before `convert`'s fallback encode, measured on
+    /// 100 MP noise (#10, M3 Pro, release build, load average 5 to 8): 0.54 to 0.65 s. Rounded
+    /// up, for a faster Mac.
+    const LEFT_AFTER_100_MP_DECODE: Duration = Duration::from_millis(800);
+
+    /// At 100 MP the full fallback encode, 2 s on noise on a lightly loaded Mac and up to 4 s
+    /// on a busy one, could end past the slack (#10), so `convert` makes the faster one.
+    #[test]
+    fn at_100_mp_the_full_fallback_encode_would_end_past_the_slack() {
+        let deadline = Deadline::new(Some(LEFT_AFTER_100_MP_DECODE));
+        assert!(!deadline.allows_last(estimate(Step::JpegFallback, crate::MAX_PIXELS)));
+        assert!(deadline.cut_short());
+    }
+
+    /// The fallback encode runs after the search, when the budget may be spent. Up to 6K it is
+    /// always the full one, as before #10.
+    #[test]
+    fn up_to_6k_the_full_fallback_encode_runs_with_no_budget_left() {
+        let spent = Deadline::new(Some(Duration::ZERO));
+        assert!(spent.allows_last(estimate(Step::JpegFallback, SIX_K)));
+        assert!(!spent.cut_short());
+    }
+
+    /// A step that must run counts the time the search already ran past the budget.
+    #[test]
+    fn a_last_step_ends_within_the_slack_past_the_budget_counting_any_overrun() {
+        let deadline = Deadline::new(Some(BUDGET));
+        assert!(deadline.allows_last(BUDGET + LAST_STEP_SLACK - Duration::from_millis(100)));
+        assert!(!deadline.allows_last(BUDGET + LAST_STEP_SLACK + Duration::from_millis(100)));
+        assert!(Deadline::new(None).allows_last(Duration::from_secs(3600)));
+
+        let spent = Deadline::new(Some(Duration::ZERO));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!spent.allows_last(LAST_STEP_SLACK - Duration::from_millis(100)));
     }
 
     /// At the engine's maximum, the first step of each search would end past the slack.
