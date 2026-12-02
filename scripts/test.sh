@@ -2,14 +2,14 @@
 # Tests the release script's cask, appcast and preconditions, the entitlements check, the
 # timing step's load gate, the engine build lock and the hook that blocks glob deletes in the
 # temp folders, checks dependency licenses and that the fuzz crate's lockfile is current,
-# checks both lockfiles (Cargo.lock and engine/fuzz/Cargo.lock) against the RustSec advisories,
-# bans and sources in deny.toml, builds the engine and the app, runs Rust and Swift tests, proves that a badly signed update
-# is rejected, runs the integration tests against the real decoder helper, and checks
-# entitlements. Last, the Timing step runs the tests that depend on a budget or timeout, once
+# checks both lockfiles (Cargo.lock and engine/fuzz/Cargo.lock) against the RustSec
+# advisories, bans and sources in deny.toml, builds the engine and the app, runs Rust and Swift
+# tests, proves that a badly signed update is rejected, runs the integration tests against the
+# real decoder helper, and checks entitlements. Last, the Timing step runs the tests that depend on a budget or timeout, once
 # the machine is not busy (scripts/timing-step.sh; SCRUNCH_SKIP_TIMING=1 skips it).
 #
 # Every step runs, even after one fails. The summary at the end lists each step's result; the
-# exit status is non-zero if any step failed, or if the machine stayed too busy to time.
+# exit status is non-zero if any step failed, or if the machine was too busy to time.
 #
 # The advisories step needs network: cargo-deny fetches the RustSec advisory database from
 # GitHub, and the step fails, saying so, when it cannot.
@@ -102,8 +102,10 @@ advisories() {
     manifest=("$1" "$2")
     shift 2
   fi
+  # check fetches the database again; fetching first is what gives a clear message offline.
   if ! cargo deny fetch db; then
-    echo "FAIL: could not fetch the RustSec advisory database from GitHub; this step needs network (see the error above)." >&2
+    echo "FAIL: could not fetch the RustSec advisory database from GitHub;" \
+      "this step needs network (see the error above)." >&2
     return 1
   fi
   cargo deny --locked ${manifest[@]+"${manifest[@]}"} check "$@" advisories bans sources
@@ -141,7 +143,8 @@ step "Timing test names (Rust tests, integration suites)" scripts/check-timing-t
 step "Licenses" cargo deny --locked check licenses
 step "Fuzz crate lockfile is current" scripts/check-fuzz-lockfile.sh
 step "Advisories, bans and sources (Cargo.lock; needs network)" advisories
-# The fuzz graph has no uniffi-bindgen, so the basic-toml ignore in deny.toml is not hit there.
+# basic-toml is in the fuzz lockfile but not in its resolved graph, so that ignore in deny.toml
+# is not hit there.
 step "Advisories, bans and sources (engine/fuzz/Cargo.lock; needs network)" \
   advisories --manifest-path engine/fuzz/Cargo.toml --allow advisory-not-detected
 step "Rust tests (includes replaying the fuzz corpus; timing tests run last)" cargo test --locked --workspace

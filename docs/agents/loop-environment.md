@@ -10,11 +10,26 @@ Read this file at Session start.
   private. It holds the original history, every PR up to #70, and the closed issues. In
   commit messages before 2026-12-01, `#N` means `pedrosousa13/scrunch-archive#N`.
 - **Author email.** Commit as `4235827+pedrosousa13@users.noreply.github.com`. The repo-local
-  `user.email` is set to it; keep it that way in every clone and worktree.
+  `user.email` is set to it; keep it that way in every clone and worktree. A squash merge
+  authored by `me@pedrosousa.me` is accepted (#28), so `--author-email` on `gh pr merge` is
+  optional.
 - **Remotes.** `origin` is HTTPS with the `gh` credential helper. Fetch and push with plain
   `git fetch origin` and `git push -u origin HEAD`. SSH to GitHub fails on this machine.
 - **Merging.** `main` requires the CI check `test` (`.github/workflows/ci.yml`, runs on pull
-  requests). Merge with auto-merge and wait for green. Branches are deleted on merge.
+  requests). Merge with auto-merge and wait for green. Branches are deleted on merge. Trust
+  a merge only when GitHub shows it:
+  - Never redirect a merge command's output to `/dev/null`. A silent failure once left the
+    loop waiting 90 minutes for an auto-merge that was never on.
+  - After turning on auto-merge, confirm it:
+    `gh pr view <n> -R pedrosousa13/scrunch --json autoMergeRequest` must be non-null.
+  - Before mirroring completion, confirm the merge:
+    `gh pr view <n> -R pedrosousa13/scrunch --json state,mergeCommit` must show `MERGED` and
+    a merge commit. A tool's "merged" answer is a hint, not proof: T3's `watch_pull_request`
+    said "already merged" for open PRs #34 and #39.
+  - `gh event listen` returned 403 on 2026-12-02 ("Event subscriptions are not enabled for
+    this account"). To wait for a PR's required check, find the run with
+    `gh run list -R pedrosousa13/scrunch --branch <branch> --limit 1`, run
+    `gh run watch <run-id> --exit-status` in the background, then confirm with `gh pr view`.
 - **Closing issues.** `Closes #N` in a PR body closes the issue on merge. Remove `in-progress`
   in its own `gh issue edit` call; it is skipped when chained after a failed `gh issue close`.
 
@@ -38,11 +53,13 @@ machine's speed fail under load. `scripts/test.sh` keeps them apart (#6):
   depend on speed. A test that can drop the dependency stays in the main run instead: give it
   a `TestClock` that stands still, or wait until the work is ready. Timing waits until the
   1-minute load average is below 10 (`SCRUNCH_TIMING_MAX_LOAD`), for up to 10 minutes, and
-  runs a failed group once more. An unreadable load counts as busy.
+  runs a failed group once more. If a group fails both times, Timing reads the load again: at
+  or above the threshold, the machine got busy during the run (#37). An unreadable load counts
+  as busy.
 - A Rust timing test is `#[ignore = "timing"]` and its name starts with `timing_`; no other
   test has `timing_` in its name. `scripts/check-timing-tests.sh` enforces this. Timing runs
-  `cargo test --locked --workspace --all-targets --no-fail-fast -- --ignored timing_`: every timing
-  test in every target, and never a benchmark.
+  `cargo test --locked --workspace --all-targets --no-fail-fast -- --ignored timing_`: every
+  timing test in every target, and never a benchmark.
 - A Swift timing test lives in a suite whose name ends in `TimingTests`, in the package or the
   integration target. The main runs skip those suites by name; Timing runs only them. Split a
   test that also checks behaviour: the behaviour half stays in a main suite. Declare an
@@ -50,8 +67,10 @@ machine's speed fail under load. `scripts/test.sh` keeps them apart (#6):
   `scripts/test.sh` finds those suites by that pattern, and `scripts/check-timing-tests.sh`
   fails on any other declaration.
 - Every step runs, even after one fails; the summary at the end lists each step's result.
-  `BUSY  Timing: skipped: machine busy (load N)` means the load stayed high: the exit status is
-  non-zero, but it is not a test failure. Re-run Timing later; it is not a Park.
+  `BUSY  Timing: skipped: machine busy (load N)` means the load stayed high, and
+  `BUSY  Timing: skipped: machine busy during the run (load N)` means a group failed twice and
+  the load was high after it. The exit status is non-zero, but it is not a test failure. Re-run
+  Timing later; it is not a Park. `Timing: failed` means a group failed twice at a low load.
 - CI sets `SCRUNCH_SKIP_TIMING=1`: Timing reports `skipped (CI)` and does not fail.
 - Implementers run `scripts/typecheck.sh` and targeted `swift test --filter` or
   `cargo test` runs only, never the full suite, and never wait for load themselves.
