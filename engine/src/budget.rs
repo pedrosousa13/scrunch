@@ -145,10 +145,17 @@ impl Step {
     /// well. Measured on an M3 Pro (release build, the machine otherwise busy, load average 30
     /// to 70) with temporary timing code around each step (not kept), on noise from 5 to
     /// 100 MP and on the realistic fixtures (screenshot.png, photo.png, photo-12mp.jpg and a
-    /// 6016 × 3384 window screenshot). Two rates: the first for the pixels up to 6K, kept
-    /// under what a 6K image allows (189 ns: 0.85 s left after decoding plus the slack) so that
-    /// up to 6K no step is skipped that ran before; the second, the slowest measured, for each
-    /// pixel beyond.
+    /// 6016 × 3384 window screenshot). Two rates: the first for an image up to 6K, kept under
+    /// what a 6K image allows (189 ns: 0.85 s left after decoding plus the slack) so that up to
+    /// 6K no step is skipped that ran before; the second, the slowest measured, for every pixel
+    /// of a larger image ([`estimate`]).
+    ///
+    /// Remeasured for #10 on noise just above 6K, the same way (M3 Pro, release build, load
+    /// average 5 to 8): a palette trial (reference, then the first trial) 1.5 to 1.7 s at 20.4
+    /// to 22.5 MP (68 to 83 ns), the lossless rewrite 2.6 to 2.9 s at 20.4 to 21 MP (128 to 136
+    /// ns). Both under the worst-case rates, which were measured on a busier Mac; but with the
+    /// first rate for the first 20.4 MP, an image just above 6K was estimated at no more than
+    /// a 6K one, and started steps that could end past the slack.
     const fn nanos_per_pixel(self) -> (u64, u64) {
         match self {
             // Noise 68 to 109 (6.8 s at 100 MP); the photos 60 to 82, screenshots 27 to 38.
@@ -173,15 +180,20 @@ impl Step {
     }
 }
 
-/// How long `step` is expected to take on an image of `pixels` pixels: the pixels up to 6K at
-/// the step's first rate, the rest at its second ([`Step::nanos_per_pixel`]).
+/// How long `step` is expected to take on an image of `pixels` pixels: up to 6K at the step's
+/// first rate, above 6K every pixel at its second, the worst case ([`Step::nanos_per_pixel`]).
+/// The first rate is below the worst case only so that images up to 6K run every step they ran
+/// before #40. An image above 6K gets no such allowance (#10): counting only its pixels beyond
+/// 6K at the worst case, a noisy PNG of up to 22.5 MP still started a palette trial, and a noisy
+/// JPEG just above 6K the lossless rewrite, that could end past the slack.
 pub(crate) fn estimate(step: Step, pixels: u64) -> Duration {
     let (up_to_6k, beyond) = step.nanos_per_pixel();
-    let first = pixels.min(SIX_K_PIXELS);
-    let nanos = up_to_6k
-        .saturating_mul(first)
-        .saturating_add(beyond.saturating_mul(pixels - first));
-    Duration::from_nanos(nanos)
+    let rate = if pixels <= SIX_K_PIXELS {
+        up_to_6k
+    } else {
+        beyond
+    };
+    Duration::from_nanos(rate.saturating_mul(pixels))
 }
 
 #[cfg(test)]
@@ -259,8 +271,8 @@ mod tests {
     }
 
     /// Above 6K each pixel counts at the worst case measured: a 24 MP image with 0.75 s left
-    /// does not start a palette trial (estimated at about 4.4 s) or a rewrite (about 3.78 s, only
-    /// 32 ms past what the slack allows), either of which would end past the slack.
+    /// does not start a palette trial (estimated at about 8.9 s) or a rewrite (4.8 s), either of
+    /// which would end past the slack.
     #[test]
     fn at_24_mp_the_steps_that_would_overrun_the_slack_are_skipped() {
         let deadline = Deadline::new(Some(Duration::from_millis(750)));
@@ -270,6 +282,54 @@ mod tests {
                 "{step:?}: {:?}",
                 estimate(step, 24_000_000)
             );
+        }
+    }
+
+    /// What a decode leaves of the 1 s budget, measured on noise (#10, M3 Pro, release build,
+    /// load average 5 to 8): a 22.5 MP PNG leaves about 0.92 s (the decode takes 80 ms), a 20.4
+    /// to 24 MP JPEG 0.46 to 0.59 s. Rounded up, for a faster Mac.
+    const LEFT_AFTER_PNG_DECODE: Duration = Duration::from_millis(950);
+    const LEFT_AFTER_JPEG_DECODE: Duration = Duration::from_millis(800);
+    /// The fewest pixels above 6K: one more row of a 6K display, 6016 × 3385.
+    const JUST_ABOVE_6K: u64 = 6016 * 3385;
+
+    /// A noisy PNG just above 6K (up to 22.5 MP) does not start a palette trial: on noise one
+    /// can take several seconds on a busy Mac, past the slack (#10).
+    #[test]
+    fn above_6k_a_png_does_not_start_a_palette_trial() {
+        for pixels in [JUST_ABOVE_6K, 22_500_000] {
+            let deadline = Deadline::new(Some(LEFT_AFTER_PNG_DECODE));
+            assert!(
+                !deadline.allows_first(estimate(Step::PaletteTrial, pixels)),
+                "{pixels}: {:?}",
+                estimate(Step::PaletteTrial, pixels)
+            );
+            assert!(deadline.cut_short());
+        }
+    }
+
+    /// A noisy JPEG just above 6K (about 20 MP) to 24 MP does not start the lossless rewrite:
+    /// on noise it takes 2.6 to 2.9 s at 20 to 21 MP on a lightly loaded Mac, and longer on a
+    /// busy one (#10).
+    #[test]
+    fn above_6k_a_jpeg_does_not_start_the_lossless_rewrite() {
+        for pixels in [JUST_ABOVE_6K, 24_000_000] {
+            let deadline = Deadline::new(Some(LEFT_AFTER_JPEG_DECODE));
+            assert!(
+                !deadline.allows_first(estimate(Step::JpegRewrite, pixels)),
+                "{pixels}: {:?}",
+                estimate(Step::JpegRewrite, pixels)
+            );
+            assert!(deadline.cut_short());
+        }
+    }
+
+    /// At 6016 × 3384 every step still starts with what a decode leaves.
+    #[test]
+    fn at_6k_every_step_still_starts() {
+        for step in STEPS {
+            let deadline = Deadline::new(Some(Duration::from_millis(850)));
+            assert!(deadline.allows_first(estimate(step, SIX_K)), "{step:?}");
         }
     }
 
