@@ -26,7 +26,7 @@ build() {
   fi
 
   export MACOSX_DEPLOYMENT_TARGET=26.0
-  cargo build --release -p scrunch-engine -p uniffi-bindgen
+  cargo build --locked --release -p scrunch-engine -p uniffi-bindgen
 
   local gen=target/uniffi-swift
   rm -rf "$gen" && mkdir -p "$gen/headers"

@@ -13,7 +13,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 export MACOSX_DEPLOYMENT_TARGET=26.0
-cargo build --release -p scrunch-bench
+cargo build --locked --release -p scrunch-bench
 
 if [[ -n "${SQUISH:-}" && -d "$(dirname "$SQUISH")" ]]; then
   SQUISH_COMMIT="$(git -C "$(dirname "$SQUISH")" rev-parse --short HEAD 2>/dev/null || true)"
