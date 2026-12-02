@@ -8,8 +8,10 @@
 //! another, so these images, 300 MB of pixels each, are not held alongside other heavy tests.
 mod common;
 
-use common::{decode_rgb, jpeg_is_progressive};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
+use common::{decode_rgb, jpeg_is_progressive};
 use scrunch_engine::{
     ImageFormat, MAX_PIXELS, OptimizeOptions, Quality, UnchangedReason, convert, optimize,
 };
@@ -168,4 +170,55 @@ fn a_100_mp_png_converts_to_the_fast_fallback_jpeg_at_every_preset() {
             "{quality:?}"
         );
     }
+}
+
+/// How long the app waits for a reply (`DecoderHelper.requestTimeout`): the budget plus its 4 s
+/// margin past it.
+const REQUEST_TIMEOUT: Duration = Duration::from_millis(BUDGET_MS + 4000);
+/// Kept under the request timeout for the XPC transfer and scheduling noise, as `OVERRUN` in
+/// time_budget.rs.
+const OVERRUN: Duration = Duration::from_millis(500);
+/// The timing tests run one at a time, so that none slows another down.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+/// Runs `call` at every preset and checks that each run ends inside the request timeout.
+fn assert_inside_the_request_timeout(name: &str, call: impl Fn(Quality)) {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    for quality in [Quality::Lossless, Quality::Balanced, Quality::Smallest] {
+        let start = Instant::now();
+        call(quality);
+        let elapsed = start.elapsed();
+
+        assert!(
+            elapsed + OVERRUN <= REQUEST_TIMEOUT,
+            "{name}, {quality:?}: took {elapsed:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "timing"]
+fn timing_a_noisy_png_above_6k_ends_inside_the_request_timeout() {
+    let input = noise_png(ABOVE_6K.0, ABOVE_6K.1);
+    assert_inside_the_request_timeout("noisy PNG above 6K", |quality| {
+        optimize(input.clone(), under_budget(quality)).unwrap();
+    });
+}
+
+#[test]
+#[ignore = "timing"]
+fn timing_a_noisy_jpeg_above_6k_ends_inside_the_request_timeout() {
+    let input = noise_jpeg(ABOVE_6K.0, ABOVE_6K.1);
+    assert_inside_the_request_timeout("noisy JPEG above 6K", |quality| {
+        optimize(input.clone(), under_budget(quality)).unwrap();
+    });
+}
+
+#[test]
+#[ignore = "timing"]
+fn timing_a_noisy_100_mp_png_converts_to_jpeg_inside_the_request_timeout() {
+    let input = noise_png(SIDE, SIDE);
+    assert_inside_the_request_timeout("noisy 100 MP PNG to JPEG", |quality| {
+        convert(input.clone(), ImageFormat::Jpeg, under_budget(quality)).unwrap();
+    });
 }
