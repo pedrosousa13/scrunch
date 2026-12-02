@@ -589,66 +589,79 @@ final class AppModel {
 struct MenuView: View {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
+    /// The menu's one selected row, as in a native menu (#16).
+    @State private var highlight = MenuHighlight<String>()
+    @FocusState private var focusedRow: String?
 
     var body: some View {
-        GlassEffectContainer {
-            VStack(alignment: .leading, spacing: 8) {
-                row(
-                    "Optimize Clipboard",
-                    shortcut: model.hotkey.isRegistered ? model.hotkey.shortcut.displayString : ""
-                ) {
-                    model.optimizeClipboard()
-                }
-                .disabled(model.isOptimizing)
-                if let unavailable = model.hotkey.unavailable {
-                    WarningRow(notice: unavailable.notice).padding(.horizontal, 10)
-                    row("Choose Another Hotkey…", shortcut: "") {
-                        model.settingsPane = .general
-                        model.showSettings()
-                    }
-                }
-                if let notice = model.pasteAccess.notice {
-                    WarningRow(notice: notice).padding(.horizontal, 10)
-                    row("Open Privacy Settings…", shortcut: "") { model.openPrivacySettings() }
-                }
-                Toggle(isOn: Binding(get: { !model.automaticMode }, set: { model.automaticMode = !$0 })) {
-                    Text("Pause Automatic Mode")
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                if model.isOptimizing {
-                    status("Optimizing…")
-                } else if let outcome = model.lastOutcome,
-                          !(outcome == .accessDenied && model.pasteAccess.notice != nil) {
-                    status(outcome.summary)
-                }
-                row("Restore Original", shortcut: "") { model.restoreOriginal() }
-                    .disabled(!model.canRestore)
-                status(model.totals)
-                Divider()
-                if !model.historyEntries.isEmpty {
-                    recent
-                }
-                row("History…", shortcut: "⌘Y") { openWindow.history() }
-                .keyboardShortcut("y")
-                Divider()
-                row("Check for Updates…", shortcut: "") { model.updates.checkNow() }
-                    .disabled(!model.updates.canCheckNow)
-                row("Settings…", shortcut: "⌘,", action: model.showSettings)
-                    .keyboardShortcut(",")
-                row("Quit Scrunch", shortcut: "⌘Q") { NSApplication.shared.terminate(nil) }
-                    .keyboardShortcut("q")
+        // The window-style MenuBarExtra panel is already glass on macOS 26; rows add none (#16).
+        // Rows sit flush, as native menu items do; only separators add space.
+        VStack(alignment: .leading, spacing: 0) {
+            row(
+                "Optimize Clipboard",
+                shortcut: model.hotkey.isRegistered ? model.hotkey.shortcut.displayString : ""
+            ) {
+                model.optimizeClipboard()
             }
-            .padding(10)
+            .disabled(model.isOptimizing)
+            if let unavailable = model.hotkey.unavailable {
+                WarningRow(notice: unavailable.notice).padding(.horizontal, 10).padding(.vertical, 3)
+                row("Choose Another Hotkey…", shortcut: "") {
+                    model.settingsPane = .general
+                    model.showSettings()
+                }
+            }
+            if let notice = model.pasteAccess.notice {
+                WarningRow(notice: notice).padding(.horizontal, 10).padding(.vertical, 3)
+                row("Open Privacy Settings…", shortcut: "") { model.openPrivacySettings() }
+            }
+            Toggle(isOn: Binding(get: { !model.automaticMode }, set: { model.automaticMode = !$0 })) {
+                Text("Pause Automatic Mode")
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            if model.isOptimizing {
+                status("Optimizing…")
+            } else if let outcome = model.lastOutcome,
+                      !(outcome == .accessDenied && model.pasteAccess.notice != nil) {
+                status(outcome.summary)
+            }
+            row("Restore Original", shortcut: "") { model.restoreOriginal() }
+                .disabled(!model.canRestore)
+            status(model.totals)
+            separator
+            if !model.historyEntries.isEmpty {
+                recent
+            }
+            row("History…", shortcut: "⌘Y") { openWindow.history() }
+            .keyboardShortcut("y")
+            separator
+            row("Check for Updates…", shortcut: "") { model.updates.checkNow() }
+                .disabled(!model.updates.canCheckNow)
+            row("Settings…", shortcut: "⌘,", action: model.showSettings)
+                .keyboardShortcut(",")
+            row("Quit Scrunch", shortcut: "⌘Q") { NSApplication.shared.terminate(nil) }
+                .keyboardShortcut("q")
         }
+        .padding(5)
         .frame(width: 292)
         .onAppear {
+            highlight.menuOpened(focusedRow: focusedRow)
+            applyFocus()
             model.refreshPasteAccess()
             model.refreshRestore()
             model.refreshHistory()
         }
+        .onChange(of: focusedRow) { _, row in highlight.focusMoved(to: row) }
+        .onChange(of: highlight) { applyFocus() }
+    }
+
+    /// Keyboard focus follows the highlight, so Return and Space act only on the row the user sees
+    /// selected, and on none when no row is selected.
+    private func applyFocus() {
+        if focusedRow != highlight.focusedRow { focusedRow = highlight.focusedRow }
     }
 
     /// The last three results, each with Restore.
@@ -662,9 +675,11 @@ struct MenuView: View {
                 HStack(spacing: 10) {
                     EntryRowLabel(entry: entry, model: model, showsFormat: false)
                     Spacer(minLength: 4)
+                    // Plain accent text: the menu panel is the only glass (docs/design/README.md).
                     Button("Restore") { model.restoreFromHistory(entry) }
                         .font(.callout.weight(.medium))
-                        .buttonStyle(.glass)
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.tint)
                         .controlSize(.small)
                         .accessibilityLabel("Restore original, \(entry.accessibilityLabel)")
                 }
@@ -674,11 +689,19 @@ struct MenuView: View {
         }
     }
 
+    /// docs/design/README.md: 1 pt, inset 10 left and right, 4 above and below.
+    private var separator: some View {
+        Divider()
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+    }
+
     private func status(_ text: String) -> some View {
         Text(text)
             .font(.caption)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 10)
+            .padding(.vertical, 3)
     }
 
     private func row(_ title: String, shortcut: String, action: @escaping () -> Void) -> some View {
@@ -686,14 +709,13 @@ struct MenuView: View {
             HStack {
                 Text(title)
                 Spacer()
-                Text(shortcut).foregroundStyle(.secondary)
+                MenuShortcut(text: shortcut)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 8))
+        .buttonStyle(MenuRowButtonStyle(row: title, highlight: $highlight))
+        .focused($focusedRow, equals: title)
+        // The highlight shows keyboard focus, as in a native menu.
+        .focusEffectDisabled()
     }
 }
 
