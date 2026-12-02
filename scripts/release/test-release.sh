@@ -171,6 +171,29 @@ else
     "$repo/scripts/release.sh" 4.5.6 --local
 fi
 
+echo "--> The draft release carries the DMG and the signed appcast"
+# Publishing the draft starts .github/workflows/appcast.yml, which deploys the appcast it finds
+# among the release's assets. The gh release create line must list both files before its flags.
+create="$(grep -E '^[^#]*\$\(gh release create ' scripts/release.sh || true)"
+if [[ "$(grep -c . <<<"$create")" -ne 1 ]]; then
+  flunk "release.sh does not call gh release create exactly once: $create"
+elif [[ "$create" =~ gh\ release\ create\ \"\$tag\"\ \"\$dmg\"\ \"\$out/appcast.xml\"\ -R ]]; then
+  pass "gh release create uploads \$dmg and \$out/appcast.xml"
+else
+  flunk "gh release create does not upload both \$dmg and \$out/appcast.xml: $create"
+fi
+# The closing message: every echo after the cask PR is opened.
+closing="$(sed -n '/^echo "Cask PR:/,$p' scripts/release.sh)"
+if [[ -z "$closing" ]]; then
+  flunk "release.sh has no closing message"
+elif grep -qiE 'upload|scrunch\.pedrosousa\.me' <<<"$closing"; then
+  flunk "the closing message still asks for a manual appcast upload: $closing"
+elif ! tr '\n' ' ' <<<"$closing" | grep -qiE 'publish.*deploy|deploy.*publish'; then
+  flunk "the closing message does not say the appcast deploys on publish: $closing"
+else
+  pass "the closing message says publishing deploys the appcast and asks for no upload"
+fi
+
 echo "--> Every Sparkle key and signing call names the barista keychain account"
 # Stub generate_keys and sign_update record their arguments, one call per line, so the test
 # needs no keychain and no build. Every call release.sh makes through sparkle.sh must carry
