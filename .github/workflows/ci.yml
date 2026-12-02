@@ -3,30 +3,46 @@ name: CI
 on:
   pull_request:
 
+# Read the repo and nothing else (#23).
+permissions:
+  contents: read
+
 jobs:
   test:
     # macos-26 is the arm64 image that ships Xcode 26, the first Xcode with the macOS 26 SDK.
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      # Actions are pinned to commit SHAs (#23); scripts/check-pinned-actions.sh checks it and
+      # Dependabot bumps them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The engine builds jpegli, highway and libjpeg-turbo from pinned submodules.
           submodules: true
+          persist-credentials: false
       - name: Toolchain
+        env:
+          # Pinned (#23). Bump both together; the hash is the release's xcodegen.zip.
+          XCODEGEN_VERSION: 2.47.0
+          XCODEGEN_SHA256: 6ef12a3ef5327c2c713397f46d9160550f8b1cdc5c925cd884d65c77c9f696cd
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -vi beta | sort -V | tail -1)"
-          rustup update stable
-          rustup default stable
-          brew install xcodegen
+          # Installs the version in rust-toolchain.toml.
+          rustup toolchain install
+          rustc --version
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >>"$GITHUB_PATH"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
           xcodebuild -version
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
         with:
-          tool: cargo-deny
-      - uses: Swatinem/rust-cache@v2
+          tool: cargo-deny@0.22.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Test (includes the license and RustSec advisory checks, which need network)
         run: scripts/test.sh
         env:
           # The runner is too slow and too shared for wall-clock budgets: the Timing step
           # reports "skipped (CI)" and does not fail the job. Every other step must pass.
           SCRUNCH_SKIP_TIMING: "1"
-
