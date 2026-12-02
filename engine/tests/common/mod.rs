@@ -2,6 +2,12 @@
 #![allow(dead_code)]
 
 use std::path::Path;
+use std::time::Duration;
+
+/// How far past the budget a timed call may end, in the timing tests: the longest step the
+/// search does not interrupt, one jpegli encode of the 12 MP fixture (about 300 ms) or one
+/// oxipng compression the estimate got wrong, plus scheduling noise.
+pub const OVERRUN: Duration = Duration::from_millis(500);
 
 /// Reads a file from engine/tests/fixtures (sources in fixtures/README.md).
 pub fn fixture(name: &str) -> Vec<u8> {
@@ -357,6 +363,20 @@ pub fn xmp(gps: bool) -> Vec<u8> {
 pub fn jpeg_segment(marker: u8, data: &[u8]) -> Vec<u8> {
     let len = u16::try_from(data.len() + 2).unwrap();
     [&[0xFF, marker][..], &len.to_be_bytes(), data].concat()
+}
+
+/// Whether a JPEG's frame is progressive (SOF2) rather than sequential (SOF0 or SOF1): the
+/// marker of the first start-of-frame segment.
+pub fn jpeg_is_progressive(jpeg: &[u8]) -> bool {
+    let mut at = 2;
+    while at + 4 <= jpeg.len() && jpeg[at] == 0xFF {
+        match jpeg[at + 1] {
+            0xC0 | 0xC1 => return false,
+            0xC2 => return true,
+            _ => at += 2 + usize::from(u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]])),
+        }
+    }
+    panic!("no start-of-frame segment before the scan data");
 }
 
 /// `jpeg` with `segments` inserted right after its start-of-image marker.
