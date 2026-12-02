@@ -85,7 +85,8 @@ impl Deadline {
 
     /// Whether a step expected to take `estimate`, started now, would end no more than
     /// [`LAST_STEP_SLACK`] past the budget, counting any time already spent past it. Always with
-    /// no budget; never once cancelled, as a cancelled caller wants no more work. It records
+    /// no budget, even when cancelled; otherwise never once cancelled, as a cancelled caller
+    /// wants no more work. It records
     /// nothing: a step that must run anyway (`convert`'s fallback encode, #10) uses it to choose
     /// how, and a conversion has no report to say it was cut short.
     pub fn would_end_within_slack(&self, estimate: Duration) -> bool {
@@ -164,7 +165,7 @@ pub(crate) enum Step {
     JpegRewrite,
     /// `convert`'s JPEG when the search found none (out of time, or at Lossless): one jpegli
     /// encode at the top quality the search uses, which must run whether or not budget is
-    /// left ([`Deadline::allows_last`]).
+    /// left ([`Deadline::would_end_within_slack`]).
     JpegFallback,
     /// One WebP encode.
     WebpEncode,
