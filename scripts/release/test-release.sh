@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Tests the release script's pure parts: the cask and the appcast it renders, and the
-# preconditions it checks before building. Needs no keychain, no network and no build.
+# Tests the release script's pure parts: the cask and the appcast it renders, the
+# preconditions it checks before building, and its signing helpers (what gets signed, the
+# signature check, the expanded entitlements) on throwaway bundles signed ad hoc. Needs no
+# keychain, no network and no build.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -50,7 +52,7 @@ fixture() {
   mkdir -p "$repo/scripts/release" "$repo/app"
   cp scripts/release.sh "$repo/scripts/"
   cp scripts/release/render-cask.sh scripts/release/render-appcast.sh scripts/release/sparkle.sh \
-    "$repo/scripts/release/"
+    scripts/release/signing.sh "$repo/scripts/release/"
   cp app/project.yml "$repo/app/"
   git -C "$repo" init -q
   git -C "$repo" add -A
@@ -256,5 +258,126 @@ for injected in \
     flunk "the direct-call guard misses: $injected"
   fi
 done
+
+echo "--> One list of what gets signed, inside out (scripts/release/signing.sh)"
+# shellcheck source=scripts/release/signing.sh
+source scripts/release/signing.sh
+# A throwaway app laid out like Scrunch.app: a helper, a framework holding an app, an XPC
+# service and a standalone executable. Only signed_code reads it, so nothing is signed.
+fake="$tmp/signed-code/Fake.app"
+fw="$fake/Contents/Frameworks/Kit.framework"
+mkdir -p "$fake/Contents/MacOS" "$fake/Contents/XPCServices/Helper.xpc/Contents/MacOS" \
+  "$fw/Versions/B/XPCServices/Downloader.xpc/Contents/MacOS" "$fw/Versions/B/Updater.app/Contents/MacOS"
+# info <contents folder> <executable>
+info() {
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleExecutable</key><string>%s</string></dict></plist>\n' "$2" >"$1/Info.plist"
+  cp /usr/bin/true "$1/MacOS/$2"
+}
+info "$fake/Contents" Fake
+info "$fake/Contents/XPCServices/Helper.xpc/Contents" Helper
+info "$fw/Versions/B/XPCServices/Downloader.xpc/Contents" Downloader
+info "$fw/Versions/B/Updater.app/Contents" Updater
+cp /usr/bin/true "$fw/Versions/B/Kit"
+cp /usr/bin/true "$fw/Versions/B/Autoupdate"
+echo "not code" >"$fw/Versions/B/notes.txt"
+ln -s B "$fw/Versions/Current"
+ln -s Versions/Current/Kit "$fw/Kit"
+listed="$(signed_code "$fake" | tr '\0' '\n' | sed "s|^$tmp/signed-code/||")"
+expected="Fake.app
+Fake.app/Contents/Frameworks/Kit.framework
+Fake.app/Contents/Frameworks/Kit.framework/Versions/B/Autoupdate
+Fake.app/Contents/Frameworks/Kit.framework/Versions/B/Kit
+Fake.app/Contents/Frameworks/Kit.framework/Versions/B/Updater.app
+Fake.app/Contents/Frameworks/Kit.framework/Versions/B/XPCServices/Downloader.xpc
+Fake.app/Contents/XPCServices/Helper.xpc"
+if [[ "$(sort <<<"$listed")" == "$expected" ]]; then
+  pass "signed_code lists every bundle and standalone Mach-O, not main executables, symlinks or data"
+else
+  flunk "signed_code listed: $listed"
+fi
+if [[ "$(tail -n1 <<<"$listed")" == Fake.app ]]; then pass "the app is signed last"; else flunk "the app is not last: $listed"; fi
+if signed_code "$tmp/signed-code/Missing.app" >/dev/null 2>&1; then
+  flunk "signed_code succeeds on an app that is not there"
+else
+  pass "signed_code fails when it cannot list the app's contents"
+fi
+inside_out=1
+while IFS= read -r path; do
+  # Nothing inside a path may come after it.
+  # Fixed strings, not regexes: ENVIRON, unlike awk -v, takes the path as written.
+  if P="$path" awk 'found && index($0, ENVIRON["P"] "/") == 1 { bad = 1 }
+    $0 == ENVIRON["P"] { found = 1 } END { exit !bad }' <<<"$listed"; then inside_out=0; fi
+done <<<"$listed"
+if [[ $inside_out -eq 1 ]]; then pass "nested code comes before the bundle that seals it"; else flunk "not inside out: $listed"; fi
+if grep -qF 'signed_code "$app" >"$signed_list" || die' scripts/release.sh \
+  && [[ "$(grep -cxF 'done <"$signed_list"' scripts/release.sh)" -eq 2 ]] \
+  && ! grep -qE '^[^#]*find .*\$app' scripts/release.sh; then
+  pass "release.sh signs and checks the same list: both loops read one saved signed_code list, neither runs find"
+else
+  flunk "release.sh does not both sign and check what signed_code lists"
+fi
+
+echo "--> The signature check rejects code without the hardened runtime or a secure timestamp"
+# Throwaway bundles signed ad hoc: no keychain, no Developer ID. An ad hoc signature never has a
+# secure timestamp or a Developer ID authority, so the passing case adds those two lines to the
+# real codesign output of a bundle signed with the hardened runtime.
+sig="$tmp/signature"
+mkdir -p "$sig/Plain.app/Contents/MacOS" "$sig/Runtime.app/Contents/MacOS"
+info "$sig/Plain.app/Contents" Plain
+info "$sig/Runtime.app/Contents" Runtime
+cp /usr/bin/true "$sig/tool"
+codesign --force --sign - "$sig/Plain.app" 2>/dev/null
+codesign --force --sign - --options runtime "$sig/Runtime.app" 2>/dev/null
+codesign --force --sign - "$sig/tool" 2>/dev/null
+# problems <what> <must match> <must not match or ""> <path>
+problems() {
+  local out
+  if out="$(signature_problems "$4")"; then
+    flunk "$1: no problem found"
+  elif ! grep -qE -- "$2" <<<"$out"; then
+    flunk "$1: expected /$2/, got: $out"
+  elif [[ -n "$3" ]] && grep -qE -- "$3" <<<"$out"; then
+    flunk "$1: unexpected /$3/ in: $out"
+  else
+    pass "$1"
+  fi
+}
+problems "bundle signed without --options runtime" "Plain.app lacks the hardened runtime" "" "$sig/Plain.app"
+problems "standalone Mach-O signed without --options runtime" "tool lacks the hardened runtime" "" "$sig/tool"
+problems "bundle signed with the runtime, without --timestamp" "Runtime.app has no secure timestamp" \
+  "hardened runtime" "$sig/Runtime.app"
+problems "ad hoc signature" "Runtime.app is not signed by a Developer ID Application certificate" "" "$sig/Runtime.app"
+problems "unsigned code" "cannot read the signature" "" "$sig/Plain.app/Contents/Info.plist"
+details="$(codesign -dvv "$sig/Runtime.app" 2>&1)
+Authority=Developer ID Application: Test (ABCDE12345)
+Timestamp=2 Dec 2026 at 12:00:00"
+if out="$(signature_details_problems "$sig/Runtime.app" "$details")"; then
+  pass "the runtime flag, a timestamp and a Developer ID authority pass"
+else
+  flunk "a good signature was rejected: $out"
+fi
+
+echo "--> The app is signed with its Mach lookup names expanded"
+# codesign signs \$(PRODUCT_BUNDLE_IDENTIFIER) as written; only Xcode expands it.
+mkdir -p "$sig/Expanded.app/Contents/MacOS"
+info "$sig/Expanded.app/Contents" Expanded
+expand_entitlements app/Scrunch/Scrunch.entitlements me.example.app "$sig/expanded.entitlements"
+codesign --force --sign - --entitlements "$sig/expanded.entitlements" "$sig/Expanded.app" 2>/dev/null
+signed="$(codesign -d --entitlements - --xml "$sig/Expanded.app" 2>/dev/null | plutil -p - 2>/dev/null)"
+if grep -q '"me.example.app-spks"' <<<"$signed" && grep -q '"me.example.app-spki"' <<<"$signed" \
+  && ! grep -qF '$(' <<<"$signed"; then
+  pass "the signed app carries me.example.app-spks and -spki"
+else
+  flunk "the signed app's entitlements: $signed"
+fi
+printf '<plist version="1.0"><dict><key>k</key><string>$(OTHER)</string></dict></plist>\n' >"$sig/other.entitlements"
+refuses "a placeholder other than PRODUCT_BUNDLE_IDENTIFIER" 'unexpanded \$\(OTHER\)' \
+  expand_entitlements "$sig/other.entitlements" me.example.app "$sig/other-out.entitlements"
+if grep -q 'expand_entitlements app/Scrunch/Scrunch.entitlements' scripts/release.sh \
+  && ! grep -qE 'sign .*--entitlements app/Scrunch/Scrunch.entitlements' scripts/release.sh; then
+  pass "release.sh signs the app with the expanded entitlements"
+else
+  flunk "release.sh signs the app with the source entitlements and their placeholders"
+fi
 
 exit $fail
