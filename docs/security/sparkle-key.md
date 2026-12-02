@@ -13,9 +13,11 @@ appcast against the public half, `SUPublicEDKey`, which comes from `SPARKLE_PUBL
   down. Print it from the keychain with
   `generate_keys --account barista -p`. That command only reads; `generate_keys` without `-p`
   makes a new key, so never run it to "check" the key.
-- **Who uses it:** `scripts/release.sh`, through `scripts/release/sparkle.sh`, which passes
-  `--account barista` to every `generate_keys` and `sign_update` call. Before it signs, the
-  release checks that the keychain key, the project and the built app hold the same public key.
+- **Who uses it:** `scripts/release.sh`, which names the account once (`sparkle_account=barista`)
+  and gives it to `scripts/release/sparkle.sh`
+  (`sparkle.sh <Sparkle bin folder> <account> <action> <argument>`). That script passes
+  `--account` with the account to every `generate_keys` and `sign_update` call. Before it
+  signs, the release checks that the keychain key, the project and the built app hold the same public key.
 
 Sparkle's tools are in `build/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin` after
 any app build.
@@ -54,20 +56,25 @@ generate_keys --account barista -f <file>
 
 ## Lost key
 
-No backup and no keychain copy means nothing can sign an update that installed copies accept.
+The key is lost when there is no backup and no keychain copy. Then nothing can sign an update
+that installed copies accept, and there is no bridge. (If the keychain copy is gone but the
+backup is not, the key is not lost: restore it as in Backup.)
 
-1. Make a new key under a new account and set its public half in `SPARKLE_PUBLIC_ED_KEY`.
-2. If the old key is still reachable anywhere, sign the release that carries the new public
-   key with the old key (the bridge), then sign later releases with the new key.
-3. If the old key is gone, there is no bridge: publish the new release, and tell users on the
-   site and in the release notes to download and install it by hand. Barista needs the same.
+1. Make a new key under a new account, set its public half in `SPARKLE_PUBLIC_ED_KEY`, and
+   set `sparkle_account` in `scripts/release.sh` to the new account.
+2. Publish the release that carries the new public key. Tell users on the site and in the
+   release notes to download and install it by hand. Barista needs the same.
+3. Sign every later release with the new key.
 
 ## Leaked key
 
 Treat the key as compromised for both apps.
 
-1. Remove (yank) any appcast entry that was not made by `scripts/release.sh`.
-2. Make a new key under a new account.
+1. Replace the hosted appcast with a known-good one that `scripts/release.sh` builds again.
+   Once the key leaked, a forged entry and a real one look the same, so do not try to pick out
+   the bad entries.
+2. Make a new key under a new account, and set `sparkle_account` in `scripts/release.sh` to
+   it when the release signs with the new key.
 3. Ship a release that carries the new `SUPublicEDKey`, signed with the old key while installed
    copies still trust only it. Do the same for barista.
 4. Sign every later release with the new key only, then retire the old key: delete it from the

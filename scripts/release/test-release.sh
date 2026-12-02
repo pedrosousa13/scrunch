@@ -169,9 +169,22 @@ echo "sign_update $* " >>"$(dirname "$0")/calls"
 STUB
 chmod +x "$stub/generate_keys" "$stub/sign_update"
 echo stand-in >"$tmp/Scrunch-1.2.3.dmg"
-if scripts/release/sparkle.sh "$stub" check-key "$stub_key" >/dev/null \
-  && [[ "$(scripts/release/sparkle.sh "$stub" sign-update "$tmp/Scrunch-1.2.3.dmg")" == "sig==" ]] \
-  && scripts/release/sparkle.sh "$stub" sign-appcast "$tmp/appcast.xml" >/dev/null; then
+# release.sh names the account once and hands it to sparkle.sh, which names none of its own.
+account="$(sed -nE 's/^sparkle_account=([a-z]+)$/\1/p' scripts/release.sh)"
+if [[ "$account" == barista ]]; then
+  pass "release.sh names the Sparkle account once: sparkle_account=barista"
+else
+  flunk "release.sh does not set sparkle_account=barista"
+fi
+named="$(grep -vE '^[[:space:]]*#' scripts/release.sh scripts/release/sparkle.sh | grep -c barista || true)"
+if [[ "$named" -eq 1 ]]; then
+  pass "no other code line in release.sh or sparkle.sh names barista"
+else
+  flunk "barista is named in $named code lines of release.sh and sparkle.sh, not 1"
+fi
+if scripts/release/sparkle.sh "$stub" "$account" check-key "$stub_key" >/dev/null \
+  && [[ "$(scripts/release/sparkle.sh "$stub" "$account" sign-update "$tmp/Scrunch-1.2.3.dmg")" == "sig==" ]] \
+  && scripts/release/sparkle.sh "$stub" "$account" sign-appcast "$tmp/appcast.xml" >/dev/null; then
   pass "sparkle.sh checks the key and signs the DMG and the appcast"
 else
   flunk "sparkle.sh failed with stub tools"
@@ -191,16 +204,57 @@ elif without_account="$(grep -v -- ' --account barista ' "$stub/calls")"; then
 else
   pass "every Sparkle call carries --account barista"
 fi
+# The account is the one release.sh passes, not one sparkle.sh keeps.
+rm -f "$stub/calls"
+scripts/release/sparkle.sh "$stub" elsewhere sign-update "$tmp/Scrunch-1.2.3.dmg" >/dev/null || true
+if [[ -s "$stub/calls" ]] && ! grep -qv -- ' --account elsewhere ' "$stub/calls"; then
+  pass "sparkle.sh uses the account it is given"
+else
+  flunk "sparkle.sh did not use the account it was given: $(cat "$stub/calls" 2>/dev/null)"
+fi
+refuses "sparkle.sh without an account" "Usage" scripts/release/sparkle.sh "$stub" check-key "$stub_key"
+refuses "sparkle.sh with an empty account" "Usage" scripts/release/sparkle.sh "$stub" "" check-key "$stub_key"
 refuses "keychain key other than SPARKLE_PUBLIC_ED_KEY" "account barista.*is not SPARKLE_PUBLIC_ED_KEY" \
-  scripts/release/sparkle.sh "$stub" check-key "$(printf 'L%.0s' {1..43})="
-# The stubs prove sparkle.sh; this proves release.sh calls Sparkle's tools only through it. The
-# one other use of the bin folder is the check that each tool exists.
-direct_calls="$(grep -nE 'sparkle_bin\}?/' scripts/release.sh | grep -vE '^[0-9]+:[[:space:]]*#' \
-  | grep -vF '[[ -x "$sparkle_bin/$tool" ]] || die "Sparkle'"'"'s $tool is missing from $sparkle_bin"')" || true
+  scripts/release/sparkle.sh "$stub" barista check-key "$(printf 'L%.0s' {1..43})="
+# A failed key read says what generate_keys said.
+broken="$tmp/sparkle-bin-broken"
+mkdir -p "$broken"
+printf '#!/bin/bash\necho "stub: errSecInteractionNotAllowed" >&2\nexit 1\n' >"$broken/generate_keys"
+chmod +x "$broken/generate_keys"
+refuses "failed key read shows generate_keys's error" \
+  "cannot read the Sparkle key.*account barista.*stub: errSecInteractionNotAllowed" \
+  scripts/release/sparkle.sh "$broken" barista check-key "$stub_key"
+
+# The stubs prove sparkle.sh; this proves release.sh calls Sparkle's tools only through it.
+# direct_sparkle_calls <file>: prints each line that names a Sparkle tool or the bin folder,
+# once comment lines, the tool-existence loop and the text of die and echo messages are left
+# out. Anything left is a direct call.
+direct_sparkle_calls() {
+  grep -vE '^[[:space:]]*#' "$1" \
+    | sed -E -e 's/(die|echo)[[:space:]]+"([^"\\]|\\.)*"//g' \
+      -e 's/for tool in [a-z_ ]*;//' -e 's/-x "\$sparkle_bin\/\$tool"//' \
+    | grep -nE 'sign_update|generate_keys|sparkle_bin\}?/' || true
+}
+direct_calls="$(direct_sparkle_calls scripts/release.sh)"
 if [[ -n "$direct_calls" ]]; then
   flunk "release.sh calls a Sparkle tool directly, not through sparkle.sh: $direct_calls"
 else
   pass "release.sh calls Sparkle's tools only through sparkle.sh"
 fi
+# The guard itself: a copy of release.sh with one direct call injected must be caught.
+for injected in \
+  '"$out/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update" "$dmg"' \
+  '"$x/generate_keys" -p' \
+  'key="$("$sparkle_bin/generate_keys" -p)" || die "no key"' \
+  'die "message" ; "$x/sign_update" file' \
+  '"${sparkle_bin}/$tool" --verify "$dmg"'; do
+  cp scripts/release.sh "$tmp/release-injected.sh"
+  printf '%s\n' "$injected" >>"$tmp/release-injected.sh"
+  if [[ -n "$(direct_sparkle_calls "$tmp/release-injected.sh")" ]]; then
+    pass "the direct-call guard catches: $injected"
+  else
+    flunk "the direct-call guard misses: $injected"
+  fi
+done
 
 exit $fail
