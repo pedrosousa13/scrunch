@@ -2,6 +2,12 @@
 #![allow(dead_code)]
 
 use std::path::Path;
+use std::time::Duration;
+
+/// How far past the budget a timed call may end, in the timing tests: the longest step the
+/// search does not interrupt, one jpegli encode of the 12 MP fixture (about 300 ms) or one
+/// oxipng compression the estimate got wrong, plus scheduling noise.
+pub const OVERRUN: Duration = Duration::from_millis(500);
 
 /// Reads a file from engine/tests/fixtures (sources in fixtures/README.md).
 pub fn fixture(name: &str) -> Vec<u8> {

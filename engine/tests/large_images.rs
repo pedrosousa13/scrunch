@@ -11,7 +11,7 @@ mod common;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use common::{decode_rgb, jpeg_is_progressive};
+use common::{OVERRUN, decode_rgb, jpeg_is_progressive};
 use scrunch_engine::{
     ImageFormat, MAX_PIXELS, OptimizeOptions, Quality, UnchangedReason, convert, optimize,
 };
@@ -172,12 +172,10 @@ fn a_100_mp_png_converts_to_the_fast_fallback_jpeg_at_every_preset() {
     }
 }
 
-/// How long the app waits for a reply (`DecoderHelper.requestTimeout`): the budget plus its 4 s
-/// margin past it.
+/// How long the app waits for a reply: `DecoderHelper.requestTimeout`, the budget plus
+/// `DecoderHelper.lastStepMargin` (4 s), in app/Sources/ScrunchDecoderProtocol/DecoderXPC.swift.
+/// The timed calls end at least [`OVERRUN`] before it, for the XPC transfer and a busier Mac.
 const REQUEST_TIMEOUT: Duration = Duration::from_millis(BUDGET_MS + 4000);
-/// Kept under the request timeout for the XPC transfer and scheduling noise, as `OVERRUN` in
-/// time_budget.rs.
-const OVERRUN: Duration = Duration::from_millis(500);
 /// The timing tests run one at a time, so that none slows another down.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
