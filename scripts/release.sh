@@ -160,7 +160,7 @@ built_bundle_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$ap
 built_key="$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$app/Contents/Info.plist")"
 [[ "$built_key" == "$public_ed_key" ]] || die "the built app's SUPublicEDKey is $built_key, not $public_ed_key"
 
-# Sparkle's tools, from the package xcodebuild resolved (the exactVersion in app/project.yml).
+# Sparkle's tools, from the package xcodebuild resolved (the revision pinned in app/project.yml).
 sparkle_bin="$out/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin"
 for tool in sign_update generate_keys; do
   [[ -x "$sparkle_bin/$tool" ]] || die "Sparkle's $tool is missing from $sparkle_bin"
