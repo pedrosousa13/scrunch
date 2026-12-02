@@ -73,13 +73,16 @@ private struct HistoryRow: View {
     let model: AppModel
     let compare: () -> Void
 
+    private var text: HistoryRowText { HistoryRowText(entry) }
+
     var body: some View {
         HStack(spacing: 10) {
             EntryRowLabel(entry: entry, model: model, showsFormat: true)
             Spacer(minLength: 8)
             Button("Restore") { model.restoreFromHistory(entry) }
                 .help("Put the original back on the clipboard")
-            Button("Compare", action: compare)
+            // An HDR entry has no Compare: HistoryRowText.hasCompare.
+            if text.hasCompare { Button("Compare", action: compare) }
             Button("Copy Again") { model.copyAgain(entry) }
                 .help("Put the smaller image on the clipboard again")
             Button {
@@ -95,7 +98,7 @@ private struct HistoryRow: View {
         .padding(.vertical, 4)
         .contextMenu {
             Button("Restore Original") { model.restoreFromHistory(entry) }
-            Button("Compare", action: compare)
+            if text.hasCompare { Button("Compare", action: compare) }
             Button("Copy Again") { model.copyAgain(entry) }
             Divider()
             Button("Delete", role: .destructive) { model.deleteFromHistory(entry) }
@@ -104,7 +107,8 @@ private struct HistoryRow: View {
 }
 
 /// The layout Recent and History share: thumbnail, "2.4 MB → **380 KB**", then "−84%, just now",
-/// with the format in History ("−84%, PNG, just now").
+/// with the format in History ("−84%, PNG, just now"). An HDR entry shows its HDR outcome in
+/// place of the percent change: `HistoryRowText`.
 struct EntryRowLabel: View {
     let entry: HistoryEntry
     let model: AppModel
@@ -116,27 +120,14 @@ struct EntryRowLabel: View {
             VStack(alignment: .leading, spacing: 1) {
                 EntrySizes(entry: entry)
                 TimelineView(.everyMinute) { context in
-                    Text(detail(now: context.date))
+                    Text(HistoryRowText(entry).detail(showsFormat: showsFormat, now: context.date))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
-                        .accessibilityLabel(spokenDetail(now: context.date))
+                        .accessibilityLabel(HistoryRowText(entry).spokenDetail(showsFormat: showsFormat, now: context.date))
                 }
             }
         }
-    }
-
-    /// "−84%, PNG, just now".
-    private func detail(now: Date) -> String {
-        let parts = [entry.change] + (showsFormat ? [entry.optimizedType.name] : []) + [RelativeTime.string(entry.date, now: now)]
-        return parts.joined(separator: ", ")
-    }
-
-    /// "84 percent smaller, PNG, just now": no minus sign for VoiceOver.
-    private func spokenDetail(now: Date) -> String {
-        let change = FileSize.spokenChange(from: entry.originalSize, to: entry.optimizedSize)
-        let parts = [change] + (showsFormat ? [entry.optimizedType.name] : []) + [RelativeTime.string(entry.date, now: now)]
-        return parts.joined(separator: ", ")
     }
 }
 
@@ -176,21 +167,6 @@ struct EntryThumbnail: View {
 }
 
 extension HistoryEntry {
-    /// "−84%".
-    var change: String { FileSize.change(from: originalSize, to: optimizedSize) }
-
-    /// "Shrunk from 2.4 megabytes to 380 kilobytes, 84 percent smaller".
-    var accessibilityLabel: String {
-        ResultCapsule(.replaced(before: originalSize, after: optimizedSize))?.accessibilityLabel ?? ""
-    }
-}
-
-extension ImageType {
-    /// "PNG", "JPEG".
-    var name: String {
-        switch self {
-        case .png: return "PNG"
-        case .jpeg: return "JPEG"
-        }
-    }
+    /// What VoiceOver reads for the sizes: `HistoryRowText.sizesLabel`.
+    var accessibilityLabel: String { HistoryRowText(self).sizesLabel }
 }

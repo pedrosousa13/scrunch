@@ -1,0 +1,59 @@
+import Foundation
+
+/// The text of a History or Recent row (docs/design/README.md, "History"): "2.4 MB → **380 KB**",
+/// then "−84%, PNG, just now". An HDR entry (#13) is the same size on both sides, so it shows
+/// its HDR outcome where a shrink shows the percent change: "HDR lost, JPEG, just now".
+public struct HistoryRowText: Sendable {
+    public let entry: HistoryEntry
+
+    public init(_ entry: HistoryEntry) {
+        self.entry = entry
+    }
+
+    /// "−84%", or the HDR outcome: "HDR kept, metadata removed", "HDR lost".
+    public var change: String {
+        switch entry.hdr {
+        case nil: return FileSize.change(from: entry.originalSize, to: entry.optimizedSize)
+        case .kept?: return "HDR kept, metadata removed"
+        case .lost?: return "HDR lost"
+        }
+    }
+
+    /// "−84%, PNG, just now"; the format only in History.
+    public func detail(showsFormat: Bool, now: Date) -> String {
+        joined(change, showsFormat: showsFormat, now: now)
+    }
+
+    /// "84 percent smaller, PNG, just now": no minus sign for VoiceOver.
+    public func spokenDetail(showsFormat: Bool, now: Date) -> String {
+        let spoken = entry.hdr == nil ? FileSize.spokenChange(from: entry.originalSize, to: entry.optimizedSize) : change
+        return joined(spoken, showsFormat: showsFormat, now: now)
+    }
+
+    /// What VoiceOver reads for the sizes: "Shrunk from 2.4 megabytes to 380 kilobytes, 84
+    /// percent smaller", or for an HDR entry "2.4 megabytes, same size".
+    public var sizesLabel: String {
+        guard entry.hdr == nil else { return "\(FileSize.spoken(entry.originalSize)), same size" }
+        return ResultCapsule(.replaced(before: entry.originalSize, after: entry.optimizedSize))?.accessibilityLabel ?? ""
+    }
+
+    /// Compare shows the two images side by side to judge a lossy change. An HDR entry's images
+    /// have the same pixels, only metadata differs, and Compare shows decoded pixels, which do
+    /// not show the HDR: both sides would look the same. So an HDR entry has no Compare.
+    public var hasCompare: Bool { entry.hdr == nil }
+
+    private func joined(_ change: String, showsFormat: Bool, now: Date) -> String {
+        ([change] + (showsFormat ? [entry.optimizedType.name] : []) + [RelativeTime.string(entry.date, now: now)])
+            .joined(separator: ", ")
+    }
+}
+
+extension ImageType {
+    /// "PNG", "JPEG".
+    public var name: String {
+        switch self {
+        case .png: return "PNG"
+        case .jpeg: return "JPEG"
+        }
+    }
+}
