@@ -20,11 +20,11 @@ Read this file at Session start.
 
 ## Temp files
 
-- **Temp files go only in the session scratchpad.** Put them there, or in your own
-  `mktemp -d` directory, and delete them by exact name. Never delete with a glob outside the
-  scratchpad: other sessions on this machine keep files in `/tmp`, `/private/tmp` and
-  `$TMPDIR`, and a glob delete there once removed 22 of their files (#35). The hook
-  `.claude/hooks/block-tmp-glob-rm.sh` (wired in `.claude/settings.json`) blocks such a command.
+- **Temp files go only in the session scratchpad.** Delete them by exact name. Never delete
+  with a glob outside the scratchpad: other sessions on this machine keep files in `/tmp`,
+  `/private/tmp` and `$TMPDIR`, and a glob delete there once removed 22 of their files (#35).
+  The hook `.claude/hooks/block-tmp-glob-rm.sh` (wired in `.claude/settings.json`) blocks
+  such a command.
 
 ## Checks under load
 

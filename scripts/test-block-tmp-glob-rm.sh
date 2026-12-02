@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Tests the Claude Code hook that refuses a glob delete in the shared temp folders (#35):
 # feeds it PreToolUse JSON for each case and checks the exit status, 2 to block and 0 to allow.
+# No -e: a case that fails must not stop the run, so every case reports its result.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit
 
 hook=.claude/hooks/block-tmp-glob-rm.sh
+# The cases must not depend on this machine's temp folder: the hook also treats a path in the
+# TMPDIR it runs with as a temp path.
+export TMPDIR=/nonexistent-tmpdir/
 fail=0
 
 # json_string <text>: prints the text as a JSON string.
@@ -17,27 +21,26 @@ json_string() {
   printf '"%s"' "$s"
 }
 
-# run_hook <json>: runs the hook on the JSON; sets status and err.
-run_hook() {
-  status=0
-  err="$(printf '%s' "$1" | "$hook" 2>&1 >/dev/null)" || status=$?
+# expect_input <block|allow> <label> <hook input>: runs the hook on the input and checks that
+# it blocks (exit 2, with a message that names the scratchpad) or allows (exit 0).
+expect_input() {
+  local want="$1" label="$2" code=0 status=0 err
+  [[ "$want" == block ]] && code=2
+  err="$(printf '%s' "$3" | "$hook" 2>&1 >/dev/null)" || status=$?
+  if ((status != code)); then
+    echo "FAIL: $want: $label (exit $status, want $code)"
+    fail=1
+  elif [[ "$want" == block && "$err" != *scratchpad* ]]; then
+    echo "FAIL: $want: $label: the refusal does not name the scratchpad: $err"
+    fail=1
+  else
+    echo "ok: $want: $label"
+  fi
 }
 
 # expect <block|allow> <command>: runs the hook on a Bash call of the command.
 expect() {
-  local want="$1" cmd="$2" code=0 shown="${2//$'\n'/\\n}"
-  [[ "$want" == block ]] && code=2
-  run_hook "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":$(json_string "$cmd")}}"
-  if ((status == code)); then
-    echo "ok: $want: $shown"
-  else
-    echo "FAIL: $want: $shown (exit $status, want $code)"
-    fail=1
-  fi
-  if [[ "$want" == block && "$err" != *scratchpad* ]]; then
-    echo "FAIL: the refusal of '$shown' does not name the scratchpad: $err"
-    fail=1
-  fi
+  expect_input "$1" "${2//$'\n'/\\n}" "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":$(json_string "$2")}}"
 }
 
 # The acceptance criteria of #35.
@@ -52,31 +55,54 @@ expect allow 'rm -rf build/*'
 expect allow 'ls /tmp/*.log'
 expect allow 'git status'
 
-# More cases.
+# More forms of rm, paths and separators.
 expect block 'sudo rm /tmp/*'
 expect block 'rm -f /tmp/x.?'
 expect block 'rm -rf ${TMPDIR}/build-*'
 expect block 'rm -rf "${TMPDIR:?}"/*'
+expect block 'rm -f $TMPDIR/x*'
+expect block 'rm -f ${TMPDIR}/x*'
+expect block 'rm -f "$TMPDIR"x*'
 expect block '/bin/rm -f /tmp/x.*'
-expect block 'cd /private/tmp; ls; rm -rf scrunch-*'
-expect block 'cd "$TMPDIR" || exit; rm -f *.png'
 expect block 'echo done
 rm -f /tmp/x.*'
 expect block 'true && rm -- /tmp/a*'
 expect block 'if true; then rm -f /tmp/x.*; fi'
 expect block 'rm -rf /private/tmp/claude-*/scratchpad/x'
+expect block 'rm -f /var/folders/ab/cd123/T/x*'
+expect block 'rm -f /private/var/folders/ab/cd123/T/x*'
 expect allow 'rm -f "$TMPDIR"/exact.log'
 expect allow 'rm -f /tmp/exact.log; rm -rf build/*'
-expect allow 'cd /tmp && cd /Users/x/proj && rm *.log'
-expect allow 'cd /private/tmp/claude-501/-Users-x-proj/abcd-1234/scratchpad && rm -f x.*'
+expect allow 'rm -f $TMPDIR_FOO/x*'
+expect allow 'rm -f /tmp/x\*'
+
+# Quotes: text in quotes is not a command, and a quoted glob does not expand.
+expect block 'rm -f "/tmp/x"*'
+expect block 'rm -f /tmp/"x"*'
+expect allow 'rm -f "/tmp/x*"'
+expect allow 'echo "a; rm -f /tmp/x*"'
+expect allow 'git commit -m "fix (rm /tmp/x*)"'
+expect allow "gh pr create --body 'see rm -f /tmp/x.*'"
 expect allow 'grep -r "rm -f" scripts/*.sh'
 expect allow 'echo "/tmp/*"'
+expect allow 'git commit -m "Clean up
+rm -f /tmp/x*"'
+expect block 'rm -f \
+  /tmp/x*'
+
+# A cd or pushd into a temp folder makes a relative glob a temp path, inside its group only.
+expect block 'cd /private/tmp; ls; rm -rf scrunch-*'
+expect block 'cd "$TMPDIR" || exit; rm -f *.png'
+expect block '(cd /tmp && rm *.log)'
+expect block 'pushd /tmp && rm *'
+expect allow '(cd /tmp && ls); rm build/*'
+expect allow 'pushd /tmp; popd; rm -f *.o'
+expect allow 'cd /tmp && cd /Users/x/proj && rm *.log'
+expect allow 'cd /private/tmp/claude-501/-Users-x-proj/abcd-1234/scratchpad && rm -f x.*'
 
 # Other tools, and input the hook cannot read, are allowed.
-run_hook '{"tool_name":"Write","tool_input":{"file_path":"/tmp/x.*","content":"rm -f /tmp/x.*"}}'
-if ((status == 0)); then echo "ok: allow: a Write call"; else echo "FAIL: a Write call was blocked (exit $status)"; fail=1; fi
-run_hook 'not json'
-if ((status == 0)); then echo "ok: allow: input that is not JSON"; else echo "FAIL: input that is not JSON was blocked (exit $status)"; fail=1; fi
+expect_input allow 'a Write call' '{"tool_name":"Write","tool_input":{"file_path":"/tmp/x.*","content":"rm -f /tmp/x.*"}}'
+expect_input allow 'input that is not JSON' 'not json'
 
 if ((fail)); then
   echo "Some hook cases failed."
