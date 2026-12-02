@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Tests the release script's cask, appcast and preconditions, the entitlements check, the
-# timing step's load gate and the engine build lock, checks dependency licenses, builds the
-# engine and the app, runs Rust and Swift tests, proves that a badly signed update is rejected,
-# runs the integration tests against the real decoder helper, and checks entitlements. Last,
-# the Timing step runs the tests that depend on a budget or timeout, once the machine is not
-# busy (scripts/timing-step.sh; SCRUNCH_SKIP_TIMING=1 skips it).
+# timing step's load gate, the engine build lock and the hook that blocks glob deletes in the
+# temp folders, checks dependency licenses, builds the engine and the app, runs Rust and Swift
+# tests, proves that a badly signed update is rejected, runs the integration tests against the
+# real decoder helper, and checks entitlements. Last, the Timing step runs the tests that
+# depend on a budget or timeout, once the machine is not busy (scripts/timing-step.sh;
+# SCRUNCH_SKIP_TIMING=1 skips it).
 #
 # Every step runs, even after one fails. The summary at the end lists each step's result; the
 # exit status is non-zero if any step failed, or if the machine stayed too busy to time.
@@ -113,6 +114,7 @@ step "Release script (cask rendering, preconditions, what gets signed and the si
 step "Entitlements check (fake apps: the app's allowlist, network only in Sparkle's downloader, signed mode)" scripts/test-check-entitlements.sh
 step "Timing step scripts (load gate, retry, summary and Rust test names)" scripts/test-timing-step.sh
 step "Engine build lock (concurrent runs wait and reuse; stale locks are taken over)" scripts/test-engine-lock.sh
+step "Temp glob delete hook (rm with a glob in /tmp or \$TMPDIR is blocked, outside a scratchpad)" scripts/test-block-tmp-glob-rm.sh
 step "Timing test names (Rust tests, integration suites)" scripts/check-timing-tests.sh
 step "Licenses" cargo deny check licenses
 step "Rust tests (includes replaying the fuzz corpus; timing tests run last)" cargo test --workspace
