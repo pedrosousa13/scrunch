@@ -109,8 +109,8 @@ timing() {
   rm -f "$log"
 }
 
-step "Release script (cask rendering and preconditions)" scripts/release/test-release.sh
-step "Entitlements check (fake apps: network only in Sparkle's downloader)" scripts/test-check-entitlements.sh
+step "Release script (cask rendering, preconditions, what gets signed and the signature check)" scripts/release/test-release.sh
+step "Entitlements check (fake apps: the app's allowlist, network only in Sparkle's downloader, signed mode)" scripts/test-check-entitlements.sh
 step "Timing step scripts (load gate, retry, summary and Rust test names)" scripts/test-timing-step.sh
 step "Engine build lock (concurrent runs wait and reuse; stale locks are taken over)" scripts/test-engine-lock.sh
 step "Timing test names (Rust tests, integration suites)" scripts/check-timing-tests.sh
