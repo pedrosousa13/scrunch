@@ -851,6 +851,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "moxcms"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bb85c154ba489f01b25c0d36ae69a87e4a1c73a72631fc6c0eb6dde34a73e44b"
+dependencies = [
+ "num-traits",
+ "pxfm",
+]
+
+[[package]]
 name = "mozjpeg-sys"
 version = "2.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1126,6 +1136,12 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "pxfm"
+version = "0.1.30"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
 name = "quantette"
@@ -1445,17 +1461,22 @@ dependencies = [
  "avif-parse",
  "cc",
  "cmake",
+ "crc32fast",
  "enough",
  "fast-ssim2",
  "image-webp",
  "imagequant",
+ "libc",
  "libwebp-sys",
+ "miniz_oxide 0.8.9",
+ "moxcms",
  "mozjpeg-sys",
  "oxipng",
  "png",
  "quantette",
  "rav1d",
  "ravif",
+ "rayon",
  "thiserror",
  "uniffi",
  "zune-jpeg",
