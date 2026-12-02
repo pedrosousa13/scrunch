@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Fails when a line that this branch adds is longer than 100 characters and is prose: a comment
-# line in a .swift, .rs or .sh file, or a line in a .md file (#56). Code lines are not checked.
+# Fails when a line that this branch adds is longer than 100 characters and is prose: a // comment
+# line in a .swift or .rs file, a # comment line in a .sh file, or a line in a .md file (#56).
+# Code lines, such as a Rust #[...] attribute or a Swift #if, are not checked.
 #
 # Usage: scripts/check-line-width.sh [<base-ref>]   (default: origin/main)
 #
-# "Added" means added in the working tree since the merge-base of HEAD and <base-ref>. With no
-# merge-base, or when HEAD is the merge-base (on main itself), the check passes.
+# "Added" means added since the merge-base of HEAD and <base-ref>, in tracked files as they are
+# in the working tree: committed, staged and unstaged changes count. Untracked files are not
+# checked until they are added. A renamed file counts only the lines the rename adds. With no
+# merge-base, or when HEAD is the merge-base (on main itself), the check passes. A <base-ref>
+# that is not a commit fails the check.
 set -euo pipefail
 
 limit=100
