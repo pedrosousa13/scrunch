@@ -133,9 +133,9 @@ every enclosure has a `sparkle:edSignature`), and deploys it with a pinned wrang
 `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. To redeploy a release's appcast, run the
 workflow by hand: `gh workflow run appcast.yml -R pedrosousa13/scrunch -f tag=v<version>`.
 On publish it deploys only the latest release, so an older one cannot take the feed back. Each
-deploy replaces the whole Pages site with `appcast.xml` and `_headers`: site pages (M7) need
-their own project or this workflow changed first. It deploys with `--branch main`, so the
-project's production branch must be `main`.
+deploy replaces the whole Pages site with `website/` (the site, #69) plus `appcast.xml`, so a
+push to `main` that changes `website/` also runs it, with the latest release's appcast. It
+deploys with `--branch main`, so the project's production branch must be `main`.
 
 ## Loop decisions
 
