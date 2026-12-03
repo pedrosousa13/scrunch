@@ -8,6 +8,8 @@ extension ClipboardOutcome {
             return "Metadata removed; same size"
         case let .replaced(before, after, _):
             return "Shrunk \(FileSize.string(before)) → \(FileSize.string(after)) (\(FileSize.change(from: before, to: after)))"
+        case let .filesReplaced(shrunk, files, before, after):
+            return "Shrunk \(shrunk) of \(files) files; \(FileSize.string(before - after)) saved"
         case .unchanged(_, .alreadyOptimal): return "Already optimal; clipboard left as is"
         case .unchanged(_, .outOfTime): return "Ran out of time; clipboard left as is"
         case .unchanged(_, .encodeFailed): return "Could not encode a smaller image; clipboard left as is"
@@ -32,7 +34,7 @@ extension SkipReason {
         case .unsupportedImage: return "only PNG and JPEG images are supported for now"
         case .multipleItems: return "more than one item was copied"
         case .fileURL: return "a file was copied"
-        case .multipleFiles: return "more than one file was copied"
+        case .noImageFiles: return "none of the copied files is a PNG or JPEG"
         case .folder: return "a folder was copied"
         case .notImageFile: return "the copied file is not an image"
         case .fileNotAvailable: return "the copied file could not be read"

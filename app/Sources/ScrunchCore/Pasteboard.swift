@@ -17,6 +17,20 @@ public struct ClipboardImage: Equatable, Sendable {
     }
 }
 
+/// A shrunk copy of a copied file, as it goes on the clipboard (#65): the file URL to the copy
+/// and the copy's image.
+public struct ShrunkFile: Equatable, Sendable {
+    public let url: URL
+    public let image: Data
+    public let type: ImageType
+
+    public init(url: URL, image: Data, type: ImageType) {
+        self.url = url
+        self.image = image
+        self.type = type
+    }
+}
+
 /// One type of a pasteboard item, with its bytes.
 public struct PasteboardEntry: Equatable, Sendable {
     public let type: String
@@ -68,10 +82,12 @@ public protocol Pasteboard: Sendable {
     /// The file URLs on the pasteboard, one for each item that has one, with the change count
     /// seen when they were read (#65).
     func fileURLs() async -> (urls: [URL], changeCount: Int)
-    /// Replaces the clipboard with one item: a file URL to `file`, `image` as `type`, and
-    /// `ClipboardPolicy.markerType` (#65). Returns the change count right after the write; writes
-    /// nothing and returns nil when the change count is no longer `changeCount`.
-    func writeFile(_ file: URL, image: Data, type: ImageType, ifChangeCountIs changeCount: Int) async -> Int?
+    /// Rewrites the clipboard with its items in the same order (#65, #73). The item at each index
+    /// in `copies` becomes one item: a file URL to the copy, its image, and
+    /// `ClipboardPolicy.markerType`. Every other item stays as it is now, every type with its
+    /// bytes. Returns the change count right after the write; writes nothing and returns nil
+    /// when the change count is no longer `changeCount`.
+    func writeFiles(_ copies: [Int: ShrunkFile], ifChangeCountIs changeCount: Int) async -> Int?
 }
 
 extension Pasteboard {

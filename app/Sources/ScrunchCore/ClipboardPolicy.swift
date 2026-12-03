@@ -47,8 +47,17 @@ public struct AppRule: Codable, Equatable, Hashable, Sendable, Identifiable {
 
 public enum ClipboardDecision: Equatable, Sendable {
     case optimize
-    /// One copied file: its type decides next (`ClipboardPolicy.decideFile`).
+    /// Copied files only: each file's type decides next (`ClipboardPolicy.decideFile`), and
+    /// together they decide what the run does (`ClipboardPolicy.decideCopiedFiles(_:)`).
     case optimizeFile
+    case skip(SkipReason)
+}
+
+/// What a run does with the files on the clipboard (#73).
+public enum CopiedFilesDecision: Equatable, Sendable {
+    /// For each file, in order: `.optimize` shrinks it into a new copy, `.skip` keeps it as it is.
+    case shrink([ClipboardDecision])
+    /// No file is a PNG or a JPEG.
     case skip(SkipReason)
 }
 
@@ -59,8 +68,8 @@ public enum SkipReason: Equatable, Sendable {
     case multipleItems
     /// A copied file, with "Shrink copied image files" off: its image is only the file icon.
     case fileURL
-    /// Several copied files (#65).
-    case multipleFiles
+    /// Several copied files, none of them a PNG or a JPEG, for different reasons (#73).
+    case noImageFiles
     /// A copied folder (#65).
     case folder
     /// A copied file that is not an image (#65).
@@ -124,13 +133,27 @@ public enum ClipboardPolicy {
         return .skip(.noImage)
     }
 
-    /// For a clipboard of copied files only, with "Shrink copied image files" on: one file is
-    /// `.optimizeFile`, several are skipped, and a file Scrunch wrote is not shrunk again. Nil for
-    /// any other clipboard. The hotkey uses this on its own, without `decide`'s other skips.
+    /// For a clipboard of copied files only, with "Shrink copied image files" on: one or more
+    /// files are `.optimizeFile`, and a file Scrunch wrote is not shrunk again. Nil for any other
+    /// clipboard. The hotkey uses this on its own, without `decide`'s other skips.
     public static func decideFiles(items: [[String]]) -> ClipboardDecision? {
         guard !items.isEmpty, items.allSatisfy({ $0.contains(fileURL) }) else { return nil }
         if items.contains(where: { $0.contains(markerType) }) { return .skip(.optimizedByScrunch) }
-        return items.count > 1 ? .skip(.multipleFiles) : .optimizeFile
+        return .optimizeFile
+    }
+
+    /// For `.optimizeFile`: `files` holds the decision for each copied file, in order, from
+    /// `decideFile`. With at least one PNG or JPEG, each of those is shrunk and every other file
+    /// is kept as it is, in its place (#73). With none, the copy is skipped: for the reason all
+    /// the files share, or `.noImageFiles` when their reasons differ.
+    public static func decideCopiedFiles(_ files: [ClipboardDecision]) -> CopiedFilesDecision {
+        if files.contains(.optimize) { return .shrink(files) }
+        let reasons = files.compactMap { decision -> SkipReason? in
+            if case let .skip(reason) = decision { return reason }
+            return nil
+        }
+        guard let first = reasons.first else { return .skip(.fileNotAvailable) }
+        return .skip(reasons.allSatisfy { $0 == first } ? first : .noImageFiles)
     }
 
     /// For `.optimizeFile`: decides from the type of the copied file, or nil when it cannot be

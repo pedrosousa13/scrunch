@@ -11,20 +11,26 @@ enum CopiedFile {
     }
 
     static func read(_ url: URL) -> Read {
-        guard url.isFileURL else { return .skipped(.fileNotAvailable) }
-        let keys: Set<URLResourceKey> = [.contentTypeKey, .isSymbolicLinkKey, .ubiquitousItemDownloadingStatusKey]
-        guard let values = try? url.resourceValues(forKeys: keys) else { return .skipped(.fileNotAvailable) }
-        if values.isSymbolicLink == true { return .skipped(.fileNotAvailable) }
-        if case let .skip(reason) = ClipboardPolicy.decideFile(contentType: values.contentType?.identifier) {
-            return .skipped(reason)
-        }
-        // An iCloud file that is not downloaded: reading it would wait for the download.
-        if let status = values.ubiquitousItemDownloadingStatus, status != .current { return .skipped(.fileNotAvailable) }
+        if case let .skip(reason) = check(url) { return .skipped(reason) }
         guard let data = contents(of: url) else { return .skipped(.fileNotAvailable) }
         // The format the bytes are in, which the engine keeps; the name's extension can be wrong.
         if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return .image(data, .png) }
         if data.starts(with: [0xFF, 0xD8, 0xFF]) { return .image(data, .jpeg) }
         return .skipped(.unsupportedImage)
+    }
+
+    /// Whether the file at `url` may be a PNG or a JPEG to read, from what the file system says
+    /// about it, without reading it: `.optimize`, or `.skip` with the reason (#73).
+    static func check(_ url: URL) -> ClipboardDecision {
+        guard url.isFileURL else { return .skip(.fileNotAvailable) }
+        let keys: Set<URLResourceKey> = [.contentTypeKey, .isSymbolicLinkKey, .ubiquitousItemDownloadingStatusKey]
+        guard let values = try? url.resourceValues(forKeys: keys) else { return .skip(.fileNotAvailable) }
+        if values.isSymbolicLink == true { return .skip(.fileNotAvailable) }
+        let decision = ClipboardPolicy.decideFile(contentType: values.contentType?.identifier)
+        guard decision == .optimize else { return decision }
+        // An iCloud file that is not downloaded: reading it would wait for the download.
+        if let status = values.ubiquitousItemDownloadingStatus, status != .current { return .skip(.fileNotAvailable) }
+        return .optimize
     }
 
     /// The largest file read: the engine's largest image, 100 megapixels (`MAX_PIXELS`), as

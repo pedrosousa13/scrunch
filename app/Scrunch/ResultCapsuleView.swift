@@ -239,6 +239,20 @@ private struct ResultCapsuleView: View {
                         .accessibilityHidden(id == nil)
                         .accessibilityFocused($focused, equals: .compare)
                     }
+                case let .shrunkFiles(shrunk, files, saved):
+                    // Several copied files (#73): the total. No Compare; each file is its own
+                    // History entry.
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("Shrunk \(shrunk) of \(files)").font(.callout).foregroundStyle(.secondary)
+                        Text(saved).font(.title3.bold())
+                        Text("saved").font(.callout).foregroundStyle(.secondary)
+                    }
+                    .monospacedDigit()
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(content.accessibilityLabel)
+                    .accessibilityFocused($focused, equals: .result)
+                    CapsuleButton(title: "Undo", action: undo)
+                        .accessibilityFocused($focused, equals: .undo)
                 case let .alreadyOptimal(size):
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Image(systemName: "checkmark")

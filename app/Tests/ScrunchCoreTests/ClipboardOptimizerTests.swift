@@ -24,8 +24,10 @@ actor FakePasteboard: Pasteboard {
     private var hasUnreadableType = false
     /// The file URL of each item that has one (#65).
     private(set) var files: [URL] = []
-    /// The copy the last `writeFile` put on the clipboard.
-    private(set) var writtenFile: URL?
+    /// Every copy a `writeFiles` put on the clipboard, in order.
+    private(set) var writtenFiles: [URL] = []
+    /// The last copy a `writeFiles` put on the clipboard.
+    var writtenFile: URL? { writtenFiles.last }
 
     static let fileURLType = "public.file-url"
 
@@ -131,22 +133,34 @@ actor FakePasteboard: Pasteboard {
         return (files, changeCount)
     }
 
-    func writeFile(_ file: URL, image data: Data, type: ImageType, ifChangeCountIs expected: Int) async -> Int? {
+    func writeFiles(_ copies: [Int: ShrunkFile], ifChangeCountIs expected: Int) async -> Int? {
         await atWrite(nil)
         guard changeCount == expected else { return nil }
-        image = data
-        imageType = type
-        let item = [
-            PasteboardEntry(type: Self.fileURLType, data: Data(file.absoluteString.utf8)),
-            PasteboardEntry(type: type.rawValue, data: data),
-            PasteboardEntry(type: ClipboardPolicy.markerType, data: Data()),
-        ]
-        contents = [item]
-        types = [item.map(\.type)]
-        files = [file]
-        writtenFile = file
+        let current = contents ?? types.map { item in
+            item.map { PasteboardEntry(type: $0, data: $0 == imageType.rawValue ? image ?? Data() : Data()) }
+        }
+        let items = current.enumerated().map { index, item in
+            guard let file = copies[index] else { return item }
+            return [
+                PasteboardEntry(type: Self.fileURLType, data: Data(file.url.absoluteString.utf8)),
+                PasteboardEntry(type: file.type.rawValue, data: file.image),
+                PasteboardEntry(type: ClipboardPolicy.markerType, data: Data()),
+            ]
+        }
+        // The image of the first item that has one, as `readImage` reads it.
+        let first = copies.keys.min().flatMap { copies[$0] }
+        image = first?.image
+        imageType = first?.type ?? .png
+        contents = items
+        types = items.map { $0.map(\.type) }
+        files = items.compactMap { item in
+            item.first { $0.type == Self.fileURLType }.flatMap { URL(string: String(decoding: $0.data, as: UTF8.self)) }
+        }
+        for index in copies.keys.sorted() {
+            writtenFiles.append(copies[index]!.url)
+            writes.append(copies[index]!.image)
+        }
         writeCount += 1
-        writes.append(data)
         changeCount += 1
         return changeCount
     }
@@ -431,6 +445,8 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
     @Test func theStatusLineShowsBothSizesAndThePercentChange() {
         #expect(ClipboardOutcome.replaced(before: 2_400_000, after: 380_000).summary == "Shrunk 2.4 MB → 380 KB (−84%)")
         #expect(ClipboardOutcome.replaced(before: 1_000_000, after: 999_000).summary == "Shrunk 1 MB → 999 KB (−1%)")
+        #expect(ClipboardOutcome.filesReplaced(shrunk: 3, files: 5, before: 4_800_000, after: 1_100_000).summary
+            == "Shrunk 3 of 5 files; 3.7 MB saved")
     }
 
     @Test func theStatusLineSaysWhyTheImageWasLeftAsIs() {

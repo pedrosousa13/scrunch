@@ -222,7 +222,7 @@ actor StaleCountPasteboard: Pasteboard {
         await fake.writeContents(items, ifChangeCountIs: changeCount)
     }
     func fileURLs() async -> (urls: [URL], changeCount: Int) { await fake.fileURLs() }
-    func writeFile(_ file: URL, image: Data, type: ImageType, ifChangeCountIs changeCount: Int) async -> Int? {
-        await fake.writeFile(file, image: image, type: type, ifChangeCountIs: changeCount)
+    func writeFiles(_ copies: [Int: ShrunkFile], ifChangeCountIs changeCount: Int) async -> Int? {
+        await fake.writeFiles(copies, ifChangeCountIs: changeCount)
     }
 }
