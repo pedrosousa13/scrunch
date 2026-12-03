@@ -1,8 +1,12 @@
 import Foundation
 
-/// What the result capsule shows after a run (docs/design/README.md, "Result capsule"), or
-/// nothing. Sizes are formatted for display: "2.4 MB", "380 KB", "−84%".
+/// What the result capsule shows (docs/design/README.md, "Result capsule"): Shrinking during a
+/// slow run, the run's result after it, or nothing. Sizes are formatted for display: "2.4 MB",
+/// "380 KB", "−84%".
 public enum ResultCapsule: Equatable, Sendable {
+    /// A run still in progress after `ResultCapsuleModel.shrinkingDelay`: "Shrinking…", with a
+    /// system progress view, the size of Skipped (#64). It turns into the run's result.
+    case shrinking
     /// "2.4 MB → **380 KB**", with the percent change, and Undo.
     case shrunk(before: String, after: String, change: String)
     /// "**Already optimal**", "512 KB, no change". No buttons.
@@ -14,6 +18,8 @@ public enum ResultCapsule: Equatable, Sendable {
 
     /// What the HDR lost capsule shows and VoiceOver reads.
     public static let hdrLostText = "HDR image: metadata removed, HDR lost"
+    /// What the Shrinking capsule shows and VoiceOver reads.
+    public static let shrinkingText = "Shrinking…"
 
     /// Nil when the outcome shows no capsule.
     public init?(_ outcome: ClipboardOutcome) {
@@ -51,6 +57,8 @@ public enum ResultCapsule: Equatable, Sendable {
             return "Skipped: \(reason)"
         case .hdrLost:
             return Self.hdrLostText
+        case .shrinking:
+            return Self.shrinkingText
         }
     }
 
@@ -59,14 +67,14 @@ public enum ResultCapsule: Equatable, Sendable {
     public var hasButtons: Bool {
         switch self {
         case .shrunk, .hdrLost: return true
-        case .alreadyOptimal, .skipped: return false
+        case .alreadyOptimal, .skipped, .shrinking: return false
         }
     }
 
     /// The smaller, quieter capsule: a symbol and one line.
     public var isCompact: Bool {
         switch self {
-        case .skipped, .hdrLost: return true
+        case .skipped, .hdrLost, .shrinking: return true
         case .shrunk, .alreadyOptimal: return false
         }
     }
@@ -81,6 +89,89 @@ public enum ResultCapsule: Equatable, Sendable {
     /// "2.4 MB" as "2.4 megabytes".
     private static func spoken(_ size: String) -> String {
         FileSize.spoken(formatted: size)
+    }
+}
+
+/// Which capsule shows, from a run's start to its result (docs/design/README.md, "Result
+/// capsule"). A run still going after `shrinkingDelay` shows Shrinking; its result then takes the
+/// same capsule, so it does not drop a second time. A faster run shows only its result. A run
+/// that ends with no capsule to show (cancelled, a quiet skip) takes Shrinking away. With "Show
+/// result capsule" off, nothing shows. How long a result stays is the presenter's job.
+@MainActor
+public final class ResultCapsuleModel {
+    /// One capsule on screen. A new `id` drops a new capsule; a new `content` with the same `id`
+    /// changes the capsule in place.
+    public struct Shown: Equatable, Sendable {
+        public let id: Int
+        public let content: ResultCapsule
+        /// The run the capsule shows; nil while Shrinking.
+        public let outcome: ClipboardOutcome?
+    }
+
+    /// The first-result budget (ADR-0002): a run that ends sooner shows only its result.
+    public static let shrinkingDelay: Duration = .milliseconds(150)
+
+    /// What shows now, or nil.
+    public private(set) var shown: Shown? {
+        didSet { if shown != oldValue { onChange?(shown) } }
+    }
+    /// Called each time `shown` changes.
+    public var onChange: ((Shown?) -> Void)?
+
+    private let sleep: @Sendable (Duration) async throws -> Void
+    private let isEnabled: () -> Bool
+    /// Shows Shrinking once the delay is over, while the run has no result yet.
+    private var shrinkingTask: Task<Void, Never>?
+    private var lastID = 0
+
+    /// - Parameter isEnabled: the "Show result capsule" setting, read at each change.
+    public init(clock: some Clock<Duration> = ContinuousClock(), isEnabled: @escaping () -> Bool) {
+        sleep = { try await clock.sleep(for: $0) }
+        self.isEnabled = isEnabled
+    }
+
+    /// A run started.
+    public func runStarted() {
+        shrinkingTask?.cancel()
+        shrinkingTask = Task { [weak self, sleep] in
+            guard (try? await sleep(Self.shrinkingDelay)) != nil, !Task.isCancelled, let self else { return }
+            shrinkingTask = nil
+            guard isEnabled() else { return }
+            shown = Shown(id: nextID(), content: .shrinking, outcome: nil)
+        }
+    }
+
+    /// The run ended with `outcome`: its result takes the Shrinking capsule's place, or a new
+    /// capsule drops. No capsule for it takes Shrinking away.
+    public func show(_ outcome: ClipboardOutcome) {
+        shrinkingTask?.cancel()
+        shrinkingTask = nil
+        guard isEnabled(), let content = ResultCapsule(outcome) else {
+            if isShrinking { shown = nil }
+            return
+        }
+        shown = Shown(id: isShrinking ? shown!.id : nextID(), content: content, outcome: outcome)
+    }
+
+    /// The run is over, with or without a result: cancelled, a quiet skip, or after `show`.
+    public func runEnded() {
+        shrinkingTask?.cancel()
+        shrinkingTask = nil
+        if isShrinking { shown = nil }
+    }
+
+    /// The result went away: its time was over, or Undo. Shrinking stays until its run ends, so
+    /// a timer left from an earlier result cannot take it away.
+    public func dismiss() {
+        guard !isShrinking else { return }
+        shown = nil
+    }
+
+    private var isShrinking: Bool { shown?.content == .shrinking }
+
+    private func nextID() -> Int {
+        lastID += 1
+        return lastID
     }
 }
 

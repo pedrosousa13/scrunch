@@ -35,13 +35,14 @@ struct ScrunchApp: App {
     }
 }
 
-/// The menu bar glyph, dimmed while automatic mode is paused, less so with Increase Contrast.
+/// The menu bar glyph, dimmed while automatic mode is paused, less so with Increase Contrast. It
+/// pulses during a run: `AppModel.glyphPulse`.
 private struct MenuBarLabel: View {
     let model: AppModel
     @State private var increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
 
     var body: some View {
-        Image(nsImage: MenuBarGlyph.image(.init(automaticMode: model.automaticMode), increaseContrast: increaseContrast))
+        Image(nsImage: MenuBarGlyph.image(model.glyphAppearance, increaseContrast: increaseContrast))
             .accessibilityLabel("Scrunch")
             .onReceive(
                 NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
@@ -90,6 +91,10 @@ final class AppModel {
     private(set) var lastOutcome: ClipboardOutcome?
     /// True during any run, from the hotkey or automatic mode.
     var isOptimizing: Bool { gate.isRunning }
+    /// Dimmed while automatic mode is paused; working during any run (#64).
+    var glyphAppearance: MenuBarGlyph.Appearance {
+        MenuBarGlyph.Appearance(automaticMode: automaticMode, isRunning: isOptimizing)
+    }
     /// The Optimize Clipboard hotkey, from Settings > General.
     let hotkey: HotkeyController
     /// The Settings pane on show. "Choose Another Hotkey…" opens General.
@@ -175,7 +180,12 @@ final class AppModel {
     private(set) var bytesSaved = 0
     @ObservationIgnored private let settings = ScrunchCore.Settings()
     @ObservationIgnored private let statistics = Statistics()
-    @ObservationIgnored private let gate = RunGate()
+    /// Its start and end drive the glyph pulse and the Shrinking capsule (#64).
+    @ObservationIgnored private lazy var gate = RunGate(
+        onStart: { [weak self] in self?.runStarted() }, onEnd: { [weak self] in self?.runEnded() }
+    )
+    /// The menu bar glyph's working state. With the menu bar icon hidden, it has nothing to pulse.
+    @ObservationIgnored private let glyphPulse = GlyphPulse()
     /// On disk in the app's sandbox container; never uploaded, synced or logged.
     @ObservationIgnored private let history: HistoryStore
     /// The last History change or read. Each one waits for the one before, so a stale list
@@ -203,6 +213,8 @@ final class AppModel {
     /// The check `pruneCopies()` started, while it is pending; a tick meanwhile does nothing.
     @ObservationIgnored private var copiesCheck: Task<Void, Never>?
     @ObservationIgnored private lazy var capsule = ResultCapsulePresenter(
+        isEnabled: { [weak self] in self?.showResultCapsule ?? false },
+        underMenuBarIcon: { [weak self] in self?.icons.showsMenuBarIcon ?? true },
         undo: { [weak self] in self?.restoreOriginal() },
         compareEntry: { [history] in await ResultCapsule.compare($0, in: history) }
     )
@@ -485,15 +497,26 @@ final class AppModel {
         }
     }
 
+    /// A run from the hotkey or automatic mode started: the glyph pulses, and a slow run shows
+    /// Shrinking.
+    private func runStarted() {
+        glyphPulse.isActive = glyphAppearance.isWorking
+        capsule.runStarted()
+    }
+
+    /// The run is over, whatever its end: cancelled, a quiet skip, or after `finish`.
+    private func runEnded() {
+        glyphPulse.isActive = glyphAppearance.isWorking
+        capsule.runEnded()
+    }
+
     /// A run from the hotkey or automatic mode ended: show it, count it, and offer Restore.
     private func finish(_ outcome: ClipboardOutcome) {
         lastOutcome = outcome
         statistics.record(outcome)
         imagesOptimized = statistics.imagesOptimized
         bytesSaved = statistics.bytesSaved
-        if showResultCapsule, let content = ResultCapsule(outcome) {
-            capsule.show(content, of: outcome, underMenuBarIcon: icons.showsMenuBarIcon)
-        }
+        capsule.show(outcome)
         refreshRestore()
         if case .replaced = outcome { refreshHistory() }
         Task { [weak self] in
