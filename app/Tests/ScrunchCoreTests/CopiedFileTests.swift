@@ -182,6 +182,60 @@ import Testing
         }
     }
 
+    /// HDR shows only when every image is HDR; any other mix that gets no smaller is Already
+    /// optimal (#73 review).
+    @Test func anHDRFileAndAnAlreadyOptimalFileAreAlreadyOptimal() async throws {
+        try await withTemporaryFolder { folder in
+            let files = [
+                try write(Fixture.photoJPEG, named: "hdr.jpg", in: folder),
+                try write(Fixture.minimal, named: "tiny.png", in: folder),
+            ]
+            let pasteboard = FakePasteboard(files: files)
+            let engine = HDRFileEngine(hdr: Fixture.photoJPEG, answer: .hdrFlattened(Data(repeating: 7, count: Fixture.photoJPEG.count)))
+            let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+
+            let outcome = await automatic(ClipboardOptimizer(
+                pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy(), copies: copies
+            ))
+
+            #expect(outcome == .unchanged(size: Fixture.photoJPEG.count + Fixture.minimal.count, reason: .alreadyOptimal))
+            #expect(await pasteboard.writeCount == 0)
+            #expect(!copies.hasCopies)
+        }
+    }
+
+    /// A result the same size as the file, or larger, is not written over several files.
+    @Test func aResultNoSmallerThanTheFileKeepsItsOriginalItem() async throws {
+        try await withTemporaryFolder { folder in
+            let files = [
+                try write(Fixture.compressible, named: "a.png", in: folder),
+                try write(Fixture.compressible, named: "b.png", in: folder),
+            ]
+            let pasteboard = FakePasteboard(files: files)
+            let items = try #require(await pasteboard.contents)
+            let engine = TwoTierEngine(
+                fast: .changed(pngBytes(Fixture.compressible.count), transparent: false),
+                final: .changed(pngBytes(Fixture.compressible.count + 10), transparent: false)
+            )
+            let directory = FileManager.default.temporaryDirectory.appending(path: "scrunch-history-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let history = HistoryStore(directory: directory, limits: HistoryLimits(retention: .sevenDays, maximumSize: 500_000_000))
+            let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+
+            let outcome = await automatic(ClipboardOptimizer(
+                pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy(), history: history,
+                copies: copies
+            ))
+            await history.finishWrites()
+
+            #expect(outcome == .unchanged(size: 2 * Fixture.compressible.count, reason: .alreadyOptimal))
+            #expect(await pasteboard.writeCount == 0)
+            #expect(await pasteboard.contents == items)
+            #expect(!copies.hasCopies)
+            #expect(await history.pruneAndList().isEmpty)
+        }
+    }
+
     @Test func theHotkeyShrinksSeveralCopiedFilesToo() async throws {
         try await withTemporaryFolder { folder in
             let files = [

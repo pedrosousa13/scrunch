@@ -209,7 +209,9 @@ public struct ClipboardOptimizer: Sendable {
             return nil
         }
         guard !unchanged.isEmpty else { return outcomes.first ?? .clipboardChanged }
-        let reason = unchanged.first { $0.reason != .alreadyOptimal }?.reason ?? .alreadyOptimal
+        // A reason every file shares, such as HDR when all are HDR images; else Already optimal.
+        let first = unchanged[0].reason
+        let reason = unchanged.allSatisfy { $0.reason == first } ? first : .alreadyOptimal
         return .unchanged(size: unchanged.map(\.size).reduce(0, +), reason: reason)
     }
 
