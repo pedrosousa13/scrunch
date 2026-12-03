@@ -27,8 +27,12 @@ enum CopiedFile {
         return .skipped(.unsupportedImage)
     }
 
+    /// The largest file read: the engine's largest image, 100 megapixels (`MAX_PIXELS`), as
+    /// uncompressed RGBA. A larger PNG or JPEG cannot be an image the engine takes.
+    static let maximumSize: off_t = 100_000_000 * 4
+
     /// The bytes of the regular file at `url`; nil for a symbolic link, a folder, a pipe or a
-    /// device, or a file that cannot be read.
+    /// device, a file over `maximumSize`, or a file that cannot be read.
     private static func contents(of url: URL) -> Data? {
         let descriptor = url.withUnsafeFileSystemRepresentation { path in
             path.map { open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) } ?? -1
@@ -36,7 +40,7 @@ enum CopiedFile {
         guard descriptor >= 0 else { return nil }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         var info = stat()
-        guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+        guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size <= maximumSize else { return nil }
         return try? handle.readToEnd() ?? Data()
     }
 }

@@ -109,6 +109,17 @@ import Testing
         #expect(ClipboardPolicy.decideFile(contentType: type) == expected)
     }
 
+    /// What the hotkey decides on its own, without automatic mode's other skips.
+    @Test func theHotkeyDecidesOnlyForCopiedFiles() {
+        #expect(ClipboardPolicy.decideFiles(items: [[Self.file, Self.icon]]) == .optimizeFile)
+        #expect(ClipboardPolicy.decideFiles(items: [[Self.file], [Self.file]]) == .skip(.multipleFiles))
+        #expect(ClipboardPolicy.decideFiles(items: [[Self.file, Self.png, ClipboardPolicy.markerType]]) == .skip(.optimizedByScrunch))
+        #expect(ClipboardPolicy.decideFiles(items: [[Self.file, "org.nspasteboard.ConcealedType"]]) == .optimizeFile)
+        #expect(ClipboardPolicy.decideFiles(items: [[Self.png]]) == nil)
+        #expect(ClipboardPolicy.decideFiles(items: [[Self.file], [Self.png]]) == nil)
+        #expect(ClipboardPolicy.decideFiles(items: []) == nil)
+    }
+
     @Test func aFileWithNoTypeIsNotAvailable() {
         #expect(ClipboardPolicy.decideFile(contentType: nil) == .skip(.fileNotAvailable))
     }

@@ -196,8 +196,12 @@ final class AppModel {
     /// The shrunk copies of copied files (#65), in the app's caches folder.
     @ObservationIgnored private let copies = ShrunkCopyStore(directory: ShrunkCopyStore.defaultDirectory)
     /// While a shrunk copy is on disk, checks the change count, even with automatic mode paused,
-    /// so the copy is deleted soon after the clipboard moves on. Never reads the clipboard.
+    /// so the copy is deleted soon after the clipboard changes to something that does not refer
+    /// to it. Reads only a clipboard that Scrunch wrote (`ShrunkCopyStore.prune(on:)`).
     @ObservationIgnored private let copiesTimer = DispatchPollTimer(interval: .seconds(1), leeway: .milliseconds(500))
+    @ObservationIgnored private var isWatchingCopies = false
+    /// The check `pruneCopies()` started, while it is pending; a tick meanwhile does nothing.
+    @ObservationIgnored private var copiesCheck: Task<Void, Never>?
     @ObservationIgnored private lazy var capsule = ResultCapsulePresenter(
         undo: { [weak self] in self?.restoreOriginal() },
         compareEntry: { [history] in await ResultCapsule.compare($0, in: history) }
@@ -496,16 +500,23 @@ final class AppModel {
             guard let self, await original.canRestore else { return }
             originalTimer.startOnMainActor { [weak self] in self?.dropOriginalIfCopied() }
         }
-        if copies.hasCopies {
-            copiesTimer.startOnMainActor { [weak self] in self?.pruneCopies() }
-        }
+        pruneCopies()
     }
 
-    /// Deletes the shrunk copies the clipboard no longer holds; stops checking when none is left.
+    /// Deletes the shrunk copies the clipboard no longer refers to, off the main actor. Checks
+    /// every second while a copy is left; stops when none is.
     private func pruneCopies() {
-        Task { [pasteboard, copies, copiesTimer] in
-            copies.prune(changeCount: await pasteboard.changeCount)
-            if !copies.hasCopies { copiesTimer.stop() }
+        guard copiesCheck == nil else { return }
+        copiesCheck = Task { [weak self, pasteboard, copies] in
+            let left = await copies.prune(on: pasteboard)
+            guard let self else { return }
+            if left && !isWatchingCopies {
+                copiesTimer.startOnMainActor { [weak self] in self?.pruneCopies() }
+            } else if !left && isWatchingCopies {
+                copiesTimer.stop()
+            }
+            isWatchingCopies = left
+            copiesCheck = nil
         }
     }
 

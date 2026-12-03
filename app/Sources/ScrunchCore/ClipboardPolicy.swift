@@ -66,7 +66,7 @@ public enum SkipReason: Equatable, Sendable {
     /// A copied file that is not an image (#65).
     case notImageFile
     /// A copied file that cannot be read: an iCloud file that is not downloaded, no
-    /// permission, or a symbolic link (#65).
+    /// permission, a symbolic link, or a file too large to be an image the engine takes (#65).
     case fileNotAvailable
     /// Marked by the source app as a password or other secret (nspasteboard.org).
     case concealed
@@ -116,14 +116,21 @@ public enum ClipboardPolicy {
         if let rule = rules.rule(for: sourceApp), rule.action == .skip {
             return .skip(.ignoredSourceApp(rule.name))
         }
-        guard items.count <= 1 else {
-            let allFiles = items.allSatisfy { $0.contains(fileURL) }
-            return .skip(shrinksFiles && allFiles ? .multipleFiles : .multipleItems)
-        }
-        if all.contains(fileURL) { return shrinksFiles ? .optimizeFile : .skip(.fileURL) }
+        if shrinksFiles, let files = decideFiles(items: items) { return files }
+        guard items.count <= 1 else { return .skip(.multipleItems) }
+        if all.contains(fileURL) { return .skip(.fileURL) }
         if all.contains(png) || all.contains(jpeg) { return .optimize }
         if all.contains(where: isImage) { return .skip(.unsupportedImage) }
         return .skip(.noImage)
+    }
+
+    /// For a clipboard of copied files only, with "Shrink copied image files" on: one file is
+    /// `.optimizeFile`, several are skipped, and a file Scrunch wrote is not shrunk again. Nil for
+    /// any other clipboard. The hotkey uses this on its own, without `decide`'s other skips.
+    public static func decideFiles(items: [[String]]) -> ClipboardDecision? {
+        guard !items.isEmpty, items.allSatisfy({ $0.contains(fileURL) }) else { return nil }
+        if items.contains(where: { $0.contains(markerType) }) { return .skip(.optimizedByScrunch) }
+        return items.count > 1 ? .skip(.multipleFiles) : .optimizeFile
     }
 
     /// For `.optimizeFile`: decides from the type of the copied file, or nil when it cannot be

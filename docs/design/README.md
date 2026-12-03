@@ -112,12 +112,13 @@ After each shrink, automatic or from the hotkey, a capsule drops from under the 
   pasting into an image target gives the image. The original file never changes. The capsule,
   Recent, History and the totals show the result as for a copied image, and Undo puts the file
   URL to the original back. An already optimal file shows "Already optimal" and leaves the
-  clipboard as it is. A copy is deleted when the clipboard moves on, and at launch; never on a
-  timer. These copies are skipped, each with its reason: "Skipped: several files", "Skipped:
-  folder", "Skipped: not an image", "Skipped: unsupported format", and "Skipped: file not
+  clipboard as it is. A copy is deleted once the clipboard changes to something that does not
+  refer to it, and at launch; copies are not deleted by age. These copied files are skipped, each
+  with its reason: "Skipped: several files", "Skipped: folder", "Skipped: not an image",
+  "Skipped: unsupported format" for an image that is not a PNG or a JPEG, and "Skipped: file not
   available" for a file Scrunch cannot read (an iCloud file that is not downloaded, no
-  permission, or a symbolic link). With "Shrink copied image files" off, a copied file shows
-  "Skipped: copied file", as before.
+  permission, a symbolic link, or a file too large to be an image Scrunch takes). With "Shrink
+  copied image files" off, a copied file shows "Skipped: copied file", as before.
 - **HDR lost.** The same form as Skipped, with a warning symbol: "HDR image: metadata removed, HDR lost", then Undo. Removing the metadata also removed what makes the image HDR (#10). Undo is the same action as in Shrunk: the original, with its HDR, goes back on the clipboard (#13). The capsule is as tall as Shrunk, so the button fits. No Compare. An HDR image that keeps its HDR shows no capsule.
 
 When the menu bar icon is hidden (#23), the capsule shows at the top-right of the screen with the menu bar, just below the menu bar, where the icon would be. The "Show result capsule" setting still turns it off.

@@ -123,7 +123,13 @@ actor FakePasteboard: Pasteboard {
         return changeCount
     }
 
-    func fileURLs() -> (urls: [URL], changeCount: Int) { (files, changeCount) }
+    /// How many times `fileURLs()` read the clipboard.
+    private(set) var fileURLReads = 0
+
+    func fileURLs() -> (urls: [URL], changeCount: Int) {
+        fileURLReads += 1
+        return (files, changeCount)
+    }
 
     func writeFile(_ file: URL, image data: Data, type: ImageType, ifChangeCountIs expected: Int) async -> Int? {
         await atWrite(nil)
@@ -143,6 +149,16 @@ actor FakePasteboard: Pasteboard {
         writes.append(data)
         changeCount += 1
         return changeCount
+    }
+
+    /// Finder copies this file now.
+    func copyFile(_ file: URL) {
+        image = nil
+        let item = [PasteboardEntry(type: Self.fileURLType, data: Data(file.absoluteString.utf8))]
+        contents = [item]
+        types = [item.map(\.type)]
+        files = [file]
+        changeCount += 1
     }
 
     /// Another app copies this PNG now.

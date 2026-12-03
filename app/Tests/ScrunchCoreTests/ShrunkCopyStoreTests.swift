@@ -111,6 +111,37 @@ func folders(in url: URL) -> [String] {
         }
     }
 
+    /// A change count read before the copy's write, as by a check that started before a run
+    /// committed the copy, keeps the copy (#65 review).
+    @Test func aChangeCountFromBeforeTheWriteKeepsTheCopy() async throws {
+        try await withTemporaryFolder { folder in
+            let store = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            let copy = try store.save(Data([1]), named: "a.png")
+            store.commit(copy, wroteAt: 6)
+
+            store.prune(changeCount: 5)
+
+            #expect(FileManager.default.fileExists(atPath: copy.path(percentEncoded: false)))
+            store.prune(changeCount: 7)
+            #expect(!store.hasCopies)
+        }
+    }
+
+    @Test func aCopyTheClipboardStillRefersToIsKept() async throws {
+        try await withTemporaryFolder { folder in
+            let store = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            let copy = try store.save(Data([1]), named: "a.png")
+            store.commit(copy, wroteAt: 6)
+
+            store.prune(changeCount: 7, referencing: [copy])
+            store.prune(changeCount: 7)
+
+            #expect(FileManager.default.fileExists(atPath: copy.path(percentEncoded: false)))
+            store.prune(changeCount: 8, referencing: [folder.appending(path: "elsewhere/a.png")])
+            #expect(!store.hasCopies)
+        }
+    }
+
     @Test func aCopyNotYetOnTheClipboardIsNotPruned() async throws {
         try await withTemporaryFolder { folder in
             let store = ShrunkCopyStore(directory: folder.appending(path: "Copies"))

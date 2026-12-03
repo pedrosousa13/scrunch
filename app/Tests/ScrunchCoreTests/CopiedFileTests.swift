@@ -226,6 +226,56 @@ import Testing
         }
     }
 
+    /// A clipboard manager that puts Scrunch's item back moves the change count, but the
+    /// clipboard still refers to the copy (#65 review).
+    @Test func theCopyIsKeptWhileTheClipboardStillRefersToIt() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try write(Fixture.compressible, named: "a.png", in: folder)
+            let pasteboard = FakePasteboard(files: [file])
+            let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            _ = await automatic(optimizer(pasteboard, copies: copies))
+            let item = try #require(await pasteboard.readContents()).items.map { $0.filter { $0.type != ClipboardPolicy.markerType } }
+            let reads = await pasteboard.fileURLReads
+
+            _ = await pasteboard.writeContents(item, ifChangeCountIs: await pasteboard.changeCount)
+
+            #expect(await copies.prune(on: pasteboard))
+            #expect(await pasteboard.fileURLReads == reads + 1)
+            #expect(try Data(contentsOf: #require(await pasteboard.writtenFile)) == (await pasteboard.image))
+        }
+    }
+
+    @Test func aClipboardScrunchDidNotWriteIsNeverReadToPrune() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try write(Fixture.compressible, named: "a.png", in: folder)
+            let pasteboard = FakePasteboard(files: [file])
+            let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            _ = await automatic(optimizer(pasteboard, copies: copies))
+            let reads = await pasteboard.fileURLReads
+            // Finder copies another file: a file URL, but no marker.
+            await pasteboard.copyFile(folder.appending(path: "other.png"))
+
+            #expect(await copies.prune(on: pasteboard) == false)
+            #expect(await pasteboard.fileURLReads == reads)
+        }
+    }
+
+    @Test func undoDeletesTheCopy() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try write(Fixture.compressible, named: "a.png", in: folder)
+            let pasteboard = FakePasteboard(files: [file])
+            let original = OriginalKeeper(pasteboard: pasteboard)
+            let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            _ = await automatic(optimizer(pasteboard, copies: copies, original: original))
+
+            #expect(await original.restore())
+
+            // The restored item has the marker and the original's file URL, not the copy's.
+            #expect(await copies.prune(on: pasteboard) == false)
+            #expect(await pasteboard.files == [file])
+        }
+    }
+
     @Test func aCopyThatIsNotWrittenIsDeleted() async throws {
         try await withTemporaryFolder { folder in
             let file = try write(Fixture.compressible, named: "a.png", in: folder)

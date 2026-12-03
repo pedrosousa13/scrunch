@@ -108,11 +108,10 @@ public struct ClipboardOptimizer: Sendable {
     public func run(quality: QualityPreset) async -> ClipboardOutcome {
         if copies != nil {
             let (types, checked) = await pasteboard.itemTypes()
-            let fileURL = UTType.fileURL.identifier
-            if !types.isEmpty, types.allSatisfy({ $0.contains(fileURL) }) {
-                if types.count > 1 { return .skipped(.multipleFiles) }
-                if types[0].contains(ClipboardPolicy.markerType) { return .skipped(.optimizedByScrunch) }
-                return await runFile(quality: quality, ifChangeCountIs: checked)
+            switch ClipboardPolicy.decideFiles(items: types) {
+            case nil: break
+            case let .skip(reason)?: return .skipped(reason)
+            case .optimize?, .optimizeFile?: return await runFile(quality: quality, ifChangeCountIs: checked)
             }
         }
         return await run(quality: quality, ifChangeCountIs: nil)
