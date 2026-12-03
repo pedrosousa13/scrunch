@@ -15,11 +15,16 @@ public struct Statistics: @unchecked Sendable {
     public var imagesOptimized: Int { defaults.integer(forKey: Self.imagesOptimizedKey) }
     public var bytesSaved: Int { defaults.integer(forKey: Self.bytesSavedKey) }
 
-    /// Counts a run that shrank the clipboard image, from the hotkey or automatic mode. Other
-    /// outcomes count nothing.
+    /// Counts a run that shrank the clipboard image, from the hotkey or automatic mode, and each
+    /// file of several copied files that it shrank (#73). Other outcomes count nothing.
     public func record(_ outcome: ClipboardOutcome) {
-        guard case let .replaced(before, after, _) = outcome else { return }
-        defaults.set(imagesOptimized + 1, forKey: Self.imagesOptimizedKey)
+        let (images, before, after) = switch outcome {
+        case let .replaced(before, after, _): (1, before, after)
+        case let .filesReplaced(shrunk, _, before, after): (shrunk, before, after)
+        default: (0, 0, 0)
+        }
+        guard images > 0 else { return }
+        defaults.set(imagesOptimized + images, forKey: Self.imagesOptimizedKey)
         defaults.set(bytesSaved + before - after, forKey: Self.bytesSavedKey)
     }
 

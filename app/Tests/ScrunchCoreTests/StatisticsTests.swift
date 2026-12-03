@@ -30,6 +30,17 @@ import Testing
         }
     }
 
+    /// Several copied files (#73): each shrunk file counts.
+    @Test func eachShrunkFileOfSeveralCounts() {
+        withPrivateDefaults { defaults in
+            Statistics(defaults: defaults).record(.filesReplaced(shrunk: 3, of: 5, before: 3_000, after: 1_000))
+
+            let statistics = Statistics(defaults: defaults)
+            #expect(statistics.imagesOptimized == 3)
+            #expect(statistics.bytesSaved == 2_000)
+        }
+    }
+
     /// Removing the location where it is changes the image but not its size.
     @Test func anImageReplacedAtTheSameSizeCountsWithNothingSaved() {
         withPrivateDefaults { defaults in

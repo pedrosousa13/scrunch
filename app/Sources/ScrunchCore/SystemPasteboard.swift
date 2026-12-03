@@ -156,14 +156,25 @@ public actor SystemPasteboard: Pasteboard {
         return (urls ?? [], changeCount)
     }
 
-    public func writeFile(_ file: URL, image: Data, type: ImageType, ifChangeCountIs changeCount: Int) -> Int? {
+    public func writeFiles(_ copies: [Int: ShrunkFile], ifChangeCountIs changeCount: Int) -> Int? {
+        guard pasteboard.changeCount == changeCount, let items = pasteboard.pasteboardItems else { return nil }
+        let rewritten = items.enumerated().map { index, item in
+            let copy = NSPasteboardItem()
+            if let file = copies[index] {
+                copy.setString(file.url.absoluteString, forType: .fileURL)
+                copy.setData(file.image, forType: .init(file.type.rawValue))
+                copy.setData(Data(), forType: .init(ClipboardPolicy.markerType))
+            } else {
+                for type in item.types {
+                    if let value = item.data(forType: type) { copy.setData(value, forType: type) }
+                }
+            }
+            return copy
+        }
+        // Reading the items can run the source app's lazy data providers; check again.
         guard pasteboard.changeCount == changeCount, !Task.isCancelled else { return nil }
-        let item = NSPasteboardItem()
-        item.setString(file.absoluteString, forType: .fileURL)
-        item.setData(image, forType: .init(type.rawValue))
-        item.setData(Data(), forType: .init(ClipboardPolicy.markerType))
         let written = pasteboard.clearContents()
-        pasteboard.writeObjects([item])
+        pasteboard.writeObjects(rewritten)
         lastWrite.withLock { $0 = nil }
         return written
     }

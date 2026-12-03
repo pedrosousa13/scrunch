@@ -177,7 +177,10 @@ public final class ClipboardWatcher {
         let run = self.run
         inFlight = gate.start { [weak self] in
             let outcome = await run(sourceApp)
-            let wrote = if case .replaced = outcome { true } else { false }
+            let wrote = switch outcome {
+            case .replaced, .filesReplaced: true
+            default: false
+            }
             guard let self, wrote || !Task.isCancelled else { return }
             inFlight = nil
             onOutcome(outcome)

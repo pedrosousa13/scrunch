@@ -129,11 +129,21 @@ After each shrink, automatic or from the hotkey, a capsule drops from under the 
   URL to the original back. An already optimal file shows "Already optimal" and leaves the
   clipboard as it is. A copy is deleted once the clipboard changes to something that does not
   refer to it, and at launch; copies are not deleted by age. These copied files are skipped, each
-  with its reason: "Skipped: several files", "Skipped: folder", "Skipped: not an image",
-  "Skipped: unsupported format" for an image that is not a PNG or a JPEG, and "Skipped: file not
-  available" for a file Scrunch cannot read (an iCloud file that is not downloaded, no
-  permission, a symbolic link, or a file too large to be an image Scrunch takes). With "Shrink
-  copied image files" off, a copied file shows "Skipped: copied file", as before.
+  with its reason: "Skipped: folder", "Skipped: not an image", "Skipped: unsupported format" for
+  an image that is not a PNG or a JPEG, and "Skipped: file not available" for a file Scrunch
+  cannot read (an iCloud file that is not downloaded, no permission, a symbolic link, or a file
+  too large to be an image Scrunch takes). With "Shrink copied image files" off, a copied file
+  shows "Skipped: copied file", as before.
+- **Several copied files (#73).** Each PNG or JPEG file is shrunk into a new copy, one after
+  another, each with its own budget. The clipboard keeps one item per file, in the same order: a
+  shrunk file's item holds its copy as above, and every other file (a PDF, a folder, an
+  unsupported image, a file Scrunch cannot read) keeps its item as it was. The capsule shows the
+  total: "Shrunk 3 of 5", "**3.7 MB** saved", then Undo. No Compare; each shrunk file is its own
+  entry in Recent and History, and each counts in the totals. Undo puts every original file URL
+  back. When no file gets smaller, the capsule shows "Already optimal" with the files' total
+  size and the clipboard stays as it is. When no file is a PNG or a JPEG, the copy is skipped
+  with the reason the files share, or "Skipped: no PNG or JPEG files" when their reasons differ.
+  A new copy during the run stops it.
 - **HDR lost.** The same form as Skipped, with a warning symbol: "HDR image: metadata removed, HDR lost", then Undo. Removing the metadata also removed what makes the image HDR (#10). Undo is the same action as in Shrunk: the original, with its HDR, goes back on the clipboard (#13). The capsule is as tall as Shrunk, so the button fits. No Compare. An HDR image that keeps its HDR shows no capsule.
 
 When the menu bar icon is hidden (#23), the capsule shows at the top-right of the screen with the menu bar, just below the menu bar, where the icon would be. The "Show result capsule" setting still turns it off.

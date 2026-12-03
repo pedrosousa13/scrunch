@@ -75,4 +75,56 @@ import Testing
         #expect(decoded.width == original.width && decoded.height == original.height)
         #expect(try FileState(file) == before)
     }
+
+    /// Several copied files (#73): two images and a PDF. Both images become shrunk copies in
+    /// their places, the PDF's item stays as it was, and no original changes.
+    @Test func severalCopiedFilesAreShrunkInTheirOrderAndOtherFilesStay() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "scrunch-it-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let png = folder.appending(path: "compressible.png")
+        let pdf = folder.appending(path: "report.pdf")
+        let jpeg = folder.appending(path: "photo.jpg")
+        try Data(contentsOf: Self.resources.appending(components: "Fixtures", "compressible.png")).write(to: png)
+        try Data("%PDF-1.4\n%%EOF\n".utf8).write(to: pdf)
+        try Data(contentsOf: Self.resources.appending(components: "Fixtures", "photo.jpg")).write(to: jpeg)
+        let before = try [png, pdf, jpeg].map(FileState.init)
+
+        let nsPasteboard = NSPasteboard(name: .init("scrunch-test-\(UUID().uuidString)"))
+        defer { nsPasteboard.releaseGlobally() }
+        nsPasteboard.clearContents()
+        nsPasteboard.writeObjects([png as NSURL, pdf as NSURL, jpeg as NSURL])
+        let pdfItem = try #require(nsPasteboard.pasteboardItems?[1])
+        let pdfTypes = pdfItem.types
+        let pdfData = pdfTypes.map { pdfItem.data(forType: $0) }
+        let pasteboard = SystemPasteboard(name: nsPasteboard.name)
+        let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies", directoryHint: .isDirectory))
+        let engine = XPCEngine()
+
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy(), copies: copies)
+            .runAutomatic(sourceApp: "com.apple.finder", rules: ClipboardRules(), quality: .balanced)
+
+        guard case .filesReplaced(shrunk: 2, of: 3, _, _) = outcome else {
+            Issue.record("expected two shrunk copies, got \(outcome)")
+            return
+        }
+        let urls = await pasteboard.fileURLs().urls
+        try #require(urls.count == 3)
+        #expect(urls[0].lastPathComponent == "compressible.png" && urls[0] != png)
+        #expect(urls[1] == pdf)
+        #expect(urls[2].lastPathComponent == "photo.jpg" && urls[2] != jpeg)
+        let items = try #require(nsPasteboard.pasteboardItems)
+        #expect(items[0].data(forType: .png) == (try Data(contentsOf: urls[0])))
+        #expect(items[2].data(forType: .init(ImageType.jpeg.rawValue)) == (try Data(contentsOf: urls[2])))
+        #expect(items[1].types == pdfTypes)
+        #expect(pdfTypes.map { items[1].data(forType: $0) } == pdfData)
+        for (index, original) in [0: before[0], 2: before[2]] {
+            let shrunk = try Data(contentsOf: urls[index])
+            #expect(shrunk.count < original.bytes.count)
+            let decoded = try await engine.decode(shrunk)
+            let source = try await engine.decode(original.bytes)
+            #expect(decoded.width == source.width && decoded.height == source.height)
+        }
+        #expect(try [png, pdf, jpeg].map(FileState.init) == before)
+    }
 }

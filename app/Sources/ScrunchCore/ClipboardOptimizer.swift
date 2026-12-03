@@ -8,6 +8,10 @@ public enum ClipboardOutcome: Equatable, Sendable {
     /// with two tiers (#28), the final result, never both. `historyEntry` is the id of the
     /// History entry the run records; nil without History or with History Off.
     case replaced(before: Int, after: Int, historyEntry: HistoryEntry.ID? = nil)
+    /// Several copied files (#73): `shrunk` of the `of` files went on the clipboard as new
+    /// copies, each recorded in History on its own. `before` and `after` add up the sizes of
+    /// those files only.
+    case filesReplaced(shrunk: Int, of: Int, before: Int, after: Int)
     /// The clipboard holds the HDR image with the metadata the policy removes blanked where it
     /// was, the same size, every other byte as it was. `historyEntry` as for `replaced` (#13).
     case hdrMetadataRemoved(size: Int, historyEntry: HistoryEntry.ID? = nil)
@@ -93,7 +97,7 @@ public struct ClipboardOptimizer: Sendable {
         switch ClipboardPolicy.decide(items: types, sourceApp: sourceApp, rules: rules, shrinksFiles: copies != nil) {
         case let .skip(reason): return .skipped(reason)
         case .optimize: return await run(quality: preset, ifChangeCountIs: checked)
-        case .optimizeFile: return await runFile(quality: preset, ifChangeCountIs: checked)
+        case .optimizeFile: return await runFiles(quality: preset, items: types.count, ifChangeCountIs: checked)
         }
     }
 
@@ -104,14 +108,14 @@ public struct ClipboardOptimizer: Sendable {
     /// The outcome counts the run once, from the original to what the clipboard holds at the
     /// end. When the calling task is cancelled, nothing more is written.
     /// With "Shrink copied image files" on, copied files take the same path as in automatic
-    /// mode (#65); a clipboard Scrunch wrote a copy to is not shrunk again.
+    /// mode (#65, #73); a clipboard Scrunch wrote a copy to is not shrunk again.
     public func run(quality: QualityPreset) async -> ClipboardOutcome {
         if copies != nil {
             let (types, checked) = await pasteboard.itemTypes()
             switch ClipboardPolicy.decideFiles(items: types) {
             case nil: break
             case let .skip(reason)?: return .skipped(reason)
-            case .optimize?, .optimizeFile?: return await runFile(quality: quality, ifChangeCountIs: checked)
+            case .optimize?, .optimizeFile?: return await runFiles(quality: quality, items: types.count, ifChangeCountIs: checked)
             }
         }
         return await run(quality: quality, ifChangeCountIs: nil)
@@ -121,9 +125,24 @@ public struct ClipboardOptimizer: Sendable {
     private enum Target {
         /// Over the image on the clipboard.
         case clipboardImage
-        /// Into a new copy of the copied file, put on the clipboard as a file URL with its image
-        /// (#65).
-        case copy(of: URL, in: ShrunkCopyStore)
+        /// Into a new copy of the copied file at `index`, put on the clipboard in that file's
+        /// place as a file URL with its image (#65, #73).
+        case copy(at: Int, of: FileRun)
+    }
+
+    /// One run over copied files: the files, the copies on the clipboard so far by the index of
+    /// the file each replaces, and the change count right after the run's last write.
+    private final class FileRun {
+        let files: [URL]
+        let store: ShrunkCopyStore
+        var copies: [Int: ShrunkFile] = [:]
+        var changeCount: Int
+
+        init(files: [URL], store: ShrunkCopyStore, changeCount: Int) {
+            self.files = files
+            self.store = store
+            self.changeCount = changeCount
+        }
     }
 
     /// - Parameter expected: the change count the policy checked; a newer copy is left alone.
@@ -134,19 +153,65 @@ public struct ClipboardOptimizer: Sendable {
         return await optimize(image, into: .clipboardImage, quality: quality, start: start)
     }
 
-    /// The one copied file: reads it, and shrinks it into a new copy, as `run` shrinks an image.
-    private func runFile(quality: QualityPreset, ifChangeCountIs expected: Int) async -> ClipboardOutcome {
-        let start = clock.elapsed()
+    /// The copied files, one item each: shrinks each PNG or JPEG into a new copy, one after
+    /// another, each as `run` shrinks an image, with its own budget (#65, #73). Every other file
+    /// stays on the clipboard as it is, in its place. A new copy stops the run.
+    private func runFiles(quality: QualityPreset, items: Int, ifChangeCountIs expected: Int) async -> ClipboardOutcome {
         guard let copies else { return .skipped(.fileURL) }
         let (urls, changeCount) = await pasteboard.fileURLs()
         guard changeCount == expected else { return .clipboardChanged }
-        guard urls.count == 1, let url = urls.first else { return .skipped(.fileNotAvailable) }
-        switch CopiedFile.read(url) {
-        case let .skipped(reason): return .skipped(reason)
-        case let .image(data, type):
-            let image = ClipboardImage(data: data, type: type, changeCount: changeCount)
-            return await optimize(image, into: .copy(of: url, in: copies), quality: quality, start: start)
+        guard !urls.isEmpty, urls.count == items else { return .skipped(.fileNotAvailable) }
+        var decisions: [ClipboardDecision]
+        switch ClipboardPolicy.decideFiles(urls.map(CopiedFile.check)) {
+        case let .skip(reason): return .skipped(reason)
+        case let .shrink(files): decisions = files
         }
+        let run = FileRun(files: urls, store: copies, changeCount: changeCount)
+        var outcomes: [ClipboardOutcome] = []
+        files: for (index, url) in urls.enumerated() where decisions[index] == .optimize {
+            let start = clock.elapsed()
+            if !outcomes.isEmpty, await pasteboard.changeCount != run.changeCount {
+                outcomes.append(.clipboardChanged)
+                break files
+            }
+            switch CopiedFile.read(url) {
+            case let .skipped(reason):
+                decisions[index] = .skip(reason)
+            case let .image(data, type):
+                let image = ClipboardImage(data: data, type: type, changeCount: run.changeCount)
+                let outcome = await optimize(image, into: .copy(at: index, of: run), quality: quality, start: start)
+                outcomes.append(outcome)
+                if outcome == .cancelled || outcome == .clipboardChanged || Task.isCancelled { break files }
+            }
+        }
+        if outcomes.isEmpty, case let .skip(reason) = ClipboardPolicy.decideFiles(decisions) { return .skipped(reason) }
+        if urls.count == 1, let outcome = outcomes.first { return outcome }
+        return Self.total(outcomes, of: urls.count)
+    }
+
+    /// The outcome of a run over several files, from each image file's outcome in order.
+    private static func total(_ outcomes: [ClipboardOutcome], of files: Int) -> ClipboardOutcome {
+        let written = outcomes.compactMap { outcome -> (before: Int, after: Int)? in
+            switch outcome {
+            case let .replaced(before, after, _): (before, after)
+            case let .hdrMetadataRemoved(size, _), let .hdrFlattened(size, _): (size, size)
+            default: nil
+            }
+        }
+        if !written.isEmpty {
+            return .filesReplaced(
+                shrunk: written.count, of: files, before: written.map(\.before).reduce(0, +), after: written.map(\.after).reduce(0, +)
+            )
+        }
+        // Nothing written: a stop, or else no file got smaller.
+        if let last = outcomes.last, last == .cancelled || last == .clipboardChanged { return last }
+        let unchanged = outcomes.compactMap { outcome -> (size: Int, reason: UnchangedReason)? in
+            if case let .unchanged(size, reason) = outcome { return (size, reason) }
+            return nil
+        }
+        guard !unchanged.isEmpty else { return outcomes.first ?? .clipboardChanged }
+        let reason = unchanged.first { $0.reason != .alreadyOptimal }?.reason ?? .alreadyOptimal
+        return .unchanged(size: unchanged.map(\.size).reduce(0, +), reason: reason)
     }
 
     private func optimize(
@@ -197,8 +262,8 @@ public struct ClipboardOptimizer: Sendable {
         /// when the clipboard changed. `transparent` is from the engine's result; HDR results are
         /// JPEGs, so never transparent.
         func write(_ data: Data, transparent: Bool = false, over changeCount: Int) async -> Int? {
-            if case let .copy(file, copies) = target {
-                return await writeCopy(data, of: file, in: copies, over: changeCount)
+            if case let .copy(index, run) = target {
+                return await writeCopy(data, at: index, of: run, over: changeCount)
             }
             let promise = promise(data, transparent: transparent)
             // Warming starts before the write, so a clipboard manager that reads every type right
@@ -213,26 +278,31 @@ public struct ClipboardOptimizer: Sendable {
             return written
         }
 
-        /// Saves `data` as a new copy of `file` and puts it on the clipboard. The kept original is
-        /// the clipboard as copied, or at least the file URL, so Undo puts the original file back.
-        func writeCopy(_ data: Data, of file: URL, in copies: ShrunkCopyStore, over changeCount: Int) async -> Int? {
+        /// Saves `data` as a new copy of the file at `index` and puts it on the clipboard in that
+        /// file's place, with the run's other copies. The kept original is the clipboard as
+        /// copied, or at least the file URLs, so Undo puts the original files back.
+        func writeCopy(_ data: Data, at index: Int, of run: FileRun, over changeCount: Int) async -> Int? {
             var kept: [[PasteboardEntry]]?
             if let original {
-                let fileItem = [PasteboardEntry(type: UTType.fileURL.identifier, data: Data(file.absoluteString.utf8))]
-                kept = await original.original(before: changeCount) ?? [fileItem]
+                let fileItems = run.files.map { [PasteboardEntry(type: UTType.fileURL.identifier, data: Data($0.absoluteString.utf8))] }
+                kept = await original.original(before: changeCount) ?? fileItems
             }
             let copy: URL
             do {
-                copy = try copies.save(data, named: file.lastPathComponent)
+                copy = try run.store.save(data, named: run.files[index].lastPathComponent)
             } catch {
                 saveFailure = "could not save the shrunk copy"
                 return nil
             }
-            guard let written = await pasteboard.writeFile(copy, image: data, type: image.type, ifChangeCountIs: changeCount) else {
-                copies.discard(copy)
+            var onClipboard = run.copies
+            onClipboard[index] = ShrunkFile(url: copy, image: data, type: image.type)
+            guard let written = await pasteboard.writeFiles(onClipboard, ifChangeCountIs: changeCount) else {
+                run.store.discard(copy)
                 return nil
             }
-            copies.commit(copy, wroteAt: written)
+            run.copies = onClipboard
+            run.changeCount = written
+            run.store.commit(onClipboard.values.map(\.url), wroteAt: written)
             if let kept { original?.keep(kept, wroteAt: written) }
             return written
         }
