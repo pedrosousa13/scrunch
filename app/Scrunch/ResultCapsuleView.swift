@@ -49,7 +49,6 @@ final class ResultCapsulePresenter {
     func runEnded() { model.runEnded() }
 
     func hide() {
-        hideTask?.cancel()
         model.dismiss()
     }
 
@@ -69,17 +68,28 @@ final class ResultCapsulePresenter {
         }
         let isNew = shown.id != shownID
         shownID = shown.id
-        state.content = shown.content
-        state.outcome = shown.outcome
-        state.compareEntryID = nil
+        // An earlier result's timer must not take Shrinking away.
+        hideTask?.cancel()
         if isNew {
+            state.content = shown.content
+            state.outcome = shown.outcome
+            state.compareEntryID = nil
             let panel = panel ?? makePanel()
             self.panel = panel
             panel.setFrameOrigin(Self.origin(underMenuBarIcon: underMenuBarIcon()))
             panel.orderFrontRegardless()
             withAnimation { state.isShown = true }
+        } else {
+            // The result takes Shrinking's place: the capsule changes size where it is, with
+            // the system's default animation.
+            withAnimation {
+                state.content = shown.content
+                state.outcome = shown.outcome
+                state.compareEntryID = nil
+            }
         }
-        // Shrinking stays until the run ends; it is not announced, to keep a fast copy quiet.
+        // Shrinking stays until the run ends, so it has no timer. Only the result is announced:
+        // it says what happened, and Shrinking would only come before it.
         guard shown.content != .shrinking else { return }
         checkCompare()
         NSAccessibility.post(
@@ -106,7 +116,7 @@ final class ResultCapsulePresenter {
         guard state.content != .shrinking else { return }
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: Self.shownFor)
-            guard !Task.isCancelled, let self, !state.isHeld else { return }
+            guard !Task.isCancelled, let self, !state.isHeld, state.content != .shrinking else { return }
             hide()
         }
     }

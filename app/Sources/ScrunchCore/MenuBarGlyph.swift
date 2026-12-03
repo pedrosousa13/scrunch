@@ -43,6 +43,12 @@ public enum MenuBarGlyph {
         increaseContrast ? 0.7 : 0.5
     }
 
+    /// The status item's opacity at the low point of the working pulse (#64), or held steady
+    /// with Reduce Motion. Increase Contrast keeps more of it, as for the dimmed glyph.
+    public static func workingAlpha(increaseContrast: Bool) -> CGFloat {
+        increaseContrast ? 0.6 : 0.35
+    }
+
     /// A template image on the 18 pt canvas: macOS colors it for light and dark menu bars. Drawn
     /// again for each backing scale, with the stroke and the straight edges on whole pixels, so it
     /// is crisp at 1x and 2x. `increaseContrast` is the system's Increase Contrast setting.

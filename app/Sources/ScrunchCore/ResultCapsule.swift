@@ -1,7 +1,8 @@
 import Foundation
 
-/// What the result capsule shows after a run (docs/design/README.md, "Result capsule"), or
-/// nothing. Sizes are formatted for display: "2.4 MB", "380 KB", "−84%".
+/// What the result capsule shows (docs/design/README.md, "Result capsule"): Shrinking during a
+/// slow run, the run's result after it, or nothing. Sizes are formatted for display: "2.4 MB",
+/// "380 KB", "−84%".
 public enum ResultCapsule: Equatable, Sendable {
     /// A run still in progress after `ResultCapsuleModel.shrinkingDelay`: "Shrinking…", with a
     /// system progress view, the size of Skipped (#64). It turns into the run's result.
@@ -159,8 +160,10 @@ public final class ResultCapsuleModel {
         if isShrinking { shown = nil }
     }
 
-    /// The capsule went away: its time was over, or Undo.
+    /// The result went away: its time was over, or Undo. Shrinking stays until its run ends, so
+    /// a timer left from an earlier result cannot take it away.
     public func dismiss() {
+        guard !isShrinking else { return }
         shown = nil
     }
 

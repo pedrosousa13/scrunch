@@ -46,6 +46,14 @@ import Testing
         #expect(contrastDim > dim && contrastDim < 1)
     }
 
+    /// The pulse's low point follows Increase Contrast, like the dimmed glyph: it fades less.
+    @Test func increaseContrastFadesThePulseLess() {
+        let low = MenuBarGlyph.workingAlpha(increaseContrast: false)
+        let contrastLow = MenuBarGlyph.workingAlpha(increaseContrast: true)
+
+        #expect(low > 0 && low < contrastLow && contrastLow < 1)
+    }
+
     /// A template image on the 18 pt menu bar grid, so macOS tints it for light and dark menu bars.
     @Test(arguments: [MenuBarGlyph.Appearance.normal, .dimmed])
     func theGlyphIsAnEighteenPointTemplateImage(_ appearance: MenuBarGlyph.Appearance) {

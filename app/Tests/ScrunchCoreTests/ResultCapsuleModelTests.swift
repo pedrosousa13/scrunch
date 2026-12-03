@@ -101,6 +101,23 @@ import Testing
         #expect(Set(changes.ids).count == 2)
     }
 
+    /// An earlier result's 2 s timer ends during the next run: Shrinking stays, and the result
+    /// still takes its place with no second drop.
+    @Test func dismissingLeavesShrinkingUntilTheRunEnds() async throws {
+        let (model, changes) = makeModel()
+        await showShrinking(model)
+        let shrinking = try #require(model.shown)
+
+        model.dismiss()
+        #expect(model.shown == shrinking)
+
+        model.show(shrunk)
+        model.runEnded()
+        #expect(model.shown?.id == shrinking.id)
+        #expect(model.shown?.content == ResultCapsule(shrunk))
+        #expect(Set(changes.ids).count == 1)
+    }
+
     @Test func dismissingTakesTheCapsuleAway() {
         let (model, _) = makeModel()
         model.runStarted()

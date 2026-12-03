@@ -97,8 +97,9 @@ Opens from the menu bar glyph. Items, top to bottom: Optimize Clipboard (⌃⇧C
 - **Open.** The status line shows the last result: "Shrunk 2.4 MB → **380 KB** (−84%)".
 - **Working (#64).** While a run is in progress, automatic or from the hotkey, the glyph pulses with
   the system's default animation. The pulse stops when the run ends, is cancelled or skips. It
-  always shows, even with the result capsule off, because it is the quiet signal. When the menu bar
-  icon is hidden (#23), there is no pulse.
+  always shows, even with the result capsule off, because it is the quiet signal. With Reduce
+  Motion, the glyph holds its faded look for the run and does not pulse. Increase Contrast fades it
+  less, as for the dimmed glyph. When the menu bar icon is hidden (#23), there is no pulse.
 - **Paused.** The glyph is dimmed. The status line becomes "Automatic mode paused" with "Copied images stay as they are. Press ⌃⇧C to shrink one." The switch is on. The hotkey still works.
 - **Hotkey unavailable.** Optimize Clipboard loses its shortcut. A warning row says "Hotkey ⌃⇧C unavailable" and who uses the shortcut: "Another app uses this shortcut.", "macOS uses this shortcut." or "Every app uses this shortcut." The next item is "Choose Another Hotkey…". The glyph stays normal.
 - **Clipboard access (#22).** When automatic mode needs "Always Allow", or macOS denies access, use the same warning row form, with a button to the Paste from Other Apps pane.
@@ -209,7 +210,9 @@ The approved mockups came before these changes. Build from this note, not from t
 
 ## Accessibility
 
-- **Reduce Motion.** The capsule fades in place. It does not drop. System animations follow the setting by themselves; do not override them.
+- **Reduce Motion.** The capsule fades in place. It does not drop. System animations follow the
+  setting by themselves; do not override them. The working glyph holds its faded look and does not
+  pulse (#64).
 - **Reduce Transparency and Increase Contrast.** Native glass adapts. Do not hard-code opacity or borders that break this. Check both settings on every screen.
 - **VoiceOver.** Give each size number a full label. Read "2.4 MB → 380 KB (−84%)" as "Shrunk from 2.4 megabytes to 380 kilobytes, 84 percent smaller". Do not let VoiceOver read the arrow or the minus sign.
 - When the capsule shows, post an announcement with the same label. While VoiceOver focus is on the capsule, keep it open, as with hover.
