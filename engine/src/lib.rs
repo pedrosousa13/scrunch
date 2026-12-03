@@ -124,9 +124,9 @@ impl Default for OptimizeOptions {
 pub enum ImageFormat {
     Png,
     Jpeg,
-    /// Output only: [`convert`] makes WebP, nothing decodes it.
+    /// Output only: [`convert()`] makes WebP, nothing decodes it.
     WebP,
-    /// Output only: [`convert`] makes AVIF, nothing decodes it.
+    /// Output only: [`convert()`] makes AVIF, nothing decodes it.
     Avif,
 }
 
@@ -221,7 +221,7 @@ pub enum EngineError {
     UnsupportedFormat,
     #[error("image is {width}x{height}, larger than the engine accepts")]
     ImageTooLarge { width: u32, height: u32 },
-    /// [`convert`] cannot make this image in the asked format.
+    /// [`convert()`] cannot make this image in the asked format.
     #[error("cannot convert the image: {reason}")]
     CannotConvert { reason: String },
 }
