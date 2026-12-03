@@ -260,6 +260,23 @@ import Testing
         }
     }
 
+    @Test func withoutLeaveToReadAMovedOnClipboardDeletesTheCopyUnread() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try write(Fixture.compressible, named: "a.png", in: folder)
+            let pasteboard = FakePasteboard(files: [file])
+            let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            _ = await automatic(optimizer(pasteboard, copies: copies))
+            let item = try #require(await pasteboard.readContents()).items
+            let reads = await pasteboard.fileURLReads
+            // The same item again (a clipboard manager, say), with automatic mode paused or no
+            // paste access: the clipboard is not read, so the copy goes.
+            _ = await pasteboard.writeContents(item, ifChangeCountIs: await pasteboard.changeCount)
+
+            #expect(await copies.prune(on: pasteboard, mayRead: false) == false)
+            #expect(await pasteboard.fileURLReads == reads)
+        }
+    }
+
     @Test func undoDeletesTheCopy() async throws {
         try await withTemporaryFolder { folder in
             let file = try write(Fixture.compressible, named: "a.png", in: folder)

@@ -89,10 +89,13 @@ public final class ShrunkCopyStore: Sendable {
     /// Deletes every copy the clipboard no longer refers to. Reads the clipboard's types only
     /// once its change count moved past the copy's write, and reads its file URLs only when an
     /// item has both Scrunch's marker and a file URL: a clipboard Scrunch did not write is never
-    /// read. Runs off the caller's actor. Returns whether any copy is left on disk.
-    @concurrent public func prune(on pasteboard: some Pasteboard) async -> Bool {
+    /// read. When `mayRead` is false (automatic mode paused, or no paste access), it reads only
+    /// the change count, so a moved-on clipboard deletes the copy without a read that could bring
+    /// up the paste-privacy alert. Runs off the caller's actor. Returns whether any copy is left
+    /// on disk.
+    @concurrent public func prune(on pasteboard: some Pasteboard, mayRead: Bool = true) async -> Bool {
         let changeCount = await pasteboard.changeCount
-        guard let current = state.withLock({ $0.current }), changeCount > current.changeCount else {
+        guard mayRead, let current = state.withLock({ $0.current }), changeCount > current.changeCount else {
             prune(changeCount: changeCount)
             return hasCopies
         }

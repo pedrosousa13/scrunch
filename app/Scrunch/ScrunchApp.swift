@@ -507,8 +507,9 @@ final class AppModel {
     /// every second while a copy is left; stops when none is.
     private func pruneCopies() {
         guard copiesCheck == nil else { return }
+        let mayRead = automaticMode && pasteAccess.canRead
         copiesCheck = Task { [weak self, pasteboard, copies] in
-            let left = await copies.prune(on: pasteboard)
+            let left = await copies.prune(on: pasteboard, mayRead: mayRead)
             guard let self else { return }
             if left && !isWatchingCopies {
                 copiesTimer.startOnMainActor { [weak self] in self?.pruneCopies() }
