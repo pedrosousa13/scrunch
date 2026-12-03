@@ -3,8 +3,10 @@ import ScrunchCore
 import SwiftUI
 
 /// The result capsule (docs/design/README.md): drops from under the menu bar icon, stays about
-/// 2 seconds, or while the pointer or VoiceOver focus is on it, then fades. It lives in its own borderless panel,
-/// which never takes focus from the app the user is in.
+/// 2 seconds, or while the pointer or VoiceOver focus is on it, then fades. A slow run shows
+/// "Shrinking…" first, and its result takes that capsule's place (#64): `ResultCapsuleModel`
+/// decides what shows. It lives in its own borderless panel, which never takes focus from the
+/// app the user is in.
 @MainActor
 final class ResultCapsulePresenter {
     /// How long the capsule stays: the one duration the design note sets.
@@ -13,45 +15,78 @@ final class ResultCapsulePresenter {
     private static let panelSize = CGSize(width: 420, height: 56)
 
     private let state = CapsuleState()
+    private let model: ResultCapsuleModel
     private let undo: () -> Void
     /// The History entry Compare opens for a run, once its write is on disk; nil when it is not
     /// in History: `ResultCapsule.compare`.
     private let compareEntry: (ClipboardOutcome) async -> HistoryEntry.ID?
+    /// False when the menu bar icon is hidden (#23): the capsule shows where the icon would be.
+    private let underMenuBarIcon: () -> Bool
     private var panel: NSPanel?
     private var hideTask: Task<Void, Never>?
+    /// The capsule on screen, as `model` last reported it.
+    private var shownID: Int?
 
-    init(undo: @escaping () -> Void, compareEntry: @escaping (ClipboardOutcome) async -> HistoryEntry.ID?) {
+    /// - Parameter isEnabled: the "Show result capsule" setting.
+    init(
+        isEnabled: @escaping () -> Bool, underMenuBarIcon: @escaping () -> Bool, undo: @escaping () -> Void,
+        compareEntry: @escaping (ClipboardOutcome) async -> HistoryEntry.ID?
+    ) {
+        model = ResultCapsuleModel(isEnabled: isEnabled)
+        self.underMenuBarIcon = underMenuBarIcon
         self.undo = undo
         self.compareEntry = compareEntry
+        model.onChange = { [weak self] in self?.update($0) }
     }
 
-    /// `outcome` is the run the capsule shows. With the menu bar icon hidden (#23), the capsule
-    /// shows where the icon would be.
-    func show(_ content: ResultCapsule, of outcome: ClipboardOutcome, underMenuBarIcon: Bool) {
-        let panel = panel ?? makePanel()
-        self.panel = panel
-        panel.setFrameOrigin(Self.origin(underMenuBarIcon: underMenuBarIcon))
-        panel.orderFrontRegardless()
-        state.content = content
-        state.outcome = outcome
-        state.compareEntryID = nil
-        withAnimation { state.isShown = true }
-        checkCompare()
-        NSAccessibility.post(
-            element: NSApp as Any, notification: .announcementRequested,
-            userInfo: [.announcement: content.accessibilityLabel, .priority: NSAccessibilityPriorityLevel.high.rawValue]
-        )
-        hideLater()
-    }
+    /// A run started: Shrinking shows if it is still going after the delay.
+    func runStarted() { model.runStarted() }
+
+    /// The run ended with `outcome`: shows its result, if it has one.
+    func show(_ outcome: ClipboardOutcome) { model.show(outcome) }
+
+    /// The run is over: Shrinking goes away if no result took its place.
+    func runEnded() { model.runEnded() }
 
     func hide() {
         hideTask?.cancel()
-        guard state.isShown else { return }
-        withAnimation {
-            state.isShown = false
-        } completion: { [weak self] in
-            if self?.state.isShown == false { self?.panel?.orderOut(nil) }
+        model.dismiss()
+    }
+
+    /// Shows what `model` says. A new capsule drops; a result in the Shrinking capsule's place
+    /// changes it where it is, with no second drop.
+    private func update(_ shown: ResultCapsuleModel.Shown?) {
+        guard let shown else {
+            shownID = nil
+            hideTask?.cancel()
+            guard state.isShown else { return }
+            withAnimation {
+                state.isShown = false
+            } completion: { [weak self] in
+                if self?.state.isShown == false { self?.panel?.orderOut(nil) }
+            }
+            return
         }
+        let isNew = shown.id != shownID
+        shownID = shown.id
+        state.content = shown.content
+        state.outcome = shown.outcome
+        state.compareEntryID = nil
+        if isNew {
+            let panel = panel ?? makePanel()
+            self.panel = panel
+            panel.setFrameOrigin(Self.origin(underMenuBarIcon: underMenuBarIcon()))
+            panel.orderFrontRegardless()
+            withAnimation { state.isShown = true }
+        }
+        // Shrinking stays until the run ends; it is not announced, to keep a fast copy quiet.
+        guard shown.content != .shrinking else { return }
+        checkCompare()
+        NSAccessibility.post(
+            element: NSApp as Any, notification: .announcementRequested,
+            userInfo: [.announcement: shown.content.accessibilityLabel, .priority: NSAccessibilityPriorityLevel.high.rawValue]
+        )
+        holdOrHideLater()
     }
 
     /// Shows Compare once the run's entry is in History, and hides it when the entry goes. Called
@@ -65,8 +100,10 @@ final class ResultCapsulePresenter {
         }
     }
 
+    /// Only a result goes away on its own; Shrinking stays until the run ends.
     private func hideLater() {
         hideTask?.cancel()
+        guard state.content != .shrinking else { return }
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: Self.shownFor)
             guard !Task.isCancelled, let self, !state.isHeld else { return }
@@ -203,6 +240,14 @@ private struct ResultCapsuleView: View {
                     .accessibilityFocused($focused, equals: .result)
                 case let .skipped(reason):
                     quiet(content, symbol: "nosign", symbolStyle: .secondary, text: "Skipped: \(reason)")
+                case .shrinking:
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text(ResultCapsule.shrinkingText).font(.callout).foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(content.accessibilityLabel)
+                    .accessibilityFocused($focused, equals: .result)
                 case .hdrLost:
                     // A warning: the system orange with a filled warning symbol.
                     quiet(

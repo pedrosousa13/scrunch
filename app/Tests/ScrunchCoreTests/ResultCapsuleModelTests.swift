@@ -1,0 +1,152 @@
+import ScrunchCore
+import Testing
+
+/// Shrinking, then the result (#64): docs/design/README.md, "Result capsule".
+@MainActor
+@Suite struct ResultCapsuleModelTests {
+    private let clock = TestClock()
+    private let shrunk = ClipboardOutcome.replaced(before: 2_400_000, after: 380_000)
+
+    @Test func aRunUnderTheDelayShowsOnlyItsResult() async {
+        let (model, changes) = makeModel()
+
+        model.runStarted()
+        await clock.untilSomethingSleeps()
+        clock.advance(by: .milliseconds(149))
+        model.show(shrunk)
+        model.runEnded()
+        clock.advance(by: .seconds(1))
+        await settle()
+
+        #expect(changes.contents == [ResultCapsule(shrunk)])
+        #expect(model.shown?.content == ResultCapsule(shrunk))
+    }
+
+    @Test func aRunOverTheDelayShowsShrinkingThenItsResultInTheSameCapsule() async throws {
+        let (model, changes) = makeModel()
+
+        model.runStarted()
+        await clock.untilSomethingSleeps()
+        clock.advance(by: ResultCapsuleModel.shrinkingDelay)
+        await until { model.shown != nil }
+        let shrinking = try #require(model.shown)
+        #expect(shrinking.content == .shrinking)
+
+        model.show(shrunk)
+        model.runEnded()
+
+        #expect(model.shown?.id == shrinking.id)
+        #expect(model.shown?.content == ResultCapsule(shrunk))
+        #expect(model.shown?.outcome == shrunk)
+        #expect(changes.contents == [.shrinking, ResultCapsule(shrunk)])
+        #expect(Set(changes.ids).count == 1, "the result drops no second capsule")
+    }
+
+    @Test func aCancelledRunTakesShrinkingAway() async {
+        let (model, _) = makeModel()
+        await showShrinking(model)
+
+        model.runEnded()
+
+        #expect(model.shown == nil)
+    }
+
+    @Test func aQuietSkipTakesShrinkingAway() async {
+        let (model, _) = makeModel()
+        await showShrinking(model)
+
+        model.show(.skipped(.optimizedByScrunch))
+        #expect(model.shown == nil)
+        model.runEnded()
+        #expect(model.shown == nil)
+    }
+
+    @Test func aCancelledFastRunShowsNothingLater() async {
+        let (model, changes) = makeModel()
+
+        model.runStarted()
+        await clock.untilSomethingSleeps()
+        model.runEnded()
+        clock.advance(by: .seconds(1))
+        await settle()
+
+        #expect(changes.contents.isEmpty)
+    }
+
+    @Test func withTheSettingOffNoCapsuleShows() async {
+        let (model, changes) = makeModel(isEnabled: false)
+
+        model.runStarted()
+        await clock.untilSomethingSleeps()
+        clock.advance(by: .seconds(1))
+        await settle()
+        model.show(shrunk)
+        model.runEnded()
+
+        #expect(model.shown == nil)
+        #expect(changes.contents.isEmpty)
+    }
+
+    /// Each run is its own capsule: the next run's result drops again.
+    @Test func eachRunDropsItsOwnCapsule() {
+        let (model, changes) = makeModel()
+
+        model.runStarted()
+        model.show(shrunk)
+        model.runEnded()
+        model.runStarted()
+        model.show(.unchanged(size: 512_000, reason: .alreadyOptimal))
+        model.runEnded()
+
+        #expect(Set(changes.ids).count == 2)
+    }
+
+    @Test func dismissingTakesTheCapsuleAway() {
+        let (model, _) = makeModel()
+        model.runStarted()
+        model.show(shrunk)
+
+        model.dismiss()
+
+        #expect(model.shown == nil)
+    }
+
+    @Test func voiceOverReadsShrinking() {
+        #expect(ResultCapsule.shrinking.accessibilityLabel == "Shrinking…")
+        #expect(ResultCapsule.shrinking.isCompact)
+        #expect(!ResultCapsule.shrinking.hasButtons)
+    }
+
+    // MARK: - Helpers
+
+    private final class Changes {
+        var all: [ResultCapsuleModel.Shown?] = []
+        var contents: [ResultCapsule] { all.compactMap { $0?.content } }
+        var ids: [Int] { all.compactMap { $0?.id } }
+    }
+
+    private func makeModel(isEnabled: Bool = true) -> (ResultCapsuleModel, Changes) {
+        let model = ResultCapsuleModel(clock: clock, isEnabled: { isEnabled })
+        let changes = Changes()
+        model.onChange = { changes.all.append($0) }
+        return (model, changes)
+    }
+
+    private func showShrinking(_ model: ResultCapsuleModel) async {
+        model.runStarted()
+        await clock.untilSomethingSleeps()
+        clock.advance(by: ResultCapsuleModel.shrinkingDelay)
+        await until { model.shown?.content == .shrinking }
+        #expect(model.shown?.content == .shrinking)
+    }
+
+    /// Waits until `condition` holds, or gives up after many turns of the main actor.
+    private func until(_ condition: () -> Bool) async {
+        for _ in 0..<10_000 where !condition() { await Task.yield() }
+    }
+
+    /// Lets every woken task run.
+    private func settle() async {
+        for _ in 0..<100 { await Task.yield() }
+    }
+}
