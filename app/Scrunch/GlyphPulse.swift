@@ -38,7 +38,8 @@ final class GlyphPulse {
 
     private func stop() {
         generation += 1
-        button?.alphaValue = 1
+        // Through the animator, so a half-pulse still running eases back instead of jumping.
+        button?.animator().alphaValue = 1
         button = nil
     }
 
