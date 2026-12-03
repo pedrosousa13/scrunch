@@ -36,7 +36,7 @@ struct ScrunchApp: App {
 }
 
 /// The menu bar glyph, dimmed while automatic mode is paused, less so with Increase Contrast. It
-/// pulses during a run: `AppModel.glyphPulse`.
+/// fills from the bottom during a run: `AppModel.glyphFill`.
 private struct MenuBarLabel: View {
     let model: AppModel
     @State private var increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
@@ -91,10 +91,12 @@ final class AppModel {
     private(set) var lastOutcome: ClipboardOutcome?
     /// True during any run, from the hotkey or automatic mode.
     var isOptimizing: Bool { gate.isRunning }
-    /// Dimmed while automatic mode is paused; working during any run (#64).
+    /// Dimmed while automatic mode is paused; filled from the bottom during any run (#72).
     var glyphAppearance: MenuBarGlyph.Appearance {
-        MenuBarGlyph.Appearance(automaticMode: automaticMode, isRunning: isOptimizing)
+        MenuBarGlyph.Appearance(automaticMode: automaticMode, fill: glyphFillFraction)
     }
+    /// How much of the glyph is filled: 0 when no run is in progress.
+    private var glyphFillFraction: CGFloat = 0
     /// The Optimize Clipboard hotkey, from Settings > General.
     let hotkey: HotkeyController
     /// The Settings pane on show. "Choose Another Hotkey…" opens General.
@@ -180,12 +182,12 @@ final class AppModel {
     private(set) var bytesSaved = 0
     @ObservationIgnored private let settings = ScrunchCore.Settings()
     @ObservationIgnored private let statistics = Statistics()
-    /// Its start and end drive the glyph pulse and the Shrinking capsule (#64).
+    /// Its start and end drive the glyph fill and the Shrinking capsule (#64, #72).
     @ObservationIgnored private lazy var gate = RunGate(
         onStart: { [weak self] in self?.runStarted() }, onEnd: { [weak self] in self?.runEnded() }
     )
-    /// The menu bar glyph's working state. With the menu bar icon hidden, it has nothing to pulse.
-    @ObservationIgnored private let glyphPulse = GlyphPulse()
+    /// The menu bar glyph's working state. With the menu bar icon hidden, it has nothing to fill.
+    @ObservationIgnored private let glyphFill = GlyphFill()
     /// On disk in the app's sandbox container; never uploaded, synced or logged.
     @ObservationIgnored private let history: HistoryStore
     /// The last History change or read. Each one waits for the one before, so a stale list
@@ -497,16 +499,19 @@ final class AppModel {
         }
     }
 
-    /// A run from the hotkey or automatic mode started: the glyph pulses, and a slow run shows
+    /// A run from the hotkey or automatic mode started: the glyph fills, and a slow run shows
     /// Shrinking.
     private func runStarted() {
-        glyphPulse.isActive = glyphAppearance.isWorking
+        if icons.showsMenuBarIcon {
+            glyphFill.start { [weak self] in self?.glyphFillFraction = $0 }
+        }
         capsule.runStarted()
     }
 
     /// The run is over, whatever its end: cancelled, a quiet skip, or after `finish`.
     private func runEnded() {
-        glyphPulse.isActive = glyphAppearance.isWorking
+        glyphFill.stop()
+        glyphFillFraction = 0
         capsule.runEnded()
     }
 
