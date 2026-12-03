@@ -523,7 +523,10 @@ final class AppModel {
         bytesSaved = statistics.bytesSaved
         capsule.show(outcome)
         refreshRestore()
-        if case .replaced = outcome { refreshHistory() }
+        switch outcome {
+        case .replaced, .filesReplaced: refreshHistory()
+        default: break
+        }
         Task { [weak self] in
             guard let self, await original.canRestore else { return }
             originalTimer.startOnMainActor { [weak self] in self?.dropOriginalIfCopied() }

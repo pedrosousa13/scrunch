@@ -73,7 +73,9 @@ final class ProvidesNothing: NSObject, NSPasteboardItemDataProvider {
             #expect(urls == [URL(filePath: "/tmp/original.png")])
             let copied = URL(filePath: "/tmp/Shrunk Copies/1/original.png")
 
-            let written = await pasteboard.writeFile(copied, image: Fixture.compressible, type: .png, ifChangeCountIs: changeCount)
+            let written = await pasteboard.writeFiles(
+                [0: ShrunkFile(url: copied, image: Fixture.compressible, type: .png)], ifChangeCountIs: changeCount
+            )
 
             #expect(written == nsPasteboard.changeCount)
             let items = try #require(nsPasteboard.pasteboardItems)
@@ -85,6 +87,45 @@ final class ProvidesNothing: NSObject, NSPasteboardItemDataProvider {
         }
     }
 
+    /// Several copied files (#73): each shrunk file's item holds its copy, and every other item
+    /// stays as it was, in its place.
+    @Test func writesSeveralFilesInTheirOrderAndKeepsTheOtherItemsAsTheyWere() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            let files = ["/tmp/a.png", "/tmp/report.pdf", "/tmp/b.jpg"].map { URL(filePath: $0) }
+            let items = files.map { file in
+                let item = NSPasteboardItem()
+                item.setString(file.absoluteString, forType: .fileURL)
+                item.setData(Data([1, 2, 3]), forType: Self.appType)
+                return item
+            }
+            copy(items, to: nsPasteboard)
+            let pasteboard = SystemPasteboard(name: nsPasteboard.name)
+            let (_, changeCount) = await pasteboard.fileURLs()
+            let copyA = URL(filePath: "/tmp/Shrunk Copies/1/a.png")
+            let copyB = URL(filePath: "/tmp/Shrunk Copies/2/b.jpg")
+
+            let written = await pasteboard.writeFiles(
+                [0: ShrunkFile(url: copyA, image: Fixture.compressible, type: .png),
+                 2: ShrunkFile(url: copyB, image: Fixture.photoJPEG, type: .jpeg)],
+                ifChangeCountIs: changeCount
+            )
+
+            #expect(written == nsPasteboard.changeCount)
+            let after = try #require(nsPasteboard.pasteboardItems)
+            #expect(after.count == 3)
+            #expect(after[0].string(forType: .fileURL) == copyA.absoluteString)
+            #expect(after[0].data(forType: .png) == Fixture.compressible)
+            #expect(after[0].types.contains(.init(ClipboardPolicy.markerType)))
+            #expect(after[1].string(forType: .fileURL) == files[1].absoluteString)
+            #expect(after[1].data(forType: Self.appType) == Data([1, 2, 3]))
+            #expect(!after[1].types.contains(.init(ClipboardPolicy.markerType)))
+            #expect(after[2].string(forType: .fileURL) == copyB.absoluteString)
+            #expect(after[2].data(forType: .init(ImageType.jpeg.rawValue)) == Fixture.photoJPEG)
+            #expect(after[2].types.contains(.init(ClipboardPolicy.markerType)))
+            #expect(await pasteboard.fileURLs().urls == [copyA, files[1], copyB])
+        }
+    }
+
     @Test func writingAFileRefusesANewerCopy() async {
         await withPrivatePasteboard { nsPasteboard in
             nsPasteboard.clearContents()
@@ -93,7 +134,7 @@ final class ProvidesNothing: NSObject, NSPasteboardItemDataProvider {
             nsPasteboard.setString("newer", forType: .string)
 
             let written = await SystemPasteboard(name: nsPasteboard.name)
-                .writeFile(URL(filePath: "/tmp/a.png"), image: Data([1]), type: .png, ifChangeCountIs: stale)
+                .writeFiles([0: ShrunkFile(url: URL(filePath: "/tmp/a.png"), image: Data([1]), type: .png)], ifChangeCountIs: stale)
 
             #expect(written == nil)
             #expect(nsPasteboard.string(forType: .string) == "newer")

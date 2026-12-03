@@ -95,13 +95,13 @@ func folders(in url: URL) -> [String] {
         try await withTemporaryFolder { folder in
             let store = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
             let first = try store.save(Data([1]), named: "a.png")
-            store.commit(first, wroteAt: 5)
+            store.commit([first], wroteAt: 5)
 
             store.prune(changeCount: 5)
             #expect(FileManager.default.fileExists(atPath: first.path(percentEncoded: false)))
 
             let second = try store.save(Data([2]), named: "a.png")
-            store.commit(second, wroteAt: 6)
+            store.commit([second], wroteAt: 6)
             #expect(!FileManager.default.fileExists(atPath: first.path(percentEncoded: false)))
             #expect(FileManager.default.fileExists(atPath: second.path(percentEncoded: false)))
 
@@ -111,13 +111,47 @@ func folders(in url: URL) -> [String] {
         }
     }
 
+    /// Several copied files (#73): every copy stays while the clipboard refers to it, and all go
+    /// once it refers to none.
+    @Test func everyCopyOnTheClipboardIsKeptAndAllAreDeletedOnceTheClipboardMovesOn() async throws {
+        try await withTemporaryFolder { folder in
+            let store = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            let copies = [try store.save(Data([1]), named: "a.png"), try store.save(Data([2]), named: "b.jpg")]
+            store.commit(copies, wroteAt: 5)
+
+            store.prune(changeCount: 5)
+            store.prune(changeCount: 6, referencing: copies + [folder.appending(path: "report.pdf")])
+
+            for copy in copies { #expect(FileManager.default.fileExists(atPath: copy.path(percentEncoded: false))) }
+            store.prune(changeCount: 7, referencing: [folder.appending(path: "other.png")])
+            #expect(!store.hasCopies)
+        }
+    }
+
+    /// A later write of the same run replaces one copy and keeps the others.
+    @Test func aCommitKeepsOnlyTheCopiesItNames() async throws {
+        try await withTemporaryFolder { folder in
+            let store = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            let a = try store.save(Data([1]), named: "a.png")
+            store.commit([a], wroteAt: 5)
+            let b = try store.save(Data([2]), named: "b.png")
+            store.commit([a, b], wroteAt: 6)
+            let smallerB = try store.save(Data([3]), named: "b.png")
+            store.commit([a, smallerB], wroteAt: 7)
+
+            #expect(FileManager.default.fileExists(atPath: a.path(percentEncoded: false)))
+            #expect(!FileManager.default.fileExists(atPath: b.path(percentEncoded: false)))
+            #expect(FileManager.default.fileExists(atPath: smallerB.path(percentEncoded: false)))
+        }
+    }
+
     /// A change count read before the copy's write, as by a check that started before a run
     /// committed the copy, keeps the copy (#65 review).
     @Test func aChangeCountFromBeforeTheWriteKeepsTheCopy() async throws {
         try await withTemporaryFolder { folder in
             let store = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
             let copy = try store.save(Data([1]), named: "a.png")
-            store.commit(copy, wroteAt: 6)
+            store.commit([copy], wroteAt: 6)
 
             store.prune(changeCount: 5)
 
@@ -131,7 +165,7 @@ func folders(in url: URL) -> [String] {
         try await withTemporaryFolder { folder in
             let store = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
             let copy = try store.save(Data([1]), named: "a.png")
-            store.commit(copy, wroteAt: 6)
+            store.commit([copy], wroteAt: 6)
 
             store.prune(changeCount: 7, referencing: [copy])
             store.prune(changeCount: 7)
@@ -159,7 +193,7 @@ func folders(in url: URL) -> [String] {
         try await withTemporaryFolder { folder in
             let directory = folder.appending(path: "Copies")
             let earlier = ShrunkCopyStore(directory: directory)
-            earlier.commit(try earlier.save(Data([1]), named: "a.png"), wroteAt: 1)
+            earlier.commit([try earlier.save(Data([1]), named: "a.png")], wroteAt: 1)
             _ = try earlier.save(Data([2]), named: "b.jpg")
 
             let launched = ShrunkCopyStore(directory: directory)

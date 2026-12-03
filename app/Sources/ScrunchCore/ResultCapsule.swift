@@ -9,6 +9,9 @@ public enum ResultCapsule: Equatable, Sendable {
     case shrinking
     /// "2.4 MB → **380 KB**", with the percent change, and Undo.
     case shrunk(before: String, after: String, change: String)
+    /// Several copied files (#73): "Shrunk 3 of 5", "**3.7 MB** saved", and Undo. No Compare:
+    /// each file is its own History entry.
+    case shrunkFiles(shrunk: Int, of: Int, saved: String)
     /// "**Already optimal**", "512 KB, no change". No buttons.
     case alreadyOptimal(size: String)
     /// Smaller and quieter: "Skipped: Figma rule". No buttons.
@@ -31,6 +34,8 @@ public enum ResultCapsule: Equatable, Sendable {
             self = .shrunk(
                 before: FileSize.string(before), after: FileSize.string(after), change: FileSize.change(from: before, to: after)
             )
+        case let .filesReplaced(shrunk, files, before, after):
+            self = .shrunkFiles(shrunk: shrunk, of: files, saved: FileSize.string(before - after))
         case let .unchanged(size, .alreadyOptimal):
             self = .alreadyOptimal(size: FileSize.string(size))
         case .unchanged(_, .hdr):
@@ -51,6 +56,8 @@ public enum ResultCapsule: Equatable, Sendable {
         case let .shrunk(before, after, change):
             let percent = change.trimmingCharacters(in: CharacterSet(charactersIn: "−%"))
             return "Shrunk from \(Self.spoken(before)) to \(Self.spoken(after)), \(percent) percent smaller"
+        case let .shrunkFiles(shrunk, files, saved):
+            return "Shrunk \(shrunk) of \(files) files, \(Self.spoken(saved)) saved"
         case let .alreadyOptimal(size):
             return "Already optimal, \(Self.spoken(size)), no change"
         case let .skipped(reason):
@@ -66,7 +73,7 @@ public enum ResultCapsule: Equatable, Sendable {
     /// clipboard: for HDR lost, the original with its HDR (#13).
     public var hasButtons: Bool {
         switch self {
-        case .shrunk, .hdrLost: return true
+        case .shrunk, .shrunkFiles, .hdrLost: return true
         case .alreadyOptimal, .skipped, .shrinking: return false
         }
     }
@@ -75,7 +82,7 @@ public enum ResultCapsule: Equatable, Sendable {
     public var isCompact: Bool {
         switch self {
         case .skipped, .hdrLost, .shrinking: return true
-        case .shrunk, .alreadyOptimal: return false
+        case .shrunk, .shrunkFiles, .alreadyOptimal: return false
         }
     }
 
@@ -184,7 +191,7 @@ extension SkipReason {
         case .unsupportedImage: return "unsupported format"
         case .multipleItems: return "multiple items"
         case .fileURL: return "copied file"
-        case .multipleFiles: return "several files"
+        case .noImageFiles: return "no PNG or JPEG files"
         case .folder: return "folder"
         case .notImageFile: return "not an image"
         case .fileNotAvailable: return "file not available"

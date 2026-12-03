@@ -50,6 +50,27 @@ import Testing
         }
     }
 
+    /// Several copied files (#73): each shrunk file is an entry of its own.
+    @Test func eachShrunkFileOfSeveralRecordsAnEntry() async throws {
+        try await withHistory { history in
+            try await withTemporaryFolder { folder in
+                let files = [folder.appending(path: "a.png"), folder.appending(path: "b.jpg")]
+                try Fixture.compressible.write(to: files[0])
+                try Fixture.photoJPEG.write(to: files[1])
+
+                _ = await ClipboardOptimizer(
+                    pasteboard: FakePasteboard(files: files), engine: LocalEngine(), clock: TestClock(), metadata: MetadataPolicy(),
+                    history: history, copies: ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+                ).run(quality: .balanced)
+                await history.finishWrites()
+
+                let entries = await history.pruneAndList()
+                #expect(entries.count == 2)
+                #expect(Set(entries.map(\.originalSize)) == [Fixture.compressible.count, Fixture.photoJPEG.count])
+            }
+        }
+    }
+
     @Test func aJPEGRunRecordsTheJPEGs() async throws {
         try await withHistory { history in
             let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)

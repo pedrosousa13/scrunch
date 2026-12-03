@@ -86,18 +86,295 @@ import Testing
         }
     }
 
-    @Test func severalFilesAreSkipped() async throws {
+    /// Several copied files (#73): each PNG or JPEG becomes a shrunk copy, every other file stays
+    /// in its place, and the originals do not change.
+    @Test func severalImageFilesAreEachShrunkAndOtherFilesStayInTheirPlace() async throws {
+        try await withTemporaryFolder { folder in
+            let files = [
+                try write(Fixture.compressible, named: "a.png", in: folder),
+                try write(Data("%PDF-1.4".utf8), named: "report.pdf", in: folder),
+                try write(Fixture.photoJPEG, named: "b.jpg", in: folder),
+            ]
+            let pasteboard = FakePasteboard(files: files)
+            let pdfItem = try #require(await pasteboard.contents?[1])
+            let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+
+            let outcome = await automatic(optimizer(pasteboard, copies: copies))
+
+            let onClipboard = await pasteboard.files
+            #expect(onClipboard.count == 3)
+            #expect(onClipboard[0].lastPathComponent == "a.png" && onClipboard[0] != files[0])
+            #expect(onClipboard[1] == files[1])
+            #expect(onClipboard[2].lastPathComponent == "b.jpg" && onClipboard[2] != files[2])
+            let shrunkA = try Data(contentsOf: onClipboard[0])
+            let shrunkB = try Data(contentsOf: onClipboard[2])
+            #expect(outcome == .filesReplaced(
+                shrunk: 2, files: 3, before: Fixture.compressible.count + Fixture.photoJPEG.count, after: shrunkA.count + shrunkB.count
+            ))
+            let items = try #require(await pasteboard.contents)
+            #expect(items[0] == [
+                PasteboardEntry(type: FakePasteboard.fileURLType, data: Data(onClipboard[0].absoluteString.utf8)),
+                PasteboardEntry(type: ImageType.png.rawValue, data: shrunkA),
+                PasteboardEntry(type: ClipboardPolicy.markerType, data: Data()),
+            ])
+            #expect(items[1] == pdfItem)
+            #expect(items[2].contains(PasteboardEntry(type: ImageType.jpeg.rawValue, data: shrunkB)))
+            #expect(try Data(contentsOf: files[0]) == Fixture.compressible)
+            #expect(try Data(contentsOf: files[2]) == Fixture.photoJPEG)
+            copies.prune(changeCount: await pasteboard.changeCount)
+            #expect(FileManager.default.fileExists(atPath: onClipboard[0].path(percentEncoded: false)))
+            #expect(FileManager.default.fileExists(atPath: onClipboard[2].path(percentEncoded: false)))
+        }
+    }
+
+    /// In a run over several files, a file that does not get smaller is not shrunk (#73 review):
+    /// an HDR image whose metadata the engine blanks keeps its original item, gets no copy, and
+    /// counts nowhere.
+    @Test(arguments: [false, true])
+    func anHDRFileAmongSeveralKeepsItsOriginalItem(lost: Bool) async throws {
+        try await withTemporaryFolder { folder in
+            let files = [
+                try write(Fixture.compressible, named: "a.png", in: folder),
+                try write(Fixture.photoJPEG, named: "hdr.jpg", in: folder),
+            ]
+            let pasteboard = FakePasteboard(files: files)
+            let hdrItem = try #require(await pasteboard.contents?[1])
+            let blanked = Data(repeating: 7, count: Fixture.photoJPEG.count)
+            let engine = HDRFileEngine(hdr: Fixture.photoJPEG, answer: lost ? .hdrFlattened(blanked) : .hdrMetadataRemoved(blanked))
+            let directory = FileManager.default.temporaryDirectory.appending(path: "scrunch-history-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let history = HistoryStore(directory: directory, limits: HistoryLimits(retention: .sevenDays, maximumSize: 500_000_000))
+            let optimizer = ClipboardOptimizer(
+                pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy(), history: history,
+                copies: ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            )
+
+            let outcome = await automatic(optimizer)
+            await history.finishWrites()
+
+            let onClipboard = await pasteboard.files
+            let shrunkA = try Data(contentsOf: onClipboard[0])
+            #expect(outcome == .filesReplaced(shrunk: 1, files: 2, before: Fixture.compressible.count, after: shrunkA.count))
+            #expect(onClipboard[1] == files[1])
+            #expect(try #require(await pasteboard.contents)[1] == hdrItem)
+            #expect(await pasteboard.writtenFiles.allSatisfy { $0.lastPathComponent == "a.png" })
+            #expect(await history.pruneAndList().map(\.originalSize) == [Fixture.compressible.count])
+        }
+    }
+
+    @Test func whenEveryFileIsHDRTheClipboardIsLeftAsItIs() async throws {
+        try await withTemporaryFolder { folder in
+            let files = [
+                try write(Fixture.photoJPEG, named: "a.jpg", in: folder),
+                try write(Fixture.photoJPEG, named: "b.jpg", in: folder),
+            ]
+            let pasteboard = FakePasteboard(files: files)
+            let engine = HDRFileEngine(hdr: Fixture.photoJPEG, answer: .hdrMetadataRemoved(Data(repeating: 7, count: Fixture.photoJPEG.count)))
+            let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+
+            let outcome = await automatic(ClipboardOptimizer(
+                pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy(), copies: copies
+            ))
+
+            #expect(outcome == .unchanged(size: 2 * Fixture.photoJPEG.count, reason: .hdr))
+            #expect(await pasteboard.writeCount == 0)
+            #expect(!copies.hasCopies)
+        }
+    }
+
+    /// HDR shows only when every image is HDR; any other mix that gets no smaller is Already
+    /// optimal (#73 review).
+    @Test func anHDRFileAndAnAlreadyOptimalFileAreAlreadyOptimal() async throws {
+        try await withTemporaryFolder { folder in
+            let files = [
+                try write(Fixture.photoJPEG, named: "hdr.jpg", in: folder),
+                try write(Fixture.minimal, named: "tiny.png", in: folder),
+            ]
+            let pasteboard = FakePasteboard(files: files)
+            let engine = HDRFileEngine(hdr: Fixture.photoJPEG, answer: .hdrFlattened(Data(repeating: 7, count: Fixture.photoJPEG.count)))
+            let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+
+            let outcome = await automatic(ClipboardOptimizer(
+                pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy(), copies: copies
+            ))
+
+            #expect(outcome == .unchanged(size: Fixture.photoJPEG.count + Fixture.minimal.count, reason: .alreadyOptimal))
+            #expect(await pasteboard.writeCount == 0)
+            #expect(!copies.hasCopies)
+        }
+    }
+
+    /// A result the same size as the file, or larger, is not written over several files.
+    @Test func aResultNoSmallerThanTheFileKeepsItsOriginalItem() async throws {
         try await withTemporaryFolder { folder in
             let files = [
                 try write(Fixture.compressible, named: "a.png", in: folder),
                 try write(Fixture.compressible, named: "b.png", in: folder),
             ]
             let pasteboard = FakePasteboard(files: files)
+            let items = try #require(await pasteboard.contents)
+            let engine = TwoTierEngine(
+                fast: .changed(pngBytes(Fixture.compressible.count), transparent: false),
+                final: .changed(pngBytes(Fixture.compressible.count + 10), transparent: false)
+            )
+            let directory = FileManager.default.temporaryDirectory.appending(path: "scrunch-history-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let history = HistoryStore(directory: directory, limits: HistoryLimits(retention: .sevenDays, maximumSize: 500_000_000))
             let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
 
-            #expect(await automatic(optimizer(pasteboard, copies: copies)) == .skipped(.multipleFiles))
-            #expect(await optimizer(pasteboard, copies: copies).run(quality: .balanced) == .skipped(.multipleFiles))
+            let outcome = await automatic(ClipboardOptimizer(
+                pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy(), history: history,
+                copies: copies
+            ))
+            await history.finishWrites()
+
+            #expect(outcome == .unchanged(size: 2 * Fixture.compressible.count, reason: .alreadyOptimal))
             #expect(await pasteboard.writeCount == 0)
+            #expect(await pasteboard.contents == items)
+            #expect(!copies.hasCopies)
+            #expect(await history.pruneAndList().isEmpty)
+        }
+    }
+
+    @Test func theHotkeyShrinksSeveralCopiedFilesToo() async throws {
+        try await withTemporaryFolder { folder in
+            let files = [
+                try write(Fixture.compressible, named: "a.png", in: folder),
+                try write(Fixture.compressible, named: "b.png", in: folder),
+            ]
+            let pasteboard = FakePasteboard(files: files)
+
+            let outcome = await optimizer(pasteboard, copies: ShrunkCopyStore(directory: folder.appending(path: "Copies")))
+                .run(quality: .balanced)
+
+            guard case .filesReplaced(shrunk: 2, files: 2, _, _) = outcome else {
+                Issue.record("expected two shrunk copies, got \(outcome)")
+                return
+            }
+            #expect(await pasteboard.files.allSatisfy { !files.contains($0) })
+        }
+    }
+
+    @Test func whenNoFileGetsSmallerTheClipboardIsLeftAsItIs() async throws {
+        try await withTemporaryFolder { folder in
+            let files = [
+                try write(Fixture.minimal, named: "a.png", in: folder),
+                try write(Data("%PDF-1.4".utf8), named: "report.pdf", in: folder),
+                try write(Fixture.minimal, named: "b.png", in: folder),
+            ]
+            let pasteboard = FakePasteboard(files: files)
+            let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+
+            let outcome = await automatic(optimizer(pasteboard, copies: copies))
+
+            #expect(outcome == .unchanged(size: 2 * Fixture.minimal.count, reason: .alreadyOptimal))
+            #expect(await pasteboard.writeCount == 0)
+            #expect(await pasteboard.files == files)
+            #expect(!copies.hasCopies)
+        }
+    }
+
+    @Test func severalFilesWithNoImageAreSkipped() async throws {
+        try await withTemporaryFolder { folder in
+            let pictures = folder.appending(path: "Pictures", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: false)
+            let pdf = try write(Data("%PDF-1.4".utf8), named: "report.pdf", in: folder)
+            let notes = try write(Data("hello".utf8), named: "notes.txt", in: folder)
+            let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            let mixed = FakePasteboard(files: [pdf, pictures])
+            let documents = FakePasteboard(files: [pdf, notes])
+
+            #expect(await automatic(optimizer(mixed, copies: copies)) == .skipped(.noImageFiles))
+            #expect(await optimizer(mixed, copies: copies).run(quality: .balanced) == .skipped(.noImageFiles))
+            #expect(await automatic(optimizer(documents, copies: copies)) == .skipped(.notImageFile))
+            #expect(await mixed.writeCount == 0)
+            #expect(await documents.writeCount == 0)
+        }
+    }
+
+    @Test func undoPutsEveryOriginalFileBack() async throws {
+        try await withTemporaryFolder { folder in
+            let files = [
+                try write(Fixture.compressible, named: "a.png", in: folder),
+                try write(Data("%PDF-1.4".utf8), named: "report.pdf", in: folder),
+                try write(Fixture.compressible, named: "b.png", in: folder),
+            ]
+            let pasteboard = FakePasteboard(files: files)
+            let original = OriginalKeeper(pasteboard: pasteboard)
+            let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            _ = await automatic(optimizer(pasteboard, copies: copies, original: original))
+
+            #expect(await original.restore())
+
+            #expect(await pasteboard.files == files)
+            #expect(await copies.prune(on: pasteboard) == false)
+        }
+    }
+
+    @Test func undoPutsEveryFileURLBackWhenTheClipboardCouldNotBeReadAsItWas() async throws {
+        try await withTemporaryFolder { folder in
+            let files = [
+                try write(Fixture.compressible, named: "a.png", in: folder),
+                try write(Fixture.compressible, named: "b.png", in: folder),
+            ]
+            let pasteboard = FakePasteboard(files: files)
+            await pasteboard.makeATypeUnreadable()
+            let original = OriginalKeeper(pasteboard: pasteboard)
+            _ = await automatic(optimizer(pasteboard, copies: ShrunkCopyStore(directory: folder.appending(path: "Copies")), original: original))
+
+            #expect(await original.restore())
+
+            #expect(await pasteboard.files == files)
+        }
+    }
+
+    @Test func eachFileGetsItsOwnBudget() async throws {
+        try await withTemporaryFolder { folder in
+            let files = [
+                try write(Fixture.compressible, named: "a.png", in: folder),
+                try write(Fixture.compressible, named: "b.png", in: folder),
+            ]
+            let clock = TestClock()
+            let engine = TwoTierEngine(
+                fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false),
+                duringFast: { clock.advance(by: .milliseconds(400)) }
+            )
+            let optimizer = ClipboardOptimizer(
+                pasteboard: FakePasteboard(files: files), engine: engine, clock: clock, metadata: MetadataPolicy(),
+                copies: ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            )
+
+            let outcome = await automatic(optimizer)
+
+            #expect(await engine.finalBudgets == [.milliseconds(600), .milliseconds(600)])
+            #expect(outcome == .filesReplaced(shrunk: 2, files: 2, before: 2 * Fixture.compressible.count, after: 60))
+        }
+    }
+
+    /// A new copy during the run stops it: the next file is not shrunk, and the copy stays.
+    @Test func aNewCopyDuringTheRunStopsIt() async throws {
+        try await withTemporaryFolder { folder in
+            let files = [
+                try write(Fixture.compressible, named: "a.png", in: folder),
+                try write(Fixture.compressible, named: "b.png", in: folder),
+            ]
+            let pasteboard = FakePasteboard(files: files)
+            let engine = TwoTierEngine(
+                fast: .unchanged(.alreadyOptimal), final: .changed(pngBytes(30), transparent: false),
+                beforeFinal: { await pasteboard.copy(Fixture.minimal) }
+            )
+            let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            let optimizer = ClipboardOptimizer(
+                pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy(), copies: copies
+            )
+
+            let outcome = await automatic(optimizer)
+
+            #expect(outcome == .clipboardChanged)
+            #expect(await engine.finalInputs.count == 1)
+            #expect(await pasteboard.png == Fixture.minimal)
+            #expect(await pasteboard.writeCount == 0)
+            #expect(!copies.hasCopies)
         }
     }
 
@@ -305,5 +582,32 @@ import Testing
             #expect(outcome == .clipboardChanged)
             #expect(!copies.hasCopies)
         }
+    }
+}
+
+/// Answers the fast tier and the full search for `hdr` with `answer`, the same size as the
+/// original; shrinks every other image as the real engine does.
+struct HDRFileEngine: Engine {
+    let hdr: Data
+    let answer: OptimizeOutcome
+
+    func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+    ) async throws(EngineFailure) -> OptimizeOutcome {
+        image == hdr ? answer : try await LocalEngine().optimize(image, quality: quality, metadata: metadata, budget: budget)
+    }
+
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
+        image == hdr ? answer : try await LocalEngine().optimizeFast(image, metadata: metadata)
+    }
+
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> Data {
+        fatalError("not used")
+    }
+
+    func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
+        fatalError("not used")
     }
 }

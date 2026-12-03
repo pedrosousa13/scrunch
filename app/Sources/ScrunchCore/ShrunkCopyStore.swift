@@ -2,7 +2,7 @@ import Foundation
 import Synchronization
 import UniformTypeIdentifiers
 
-/// The shrunk copies of copied image files (#65), on disk while the clipboard refers to them.
+/// The shrunk copies of copied image files (#65, #73), on disk while the clipboard refers to them.
 /// Each copy has a folder of its own, so it keeps the original file name. The folders are
 /// created with mode 0700, and nothing is written outside `directory`.
 ///
@@ -16,8 +16,8 @@ public final class ShrunkCopyStore: Sendable {
     private struct State {
         /// Folders saved but not yet on the clipboard: never deleted by `prune`.
         var pending: Set<String> = []
-        /// The copy on the clipboard, and the change count right after its write.
-        var current: (folder: String, changeCount: Int)?
+        /// The copies on the clipboard, and the change count right after their write.
+        var current: (folders: Set<String>, changeCount: Int)?
     }
 
     public enum Failure: Error, Equatable {
@@ -65,13 +65,13 @@ public final class ShrunkCopyStore: Sendable {
         return file
     }
 
-    /// The copy at `url` is on the clipboard, written at `changeCount`; every other copy that is
-    /// not pending is deleted.
-    public func commit(_ url: URL, wroteAt changeCount: Int) {
-        let folder = url.deletingLastPathComponent().lastPathComponent
+    /// The copies at `urls` are on the clipboard, written at `changeCount`; every other copy
+    /// that is not pending is deleted.
+    public func commit(_ urls: [URL], wroteAt changeCount: Int) {
+        let folders = Set(urls.map { $0.deletingLastPathComponent().lastPathComponent })
         state.withLock {
-            $0.pending.remove(folder)
-            $0.current = (folder, changeCount)
+            $0.pending.subtract(folders)
+            $0.current = (folders, changeCount)
         }
         prune(changeCount: changeCount)
     }
@@ -112,20 +112,17 @@ public final class ShrunkCopyStore: Sendable {
 
     /// The clipboard's change count is `changeCount`, and it refers to the files `referenced`:
     /// deletes every copy that is not pending and not on the clipboard. A change count older than
-    /// the current copy's write was read before that write, so it keeps that copy.
+    /// the current copies' write was read before that write, so it keeps those copies.
     public func prune(changeCount: Int, referencing referenced: [URL] = []) {
         // Listed before the lock: a folder made after the listing is not deleted, and one made
         // before it was pending first (`save`).
         let onDisk = folders()
         let keep = state.withLock { state in
             if let current = state.current, changeCount > current.changeCount {
-                if referenced.contains(where: { folder(of: $0) == current.folder }) {
-                    state.current = (current.folder, changeCount)
-                } else {
-                    state.current = nil
-                }
+                let still = current.folders.intersection(referenced.compactMap(folder(of:)))
+                state.current = still.isEmpty ? nil : (still, changeCount)
             }
-            return state.pending.union(state.current.map { [$0.folder] } ?? [])
+            return state.pending.union(state.current?.folders ?? [])
         }
         for folder in onDisk where !keep.contains(folder) { remove(folder) }
     }
