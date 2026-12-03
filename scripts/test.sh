@@ -161,6 +161,7 @@ timing() {
 step "Release script (cask rendering, the appcast check, preconditions, what gets signed and the signature check)" scripts/release/test-release.sh
 step "Entitlements check (fake apps: the app's allowlist, network only in Sparkle's downloader, signed mode)" scripts/test-check-entitlements.sh
 step "Timing step scripts (load gate, retry, summary and Rust test names)" scripts/test-timing-step.sh
+step "CI wait script (waits for the run of the pushed head, not the latest run)" scripts/test-wait-for-ci.sh
 step "Engine build lock (concurrent runs wait and reuse; stale locks are taken over)" scripts/test-engine-lock.sh
 step "Temp glob delete hook (rm with a glob in /tmp or \$TMPDIR is blocked, outside a scratchpad)" scripts/test-block-tmp-glob-rm.sh
 step "Line width check (long comment and doc lines a branch adds fail; code, URLs, tables and fenced code pass)" scripts/test-check-line-width.sh

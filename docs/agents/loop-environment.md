@@ -27,9 +27,10 @@ Read this file at Session start.
     a merge commit. A tool's "merged" answer is a hint, not proof: T3's `watch_pull_request`
     said "already merged" for open PRs #34 and #39.
   - `gh event listen` returned 403 on 2026-12-02 ("Event subscriptions are not enabled for
-    this account"). To wait for a PR's required check, find the run with
-    `gh run list -R pedrosousa13/scrunch --branch <branch> --limit 1`, run
-    `gh run watch <run-id> --exit-status` in the background, then confirm with `gh pr view`.
+    this account"). To wait for a PR's required check, run `scripts/wait-for-ci.sh <branch>`
+    in the background, then confirm with `gh pr view`. Do not pick the run with
+    `gh run list --branch <branch> --limit 1`: right after a push or `gh pr update-branch`,
+    GitHub has not made the new run yet, so it returns the previous head's run (#58).
 - **Closing issues.** `Closes #N` in a PR body closes the issue on merge. Remove `in-progress`
   in its own `gh issue edit` call; it is skipped when chained after a failed `gh issue close`.
 
