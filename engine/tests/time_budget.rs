@@ -5,6 +5,7 @@
 //! loaded machine, so they run only in the Timing step of scripts/test.sh.
 mod common;
 
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use common::{OVERRUN, decode_rgb, fixture, window_with_shadow, window_with_shadow_sized};
@@ -14,9 +15,15 @@ use scrunch_engine::{
 
 const BUDGET: Duration = Duration::from_millis(1000);
 
+/// Held by each wall-clock test here for its whole run. The test harness runs tests side by
+/// side, and both of these tests use every core on large images: run together, an AVIF call on
+/// photo.png took up to 1.6 s, against 1 s when run alone (#57).
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
 #[test]
 #[ignore = "timing"]
 fn timing_every_preset_returns_within_the_budget_on_the_fixture_set() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let inputs = ["screenshot.png", "photo.png", "photo-12mp.jpg"]
         .map(|name| (name, fixture(name)))
         .into_iter()
@@ -101,6 +108,7 @@ fn screenshot_6k() -> Vec<u8> {
 #[test]
 #[ignore = "timing"]
 fn timing_webp_and_avif_conversions_return_within_the_budget_up_to_6k() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let inputs = [
         ("screenshot.png", fixture("screenshot.png")),
         ("photo.png", fixture("photo.png")),
