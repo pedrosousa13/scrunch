@@ -15,6 +15,7 @@ public struct Settings: @unchecked Sendable {
     private static let showInDockKey = "showInDock"
     private static let historyRetentionKey = "historyRetention"
     private static let historyMaximumSizeKey = "historyMaximumSize"
+    private static let shrinkCopiedFilesKey = "shrinkCopiedFiles"
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
@@ -54,6 +55,13 @@ public struct Settings: @unchecked Sendable {
     public var showResultCapsule: Bool {
         get { defaults.object(forKey: Self.showResultCapsuleKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.showResultCapsuleKey) }
+    }
+
+    /// Settings > General: shrink a copied PNG or JPEG file into a new copy on the clipboard (#65).
+    /// On unless the user turned it off.
+    public var shrinkCopiedFiles: Bool {
+        get { defaults.object(forKey: Self.shrinkCopiedFilesKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.shrinkCopiedFilesKey) }
     }
 
     /// Settings > Advanced: remove where a photo was taken (GPS data). On unless the user turned it off.

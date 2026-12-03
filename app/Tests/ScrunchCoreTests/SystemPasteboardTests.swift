@@ -62,6 +62,44 @@ final class ProvidesNothing: NSObject, NSPasteboardItemDataProvider {
         }
     }
 
+    /// A shrunk copy of a copied file (#65): one item with the file URL, the image and the marker.
+    @Test func writesAFileAsOneItemWithItsURLImageAndMarker() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            let original = NSPasteboardItem()
+            original.setString(URL(filePath: "/tmp/original.png").absoluteString, forType: .fileURL)
+            copy([original], to: nsPasteboard)
+            let pasteboard = SystemPasteboard(name: nsPasteboard.name)
+            let (urls, changeCount) = await pasteboard.fileURLs()
+            #expect(urls == [URL(filePath: "/tmp/original.png")])
+            let copied = URL(filePath: "/tmp/Shrunk Copies/1/original.png")
+
+            let written = await pasteboard.writeFile(copied, image: Fixture.compressible, type: .png, ifChangeCountIs: changeCount)
+
+            #expect(written == nsPasteboard.changeCount)
+            let items = try #require(nsPasteboard.pasteboardItems)
+            #expect(items.count == 1)
+            #expect(items[0].string(forType: .fileURL) == copied.absoluteString)
+            #expect(items[0].data(forType: .png) == Fixture.compressible)
+            #expect(items[0].types.contains(.init(ClipboardPolicy.markerType)))
+            #expect(await pasteboard.fileURLs().urls == [copied])
+        }
+    }
+
+    @Test func writingAFileRefusesANewerCopy() async {
+        await withPrivatePasteboard { nsPasteboard in
+            nsPasteboard.clearContents()
+            let stale = nsPasteboard.changeCount
+            nsPasteboard.clearContents()
+            nsPasteboard.setString("newer", forType: .string)
+
+            let written = await SystemPasteboard(name: nsPasteboard.name)
+                .writeFile(URL(filePath: "/tmp/a.png"), image: Data([1]), type: .png, ifChangeCountIs: stale)
+
+            #expect(written == nil)
+            #expect(nsPasteboard.string(forType: .string) == "newer")
+        }
+    }
+
     @Test func readsThePNG() async throws {
         try await withPrivatePasteboard { nsPasteboard in
             copy([imageWithText()], to: nsPasteboard)

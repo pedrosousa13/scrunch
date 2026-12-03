@@ -146,6 +146,28 @@ public actor SystemPasteboard: Pasteboard {
         return written
     }
 
+    /// Reading the URLs as `NSURL` objects, not as raw data, is what lets the sandboxed app
+    /// read the copied files.
+    public func fileURLs() -> (urls: [URL], changeCount: Int) {
+        let changeCount = pasteboard.changeCount
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        // Reading the items can run the source app's lazy data providers; check again.
+        guard pasteboard.changeCount == changeCount else { return ([], pasteboard.changeCount) }
+        return (urls ?? [], changeCount)
+    }
+
+    public func writeFile(_ file: URL, image: Data, type: ImageType, ifChangeCountIs changeCount: Int) -> Int? {
+        guard pasteboard.changeCount == changeCount, !Task.isCancelled else { return nil }
+        let item = NSPasteboardItem()
+        item.setString(file.absoluteString, forType: .fileURL)
+        item.setData(image, forType: .init(type.rawValue))
+        item.setData(Data(), forType: .init(ClipboardPolicy.markerType))
+        let written = pasteboard.clearContents()
+        pasteboard.writeObjects([item])
+        lastWrite.withLock { $0 = nil }
+        return written
+    }
+
     /// For quitting: puts every type Scrunch promised on the clipboard, with what is ready and
     /// without waiting (the optimized bytes for the copied type at worst), so nothing is lost
     /// when the app exits. Reading a promised type in this process makes AppKit ask the

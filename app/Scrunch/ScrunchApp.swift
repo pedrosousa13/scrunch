@@ -121,6 +121,11 @@ final class AppModel {
     var showResultCapsule: Bool {
         didSet { settings.showResultCapsule = showResultCapsule }
     }
+    /// Settings > General: shrink a copied image file into a new copy (#65). Applies from the
+    /// next copy.
+    var shrinkCopiedFiles: Bool {
+        didSet { settings.shrinkCopiedFiles = shrinkCopiedFiles }
+    }
     /// Onboarding's "Open Scrunch at login": checked unless the user unchecks it. Applies when the
     /// onboarding window closes, by any route.
     var onboardingOpensAtLogin = Onboarding.defaultOpenAtLogin
@@ -188,6 +193,11 @@ final class AppModel {
     @ObservationIgnored private let originalTimer = DispatchPollTimer(interval: .seconds(1), leeway: .milliseconds(500))
     /// The check `dropOriginalIfCopied()` started, while it is pending; a tick meanwhile does nothing.
     @ObservationIgnored private var originalCheck: Task<Void, Never>?
+    /// The shrunk copies of copied files (#65), in the app's caches folder.
+    @ObservationIgnored private let copies = ShrunkCopyStore(directory: ShrunkCopyStore.defaultDirectory)
+    /// While a shrunk copy is on disk, checks the change count, even with automatic mode paused,
+    /// so the copy is deleted soon after the clipboard moves on. Never reads the clipboard.
+    @ObservationIgnored private let copiesTimer = DispatchPollTimer(interval: .seconds(1), leeway: .milliseconds(500))
     @ObservationIgnored private lazy var capsule = ResultCapsulePresenter(
         undo: { [weak self] in self?.restoreOriginal() },
         compareEntry: { [history] in await ResultCapsule.compare($0, in: history) }
@@ -208,6 +218,9 @@ final class AppModel {
         pasteTargetFormats = settings.pasteTargetFormats
         appRules = settings.appRules
         showResultCapsule = settings.showResultCapsule
+        shrinkCopiedFiles = settings.shrinkCopiedFiles
+        // Copies left from an earlier run.
+        copies.removeAll()
         // One login item, for onboarding and Settings.
         let loginItem = SystemLaunchAtLogin()
         onboarding = Onboarding(launchAtLogin: loginItem)
@@ -244,9 +257,9 @@ final class AppModel {
                 return self?.pasteAccess.canRead ?? false
             },
             frontmostApp: { NSWorkspace.shared.frontmostApplication?.bundleIdentifier },
-            run: { [pasteboard, engine, settings, original, history] sourceApp in
+            run: { [pasteboard, engine, settings, original, history, copies] sourceApp in
                 // The source app picks the rule only; it never reaches History.
-                await Self.optimizer(pasteboard, engine, settings, original, history)
+                await Self.optimizer(pasteboard, engine, settings, original, history, copies)
                     .runAutomatic(sourceApp: sourceApp, rules: ClipboardRules(apps: settings.appRules), quality: settings.quality)
             },
             onOutcome: { [weak self] outcome in
@@ -440,18 +453,18 @@ final class AppModel {
     /// Made for each run, so a change in Settings applies from the next copy.
     private nonisolated static func optimizer(
         _ pasteboard: SystemPasteboard, _ engine: XPCEngine, _ settings: ScrunchCore.Settings, _ original: OriginalKeeper,
-        _ history: HistoryStore
+        _ history: HistoryStore, _ copies: ShrunkCopyStore
     ) -> ClipboardOptimizer {
         // At paste time the frontmost app is the paste target; macOS does not say which app asked.
         let context = PasteContext { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
         return ClipboardOptimizer(
             pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil, original: original,
-            metadata: settings.metadata, history: history
+            metadata: settings.metadata, history: history, copies: settings.shrinkCopiedFiles ? copies : nil
         )
     }
 
     func optimizeClipboard() {
-        let optimizer = Self.optimizer(pasteboard, engine, settings, original, history)
+        let optimizer = Self.optimizer(pasteboard, engine, settings, original, history, copies)
         let quality = quality
         // The gate is taken at the press, so a press during a run does nothing, and a poll cannot
         // start a run while the permission is read. A press at launch waits for its first read.
@@ -482,6 +495,17 @@ final class AppModel {
         Task { [weak self] in
             guard let self, await original.canRestore else { return }
             originalTimer.startOnMainActor { [weak self] in self?.dropOriginalIfCopied() }
+        }
+        if copies.hasCopies {
+            copiesTimer.startOnMainActor { [weak self] in self?.pruneCopies() }
+        }
+    }
+
+    /// Deletes the shrunk copies the clipboard no longer holds; stops checking when none is left.
+    private func pruneCopies() {
+        Task { [pasteboard, copies, copiesTimer] in
+            copies.prune(changeCount: await pasteboard.changeCount)
+            if !copies.hasCopies { copiesTimer.stop() }
         }
     }
 

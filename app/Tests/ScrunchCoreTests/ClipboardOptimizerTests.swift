@@ -22,6 +22,24 @@ actor FakePasteboard: Pasteboard {
     private var atWrite: @Sendable (PromisedFormats?) async -> Void = { _ in }
     /// Some type's data cannot be read, so the whole clipboard cannot be read as it is.
     private var hasUnreadableType = false
+    /// The file URL of each item that has one (#65).
+    private(set) var files: [URL] = []
+    /// The copy the last `writeFile` put on the clipboard.
+    private(set) var writtenFile: URL?
+
+    static let fileURLType = "public.file-url"
+
+    /// What Finder copies: one item per file, each with its file URL and its icon.
+    init(files: [URL]) {
+        image = nil
+        imageType = .png
+        let items = files.map {
+            [PasteboardEntry(type: Self.fileURLType, data: Data($0.absoluteString.utf8)), PasteboardEntry(type: "com.apple.icns", data: Data([1]))]
+        }
+        types = items.map { $0.map(\.type) }
+        contents = items
+        self.files = files
+    }
 
     init(png: Data?, types: [[String]] = [["public.png"]]) {
         image = png
@@ -71,6 +89,7 @@ actor FakePasteboard: Pasteboard {
         imageType = type
         types = [[type.rawValue, ClipboardPolicy.markerType]]
         contents = nil
+        files = []
         writeCount += 1
         writes.append(data)
         changeCount += 1
@@ -96,7 +115,32 @@ actor FakePasteboard: Pasteboard {
         let image = first.first { $0.type == ImageType.png.rawValue } ?? first.first { $0.type == ImageType.jpeg.rawValue }
         self.image = image?.data
         imageType = image.map { ImageType(rawValue: $0.type)! } ?? .png
+        files = marked.compactMap { item in
+            item.first { $0.type == Self.fileURLType }.flatMap { URL(string: String(decoding: $0.data, as: UTF8.self)) }
+        }
         writeCount += 1
+        changeCount += 1
+        return changeCount
+    }
+
+    func fileURLs() -> (urls: [URL], changeCount: Int) { (files, changeCount) }
+
+    func writeFile(_ file: URL, image data: Data, type: ImageType, ifChangeCountIs expected: Int) async -> Int? {
+        await atWrite(nil)
+        guard changeCount == expected else { return nil }
+        image = data
+        imageType = type
+        let item = [
+            PasteboardEntry(type: Self.fileURLType, data: Data(file.absoluteString.utf8)),
+            PasteboardEntry(type: type.rawValue, data: data),
+            PasteboardEntry(type: ClipboardPolicy.markerType, data: Data()),
+        ]
+        contents = [item]
+        types = [item.map(\.type)]
+        files = [file]
+        writtenFile = file
+        writeCount += 1
+        writes.append(data)
         changeCount += 1
         return changeCount
     }
@@ -106,6 +150,7 @@ actor FakePasteboard: Pasteboard {
         image = other
         imageType = .png
         contents = nil
+        files = []
         changeCount += 1
     }
 }
