@@ -1,7 +1,7 @@
 import ScrunchCore
 import Testing
 
-/// The run lifecycle signal (#64): the glyph pulse and the Shrinking capsule follow it.
+/// The run lifecycle signal (#64): the glyph fill (#72) and the Shrinking capsule follow it.
 @MainActor
 @Suite struct RunGateTests {
     private final class Events {
