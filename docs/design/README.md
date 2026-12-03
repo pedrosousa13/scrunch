@@ -14,7 +14,8 @@ The mockups are HTML approximations. When the mockups and this note differ, this
 2. **Clear glass, minimal chrome.** Use native Liquid Glass and native controls. Add no borders, badges or decoration of our own.
 3. **The user's accent color, nothing else.** Scrunch has no brand color in the UI.
 4. **System motion only.** Use the default SwiftUI and AppKit animations. Do not write custom
-   curves, springs or durations, except the capsule times below.
+   curves, springs or durations, except the capsule times below. The working glyph's fill (#72) is
+   not an animation: it is a state, redrawn when the run's elapsed time reaches the next pixel row.
 5. **Quiet by default.** Show a result, then go away. Errors say what happened and how to fix it, in one row.
 
 ## Privacy rule
