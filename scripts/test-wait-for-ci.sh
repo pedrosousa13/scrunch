@@ -44,7 +44,7 @@ run() {
   rm -f "$tmp/lists" "$tmp/watched"
   status=0
   out="$(PATH="$tmp/bin:$PATH" STATE="$tmp" NEW_AFTER="$1" WATCH_STATUS="$2" \
-    SCRUNCH_CI_POLL=1 SCRUNCH_CI_WAIT=3 perl -e 'alarm 30; exec @ARGV' \
+    SCRUNCH_CI_POLL=1 SCRUNCH_CI_WAIT_CAP=3 perl -e 'alarm 30; exec @ARGV' \
     scripts/wait-for-ci.sh some-branch 2>&1)" || status=$?
   watched="$(cat "$tmp/watched" 2>/dev/null || true)"
 }
@@ -57,7 +57,7 @@ else flunk "waits for the head's run: exit $status, watched '$watched'; output: 
 echo "--> The watched run's failure is the script's failure"
 run 0 1
 if [[ "$status" -ne 0 && "$watched" == 2 ]]; then pass "fails when the run fails"
-else flunk "fails when the run fails: exit $status, watched '$watched'"; fi
+else flunk "fails when the run fails: exit $status, watched '$watched'; output: $out"; fi
 
 echo "--> No run for the head within the wait: fails with a message"
 run 99 0

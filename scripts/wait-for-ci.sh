@@ -7,15 +7,18 @@
 # `gh run list --branch <branch> --limit 1` returns the run of the previous head. This script
 # reads the head SHA from GitHub, polls until a run for that SHA exists, then watches it. Run it
 # in the background. Settings: SCRUNCH_CI_POLL (seconds between polls, default 10) and
-# SCRUNCH_CI_WAIT (seconds to wait for the run to appear, default 300).
+# SCRUNCH_CI_WAIT_CAP (seconds to wait for the run to appear, default 300).
 set -euo pipefail
 
 repo="pedrosousa13/scrunch"
 branch="${1:?usage: scripts/wait-for-ci.sh <branch>}"
 poll="${SCRUNCH_CI_POLL:-10}"
-wait_cap="${SCRUNCH_CI_WAIT:-300}"
+wait_cap="${SCRUNCH_CI_WAIT_CAP:-300}"
 
-sha="$(gh api "repos/$repo/branches/$branch" --jq .commit.sha)"
+if ! sha="$(gh api "repos/$repo/branches/$branch" --jq .commit.sha)"; then
+  echo "Could not read the head of $branch on GitHub. Is it pushed?" >&2
+  exit 1
+fi
 echo "Waiting for the CI run of $branch at $sha"
 
 waited=0
