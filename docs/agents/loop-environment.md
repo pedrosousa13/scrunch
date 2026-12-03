@@ -134,8 +134,8 @@ every enclosure has a `sparkle:edSignature`), and deploys it with a pinned wrang
 workflow by hand: `gh workflow run appcast.yml -R pedrosousa13/scrunch -f tag=v<version>`.
 On publish it deploys only the latest release, so an older one cannot take the feed back. Each
 deploy replaces the whole Pages site with `website/` (the site, #69) plus `appcast.xml`, so a
-push to `main` that changes `website/` also runs it, with the latest release's appcast. It deploys with `--branch main`, so the
-project's production branch must be `main`.
+push to `main` that changes `website/` also runs it, with the latest release's appcast. It
+deploys with `--branch main`, so the project's production branch must be `main`.
 
 ## Loop decisions
 
