@@ -36,6 +36,8 @@ pub(crate) struct Deadline {
     end: Option<Instant>,
     cut_short: AtomicBool,
     cancellation: Arc<Cancellation>,
+    /// The time it always is, for a test whose clock stands still; None reads the real clock.
+    frozen_at: Option<Instant>,
 }
 
 impl Deadline {
@@ -49,7 +51,25 @@ impl Deadline {
             end: budget.map(|b| Instant::now() + b),
             cut_short: AtomicBool::new(false),
             cancellation,
+            frozen_at: None,
         }
+    }
+
+    /// A deadline whose clock stands still with `remaining` left, so a test of what the search
+    /// starts does not depend on the machine's speed.
+    #[cfg(test)]
+    pub fn standing_still(remaining: Duration) -> Self {
+        let now = Instant::now();
+        Self {
+            end: Some(now + remaining),
+            cut_short: AtomicBool::new(false),
+            cancellation: Cancellation::new(),
+            frozen_at: Some(now),
+        }
+    }
+
+    fn now(&self) -> Instant {
+        self.frozen_at.unwrap_or_else(Instant::now)
     }
 
     /// Time left, or None when there is no budget. Zero once cancelled.
@@ -58,7 +78,7 @@ impl Deadline {
             return Some(Duration::ZERO);
         }
         self.end
-            .map(|end| end.saturating_duration_since(Instant::now()))
+            .map(|end| end.saturating_duration_since(self.now()))
     }
 
     pub fn cancelled(&self) -> bool {
@@ -116,7 +136,7 @@ impl Deadline {
         match self.end {
             None => true,
             Some(_) if self.cancelled() => false,
-            Some(end) => Instant::now() + estimate <= end + LAST_STEP_SLACK,
+            Some(end) => self.now() + estimate <= end + LAST_STEP_SLACK,
         }
     }
 
@@ -127,6 +147,7 @@ impl Deadline {
             end: Some(Instant::now() - ago),
             cut_short: AtomicBool::new(false),
             cancellation: Cancellation::new(),
+            frozen_at: None,
         }
     }
 
