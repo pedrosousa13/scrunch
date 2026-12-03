@@ -118,6 +118,19 @@ After each shrink, automatic or from the hotkey, a capsule drops from under the 
 - **Shrunk.** "2.4 MB → **380 KB** −84%", then Undo and Compare. Undo puts the original back on the clipboard.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
+- **Copied file (#65).** A PNG or JPEG file copied in Finder is shrunk into a new copy, in a
+  Scrunch folder in the app's caches. The clipboard gets one item: a file URL to the copy, with
+  the original file name, the image data and Scrunch's marker. Pasting into Finder makes a file;
+  pasting into an image target gives the image. The original file never changes. The capsule,
+  Recent, History and the totals show the result as for a copied image, and Undo puts the file
+  URL to the original back. An already optimal file shows "Already optimal" and leaves the
+  clipboard as it is. A copy is deleted once the clipboard changes to something that does not
+  refer to it, and at launch; copies are not deleted by age. These copied files are skipped, each
+  with its reason: "Skipped: several files", "Skipped: folder", "Skipped: not an image",
+  "Skipped: unsupported format" for an image that is not a PNG or a JPEG, and "Skipped: file not
+  available" for a file Scrunch cannot read (an iCloud file that is not downloaded, no
+  permission, a symbolic link, or a file too large to be an image Scrunch takes). With "Shrink
+  copied image files" off, a copied file shows "Skipped: copied file", as before.
 - **HDR lost.** The same form as Skipped, with a warning symbol: "HDR image: metadata removed, HDR lost", then Undo. Removing the metadata also removed what makes the image HDR (#10). Undo is the same action as in Shrunk: the original, with its HDR, goes back on the clipboard (#13). The capsule is as tall as Shrunk, so the button fits. No Compare. An HDR image that keeps its HDR shows no capsule.
 
 When the menu bar icon is hidden (#23), the capsule shows at the top-right of the screen with the menu bar, just below the menu bar, where the icon would be. The "Show result capsule" setting still turns it off.
@@ -142,7 +155,9 @@ A window that lists past results, newest first. Open it from the menu ("History�
 
 A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped rows. Six panes in this order: General, Quality, Formats, Apps, Advanced, About. Presets come first; every other behavior is a setting in Advanced ([ADR-0002](../adr/0002-performance-and-configurability.md), #17).
 
-- **General.** Launch at login (on). Automatic mode (on). Optimize Clipboard hotkey recorder (⌃⇧C) with Restore Default. Show result capsule (on). Show in menu bar (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset.
+- **General.** Launch at login (on). Automatic mode (on). Optimize Clipboard hotkey recorder (⌃⇧C)
+  with Restore Default. Shrink copied image files (on). Show result capsule (on). Show in menu bar
+  (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset.
   - Next to Show in menu bar, say how to get back: "When the icon is hidden, open Scrunch again to see Settings." Opening the app again (Finder, Spotlight, `open -a`) opens Settings (#23).
   - When both are off, show a one-line confirmation that explains how to get back.
   - With Show in Dock off, the Dock icon shows only while onboarding or Settings is open.

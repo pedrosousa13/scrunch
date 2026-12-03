@@ -120,6 +120,20 @@ import Testing
         }
     }
 
+    @Test func shrinkingCopiedFilesIsOnByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).shrinkCopiedFiles)
+        }
+    }
+
+    @Test func turningShrinkingCopiedFilesOffIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).shrinkCopiedFiles = false
+
+            #expect(!Settings(defaults: defaults).shrinkCopiedFiles)
+        }
+    }
+
     @Test func theHotkeyIsControlShiftCByDefault() {
         withPrivateDefaults { defaults in
             // ⌃⇧C as Carbon stores it: key code 8 is C; 0x1000 is ⌃ and 0x200 is ⇧.

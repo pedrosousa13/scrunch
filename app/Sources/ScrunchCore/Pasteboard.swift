@@ -65,6 +65,13 @@ public protocol Pasteboard: Sendable {
     /// again. Every other type keeps its exact bytes. Returns the change count right after the
     /// write; writes nothing and returns nil when the change count is no longer `changeCount`.
     func writeContents(_ items: [[PasteboardEntry]], ifChangeCountIs changeCount: Int) async -> Int?
+    /// The file URLs on the pasteboard, one for each item that has one, with the change count
+    /// seen when they were read (#65).
+    func fileURLs() async -> (urls: [URL], changeCount: Int)
+    /// Replaces the clipboard with one item: a file URL to `file`, `image` as `type`, and
+    /// `ClipboardPolicy.markerType` (#65). Returns the change count right after the write; writes
+    /// nothing and returns nil when the change count is no longer `changeCount`.
+    func writeFile(_ file: URL, image: Data, type: ImageType, ifChangeCountIs changeCount: Int) async -> Int?
 }
 
 extension Pasteboard {
