@@ -3,15 +3,25 @@ import AppKit
 /// Scrunch's menu bar glyph: the pinched pane from docs/design/icon/menubar-glyph.svg.
 public enum MenuBarGlyph {
     /// How the glyph looks (docs/design/README.md, "Menu bar menu").
-    public enum Appearance: Equatable, Sendable {
-        case normal
+    public struct Appearance: Equatable, Sendable {
         /// Automatic mode is paused.
-        case dimmed
+        public var isDimmed: Bool
+        /// A run is in progress: the glyph pulses (#64). The pulse is a system animation on the
+        /// status item, not part of the image, so it does not change the dimmed look.
+        public var isWorking: Bool
 
-        /// Dimmed while automatic mode is paused, normal otherwise. An unavailable hotkey does not
-        /// dim it.
-        public init(automaticMode: Bool) {
-            self = automaticMode ? .normal : .dimmed
+        public static let normal = Appearance(isDimmed: false, isWorking: false)
+        public static let dimmed = Appearance(isDimmed: true, isWorking: false)
+
+        public init(isDimmed: Bool, isWorking: Bool) {
+            self.isDimmed = isDimmed
+            self.isWorking = isWorking
+        }
+
+        /// Dimmed while automatic mode is paused; an unavailable hotkey does not dim it. Working
+        /// during every run, from automatic mode or the hotkey, paused or not.
+        public init(automaticMode: Bool, isRunning: Bool = false) {
+            self.init(isDimmed: !automaticMode, isWorking: isRunning)
         }
     }
 
@@ -31,6 +41,12 @@ public enum MenuBarGlyph {
     /// The dimmed glyph's opacity. Increase Contrast keeps more of it, so it stays easy to see.
     public static func dimmedAlpha(increaseContrast: Bool) -> CGFloat {
         increaseContrast ? 0.7 : 0.5
+    }
+
+    /// The status item's opacity at the low point of the working pulse (#64), or held steady
+    /// with Reduce Motion. Increase Contrast keeps more of it, as for the dimmed glyph.
+    public static func workingAlpha(increaseContrast: Bool) -> CGFloat {
+        increaseContrast ? 0.6 : 0.35
     }
 
     /// A template image on the 18 pt canvas: macOS colors it for light and dark menu bars. Drawn
@@ -53,7 +69,7 @@ public enum MenuBarGlyph {
             path.transform(using: transform)
             path.lineWidth = stroke / scale
             path.lineJoinStyle = .round
-            if appearance == .dimmed { context.setAlpha(dimmedAlpha(increaseContrast: increaseContrast)) }
+            if appearance.isDimmed { context.setAlpha(dimmedAlpha(increaseContrast: increaseContrast)) }
             NSColor.black.setStroke()
             path.stroke()
             return true

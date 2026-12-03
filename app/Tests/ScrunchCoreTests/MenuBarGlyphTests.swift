@@ -12,6 +12,31 @@ import Testing
         #expect(MenuBarGlyph.Appearance(automaticMode: true) == .normal)
     }
 
+    /// #64: the glyph pulses during every run, from automatic mode or the hotkey.
+    @Test func theGlyphWorksDuringARunInAutomaticMode() {
+        #expect(MenuBarGlyph.Appearance(automaticMode: true, isRunning: true) == .init(isDimmed: false, isWorking: true))
+    }
+
+    /// A hotkey run while paused: the glyph pulses and stays dimmed, so it is dimmed when the
+    /// pulse stops.
+    @Test func theGlyphWorksAndStaysDimmedDuringAHotkeyRunWhilePaused() {
+        #expect(MenuBarGlyph.Appearance(automaticMode: false, isRunning: true) == .init(isDimmed: true, isWorking: true))
+    }
+
+    @Test(arguments: [true, false])
+    func theGlyphStopsWorkingWhenTheRunEnds(automaticMode: Bool) {
+        #expect(!MenuBarGlyph.Appearance(automaticMode: automaticMode, isRunning: false).isWorking)
+    }
+
+    /// The pulse is not drawn into the image: a working glyph is the same image.
+    @Test(arguments: [true, false])
+    func aWorkingGlyphDrawsLikeAnIdleOne(dimmed: Bool) throws {
+        let idle = try #require(Self.maxAlpha(MenuBarGlyph.image(.init(isDimmed: dimmed, isWorking: false)), scale: 2))
+        let working = try #require(Self.maxAlpha(MenuBarGlyph.image(.init(isDimmed: dimmed, isWorking: true)), scale: 2))
+
+        #expect(idle == working)
+    }
+
     /// Increase Contrast dims less, so the paused glyph stays easy to see, but still dims.
     @Test func increaseContrastDimsTheGlyphLess() {
         let dim = MenuBarGlyph.dimmedAlpha(increaseContrast: false)
@@ -19,6 +44,14 @@ import Testing
 
         #expect(dim == 0.5)
         #expect(contrastDim > dim && contrastDim < 1)
+    }
+
+    /// The pulse's low point follows Increase Contrast, like the dimmed glyph: it fades less.
+    @Test func increaseContrastFadesThePulseLess() {
+        let low = MenuBarGlyph.workingAlpha(increaseContrast: false)
+        let contrastLow = MenuBarGlyph.workingAlpha(increaseContrast: true)
+
+        #expect(low > 0 && low < contrastLow && contrastLow < 1)
     }
 
     /// A template image on the 18 pt menu bar grid, so macOS tints it for light and dark menu bars.
