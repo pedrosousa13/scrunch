@@ -192,6 +192,10 @@ pub fn last_step_slack_ms() -> u64 {
 /// budget is left unless it is expected to end more than [`LAST_STEP_SLACK`] past the budget
 /// ([`Deadline::allows_first`]). Before #40 it always started while any budget was left, so up
 /// to 6K, where every estimate is under the slack, the search runs as it did.
+///
+/// One uninterruptible step is not here: the first quality trial's decode and score, which
+/// starts only when its lower-bound estimate fits the budget left, with no slack
+/// (`FIRST_DECODE_AND_SCORE_NANOS_PER_PIXEL` in `quality_search`, #57).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Step {
     /// The first oxipng compression of a PNG (deflate level 5).

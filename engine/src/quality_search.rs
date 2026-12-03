@@ -18,14 +18,11 @@ const QUALITY_PRECISION: u8 = 3;
 /// metric's reference side take several GB near the 100 MP cap.
 const PARALLEL_MAX_PIXELS: u64 = 25_000_000;
 
-/// What the first trial's decode and score are expected to take at least, in nanoseconds per
-/// pixel; later trials use how long the last score took. Neither the decode nor the start of
-/// the metric can be interrupted, so a first trial that cannot fit must not start (#57): with 3
-/// to 50 ms left at 6K, an AVIF decode of about 130 ms ran past the budget. Measured for #57 on
-/// an M3 Pro (test profile, load average 10 to 25): every first score that finished took 22 to
-/// 93 ns per pixel on the fixtures (AVIF and WebP, 2.8 to 12 MP). Kept well under the fastest,
-/// so that a first trial that finished in time before still starts.
-const SCORE_NANOS_PER_PIXEL: u64 = 10;
+/// A lower bound on the first trial's decode and score, in nanoseconds per pixel; later trials
+/// use how long the last score took. Neither can be interrupted, so a first trial that cannot
+/// fit does not start (#57). On an M3 Pro, every first score that finished took 22 to 93 ns
+/// per pixel; this stays under the fastest, so every first trial that fit before still starts.
+const FIRST_DECODE_AND_SCORE_NANOS_PER_PIXEL: u64 = 10;
 
 /// What the search covers.
 pub(crate) struct Qualities {
@@ -53,7 +50,7 @@ pub(crate) struct Qualities {
 /// The search starts only when its first step (the reference side, with the first encodes
 /// alongside it up to [`PARALLEL_MAX_PIXELS`]) may ([`Deadline::allows_first`]). Each trial
 /// starts only when its expected encode, decode and score fit the budget left; the first
-/// score is expected to take at least [`SCORE_NANOS_PER_PIXEL`].
+/// score is expected to take at least [`FIRST_DECODE_AND_SCORE_NANOS_PER_PIXEL`].
 ///
 /// When nothing passes, also returns the output at the highest quality the search made, scored
 /// or not: a fallback for when nothing passes, or the budget runs out before anything is scored.
@@ -117,8 +114,9 @@ pub(crate) fn search<R>(
     };
 
     // A trial is an encode, unless it was prepared above, then a decode and a score.
-    let mut score_time =
-        Duration::from_nanos(SCORE_NANOS_PER_PIXEL.saturating_mul(qualities.pixels));
+    let mut score_time = Duration::from_nanos(
+        FIRST_DECODE_AND_SCORE_NANOS_PER_PIXEL.saturating_mul(qualities.pixels),
+    );
     let mut trial = |quality: u8, prepared: &mut Vec<(u8, Option<Vec<u8>>)>| -> Trial {
         let ready = prepared.iter().position(|(q, _)| *q == quality);
         let estimate = score_time
@@ -232,14 +230,15 @@ mod tests {
     use std::cell::Cell;
     use std::time::Duration;
 
-    use super::{Qualities, SCORE_NANOS_PER_PIXEL, search};
+    use super::{FIRST_DECODE_AND_SCORE_NANOS_PER_PIXEL, Qualities, search};
     use crate::budget::Deadline;
 
     /// The 6K screenshot of the timing test (5760 × 3600), below the parallel limit, so the
     /// first two encodes are made beside the reference side.
     const PIXELS: u64 = 5760 * 3600;
     /// What the first score is expected to take at least on it: about 207 ms.
-    const FIRST_SCORE: Duration = Duration::from_nanos(SCORE_NANOS_PER_PIXEL * PIXELS);
+    const FIRST_SCORE: Duration =
+        Duration::from_nanos(FIRST_DECODE_AND_SCORE_NANOS_PER_PIXEL * PIXELS);
 
     /// Runs the search over 0..=100 for a target of 90 that qualities from 70 up meet, with
     /// fake encodes (the quality as one byte) and scores, counting the scores started.
