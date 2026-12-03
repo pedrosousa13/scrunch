@@ -31,12 +31,6 @@ public final class PresenceController {
         presence.showInMenuBar && pending?.draggedOut != true
     }
 
-    /// Whether opening Scrunch again opens Settings: as `AppPresence` says, and while hiding the
-    /// last icon waits for confirmation, so the dialog stays reachable after a ⌘-drag.
-    public var reopenOpensSettings: Bool {
-        presence.reopenOpensSettings || pendingConfirmation != nil
-    }
-
     /// `applyPolicy` sets the app's activation policy after each change, without a restart.
     public init(settings: Settings, applyPolicy: @escaping (NSApplication.ActivationPolicy) -> Void = { _ in }) {
         self.settings = settings

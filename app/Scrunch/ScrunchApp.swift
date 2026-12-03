@@ -73,14 +73,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Finder, Spotlight, Launchpad, `open -a` and a Dock click all land here.
-    /// While onboarding is open, its Dock icon brings onboarding to the front, not Settings.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if model.icons.isOnboardingOpen {
-            model.showOnboarding()
-            return false
+        switch model.icons.presence.reopenAction(onboardingOpen: model.icons.isOnboardingOpen) {
+        case .showOnboarding: model.showOnboarding()
+        case .showSettings: model.showSettings()
         }
-        guard model.icons.reopenOpensSettings else { return true }
-        model.showSettings()
         return false
     }
 }

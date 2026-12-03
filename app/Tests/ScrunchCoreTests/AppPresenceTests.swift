@@ -28,19 +28,6 @@ import Testing
         #expect(presence.activationPolicy(settingsOpen: false, onboardingOpen: false) == .accessory)
     }
 
-    @Test func openingScrunchAgainWithTheMenuBarIconHiddenOpensSettings() {
-        #expect(AppPresence(showInMenuBar: false, showInDock: false).reopenOpensSettings)
-    }
-
-    @Test func clickingTheDockIconOpensSettings() {
-        #expect(AppPresence(showInMenuBar: true, showInDock: true).reopenOpensSettings)
-    }
-
-    @Test func openingScrunchAgainWithOnlyTheMenuBarIconOpensNothing() {
-        // The menu bar icon is the way in; Scrunch stays quiet.
-        #expect(!AppPresence(showInMenuBar: true, showInDock: false).reopenOpensSettings)
-    }
-
     @Test func hidingTheLastIconNeedsConfirmation() {
         let menuBarOnly = AppPresence(showInMenuBar: true, showInDock: false)
         let dockOnly = AppPresence(showInMenuBar: false, showInDock: true)
@@ -48,6 +35,27 @@ import Testing
 
         #expect(menuBarOnly.needsConfirmation(toChangeTo: none))
         #expect(dockOnly.needsConfirmation(toChangeTo: none))
+    }
+
+    @Test func openingScrunchAgainOpensSettingsWithAnyIcons() {
+        // The way in when the menu bar panel does not open (#77).
+        for showInMenuBar in [true, false] {
+            for showInDock in [true, false] {
+                let presence = AppPresence(showInMenuBar: showInMenuBar, showInDock: showInDock)
+
+                #expect(presence.reopenAction(onboardingOpen: false) == .showSettings)
+            }
+        }
+    }
+
+    @Test func openingScrunchAgainWhileOnboardingIsOpenBringsOnboardingToTheFront() {
+        for showInMenuBar in [true, false] {
+            for showInDock in [true, false] {
+                let presence = AppPresence(showInMenuBar: showInMenuBar, showInDock: showInDock)
+
+                #expect(presence.reopenAction(onboardingOpen: true) == .showOnboarding)
+            }
+        }
     }
 
     @Test func hidingAnIconWhileTheOtherShowsNeedsNoConfirmation() {
