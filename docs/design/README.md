@@ -13,7 +13,8 @@ The mockups are HTML approximations. When the mockups and this note differ, this
 1. **The size numbers are the hero.** The new size is the boldest thing on screen. Everything else is quieter.
 2. **Clear glass, minimal chrome.** Use native Liquid Glass and native controls. Add no borders, badges or decoration of our own.
 3. **The user's accent color, nothing else.** Scrunch has no brand color in the UI.
-4. **System motion only.** Use the default SwiftUI and AppKit animations. Do not write custom curves, springs or durations, except the capsule time below.
+4. **System motion only.** Use the default SwiftUI and AppKit animations. Do not write custom
+   curves, springs or durations, except the capsule times below.
 5. **Quiet by default.** Show a result, then go away. Errors say what happened and how to fix it, in one row.
 
 ## Privacy rule
@@ -94,6 +95,11 @@ Settings uses `Form` with `.formStyle(.grouped)`. That gives these groups, radii
 Opens from the menu bar glyph. Items, top to bottom: Optimize Clipboard (⌃⇧C), status line, Pause Automatic Mode (switch), Restore Original (disabled when there is nothing to restore), totals status line ("12 images optimized, 48 MB saved"), Recent, History… (⌘Y), Settings… (⌘,), Quit Scrunch (⌘Q).
 
 - **Open.** The status line shows the last result: "Shrunk 2.4 MB → **380 KB** (−84%)".
+- **Working (#64).** While a run is in progress, automatic or from the hotkey, the glyph pulses with
+  the system's default animation. The pulse stops when the run ends, is cancelled or skips. It
+  always shows, even with the result capsule off, because it is the quiet signal. With Reduce
+  Motion, the glyph holds its faded look for the run and does not pulse. Increase Contrast fades it
+  less, as for the dimmed glyph. When the menu bar icon is hidden (#23), there is no pulse.
 - **Paused.** The glyph is dimmed. The status line becomes "Automatic mode paused" with "Copied images stay as they are. Press ⌃⇧C to shrink one." The switch is on. The hotkey still works.
 - **Hotkey unavailable.** Optimize Clipboard loses its shortcut. A warning row says "Hotkey ⌃⇧C unavailable" and who uses the shortcut: "Another app uses this shortcut.", "macOS uses this shortcut." or "Every app uses this shortcut." The next item is "Choose Another Hotkey…". The glyph stays normal.
 - **Clipboard access (#22).** When automatic mode needs "Always Allow", or macOS denies access, use the same warning row form, with a button to the Paste from Other Apps pane.
@@ -103,6 +109,12 @@ Opens from the menu bar glyph. Items, top to bottom: Optimize Clipboard (⌃⇧C
 
 After each shrink, automatic or from the hotkey, a capsule drops from under the menu bar icon. It stays about 2 seconds, then fades. While the pointer is on it, it stays. Settings > General can turn it off.
 
+- **Shrinking (#64).** When a run is still going after 150 ms (the first-result budget,
+  [ADR-0002](../adr/0002-performance-and-configurability.md)), a capsule drops with a system
+  `ProgressView` and "Shrinking…", the same size as Skipped. When the run ends, the same capsule
+  turns into the result, with no second drop. A run that ends within 150 ms shows only its result. A
+  cancelled run or a quiet skip takes the Shrinking capsule away. "Show result capsule" off turns it
+  off too.
 - **Shrunk.** "2.4 MB → **380 KB** −84%", then Undo and Compare. Undo puts the original back on the clipboard.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
@@ -189,11 +201,18 @@ The approved mockups came before these changes. Build from this note, not from t
 - The icon is provisional until the branding pass at the end of the roadmap.
 - **Menu bar glyph.** The pinched-rectangle outline from `icon/menubar-glyph.svg`. It is a template image (`isTemplate = true`, or "Render As: Template Image" in the asset catalog). macOS colors it. Do not add color.
 - An 18 pt canvas. The SVG draws the pane on a 36-unit grid with a 2.8-unit stroke (1.4 pt at 18 pt). The app scales the pane to 14 pt across, stroke included, the optical size of the system menu bar symbols. It redraws the glyph for each backing scale and snaps the stroke and the straight edges to whole pixels: 1 px at 1x, 3 px at 2x. A 1.4 pt stroke falls between pixels and blurs at 1x; 2 px at 1x is too heavy and closes the pinch.
-- States: normal; highlighted while the menu is open (system draws this); dimmed when automatic mode is paused. `MenuBarExtra` gives no status bar button, so `appearsDisabled` is not available: the glyph is drawn at 50% opacity, or 70% with Increase Contrast, and redrawn when that setting changes. The glyph stays normal when the hotkey is unavailable.
+- States: normal; highlighted while the menu is open (system draws this); dimmed when automatic mode
+  is paused; working, which pulses, during a run (#64). `MenuBarExtra` gives no status bar button,
+  so `appearsDisabled` is not available: the glyph is drawn at 50% opacity, or 70% with Increase
+  Contrast, and redrawn when that setting changes. The working pulse fades the status item's button,
+  found in its window, with AppKit's default animation; the dimmed look is in the image, so it is
+  right when the pulse stops. The glyph stays normal when the hotkey is unavailable.
 
 ## Accessibility
 
-- **Reduce Motion.** The capsule fades in place. It does not drop. System animations follow the setting by themselves; do not override them.
+- **Reduce Motion.** The capsule fades in place. It does not drop. System animations follow the
+  setting by themselves; do not override them. The working glyph holds its faded look and does not
+  pulse (#64).
 - **Reduce Transparency and Increase Contrast.** Native glass adapts. Do not hard-code opacity or borders that break this. Check both settings on every screen.
 - **VoiceOver.** Give each size number a full label. Read "2.4 MB → 380 KB (−84%)" as "Shrunk from 2.4 megabytes to 380 kilobytes, 84 percent smaller". Do not let VoiceOver read the arrow or the minus sign.
 - When the capsule shows, post an announcement with the same label. While VoiceOver focus is on the capsule, keep it open, as with hover.
