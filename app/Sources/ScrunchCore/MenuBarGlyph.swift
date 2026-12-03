@@ -1,4 +1,5 @@
 import AppKit
+import ScrunchDecoderProtocol
 
 /// Scrunch's menu bar glyph: the pinched pane from docs/design/icon/menubar-glyph.svg.
 public enum MenuBarGlyph {
@@ -6,22 +7,22 @@ public enum MenuBarGlyph {
     public struct Appearance: Equatable, Sendable {
         /// Automatic mode is paused.
         public var isDimmed: Bool
-        /// A run is in progress: the glyph pulses (#64). The pulse is a system animation on the
-        /// status item, not part of the image, so it does not change the dimmed look.
-        public var isWorking: Bool
+        /// How much of the pane is filled, from the bottom, while a run is in progress (#72): 0
+        /// to 1, and 0 when no run is. The dimmed look covers the fill too.
+        public var fill: CGFloat
 
-        public static let normal = Appearance(isDimmed: false, isWorking: false)
-        public static let dimmed = Appearance(isDimmed: true, isWorking: false)
+        public static let normal = Appearance(isDimmed: false)
+        public static let dimmed = Appearance(isDimmed: true)
 
-        public init(isDimmed: Bool, isWorking: Bool) {
+        public init(isDimmed: Bool, fill: CGFloat = 0) {
             self.isDimmed = isDimmed
-            self.isWorking = isWorking
+            self.fill = fill
         }
 
-        /// Dimmed while automatic mode is paused; an unavailable hotkey does not dim it. Working
+        /// Dimmed while automatic mode is paused; an unavailable hotkey does not dim it. Filled
         /// during every run, from automatic mode or the hotkey, paused or not.
-        public init(automaticMode: Bool, isRunning: Bool = false) {
-            self.init(isDimmed: !automaticMode, isWorking: isRunning)
+        public init(automaticMode: Bool, fill: CGFloat = 0) {
+            self.init(isDimmed: !automaticMode, fill: fill)
         }
     }
 
@@ -43,22 +44,53 @@ public enum MenuBarGlyph {
         increaseContrast ? 0.7 : 0.5
     }
 
-    /// The status item's opacity at the low point of the working pulse (#64), or held steady
-    /// with Reduce Motion. Increase Contrast keeps more of it, as for the dimmed glyph.
-    public static func workingAlpha(increaseContrast: Bool) -> CGFloat {
-        increaseContrast ? 0.6 : 0.35
+    /// The stroke's width in pixels at a backing scale: an odd one sits on pixel centres, an even
+    /// one on pixel edges.
+    static func strokePixels(scale: CGFloat) -> CGFloat {
+        max(1, (strokeWidth * scale).rounded())
+    }
+
+    /// The pixel rows inside the pane's stroke at a backing scale, which the fill fills from the
+    /// bottom: 12 at 1x, 22 at 2x.
+    public static func fillRows(scale: CGFloat) -> Int {
+        Int(paneSize * scale - 2 * strokePixels(scale: scale))
+    }
+
+    /// The working glyph's fill at one moment of a run (#72).
+    public struct Fill<Instant: InstantProtocol>: Equatable where Instant.Duration == Duration {
+        /// How much of the pane is filled, from the bottom: a whole number of rows.
+        public var fraction: CGFloat
+        /// When the next row is due, so the glyph is drawn again then; nil when the fill stays as
+        /// it is until the run ends.
+        public var next: Instant?
+    }
+
+    /// The fill of a run that started at `start`, at `now`: the time since the start over the
+    /// budget (ADR-0002), in whole rows of `rows`. Past the budget the run is still in progress,
+    /// so the fill stops one row short of full. With Reduce Motion it is half full for the whole
+    /// run and does not change.
+    public static func fill<Instant: InstantProtocol>(
+        from start: Instant, to now: Instant, budget: Duration = DecoderHelper.optimizerBudget, rows: Int,
+        reduceMotion: Bool
+    ) -> Fill<Instant> where Instant.Duration == Duration {
+        if reduceMotion { return Fill(fraction: 0.5, next: nil) }
+        let due = Int(start.duration(to: now) * rows / budget)
+        let filled = min(max(due, 0), rows - 1)
+        let next = filled < rows - 1 ? start.advanced(by: budget * (filled + 1) / rows) : nil
+        return Fill(fraction: CGFloat(filled) / CGFloat(rows), next: next)
     }
 
     /// A template image on the 18 pt canvas: macOS colors it for light and dark menu bars. Drawn
     /// again for each backing scale, with the stroke and the straight edges on whole pixels, so it
-    /// is crisp at 1x and 2x. `increaseContrast` is the system's Increase Contrast setting.
+    /// is crisp at 1x and 2x, the fill included. `increaseContrast` is the system's Increase
+    /// Contrast setting.
     public static func image(_ appearance: Appearance, increaseContrast: Bool = false) -> NSImage {
         let image = NSImage(size: NSSize(width: canvas, height: canvas), flipped: true) { _ in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             let ctm = context.ctm
             let scale = max(1, hypot(ctm.a, ctm.b).rounded())
-            // In pixels: an odd stroke sits on pixel centres, an even one on pixel edges.
-            let stroke = max(1, (strokeWidth * scale).rounded())
+            // In pixels.
+            let stroke = strokePixels(scale: scale)
             let margin = (canvas - paneSize) / 2 * scale
             let span = paneSize * scale - stroke
             var transform = AffineTransform(scale: 1 / scale)
@@ -69,9 +101,26 @@ public enum MenuBarGlyph {
             path.transform(using: transform)
             path.lineWidth = stroke / scale
             path.lineJoinStyle = .round
-            if appearance.isDimmed { context.setAlpha(dimmedAlpha(increaseContrast: increaseContrast)) }
-            NSColor.black.setStroke()
+            // One layer, dimmed as a whole, so the fill does not darken where it meets the stroke.
+            if appearance.isDimmed {
+                context.setAlpha(dimmedAlpha(increaseContrast: increaseContrast))
+                context.beginTransparencyLayer(auxiliaryInfo: nil)
+            }
+            NSColor.black.set()
+            let rows = fillRows(scale: scale)
+            let filled = min(rows, Int((appearance.fill * CGFloat(rows) + 1e-6).rounded(.down)))
+            if filled > 0 {
+                // Whole pixel rows up from the inner edge of the bottom stroke, inside the outline.
+                let bottom = margin + paneSize * scale - stroke
+                let height = CGFloat(filled)
+                let rect = NSRect(x: 0, y: (bottom - height) / scale, width: canvas, height: height / scale)
+                NSGraphicsContext.saveGraphicsState()
+                path.addClip()
+                rect.fill()
+                NSGraphicsContext.restoreGraphicsState()
+            }
             path.stroke()
+            if appearance.isDimmed { context.endTransparencyLayer() }
             return true
         }
         image.isTemplate = true
