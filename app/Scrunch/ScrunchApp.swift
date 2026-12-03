@@ -72,14 +72,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Finder, Spotlight, Launchpad, `open -a` and a Dock click all land here. Settings opens
-    /// with any icons, so a user whose menu bar panel does not open can still get in (#77).
-    /// While onboarding is open, it comes to the front instead.
+    /// Finder, Spotlight, Launchpad, `open -a` and a Dock click all land here.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if model.icons.isOnboardingOpen {
-            model.showOnboarding()
-        } else {
-            model.showSettings()
+        switch model.icons.presence.reopenAction(onboardingOpen: model.icons.isOnboardingOpen) {
+        case .showOnboarding: model.showOnboarding()
+        case .showSettings: model.showSettings()
         }
         return false
     }

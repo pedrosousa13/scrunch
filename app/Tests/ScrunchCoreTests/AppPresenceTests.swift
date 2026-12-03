@@ -37,6 +37,27 @@ import Testing
         #expect(dockOnly.needsConfirmation(toChangeTo: none))
     }
 
+    @Test func openingScrunchAgainOpensSettingsWithAnyIcons() {
+        // The way in when the menu bar panel does not open (#77).
+        for showInMenuBar in [true, false] {
+            for showInDock in [true, false] {
+                let presence = AppPresence(showInMenuBar: showInMenuBar, showInDock: showInDock)
+
+                #expect(presence.reopenAction(onboardingOpen: false) == .showSettings)
+            }
+        }
+    }
+
+    @Test func openingScrunchAgainWhileOnboardingIsOpenBringsOnboardingToTheFront() {
+        for showInMenuBar in [true, false] {
+            for showInDock in [true, false] {
+                let presence = AppPresence(showInMenuBar: showInMenuBar, showInDock: showInDock)
+
+                #expect(presence.reopenAction(onboardingOpen: true) == .showOnboarding)
+            }
+        }
+    }
+
     @Test func hidingAnIconWhileTheOtherShowsNeedsNoConfirmation() {
         let both = AppPresence(showInMenuBar: true, showInDock: true)
 

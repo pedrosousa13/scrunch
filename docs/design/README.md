@@ -172,7 +172,8 @@ A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped ro
 
 - **General.** Launch at login (on). Automatic mode (on). Optimize Clipboard hotkey recorder (⌃⇧C)
   with Restore Default. Shrink copied image files (on). Show result capsule (on). Show in menu bar
-  (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset.
+  (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset. Quit Scrunch, last, so
+  a user whose menu bar panel does not open can still quit (#77).
   - Next to Show in menu bar, say how to get back: "When the icon is hidden, open Scrunch again to
     see Settings." Opening the app again (Finder, Spotlight, Launchpad, `open -a`) opens Settings
     with any icons, menu bar only too, so a user whose panel does not open can still get in (#23,
