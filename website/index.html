@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Scrunch: smaller images, right from the clipboard</title>
+<meta name="description" content="A free, open-source menu bar app for Mac. Copy a screenshot or an image, and a lighter copy that looks the same replaces it in under a second.">
+<link rel="canonical" href="https://scrunch.pedrosousa.me/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#08080a">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Scrunch">
+<meta property="og:description" content="Smaller images, right from the clipboard. A free menu bar app for Mac.">
+<meta property="og:url" content="https://scrunch.pedrosousa.me/">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f7f6f3; --ink:#141414; --ink-2:#5f5e5a; --ink-3:#9b9a95; --line:#e4e2dc; --surface:#ffffff;
+  --accent:#ff7a1a; --accent-2:#ffc531; --accent-ink:#1a0d00;
+  --menu:rgba(246,246,248,.82); --menu-ink:#1d1d1f; --menu-2:#6e6e73; --menu-hl:#0a6cf0; --menu-line:rgba(0,0,0,.1);
+  --wall:linear-gradient(160deg,#e9e4da 0%,#d9cfbf 60%,#c9b79d 100%);
+  --font:"Inter",-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
+  --display:"Inter Tight","Inter",-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  --ui:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",sans-serif;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  color-scheme:dark;
+  --bg:#0b0b0c; --ink:#f2f1ee; --ink-2:#a3a29d; --ink-3:#6b6a66; --line:#232325; --surface:#141416;
+  --menu:rgba(38,38,42,.8); --menu-ink:#f5f5f7; --menu-2:#a1a1a6; --menu-hl:#2f8bff; --menu-line:rgba(255,255,255,.12);
+  --wall:linear-gradient(160deg,#17171a 0%,#221d18 60%,#3a2716 100%);
+}}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#0b0b0c; --ink:#f2f1ee; --ink-2:#a3a29d; --ink-3:#6b6a66; --line:#232325; --surface:#141416;
+  --menu:rgba(38,38,42,.8); --menu-ink:#f5f5f7; --menu-2:#a1a1a6; --menu-hl:#2f8bff; --menu-line:rgba(255,255,255,.12);
+  --wall:linear-gradient(160deg,#17171a 0%,#221d18 60%,#3a2716 100%);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);font-size:17px;line-height:1.55;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+.wrap{max-width:1160px;margin:0 auto;padding-inline:clamp(16px,4vw,40px)}
+.tnum{font-variant-numeric:tabular-nums}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:8px}
+
+/* the dark stage: always dark */
+.stage{background:#08080a;color:#f2f1ee;position:relative;overflow:hidden;color-scheme:dark}
+.stage::before{content:"";position:absolute;left:50%;top:62%;width:1100px;height:700px;transform:translateX(-50%);
+  background:radial-gradient(closest-side,rgba(255,138,40,.28),rgba(255,122,26,.08) 55%,transparent);pointer-events:none}
+.stage::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.5;
+  background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);background-size:64px 64px;
+  mask-image:radial-gradient(70% 60% at 50% 30%,#000,transparent)}
+.nav{position:relative;z-index:2;display:flex;align-items:center;justify-content:space-between;padding-block:20px}
+.brand{display:flex;align-items:center;gap:10px;font:600 16px/1 var(--display);text-decoration:none;letter-spacing:-.01em}
+.brand svg{width:26px;height:26px}
+.nav nav{display:flex;align-items:center;gap:24px;font-size:14px}
+.nav nav a{text-decoration:none;color:#a3a29d;transition:color .15s}
+.nav nav a:hover{color:#fff}
+
+.hero{position:relative;z-index:1;text-align:center;padding-top:clamp(48px,9vw,120px)}
+.note{display:inline-flex;align-items:center;gap:10px;font-size:13px;color:#cfcdc7;padding:6px 14px 6px 6px;border-radius:999px;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);text-decoration:none;transition:background-color .15s}
+.note:hover{background:rgba(255,255,255,.1)}
+.note b{font:500 12px/1 var(--mono);padding:5px 8px;border-radius:999px;background:rgba(255,154,60,.16);color:#ffb169}
+.hero h1{font:700 clamp(42px,7.6vw,96px)/.98 var(--display);letter-spacing:-.035em;margin:28px auto 0;max-width:11ch;text-wrap:balance;
+  background:linear-gradient(180deg,#fff 30%,#bdb9b0);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero .lead{margin:24px auto 0;max-width:31em;font-size:clamp(17px,1.6vw,19px);color:#a3a29d;text-wrap:pretty}
+.cta{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;align-items:center;margin-top:34px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 22px;border-radius:12px;font:600 15px/1 var(--font);text-decoration:none;border:0;cursor:pointer;transition:transform .15s,box-shadow .15s,background-color .15s}
+.btn:hover{transform:translateY(-1px)}
+.btn:active{transform:translateY(0) scale(.98)}
+.btn-p{background:linear-gradient(180deg,var(--accent-2),var(--accent));color:var(--accent-ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 10px 30px -10px rgba(255,122,26,.8)}
+.brew{text-decoration:none;display:inline-flex;align-items:center;gap:10px;min-height:46px;padding:0 6px 0 16px;border-radius:12px;background:rgba(255,255,255,.05);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);font:13px/1 var(--mono);color:#d8d6d0;max-width:100%}
+.brew code{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.brew code i{font-style:normal;color:#6b6a66}
+.brew .copy{display:inline-flex;align-items:center;line-height:1}
+.copy{min-height:34px;padding:0 12px;border-radius:8px;border:0;background:rgba(255,255,255,.08);color:#f2f1ee;font:500 12.5px/1 var(--font);cursor:pointer;transition:background-color .15s}
+.copy:hover{background:rgba(255,255,255,.16)}
+.req{margin-top:16px;font-size:13px;color:#6b6a66}
+[data-enter]{animation:enter .9s cubic-bezier(.2,.7,.2,1) both}
+[data-enter="2"]{animation-delay:.08s}[data-enter="3"]{animation-delay:.16s}[data-enter="4"]{animation-delay:.32s}
+@keyframes enter{from{opacity:0;transform:translateY(16px)}}
+
+/* the object: the right end of the menu bar, enlarged */
+.object{position:relative;margin:clamp(56px,8vw,96px) auto 0;max-width:1040px;height:clamp(220px,24vw,300px);
+  border-radius:24px 24px 0 0;overflow:hidden;
+  background:radial-gradient(70% 90% at 72% 0%,rgba(255,170,90,.55) 0%,transparent 60%),radial-gradient(90% 120% at 20% 100%,#3b2a5a00 0%,transparent 60%),linear-gradient(180deg,#5b3a24 0%,#2a1d16 55%,#0f0c0a 100%);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.08),inset 0 1px 0 rgba(255,255,255,.12)}
+.object::after{content:"";position:absolute;inset:auto 0 0 0;height:28%;background:linear-gradient(transparent,#08080a)}
+.zoom{position:absolute;inset:0;font-size:clamp(13px,2vw,24px);font-family:var(--ui)}
+.bar{position:absolute;left:0;right:0;top:0;height:2.6em;display:flex;align-items:center;justify-content:flex-end;gap:1.3em;padding:0 1.3em;color:#fff;
+  background:rgba(255,255,255,.04);box-shadow:inset 0 -1px 0 rgba(255,255,255,.06)}
+.bar svg{height:1.15em;width:auto;display:block;fill:none;stroke:#fff}
+.bar .t{font-size:1em;white-space:nowrap}
+.g{position:relative;display:grid;place-items:center;width:1.9em;height:1.9em;border-radius:.45em}
+.g svg{height:1.35em}
+.g::before{content:"";position:absolute;inset:-1.4em;border-radius:50%;background:radial-gradient(closest-side,rgba(255,170,70,.55),transparent);opacity:0;transition:opacity .6s}
+.working .g::before{opacity:1}
+.working .g svg{animation:pulse 1s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+.capsule{position:absolute;top:3.4em;right:8.6em;height:2.9em;border-radius:1.45em;display:flex;align-items:center;overflow:hidden;
+  background:rgba(58,58,62,.55);backdrop-filter:blur(24px) saturate(1.6);-webkit-backdrop-filter:blur(24px) saturate(1.6);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),inset 0 1px 0 rgba(255,255,255,.22),0 1.2em 3em -1em rgba(0,0,0,.7);
+  color:#f5f5f7;width:9.6em;opacity:0;transform:translateY(-.8em) scale(.96);transition:width .5s cubic-bezier(.3,.8,.3,1),opacity .25s,transform .5s cubic-bezier(.2,.9,.3,1.2)}
+.working .capsule,.done .capsule{opacity:1;transform:none}
+.done .capsule{width:23.2em}
+.capsule .st{position:absolute;inset:0 auto 0 0;display:flex;align-items:center;gap:.45em;padding:0 .38em 0 1.05em;white-space:nowrap;transition:opacity .25s}
+.capsule .ing{font-weight:500;font-size:.95em;gap:.6em}
+.spin{width:1em;height:1em;border-radius:50%;border:.15em solid rgba(255,255,255,.25);border-top-color:#fff;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.capsule .res{opacity:0}
+.done .capsule .ing{opacity:0}.done .capsule .res{opacity:1;transition-delay:.18s}
+.old{font-size:.94em;color:#a1a1a6}.new{font-size:1.15em;font-weight:700}.pct{font-size:.94em;color:#a1a1a6;margin-right:.3em}
+.cb{height:2.15em;padding:0 .85em;border-radius:1.1em;background:rgba(255,255,255,.12);font-size:.94em;font-weight:500;display:grid;place-items:center}
+
+/* sections */
+section.band{padding-block:clamp(96px,13vw,168px)}
+h2{font:700 clamp(34px,5vw,60px)/1.02 var(--display);letter-spacing:-.04em;margin:0;text-wrap:balance}
+h2 .m{color:var(--ink-3)}
+.intro{margin:20px 0 0;max-width:30em;color:var(--ink-2);font-size:clamp(17px,1.5vw,19px);text-wrap:pretty}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(40px,6vw,96px);align-items:center}
+
+/* the menu, true size */
+.scene{position:relative;border-radius:20px;overflow:hidden;background:var(--wall);min-height:520px;box-shadow:inset 0 0 0 1px var(--line)}
+.scene .bar{font-size:13px;height:28px;color:var(--menu-ink);background:rgba(255,255,255,.08);gap:16px;padding:0 14px}
+.scene .bar svg{stroke:var(--menu-ink)}
+.scene .g{width:22px;height:22px;border-radius:6px;background:rgba(127,127,127,.25)}
+.scene .g svg{height:16px}
+.menu{position:absolute;top:34px;right:min(120px,12%);width:292px;padding:5px;border-radius:13px;background:var(--menu);color:var(--menu-ink);font:13px/1.25 var(--ui);
+  backdrop-filter:blur(30px) saturate(1.8);-webkit-backdrop-filter:blur(30px) saturate(1.8);
+  box-shadow:inset 0 0 0 .5px var(--menu-line),0 20px 50px -12px rgba(0,0,0,.45)}
+.mi{display:flex;justify-content:space-between;align-items:center;min-height:24px;padding:2px 10px;border-radius:7px}
+.mi.hl{background:var(--menu-hl);color:#fff}
+.mi.hl .k{color:rgba(255,255,255,.85)}
+.mi .k{color:var(--menu-2)}
+.mi.dis{color:var(--menu-2);opacity:.7}
+.stl{padding:3px 10px 6px;font-size:14.5px}
+.stl small{display:block;font-size:11.5px;color:var(--menu-2)}
+.sw{width:26px;height:15px;border-radius:8px;background:rgba(127,127,127,.35);position:relative}
+.sw::after{content:"";position:absolute;left:2px;top:2px;width:11px;height:11px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.sep{height:1px;background:var(--menu-line);margin:4px 10px}
+.hd{padding:4px 10px 2px;font-size:11.5px;font-weight:600;color:var(--menu-2)}
+.rr{display:flex;align-items:center;gap:10px;padding:4px 10px}
+.th{width:34px;height:25px;border-radius:5px;flex:none;background:linear-gradient(160deg,#2d5f8f,#e9a066);box-shadow:inset 0 0 0 .5px rgba(0,0,0,.15)}
+.th.b{background:linear-gradient(160deg,#e8eef7,#b7c6de)}.th.c{background:linear-gradient(160deg,#2b2f3a,#5a6478)}
+.rr .tx{flex:1;font-size:13px}.rr .tx b{font-weight:700}
+.rr .tx small{display:block;font-size:11.5px;color:var(--menu-2)}
+.rb{font-size:12px;font-weight:500;padding:3px 9px;border-radius:999px;background:rgba(127,127,127,.18)}
+
+/* capsule states */
+.states{display:flex;flex-direction:column;align-items:flex-start;gap:20px;font-family:var(--ui);font-size:clamp(13px,1.25vw,16px)}
+.states .row{display:flex;align-items:center;gap:18px}
+.cap2{height:2.4em;border-radius:1.2em;display:inline-flex;align-items:center;gap:.45em;padding:0 .35em 0 .95em;white-space:nowrap;
+  background:var(--surface);box-shadow:inset 0 0 0 1px var(--line),0 14px 30px -18px rgba(0,0,0,.35)}
+.cap2.q{height:1.9em;padding:0 .9em 0 .7em;color:var(--ink-2)}
+.cap2 .old,.cap2 .pct{color:var(--ink-2)}
+.cap2 .cb{background:rgba(127,127,127,.14);height:1.85em}
+.cap2 svg{width:1.05em;height:1.05em;flex:none}
+.when{font:12.5px/1.3 var(--mono);color:var(--ink-3);min-width:9ch}
+.statesbox{padding:clamp(28px,4vw,48px);border-radius:20px;background:var(--wall);box-shadow:inset 0 0 0 1px var(--line);overflow-x:auto}
+
+/* privacy */
+.priv{border-top:1px solid var(--line)}
+.priv .big{font:600 clamp(28px,4.2vw,52px)/1.1 var(--display);letter-spacing:-.035em;max-width:22ch;margin:0;text-wrap:balance}
+.priv .big .m{color:var(--ink-3)}
+.priv p.intro{max-width:36em}
+
+/* install */
+.inst{text-align:center}
+.inst .icon{width:104px;height:104px;display:block;margin:0 auto 28px;filter:drop-shadow(0 20px 30px rgba(255,122,26,.35))}
+.inst .intro{margin-inline:auto}
+.term{max-width:640px;margin:40px auto 0;text-align:left;border-radius:14px;overflow:hidden;background:#0f0f11;color:#e8e6e1;box-shadow:0 30px 60px -30px rgba(0,0,0,.5),inset 0 0 0 1px rgba(255,255,255,.08)}
+.term .tb{display:flex;align-items:center;justify-content:space-between;padding:10px 12px 10px 14px;border-bottom:1px solid rgba(255,255,255,.06)}
+.dots{display:flex;gap:8px}.dots i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.dots i:nth-child(2){background:#febc2e}.dots i:nth-child(3){background:#28c840}
+.term pre{margin:0;padding:20px 22px 24px;overflow-x:auto;font:14px/1.8 var(--mono)}
+.term pre i{font-style:normal;color:#ff9a3c;user-select:none}
+.term pre .o{color:#6b6a66}
+.inst .cta{margin-top:28px}
+
+footer{border-top:1px solid var(--line);padding-block:28px;font-size:13px;color:var(--ink-2)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:12px 24px;justify-content:space-between}
+footer nav{display:flex;flex-wrap:wrap;gap:20px}
+footer a{text-decoration:none}footer a:hover{color:var(--ink)}
+
+@media (max-width:860px){
+  .split{grid-template-columns:1fr}
+  .zoom{font-size:12px}
+  .object{height:230px}
+  .capsule{right:1.2em}
+  .menu{right:12px}
+}
+@media (max-width:520px){
+  .nav nav a.hide{display:none}
+  .brew code{font-size:11.5px}
+  .term pre{font-size:11.5px;padding:16px 14px 20px}
+  .bar .wifi{display:none}
+  .zoom{font-size:11px}
+  .scene .bar .t{display:none}
+  .menu{right:auto;left:50%;transform:translateX(-50%);width:min(292px,calc(100% - 24px))}
+  .when{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="glyph" viewBox="0 0 36 36"><path d="M10 6H26Q30 6 30 10C30 14 24.5 15 24.5 18C24.5 21 30 22 30 26Q30 30 26 30H10Q6 30 6 26C6 22 11.5 21 11.5 18C11.5 15 6 14 6 10Q6 6 10 6Z" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round"/></symbol>
+    <symbol id="icon" viewBox="100 100 824 824"><linearGradient id="ig" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFC531"/><stop offset="1" stop-color="#FF7A1A"/></linearGradient><linearGradient id="ip" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".62"/><stop offset="1" stop-color="#fff" stop-opacity=".22"/></linearGradient><rect x="100" y="100" width="824" height="824" rx="185" fill="url(#ig)"/><rect x="262" y="262" width="500" height="500" rx="70" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="6" stroke-dasharray="22 18"/><path fill="url(#ip)" stroke="#fff" stroke-opacity=".95" stroke-width="8" d="M332 262H692Q762 262 762 332C762 424 640 452 640 512C640 572 762 600 762 692Q762 762 692 762H332Q262 762 262 692C262 600 384 572 384 512C384 452 262 424 262 332Q262 262 332 262Z"/><path d="M300 300Q310 282 340 282H684Q714 282 724 300" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round" stroke-opacity=".9"/><rect x="103" y="103" width="818" height="818" rx="182" fill="none" stroke="#fff" stroke-opacity=".4" stroke-width="5"/></symbol>
+    <symbol id="wifi" viewBox="0 0 20 16"><path d="M2 6a12 12 0 0 1 16 0M5 9.2a7.5 7.5 0 0 1 10 0M8 12.3a3 3 0 0 1 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="batt" viewBox="0 0 28 14"><rect x="1" y="1" width="22" height="12" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="3" y="3" width="15" height="8" rx="2" fill="currentColor"/><path d="M25 5v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  </defs>
+</svg>
+
+<div class="stage">
+  <header class="wrap nav">
+    <a class="brand" href="#top"><svg aria-hidden="true"><use href="#icon"/></svg>Scrunch</a>
+    <nav>
+      <a class="hide" href="#menu">The app</a>
+      <a class="hide" href="#install">Install</a>
+      <a href="https://github.com/pedrosousa13/scrunch">GitHub</a>
+    </nav>
+  </header>
+
+  <section class="hero" id="top" aria-labelledby="h1">
+    <div class="wrap">
+      <a class="note" href="https://github.com/pedrosousa13/scrunch/releases" data-enter><b>0.1.1</b>Copied Finder files shrink too</a>
+      <h1 id="h1" data-enter="2">Smaller images, right from the clipboard</h1>
+      <p class="lead" data-enter="3">A free menu bar app for Mac. Copy a screenshot or an image, and a lighter copy that looks the same replaces it in under a second.</p>
+      <div class="cta" data-enter="3">
+        <a class="btn btn-p" href="https://github.com/pedrosousa13/scrunch/releases">Download for Mac</a>
+        <a class="brew" href="#install"><code><i>$ </i>brew</code><span class="copy">Install with Homebrew ↓</span></a>
+      </div>
+      <p class="req" data-enter="3">macOS 26 on Apple silicon. Open source under the GPL.</p>
+    </div>
+
+    <div class="wrap" data-enter="4">
+      <div class="object" role="img" aria-label="The right end of the Mac menu bar, enlarged. The Scrunch icon pulses, and a capsule under it changes from Shrinking to 291 KB to 79 KB, minus 73 percent, with Undo and Compare.">
+        <div class="zoom" id="zoom">
+          <div class="bar" aria-hidden="true">
+            <span class="g"><svg viewBox="0 0 36 36" style="color:#fff"><use href="#glyph"/></svg></span>
+            <svg class="wifi" viewBox="0 0 20 16" style="color:#fff"><use href="#wifi"/></svg>
+            <svg viewBox="0 0 28 14" style="color:#fff"><use href="#batt"/></svg>
+            <span class="t tnum">Thu 3 Dec&nbsp;&nbsp;09:41</span>
+          </div>
+          <div class="capsule" aria-hidden="true">
+            <div class="st ing"><span class="spin"></span>Shrinking…</div>
+            <div class="st res tnum"><span class="old">291 KB →</span><span class="new">79 KB</span><span class="pct">−73%</span><span class="cb">Undo</span><span class="cb">Compare</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<main>
+  <section class="band" id="menu" aria-labelledby="m-h">
+    <div class="wrap split">
+      <div>
+        <h2 id="m-h">The whole app is one menu.</h2>
+        <p class="intro">Your last results, a way to restore any original, and a switch to pause. The rest of the time it stays out of sight.</p>
+      </div>
+      <div class="scene" aria-hidden="true">
+        <div class="bar">
+          <span class="g"><svg viewBox="0 0 36 36"><use href="#glyph"/></svg></span>
+          <svg class="wifi" viewBox="0 0 20 16"><use href="#wifi"/></svg>
+          <svg viewBox="0 0 28 14"><use href="#batt"/></svg>
+          <span class="t tnum">Thu 3 Dec&nbsp;&nbsp;09:41</span>
+        </div>
+        <div class="menu">
+          <div class="mi hl"><span>Optimize Clipboard</span><span class="k">⌃⇧C</span></div>
+          <div class="stl tnum">Shrunk 291 KB → <b>79 KB</b> <span style="color:var(--menu-2)">(−73%)</span></div>
+          <div class="mi"><span>Pause Automatic Mode</span><span class="sw"></span></div>
+          <div class="mi"><span>Restore Original</span></div>
+          <div class="sep"></div>
+          <div class="hd">Recent</div>
+          <div class="rr tnum"><span class="th"></span><span class="tx">291 KB → <b>79 KB</b><small>−73%, just now</small></span><span class="rb">Restore</span></div>
+          <div class="rr tnum"><span class="th b"></span><span class="tx">125 KB → <b>43 KB</b><small>−66%, 8 min ago</small></span><span class="rb">Restore</span></div>
+          <div class="rr tnum"><span class="th c"></span><span class="tx">206 KB → <b>83 KB</b><small>−60%, 1 hr ago</small></span><span class="rb">Restore</span></div>
+          <div class="sep"></div>
+          <div class="mi"><span>History…</span><span class="k">⌘Y</span></div>
+          <div class="mi"><span>Settings…</span><span class="k">⌘,</span></div>
+          <div class="mi"><span>Quit Scrunch</span><span class="k">⌘Q</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="s-h" style="padding-top:0">
+    <div class="wrap split">
+      <div>
+        <h2 id="s-h">It says what it did, then goes away.</h2>
+        <p class="intro">A capsule drops under the menu bar for two seconds. Images from password managers are left alone.</p>
+      </div>
+      <div class="statesbox" aria-hidden="true">
+        <div class="states tnum">
+          <div class="row"><span class="cap2"><span class="old">291 KB →</span><span class="new">79 KB</span><span class="pct">−73%</span><span class="cb">Undo</span><span class="cb">Compare</span></span></div>
+          <div class="row"><span class="cap2" style="padding-right:1em"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="9" fill="#34c759"/><path d="M6 10.4l2.6 2.6L14.2 7.4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><b>Already optimal</b><span class="old">512 KB, no change</span></span></div>
+          <div class="row"><span class="cap2 q">Skipped: password manager</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band priv" aria-labelledby="p-h">
+    <div class="wrap">
+      <h2 id="p-h" class="big">Nothing leaves the Mac. <span class="m">No account, no analytics, no cloud.</span></h2>
+      <p class="intro">Images are decoded in a sandboxed helper that cannot reach the network. Update checks are the only traffic, and they are off until you say yes.</p>
+    </div>
+  </section>
+
+  <section class="band inst" id="install" aria-labelledby="i-h" style="padding-top:0">
+    <div class="wrap">
+      <svg class="icon" aria-hidden="true"><use href="#icon"/></svg>
+      <h2 id="i-h">Install Scrunch 0.1.1</h2>
+      <p class="intro">Signed and notarized. Free, with the source on GitHub.</p>
+      <div class="term">
+        <div class="tb"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><button class="copy" type="button" data-copy="brew2" style="background:rgba(255,255,255,.08)">Copy</button></div>
+        <pre id="brew2"><i>$ </i>brew trust pedrosousa13/tap
+<i>$ </i>brew install --cask pedrosousa13/tap/scrunch</pre>
+      </div>
+      <div class="cta"><a class="btn btn-p" href="https://github.com/pedrosousa13/scrunch/releases">Download the DMG</a></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Scrunch is free software under GPL-3.0.</span>
+    <nav><a href="https://github.com/pedrosousa13/scrunch">Source</a><a href="https://github.com/pedrosousa13/scrunch/releases">Releases</a></nav>
+  </div>
+</footer>
+
+<script>
+(function(){
+  var z=document.getElementById('zoom');
+  var reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if(reduce){z.className='zoom done'}
+  else{
+    setTimeout(function(){z.className='zoom working'},900);
+    setTimeout(function(){z.className='zoom done'},2600);
+  }
+  document.querySelectorAll('[data-copy]').forEach(function(b){
+    b.addEventListener('click',function(){
+      var t=document.getElementById(b.dataset.copy).innerText.replace(/^\$ /gm,'');
+      try{navigator.clipboard.writeText(t).then(function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy'},1600)})}catch(e){}
+    });
+  });
+})();
+</script>
+</body>
+</html>
