@@ -114,17 +114,6 @@ import Testing
         #expect(controller.showsMenuBarIcon)
     }
 
-    @Test func openingScrunchAgainWhileHidingTheLastIconWaitsOpensSettings() {
-        // The ⌘-drag took the menu bar icon out; the confirmation must stay reachable.
-        defer { cleanUp() }
-        let controller = PresenceController(settings: settings)
-        #expect(!controller.reopenOpensSettings)
-
-        controller.request(AppPresence(showInMenuBar: false, showInDock: false))
-
-        #expect(controller.reopenOpensSettings)
-    }
-
     @Test func theActivationPolicyFollowsShowInDockAndSettingsBeingOpen() {
         defer { cleanUp() }
         var policies: [NSApplication.ActivationPolicy] = []

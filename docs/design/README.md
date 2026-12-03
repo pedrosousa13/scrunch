@@ -173,7 +173,10 @@ A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped ro
 - **General.** Launch at login (on). Automatic mode (on). Optimize Clipboard hotkey recorder (⌃⇧C)
   with Restore Default. Shrink copied image files (on). Show result capsule (on). Show in menu bar
   (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset.
-  - Next to Show in menu bar, say how to get back: "When the icon is hidden, open Scrunch again to see Settings." Opening the app again (Finder, Spotlight, `open -a`) opens Settings (#23).
+  - Next to Show in menu bar, say how to get back: "When the icon is hidden, open Scrunch again to
+    see Settings." Opening the app again (Finder, Spotlight, Launchpad, `open -a`) opens Settings
+    with any icons, menu bar only too, so a user whose panel does not open can still get in (#23,
+    #77). While onboarding is open, it comes to the front instead. A launch at login opens nothing.
   - When both are off, show a one-line confirmation that explains how to get back.
   - With Show in Dock off, the Dock icon shows only while onboarding or Settings is open.
 - **Quality.** Three preset cards: Lossless, Balanced (selected), Smallest. Each shows its result for the same screenshot, measured on the `dark@2x.png` fixture (291 KB as drawn): Lossless 181 KB, Balanced 79 KB, Smallest 66 KB (#29, with libimagequant since #31; Balanced at its current threshold of 85, see [the calibration benchmark](../benchmarks/2026-11-29-balanced-calibration.md)). The selected card has an accent ring and a light accent fill. Below: "How Scrunch picks the size" in plain words, the "Text in screenshots stays sharp" switch, and Open Advanced.

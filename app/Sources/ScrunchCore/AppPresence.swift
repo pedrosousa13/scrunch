@@ -18,11 +18,6 @@ public struct AppPresence: Equatable, Sendable {
         showInDock || settingsOpen || onboardingOpen ? .regular : .accessory
     }
 
-    /// Whether opening Scrunch again (Finder, Spotlight, Launchpad, `open -a`, a Dock click)
-    /// opens Settings: when the menu bar icon is hidden, so the user can always get back, and
-    /// when the Dock icon shows, so clicking it opens Settings.
-    public var reopenOpensSettings: Bool { !showInMenuBar || showInDock }
-
     /// Whether launching opens Settings: when the user launched Scrunch (Finder, Spotlight,
     /// `open -a`) with both icons hidden, since nothing else shows that it is running. A launch
     /// at login stays silent; automatic mode and the hotkey still run.

@@ -28,19 +28,6 @@ import Testing
         #expect(presence.activationPolicy(settingsOpen: false, onboardingOpen: false) == .accessory)
     }
 
-    @Test func openingScrunchAgainWithTheMenuBarIconHiddenOpensSettings() {
-        #expect(AppPresence(showInMenuBar: false, showInDock: false).reopenOpensSettings)
-    }
-
-    @Test func clickingTheDockIconOpensSettings() {
-        #expect(AppPresence(showInMenuBar: true, showInDock: true).reopenOpensSettings)
-    }
-
-    @Test func openingScrunchAgainWithOnlyTheMenuBarIconOpensNothing() {
-        // The menu bar icon is the way in; Scrunch stays quiet.
-        #expect(!AppPresence(showInMenuBar: true, showInDock: false).reopenOpensSettings)
-    }
-
     @Test func hidingTheLastIconNeedsConfirmation() {
         let menuBarOnly = AppPresence(showInMenuBar: true, showInDock: false)
         let dockOnly = AppPresence(showInMenuBar: false, showInDock: true)
