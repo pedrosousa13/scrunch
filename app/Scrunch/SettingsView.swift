@@ -80,8 +80,9 @@ private struct WindowReader: NSViewRepresentable {
     }
 }
 
-/// Settings > General: launch at login (#68), the hotkey, the result capsule, the menu bar and
-/// Dock icons (#23), clipboard access (#22) and the totals, for now.
+/// Settings > General: launch at login (#68), automatic mode (#77), the hotkey, the result
+/// capsule, the menu bar and Dock icons (#23), clipboard access (#22), the totals and Quit (#77),
+/// for now.
 struct GeneralPane: View {
     @Bindable var model: AppModel
 
@@ -97,6 +98,9 @@ struct GeneralPane: View {
                 // A new switch after each refusal, so it shows the real status again, also when a
                 // second refusal in a row changes nothing else.
                 .id(model.launchAtLogin.refusals)
+                // Also in the menu bar panel; here too, so Settings can pause it when the panel
+                // does not open (#77).
+                Toggle("Automatic mode", isOn: $model.automaticMode)
                 LabeledContent("Optimize Clipboard") {
                     HStack {
                         HotkeyRecorder(hotkey: model.hotkey)
@@ -138,6 +142,12 @@ struct GeneralPane: View {
                     total(FileSize.string(model.bytesSaved), "saved")
                     Spacer()
                     Button("Reset") { model.resetStatistics() }
+                }
+            }
+            // As in the menu bar panel, so Scrunch can be quit when the panel does not open (#77).
+            Section {
+                LabeledContent("Automatic mode and the hotkey stop until Scrunch opens again.") {
+                    Button("Quit Scrunch") { NSApplication.shared.terminate(nil) }
                 }
             }
         }

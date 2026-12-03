@@ -18,10 +18,12 @@ public struct AppPresence: Equatable, Sendable {
         showInDock || settingsOpen || onboardingOpen ? .regular : .accessory
     }
 
-    /// Whether opening Scrunch again (Finder, Spotlight, Launchpad, `open -a`, a Dock click)
-    /// opens Settings: when the menu bar icon is hidden, so the user can always get back, and
-    /// when the Dock icon shows, so clicking it opens Settings.
-    public var reopenOpensSettings: Bool { !showInMenuBar || showInDock }
+    /// What opening Scrunch again (Finder, Spotlight, Launchpad, `open -a`, a Dock click) shows:
+    /// onboarding while it is open, Settings otherwise. Settings opens with any icons, so a user
+    /// whose menu bar panel does not open can still get in (#77).
+    public func reopenAction(onboardingOpen: Bool) -> ReopenAction {
+        onboardingOpen ? .showOnboarding : .showSettings
+    }
 
     /// Whether launching opens Settings: when the user launched Scrunch (Finder, Spotlight,
     /// `open -a`) with both icons hidden, since nothing else shows that it is running. A launch
@@ -45,4 +47,10 @@ public struct AppPresence: Equatable, Sendable {
     }
 
     private var hasIcon: Bool { showInMenuBar || showInDock }
+}
+
+/// The window that opening Scrunch again brings to the front: `AppPresence.reopenAction`.
+public enum ReopenAction: Equatable, Sendable {
+    case showOnboarding
+    case showSettings
 }
