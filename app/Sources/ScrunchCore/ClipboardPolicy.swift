@@ -48,7 +48,7 @@ public struct AppRule: Codable, Equatable, Hashable, Sendable, Identifiable {
 public enum ClipboardDecision: Equatable, Sendable {
     case optimize
     /// Copied files only: each file's type decides next (`ClipboardPolicy.decideFile`), and
-    /// together they decide what the run does (`ClipboardPolicy.decideFiles(_:)`).
+    /// together they decide what the run does (`ClipboardPolicy.decideCopiedFiles(_:)`).
     case optimizeFile
     case skip(SkipReason)
 }
@@ -146,7 +146,7 @@ public enum ClipboardPolicy {
     /// `decideFile`. With at least one PNG or JPEG, each of those is shrunk and every other file
     /// is kept as it is, in its place (#73). With none, the copy is skipped: for the reason all
     /// the files share, or `.noImageFiles` when their reasons differ.
-    public static func decideFiles(_ files: [ClipboardDecision]) -> CopiedFilesDecision {
+    public static func decideCopiedFiles(_ files: [ClipboardDecision]) -> CopiedFilesDecision {
         if files.contains(.optimize) { return .shrink(files) }
         let reasons = files.compactMap { decision -> SkipReason? in
             if case let .skip(reason) = decision { return reason }

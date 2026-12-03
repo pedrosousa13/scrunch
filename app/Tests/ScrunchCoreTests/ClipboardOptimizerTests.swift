@@ -445,7 +445,7 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
     @Test func theStatusLineShowsBothSizesAndThePercentChange() {
         #expect(ClipboardOutcome.replaced(before: 2_400_000, after: 380_000).summary == "Shrunk 2.4 MB → 380 KB (−84%)")
         #expect(ClipboardOutcome.replaced(before: 1_000_000, after: 999_000).summary == "Shrunk 1 MB → 999 KB (−1%)")
-        #expect(ClipboardOutcome.filesReplaced(shrunk: 3, of: 5, before: 4_800_000, after: 1_100_000).summary
+        #expect(ClipboardOutcome.filesReplaced(shrunk: 3, files: 5, before: 4_800_000, after: 1_100_000).summary
             == "Shrunk 3 of 5 files; 3.7 MB saved")
     }
 

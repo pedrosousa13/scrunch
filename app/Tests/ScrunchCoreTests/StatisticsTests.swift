@@ -33,7 +33,7 @@ import Testing
     /// Several copied files (#73): each shrunk file counts.
     @Test func eachShrunkFileOfSeveralCounts() {
         withPrivateDefaults { defaults in
-            Statistics(defaults: defaults).record(.filesReplaced(shrunk: 3, of: 5, before: 3_000, after: 1_000))
+            Statistics(defaults: defaults).record(.filesReplaced(shrunk: 3, files: 5, before: 3_000, after: 1_000))
 
             let statistics = Statistics(defaults: defaults)
             #expect(statistics.imagesOptimized == 3)

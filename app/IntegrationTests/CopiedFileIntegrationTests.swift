@@ -104,7 +104,7 @@ import Testing
         let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy(), copies: copies)
             .runAutomatic(sourceApp: "com.apple.finder", rules: ClipboardRules(), quality: .balanced)
 
-        guard case .filesReplaced(shrunk: 2, of: 3, _, _) = outcome else {
+        guard case .filesReplaced(shrunk: 2, files: 3, _, _) = outcome else {
             Issue.record("expected two shrunk copies, got \(outcome)")
             return
         }

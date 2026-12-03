@@ -109,7 +109,7 @@ import Testing
             let shrunkA = try Data(contentsOf: onClipboard[0])
             let shrunkB = try Data(contentsOf: onClipboard[2])
             #expect(outcome == .filesReplaced(
-                shrunk: 2, of: 3, before: Fixture.compressible.count + Fixture.photoJPEG.count, after: shrunkA.count + shrunkB.count
+                shrunk: 2, files: 3, before: Fixture.compressible.count + Fixture.photoJPEG.count, after: shrunkA.count + shrunkB.count
             ))
             let items = try #require(await pasteboard.contents)
             #expect(items[0] == [
@@ -127,6 +127,61 @@ import Testing
         }
     }
 
+    /// In a run over several files, a file that does not get smaller is not shrunk (#73 review):
+    /// an HDR image whose metadata the engine blanks keeps its original item, gets no copy, and
+    /// counts nowhere.
+    @Test(arguments: [false, true])
+    func anHDRFileAmongSeveralKeepsItsOriginalItem(lost: Bool) async throws {
+        try await withTemporaryFolder { folder in
+            let files = [
+                try write(Fixture.compressible, named: "a.png", in: folder),
+                try write(Fixture.photoJPEG, named: "hdr.jpg", in: folder),
+            ]
+            let pasteboard = FakePasteboard(files: files)
+            let hdrItem = try #require(await pasteboard.contents?[1])
+            let blanked = Data(repeating: 7, count: Fixture.photoJPEG.count)
+            let engine = HDRFileEngine(hdr: Fixture.photoJPEG, answer: lost ? .hdrFlattened(blanked) : .hdrMetadataRemoved(blanked))
+            let directory = FileManager.default.temporaryDirectory.appending(path: "scrunch-history-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let history = HistoryStore(directory: directory, limits: HistoryLimits(retention: .sevenDays, maximumSize: 500_000_000))
+            let optimizer = ClipboardOptimizer(
+                pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy(), history: history,
+                copies: ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            )
+
+            let outcome = await automatic(optimizer)
+            await history.finishWrites()
+
+            let onClipboard = await pasteboard.files
+            let shrunkA = try Data(contentsOf: onClipboard[0])
+            #expect(outcome == .filesReplaced(shrunk: 1, files: 2, before: Fixture.compressible.count, after: shrunkA.count))
+            #expect(onClipboard[1] == files[1])
+            #expect(try #require(await pasteboard.contents)[1] == hdrItem)
+            #expect(await pasteboard.writtenFiles.allSatisfy { $0.lastPathComponent == "a.png" })
+            #expect(await history.pruneAndList().map(\.originalSize) == [Fixture.compressible.count])
+        }
+    }
+
+    @Test func whenEveryFileIsHDRTheClipboardIsLeftAsItIs() async throws {
+        try await withTemporaryFolder { folder in
+            let files = [
+                try write(Fixture.photoJPEG, named: "a.jpg", in: folder),
+                try write(Fixture.photoJPEG, named: "b.jpg", in: folder),
+            ]
+            let pasteboard = FakePasteboard(files: files)
+            let engine = HDRFileEngine(hdr: Fixture.photoJPEG, answer: .hdrMetadataRemoved(Data(repeating: 7, count: Fixture.photoJPEG.count)))
+            let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+
+            let outcome = await automatic(ClipboardOptimizer(
+                pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy(), copies: copies
+            ))
+
+            #expect(outcome == .unchanged(size: 2 * Fixture.photoJPEG.count, reason: .hdr))
+            #expect(await pasteboard.writeCount == 0)
+            #expect(!copies.hasCopies)
+        }
+    }
+
     @Test func theHotkeyShrinksSeveralCopiedFilesToo() async throws {
         try await withTemporaryFolder { folder in
             let files = [
@@ -138,7 +193,7 @@ import Testing
             let outcome = await optimizer(pasteboard, copies: ShrunkCopyStore(directory: folder.appending(path: "Copies")))
                 .run(quality: .balanced)
 
-            guard case .filesReplaced(shrunk: 2, of: 2, _, _) = outcome else {
+            guard case .filesReplaced(shrunk: 2, files: 2, _, _) = outcome else {
                 Issue.record("expected two shrunk copies, got \(outcome)")
                 return
             }
@@ -238,7 +293,7 @@ import Testing
             let outcome = await automatic(optimizer)
 
             #expect(await engine.finalBudgets == [.milliseconds(600), .milliseconds(600)])
-            #expect(outcome == .filesReplaced(shrunk: 2, of: 2, before: 2 * Fixture.compressible.count, after: 60))
+            #expect(outcome == .filesReplaced(shrunk: 2, files: 2, before: 2 * Fixture.compressible.count, after: 60))
         }
     }
 
@@ -473,5 +528,32 @@ import Testing
             #expect(outcome == .clipboardChanged)
             #expect(!copies.hasCopies)
         }
+    }
+}
+
+/// Answers the fast tier and the full search for `hdr` with `answer`, the same size as the
+/// original; shrinks every other image as the real engine does.
+struct HDRFileEngine: Engine {
+    let hdr: Data
+    let answer: OptimizeOutcome
+
+    func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+    ) async throws(EngineFailure) -> OptimizeOutcome {
+        image == hdr ? answer : try await LocalEngine().optimize(image, quality: quality, metadata: metadata, budget: budget)
+    }
+
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
+        image == hdr ? answer : try await LocalEngine().optimizeFast(image, metadata: metadata)
+    }
+
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> Data {
+        fatalError("not used")
+    }
+
+    func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
+        fatalError("not used")
     }
 }

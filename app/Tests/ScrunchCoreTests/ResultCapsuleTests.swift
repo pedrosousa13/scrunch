@@ -17,7 +17,7 @@ import Testing
 
     /// Several copied files (#73): how many were shrunk, of how many, and the bytes saved.
     @Test func severalShrunkFilesShowTheTotal() {
-        let capsule = ResultCapsule(.filesReplaced(shrunk: 3, of: 5, before: 4_800_000, after: 1_100_000))
+        let capsule = ResultCapsule(.filesReplaced(shrunk: 3, files: 5, before: 4_800_000, after: 1_100_000))
 
         #expect(capsule == .shrunkFiles(shrunk: 3, of: 5, saved: "3.7 MB"))
         #expect(capsule?.hasButtons == true)
@@ -146,7 +146,7 @@ import Testing
             #expect(await ResultCapsule.compare(outcome, in: history) == nil)
             for outcome: ClipboardOutcome in [
                 .unchanged(size: 512_000, reason: .alreadyOptimal), .skipped(.noImage), .hdrFlattened(size: 1),
-                .filesReplaced(shrunk: 2, of: 2, before: 2_000, after: 1_000),
+                .filesReplaced(shrunk: 2, files: 2, before: 2_000, after: 1_000),
             ] {
                 #expect(await ResultCapsule.compare(outcome, in: history) == nil, "\(outcome)")
             }

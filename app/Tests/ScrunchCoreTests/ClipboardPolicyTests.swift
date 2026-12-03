@@ -122,7 +122,7 @@ import Testing
 
     /// Several copied files (#73): a decision for each file, in order, from its type.
     static func decide(_ types: [String?]) -> CopiedFilesDecision {
-        ClipboardPolicy.decideFiles(types.map { ClipboardPolicy.decideFile(contentType: $0) })
+        ClipboardPolicy.decideCopiedFiles(types.map { ClipboardPolicy.decideFile(contentType: $0) })
     }
 
     @Test func severalImageFilesAreEachShrunk() {
