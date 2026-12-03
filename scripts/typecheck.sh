@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Lints the Rust workspace, type-checks the Swift package, including tests, and then checks the
-# width of the comment and doc lines this branch adds (scripts/check-line-width.sh). The width
-# check runs last, so a long comment does not hide the clippy or Swift results.
+# Lints the Rust workspace, builds its docs to catch broken intra-doc links, type-checks the Swift
+# package, including tests, and then checks the width of the comment and doc lines this branch
+# adds (scripts/check-line-width.sh). The width check runs last, so a long comment does not hide
+# the clippy, rustdoc or Swift results. Rustdoc covers private items too: most engine modules are
+# private, and their doc links would otherwise go unchecked.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --document-private-items
 scripts/build-engine.sh
 swift build --package-path app --build-tests
 scripts/check-line-width.sh
