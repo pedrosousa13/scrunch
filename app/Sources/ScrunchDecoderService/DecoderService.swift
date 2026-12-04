@@ -32,7 +32,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     ///     watchdog allows for no more. Tests raise both so a search outlasts any delay.
     ///   - onOverrun: called when a request runs past `watchdog`; exits the helper.
     ///   - search: the engine's search. Tests replace it to hold a search in the engine.
-    ///   - onIdle: called on `exitIfIdle` when no request is in flight; the helper's exits it.
+    ///   - onIdle: called on `exitIfIdle` when no request is in flight; the helper's exits.
     ///     The default does nothing, so a service in a test never exits the test process.
     public init(
         watchdog: Duration = DecoderHelper.watchdogTimeout,

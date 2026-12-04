@@ -655,8 +655,8 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
         listener.resume()
     }
 
-    func engine(clock: TestClock) -> XPCEngine {
-        XPCEngine(idleTimeout: .seconds(300), idleClock: clock) {
+    func engine(clock: TestClock, timeout: Duration = XPCEngine.defaultTimeout) -> XPCEngine {
+        XPCEngine(timeout: timeout, idleTimeout: .seconds(300), idleClock: clock) {
             NSXPCConnection(listenerEndpoint: self.listener.endpoint)
         }
     }
@@ -828,5 +828,47 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
         #expect(image.width == 1)
         #expect(helper.requestCount == 2)
         #expect(helper.requestsToTheExitingHelperCount == 0)
+    }
+
+    /// The last request timed out or was cancelled, and its helper answered it later: the
+    /// helper is free again, so it is asked to exit five minutes after that answer.
+    @Test(arguments: [false, true])
+    func anIdleHelperIsAskedToExitAfterTheLastRequestFailed(cancelled: Bool) async throws {
+        let (helper, clock) = (IdleExitHelper(), TestClock())
+        let engine = helper.engine(clock: clock, timeout: cancelled ? .seconds(30) : .milliseconds(50))
+        helper.hold()
+        let request = Task { try await engine.decode(Fixture.minimal) }
+        try await XPCEngineTests.eventually { helper.requestCount == 1 }
+        if cancelled { request.cancel() }
+        await #expect(throws: cancelled ? EngineFailure.cancelled : EngineFailure.timedOut) {
+            try await request.value
+        }
+
+        helper.releaseHeld()
+        await clock.untilSomethingSleeps()
+        clock.advance(by: .seconds(300))
+        try await XPCEngineTests.eventually { helper.exitsAskedCount == 1 }
+    }
+
+    /// A helper that stays after the ask, because another engine's request reached it first,
+    /// is used again after `idleExitWait`, and asked again five minutes after the next answer.
+    @Test func aHelperThatStaysIsUsedAgainAndAskedAgain() async throws {
+        let (helper, clock) = (IdleExitHelper(), TestClock())
+        let engine = helper.engine(clock: clock)
+        _ = try await engine.decode(Fixture.minimal)
+        await clock.untilSomethingSleeps()
+        clock.advance(by: .seconds(300))
+        try await XPCEngineTests.eventually { helper.exitsAskedCount == 1 }
+
+        await clock.untilSomethingSleeps()
+        clock.advance(by: XPCEngine.idleExitWait)
+        // Sent to the helper that stayed, on the same connection.
+        let image = try await engine.decode(Fixture.minimal)
+        #expect(image.width == 1)
+        #expect(helper.requestsToTheExitingHelperCount == 1)
+
+        await clock.untilSomethingSleeps()
+        clock.advance(by: .seconds(300))
+        try await XPCEngineTests.eventually { helper.exitsAskedCount == 2 }
     }
 }

@@ -44,10 +44,14 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     /// Runs out `idleTimeout` after the last request was answered. The next answer replaces it,
     /// and it asks nothing while a request is in flight.
     private var idleCountdown: Task<Void, Never>?
+    /// Whether a helper launched for this engine may still run: false once its connection
+    /// dropped, so the engine never launches a helper only to ask it to exit.
+    private var helperMayRun = false
 
-    /// How long the next request waits for a helper asked to exit when idle. It exits at once
-    /// unless a request reached it first, from another engine; the request then goes ahead.
-    static let idleExitWait: Duration = .seconds(2)
+    /// How long, on the idle clock, the engine waits for a helper asked to exit when idle. It
+    /// exits at once unless a request from another engine reached it first; after this wait
+    /// the engine uses it again.
+    public static let idleExitWait: Duration = .seconds(2)
 
     /// Connects to the decoder helper embedded in the app.
     public convenience init(timeout: Duration = defaultTimeout, idleTimeout: Duration = DecoderHelper.idleTimeout) {
@@ -213,9 +217,11 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         let result = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 once.attach(continuation)
+                // Counted as answered before the caller resumes, so the idle countdown that the
+                // answer starts is already running when the caller sends its next request (#75).
                 let finish: Finish<T> = { [weak self] result in
-                    once.resume(result)
                     self?.answered(id)
+                    once.resume(result)
                 }
                 let proxy = connection.remoteObjectProxyWithErrorHandler { error in
                     finish(.failure(.helperFailed(error.localizedDescription)))
@@ -262,23 +268,21 @@ public final class XPCEngine: Engine, @unchecked Sendable {
                     unanswered[ObjectIdentifier(current), default: 0] += 1
                     return .ready(current)
                 }
-                let connection = makeConnection()
-                connection.remoteObjectInterface = NSXPCInterface(with: DecoderXPC.self)
-                // A crashed helper interrupts the connection; open a new one for the next request.
-                let id = ObjectIdentifier(connection)
-                connection.interruptionHandler = { [weak self] in self?.drop(id) }
-                connection.invalidationHandler = { [weak self] in self?.drop(id) }
-                connection.resume()
+                let connection = openConnection()
                 current = connection
-                unanswered[id] = 1
+                unanswered[ObjectIdentifier(connection)] = 1
                 return .ready(connection)
             }
             switch next {
             case let .ready(connection):
                 return connection
             case let .wait(stuck):
-                await stuck.idle.wait(until: stuck.deadline)
-                lock.withLock { waiting -= 1 }
+                await stuck.idle.wait(until: stuck.watchdogDeadline)
+                lock.withLock {
+                    waiting -= 1
+                    // For a request cancelled while it waited, so the helper still goes idle.
+                    startTheIdleCountdownIfIdle()
+                }
                 if Task.isCancelled { throw .cancelled }
                 let cleared = lock.withLock {
                     guard self.stuck?.idle === stuck.idle else { return false }
@@ -288,6 +292,19 @@ public final class XPCEngine: Engine, @unchecked Sendable {
                 if cleared { stuck.connection.invalidate() }
             }
         }
+    }
+
+    /// A new connection, which launches the helper if it is not running. Call under `lock`.
+    private func openConnection() -> NSXPCConnection {
+        let connection = makeConnection()
+        connection.remoteObjectInterface = NSXPCInterface(with: DecoderXPC.self)
+        // A crashed helper interrupts the connection; open a new one for the next request.
+        let id = ObjectIdentifier(connection)
+        connection.interruptionHandler = { [weak self] in self?.drop(id) }
+        connection.invalidationHandler = { [weak self] in self?.drop(id) }
+        connection.resume()
+        helperMayRun = true
+        return connection
     }
 
     /// The request on this connection timed out or was cancelled, so its helper may still be
@@ -300,7 +317,9 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         let replaced: Stuck? = lock.withLock {
             guard let current, ObjectIdentifier(current) == id, unanswered[id] != nil else { return nil }
             self.current = nil
-            defer { stuck = Stuck(connection: current, idle: Signal(), deadline: requestStart + helperWatchdog + .seconds(1)) }
+            defer {
+                stuck = Stuck(connection: current, idle: Signal(), watchdogDeadline: requestStart + helperWatchdog + .seconds(1))
+            }
             return stuck
         }
         // No connection opens while one is stuck, so there is none to replace; never leak one.
@@ -325,64 +344,104 @@ public final class XPCEngine: Engine, @unchecked Sendable {
 
     /// The helper answered a request on this connection, or the connection failed.
     private func answered(_ id: ObjectIdentifier) {
-        let idle: Signal? = lock.withLock {
+        let freed: Stuck? = lock.withLock {
             assert(unanswered[id] != nil, "a request was answered twice")
             unanswered[id, default: 1] -= 1
             guard unanswered[id] == 0 else { return nil }
             unanswered[id] = nil
-            if unanswered.isEmpty, waiting == 0, stuck == nil, current != nil {
-                idleCountdown?.cancel()
-                idleCountdown = Task { [weak self, idleClock, idleTimeout] in
-                    guard (try? await idleClock.sleep(for: idleTimeout)) != nil else { return }
-                    self?.askTheIdleHelperToExit()
-                }
+            // The stuck helper has answered every request on its connection: the next request
+            // goes ahead, on a new connection, as a cancelled search's last step may still hold
+            // this one (#42).
+            var freed: Stuck?
+            if let stuck, ObjectIdentifier(stuck.connection) == id {
+                self.stuck = nil
+                freed = stuck
             }
-            guard let stuck, ObjectIdentifier(stuck.connection) == id else { return nil }
-            return stuck.idle
+            startTheIdleCountdownIfIdle()
+            return freed
         }
-        idle?.fire()
+        freed?.idle.fire()
+        freed?.connection.invalidate()
+    }
+
+    /// Whether a helper may run and no request is in flight or waiting. Call under `lock`.
+    private var isIdle: Bool {
+        unanswered.isEmpty && waiting == 0 && stuck == nil && helperMayRun
+    }
+
+    /// Starts `idleTimeout` again when the engine is idle (#75). Call under `lock`.
+    private func startTheIdleCountdownIfIdle() {
+        guard isIdle else { return }
+        idleCountdown?.cancel()
+        idleCountdown = Task { [weak self, idleClock, idleTimeout] in
+            guard (try? await idleClock.sleep(for: idleTimeout)) != nil else { return }
+            self?.askTheIdleHelperToExit()
+        }
     }
 
     /// No request for `idleTimeout`: asks the helper to exit, and holds the next request until
-    /// it has, or for `idleExitWait` (#75).
+    /// it has, or until `idleExitWait` shows that it did not (#75).
     private func askTheIdleHelperToExit() {
-        let idle: NSXPCConnection? = lock.withLock {
+        let idle: Stuck? = lock.withLock {
             // A countdown replaced by a later one is cancelled under the lock, so only the
             // latest gets past this check.
-            guard !Task.isCancelled, unanswered.isEmpty, waiting == 0, stuck == nil, let current else {
-                return nil
-            }
-            self.current = nil
-            stuck = Stuck(connection: current, idle: Signal(), deadline: .now + Self.idleExitWait)
-            return current
+            guard !Task.isCancelled, isIdle else { return nil }
+            // With no connection, as after a timeout, a new one reaches the running helper.
+            let connection = current ?? openConnection()
+            current = nil
+            stuck = Stuck(connection: connection, idle: Signal(), watchdogDeadline: nil)
+            return stuck
         }
-        let helper = idle?.remoteObjectProxyWithErrorHandler { _ in } as? DecoderXPC
+        guard let idle else { return }
+        let helper = idle.connection.remoteObjectProxyWithErrorHandler { _ in } as? DecoderXPC
         helper?.exitIfIdle()
+        Task { [weak self, idleClock] in
+            try? await idleClock.sleep(for: Self.idleExitWait)
+            self?.useTheHelperThatStayed(idle)
+        }
+    }
+
+    /// The helper asked to exit is still there: a request reached it first. The engine uses
+    /// it again, and the countdown starts again.
+    private func useTheHelperThatStayed(_ idle: Stuck) {
+        let stayed = lock.withLock {
+            guard stuck?.idle === idle.idle else { return false }
+            stuck = nil
+            current = idle.connection
+            startTheIdleCountdownIfIdle()
+            return true
+        }
+        if stayed { idle.idle.fire() }
     }
 
     /// Stops using the connection with this identity: its helper exited or it failed.
     private func drop(_ id: ObjectIdentifier) {
-        let dropped: NSXPCConnection? = lock.withLock {
+        let (dropped, idle): (NSXPCConnection?, Signal?) = lock.withLock {
             if let stuck, ObjectIdentifier(stuck.connection) == id {
-                stuck.idle.fire()
-                return nil
+                self.stuck = nil
+                helperMayRun = false
+                return (stuck.connection, stuck.idle)
             }
-            guard let current, ObjectIdentifier(current) == id else { return nil }
+            guard let current, ObjectIdentifier(current) == id else { return (nil, nil) }
             self.current = nil
-            return current
+            helperMayRun = false
+            return (current, nil)
         }
+        idle?.fire()
         dropped?.invalidate()
     }
 }
 
-/// A connection whose helper may still be busy with a request that timed out or was cancelled,
-/// or whose helper was asked to exit when idle.
+/// A connection that requests must not use yet: its helper may still be busy with a request
+/// that timed out or was cancelled, or it was asked to exit when idle (#75).
 private struct Stuck: @unchecked Sendable {
     let connection: NSXPCConnection
-    /// Fires when the helper exits or has answered every request on the connection.
+    /// Fires when the helper exits, has answered every request on the connection, or (asked to
+    /// exit) stayed past `XPCEngine.idleExitWait`.
     let idle: Signal
-    /// When the helper's watchdog should have ended it.
-    let deadline: ContinuousClock.Instant
+    /// For a busy helper, when its watchdog should have ended it: requests wait no longer.
+    /// Nil for a helper asked to exit, whose wait the idle clock times.
+    let watchdogDeadline: ContinuousClock.Instant?
 }
 
 /// Resumes a continuation once with the first result it gets; later results are ignored.
@@ -435,9 +494,10 @@ private final class Signal: @unchecked Sendable {
         woken.forEach { $0.resume() }
     }
 
-    func wait(until deadline: ContinuousClock.Instant) async {
-        let remaining = deadline - .now
-        guard remaining > .zero else { return }
+    /// Waits until the signal fires, or `deadline` passes when there is one.
+    func wait(until deadline: ContinuousClock.Instant?) async {
+        let remaining = deadline.map { $0 - .now }
+        if let remaining, remaining <= .zero { return }
         let waiter = lock.withLock {
             defer { nextWaiter += 1 }
             return nextWaiter
@@ -450,6 +510,7 @@ private final class Signal: @unchecked Sendable {
                     return true
                 }
                 guard waiting else { return continuation.resume() }
+                guard let remaining else { return }
                 DispatchQueue.global().asyncAfter(deadline: .now() + remaining.timeInterval) { [weak self] in
                     self?.fire()
                 }
