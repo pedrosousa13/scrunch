@@ -44,6 +44,8 @@ private struct MenuBarLabel: View {
     var body: some View {
         Image(nsImage: MenuBarGlyph.image(model.glyphAppearance, increaseContrast: increaseContrast))
             .accessibilityLabel("Scrunch")
+            // The icon's window exists once the label shows: register it for file drops (#103).
+            .onAppear { Task { @MainActor in model.acceptDrops() } }
             .onReceive(
                 NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
             ) { _ in
@@ -244,8 +246,15 @@ final class AppModel {
     @ObservationIgnored private let copies = ShrunkCopyStore(directory: ShrunkCopyStore.defaultDirectory)
     /// The backups of user files Scrunch writes over (#105), pruned with History.
     @ObservationIgnored private let backups = BackupStore(directory: BackupStore.defaultDirectory)
-    /// The last run, when it wrote over a user file (#105): the capsule's Undo restores that file.
-    @ObservationIgnored private var lastUserFileRun: HistoryStore.UserFileRun?
+    /// The last run's user files it wrote over (#105), every file of a drop (#103): the
+    /// capsule's Undo restores them. Empty after a clipboard run.
+    @ObservationIgnored private var lastUserFileRuns: [HistoryStore.UserFileRun] = []
+    /// Shrinks files dropped on the menu bar icon in place, one drop after another (#103).
+    @ObservationIgnored private lazy var drops = DroppedFileShrinker(engine: engine, backups: backups, history: history)
+    /// The drag destination on the menu bar icon.
+    @ObservationIgnored private lazy var statusItemDrop = StatusItemDrop { [weak self] in self?.shrinkDroppedFiles($0) }
+    /// Drops queued or running: the glyph fills while any is, as during a clipboard run.
+    @ObservationIgnored private var dropsInProgress = 0
     /// While a shrunk copy is on disk, checks the change count, even with automatic mode paused,
     /// so the copy is deleted soon after the clipboard changes to something that does not refer
     /// to it. Reads only a clipboard that Scrunch wrote (`ShrunkCopyStore.prune(on:)`).
@@ -541,27 +550,51 @@ final class AppModel {
         }
     }
 
+    /// Makes the menu bar icon accept file drags (#103).
+    func acceptDrops() {
+        statusItemDrop.attach()
+    }
+
+    /// Files dropped on the menu bar icon: queued behind any earlier drop, at the current preset
+    /// and metadata policy. Paused automatic mode does not stop a drop: it is the user's own
+    /// action. Returns at once; the engine and the file writes run off the main actor.
+    private func shrinkDroppedFiles(_ urls: [URL]) {
+        if dropsInProgress == 0 && !gate.isRunning { runStarted() }
+        dropsInProgress += 1
+        let run = drops.enqueue(urls, quality: quality, metadata: settings.metadata)
+        Task { [weak self] in
+            let result = await run.value
+            guard let self else { return }
+            dropsInProgress -= 1
+            finish(result.outcome, userFileRuns: result.userFileRuns)
+            if dropsInProgress == 0 && !gate.isRunning { runEnded() }
+        }
+    }
+
     /// A run from the hotkey or automatic mode started: the glyph fills, and a slow run shows
-    /// Shrinking.
+    /// Shrinking. Already filling during a drop.
     private func runStarted() {
+        guard dropsInProgress == 0 else { return }
         if icons.showsMenuBarIcon {
             glyphFill.start { [weak self] in self?.glyphFillFraction = $0 }
         }
         capsule.runStarted()
     }
 
-    /// The run is over, whatever its end: cancelled, a quiet skip, or after `finish`.
+    /// The run is over, whatever its end: cancelled, a quiet skip, or after `finish`. The glyph
+    /// keeps filling while a drop runs.
     private func runEnded() {
+        guard dropsInProgress == 0 else { return }
         glyphFill.stop()
         glyphFillFraction = 0
         capsule.runEnded()
     }
 
-    /// A run from the hotkey or automatic mode ended: show it, count it, and offer Restore.
-    /// `userFileRun` is set when the run wrote over a user file (#103, #108, #109).
-    private func finish(_ outcome: ClipboardOutcome, userFileRun: HistoryStore.UserFileRun? = nil) {
+    /// A run from the hotkey, automatic mode or a drop ended: show it, count it, and offer
+    /// Restore. `userFileRuns` are the user files the run wrote over (#103, #108, #109).
+    private func finish(_ outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun] = []) {
         lastOutcome = outcome
-        lastUserFileRun = userFileRun
+        lastUserFileRuns = userFileRuns
         statistics.record(outcome)
         imagesOptimized = statistics.imagesOptimized
         bytesSaved = statistics.bytesSaved
@@ -617,10 +650,10 @@ final class AppModel {
     /// After a newer copy nothing is written and no capsule shows; the row is disabled.
     func restoreOriginal() {
         capsule.hide()
-        let run = lastUserFileRun
-        lastUserFileRun = nil
+        let runs = lastUserFileRuns
+        lastUserFileRuns = []
         Task { [original] in
-            let result = await history.undo(run, to: pasteboard) { await original.restore() }
+            let result = await history.undo(runs, to: pasteboard) { await original.restore() }
             canRestore = false
             if result == .restored || result.putsNewFile { lastOutcome = nil }
             if result.putsNewFile { pruneCopies() }
