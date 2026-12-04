@@ -707,6 +707,18 @@ struct MenuView: View {
         // The window-style MenuBarExtra panel is already glass on macOS 26; rows add none (#16).
         // Rows sit flush, as native menu items do; only separators add space.
         VStack(alignment: .leading, spacing: 0) {
+            // The name, only to carry the beta badge (#80). From 1.0 the menu has no name row.
+            if BetaBadge.isShown {
+                HStack(spacing: 6) {
+                    Text("Scrunch")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    BetaBadge()
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                .accessibilityElement(children: .combine)
+            }
             row(
                 "Optimize Clipboard",
                 shortcut: model.hotkey.isRegistered ? model.hotkey.shortcut.displayString : ""
