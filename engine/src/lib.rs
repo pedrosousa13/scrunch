@@ -35,13 +35,15 @@ pub use convert::convert;
 #[doc(hidden)]
 pub use png_search::{compressions_running, palette_trial};
 
-/// The SSIMULACRA2 score [`Quality::Balanced`] must reach: no visible difference on screenshots, per the #29 calibration.
-pub const BALANCED_SCORE: f64 = 85.0;
+/// The SSIMULACRA2 score [`Quality::Balanced`] must reach: the middle of the competitors' default
+/// scores (78.2 to 82.0, #92), below the #29 calibration's 85.
+pub const BALANCED_SCORE: f64 = 80.0;
 /// The SSIMULACRA2 score [`Quality::Smallest`] must reach: small changes when zoomed in.
 pub const SMALLEST_SCORE: f64 = 70.0;
 
 /// How far the engine may change the pixels. Lossy output must score at least the target on
-/// SSIMULACRA2 (100 = identical, 85 = no visible difference on screenshots, 70 = small changes when zoomed in).
+/// SSIMULACRA2 (100 = identical, 85 = no visible difference on screenshots, 80 = Balanced,
+/// 70 = small changes when zoomed in).
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
 pub enum Quality {
     /// Pixel-identical output.

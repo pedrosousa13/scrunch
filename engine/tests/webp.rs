@@ -3,7 +3,7 @@
 mod common;
 
 use common::{decode_rgb, fixture, is_webp, ssimulacra2, to_png_with_imageio};
-use scrunch_engine::{EngineError, ImageFormat, OptimizeOptions, Quality, convert};
+use scrunch_engine::{BALANCED_SCORE, EngineError, ImageFormat, OptimizeOptions, Quality, convert};
 
 fn options(quality: Quality) -> OptimizeOptions {
     OptimizeOptions {
@@ -42,7 +42,7 @@ fn a_graphic_becomes_a_lossless_webp_with_the_same_pixels() {
 #[test]
 fn a_photo_becomes_a_lossy_webp_that_meets_the_quality_target() {
     for (name, quality, target) in [
-        ("photo.png", Quality::Balanced, 85.0),
+        ("photo.png", Quality::Balanced, BALANCED_SCORE),
         ("photo-12mp.jpg", Quality::Smallest, 70.0),
     ] {
         let input = fixture(name);

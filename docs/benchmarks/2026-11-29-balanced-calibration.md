@@ -10,6 +10,9 @@ At 85, all 10 go lossy: 415 KB in total, 38% of lossless, and less than half of 
 
 Recommendation: set Balanced to **85**. The maintainer confirmed (option A) and `BALANCED_SCORE` is now 85.
 
+Since #92, Balanced is **80**, to match the competitors' default quality. See
+[Rerun at 80](#rerun-at-80-92).
+
 JPEG is not a good fit for these screenshots. At every target, the smallest JPEG that passes is 1.5 to 3.5 times bigger than the PNG the search picks at the same target. At 90, no JPEG quality passes on any fixture. JPEG output matters only when the paste target asks for JPEG (#7).
 
 ## Rerun with libimagequant (#31)
@@ -38,6 +41,39 @@ What the PNG search writes at each threshold with libimagequant: size, % of loss
 | **All 10** | **1095.8 KB** | **611.9 KB (56%)** | **409.3 KB (37%)** | **377.9 KB (34%)** | **320.1 KB (29%)** |
 
 The JPEG rows do not change. The comparison with quantette, fixture by fixture, is in [2026-11-29-libimagequant.md](2026-11-29-libimagequant.md). The sections below are the original run, with quantette.
+
+## Rerun at 80 (#92)
+
+Balanced moved from 85 to 80 (#92): the competitors' default settings scored 78.2 to 82.0 on the
+engine fixtures ([2026-11-28.md](2026-11-28.md)), and 80 is the middle of that range. This
+benchmark ran again on the same Mac, same fixtures and same method, at commit `a7ca2af` (the
+search now keeps the smaller of the libimagequant and quantette outputs, so some rows match the
+quantette run and some the libimagequant run).
+
+- **At 85 (Balanced before #92):** 392.8 KB in total (36% of lossless). The outputs score 85.3 to
+  88.2.
+- **At 80 (Balanced now):** 354.4 KB (32%), 38.4 KB or 9.8% less than at 85. The outputs score
+  80.7 to 85.7. Three fixtures write the same file as at 85 (`settings@1x`, `chart@1x`,
+  `article@1x`); the largest gain is `dark@1x` (30.3 to 22.4 KB).
+- **70 (Smallest) stays distinct:** 317.3 KB (29%), 10% less than at 80.
+- At 90, 9 of 10 go lossy (`code@2x` stays lossless): 588.6 KB (54%).
+
+| Fixture | Lossless | Target 90 | Target 85 | Target 80 (Balanced) | Target 70 (Smallest) |
+|---|---:|---:|---:|---:|---:|
+| `settings@1x.png` | 45.6 KB | 17.7 KB (39%), 91.1 | 13.9 KB (31%), 85.3 | 13.9 KB (30%), 83.7 | 11.3 KB (25%), 74.1 |
+| `settings@2x.png` | 125.1 KB | 58.7 KB (47%), 90.4 | 42.5 KB (34%), 86.3 | 36.3 KB (29%), 83.1 | 28.9 KB (23%), 72.0 |
+| `code@1x.png` | 93.0 KB | 34.4 KB (37%), 90.9 | 29.6 KB (32%), 86.9 | 26.2 KB (28%), 81.4 | 22.9 KB (25%), 71.1 |
+| `code@2x.png` | 205.7 KB | 205.7 KB (100%), lossless | 77.9 KB (38%), 86.2 | 68.8 KB (33%), 80.7 | 63.8 KB (31%), 74.7 |
+| `chart@1x.png` | 48.0 KB | 15.4 KB (32%), 91.0 | 11.7 KB (24%), 85.3 | 11.7 KB (24%), 85.3 | 9.9 KB (21%), 72.0 |
+| `chart@2x.png` | 123.9 KB | 58.4 KB (47%), 90.2 | 38.4 KB (31%), 88.2 | 37.0 KB (30%), 81.4 | 29.3 KB (24%), 77.7 |
+| `article@1x.png` | 62.2 KB | 25.6 KB (41%), 92.0 | 20.6 KB (33%), 85.7 | 20.6 KB (33%), 85.7 | 18.1 KB (29%), 71.2 |
+| `article@2x.png` | 130.0 KB | 60.5 KB (47%), 90.5 | 51.3 KB (39%), 87.7 | 46.7 KB (36%), 83.3 | 44.7 KB (34%), 77.5 |
+| `dark@1x.png` | 80.5 KB | 33.4 KB (42%), 92.1 | 30.3 KB (38%), 87.6 | 22.4 KB (28%), 83.1 | 22.4 KB (28%), 83.1 |
+| `dark@2x.png` | 181.0 KB | 78.8 KB (44%), 90.1 | 76.6 KB (42%), 88.0 | 70.8 KB (39%), 83.7 | 66.0 KB (36%), 72.4 |
+| **All 10** | **1095.0 KB** | **588.6 KB (54%)** | **392.8 KB (36%)** | **354.4 KB (32%)** | **317.3 KB (29%)** |
+
+These are the engine's scores, not a visual check. The side-by-side check of the 80 outputs is
+still to do, in manual acceptance (#14).
 
 ## Setup
 
