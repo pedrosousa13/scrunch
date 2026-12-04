@@ -139,10 +139,24 @@ import Testing
         #expect(changes.contents == [.restored])
     }
 
-    @Test func withTheCapsuleOffARestoreShowsNothing() {
+    /// A restore is the user's own action (#87): its capsule shows with "Show result capsule" off,
+    /// which covers only shrink results.
+    @Test(arguments: [ResultCapsule.restored, .originalMissing])
+    func withTheCapsuleOffARestoreStillShows(_ content: ResultCapsule) {
         let (model, changes) = makeModel(isEnabled: false)
 
-        model.show(.originalMissing)
+        model.show(content)
+
+        #expect(model.shown?.content == content)
+        #expect(changes.contents == [content])
+    }
+
+    /// The clipboard changed while a restore wrote (#79): no capsule, with the setting on or off.
+    @Test(arguments: [true, false])
+    func aRestoreThatFoundTheClipboardChangedShowsNothing(isEnabled: Bool) {
+        let (model, changes) = makeModel(isEnabled: isEnabled)
+
+        if let content = ResultCapsule(HistoryStore.RestoreResult.clipboardChanged) { model.show(content) }
 
         #expect(model.shown == nil)
         #expect(changes.contents.isEmpty)
