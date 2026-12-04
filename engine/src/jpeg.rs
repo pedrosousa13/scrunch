@@ -353,7 +353,7 @@ mod tests {
 
     /// Lossy output keeps the smaller of the rewrite and the search's output. On the photo, 85
     /// is a target where the search only passes at outputs larger than the rewrite, so the
-    /// rewrite wins; at Balanced and Smallest the search finds a smaller one.
+    /// rewrite wins; at Smallest the search finds a smaller one.
     #[test]
     fn a_target_of_85_keeps_the_rewrite_and_smallest_beats_it() {
         let _lock = hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner());
