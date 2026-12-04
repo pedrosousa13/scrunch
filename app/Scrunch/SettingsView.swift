@@ -116,7 +116,10 @@ struct GeneralPane: View {
                     Text("Shrink copied image files")
                     Text("A copied PNG or JPEG file is shrunk into a new copy. The original file stays as it is.")
                 }
-                Toggle("Show result capsule", isOn: $model.showResultCapsule)
+                Toggle(isOn: $model.showResultCapsule) {
+                    Text("Show result capsule")
+                    Text("Shows the result of each shrink. Restore Original always says what it did.")
+                }
                 Toggle(isOn: icon(\.showInMenuBar)) {
                     Text("Show in menu bar")
                     Text("When the icon is hidden, open Scrunch again to see Settings.")
