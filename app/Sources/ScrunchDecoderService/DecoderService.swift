@@ -10,8 +10,9 @@ import Synchronization
 /// helper exit: XPC runs one helper process per app, so stuck work would otherwise keep running
 /// and slow every later request. The app's next request relaunches the helper.
 ///
-/// When the last request in flight ends, the helper asks malloc to return its freed memory to
-/// the OS, so it does not hold hundreds of MB while Scrunch sits idle in the menu bar (#75).
+/// After `DecoderHelper.idleTimeout` with no request, the helper exits, so it does not hold
+/// hundreds of MB while Scrunch sits idle in the menu bar (#75). The app's next request
+/// relaunches it.
 public final class DecoderService: NSObject, DecoderXPC, Sendable {
     private let watchdog: Duration
     private let budgetLimit: Duration
@@ -31,27 +32,33 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     ///     watchdog allows for no more. Tests raise both so a search outlasts any delay.
     ///   - onOverrun: called when a request runs past `watchdog`; exits the helper.
     ///   - search: the engine's search. Tests replace it to hold a search in the engine.
-    ///   - relieveMemory: called each time the last request in flight ends; returns freed
-    ///     memory to the OS. Tests replace it to count the calls.
+    ///   - idleTimeout: how long the helper waits with no request before `onIdle`.
+    ///   - idleClock: times `idleTimeout`. Tests pass a clock they move themselves.
+    ///   - onIdle: called when `idleTimeout` passes with no request. The helper passes
+    ///     `exitWhenIdle`; the default does nothing, so a service in a test never exits it.
     public init(
         watchdog: Duration = DecoderHelper.watchdogTimeout,
         budgetLimit: Duration = DecoderHelper.optimizerBudget,
         onOverrun: @escaping @Sendable () -> Void = { _exit(EXIT_FAILURE) },
         search: @escaping Search = { try optimizeCancellable(input: $0, options: $1, cancellation: $2) },
-        relieveMemory: @escaping @Sendable () -> Void = DecoderService.returnFreedMemory
+        idleTimeout: Duration = DecoderHelper.idleTimeout,
+        idleClock: any Clock<Duration> = ContinuousClock(),
+        onIdle: @escaping @Sendable () -> Void = {}
     ) {
         self.watchdog = watchdog
         self.budgetLimit = budgetLimit
         self.onOverrun = onOverrun
         self.search = search
-        self.idle = IdleTracker(onIdle: relieveMemory)
+        self.idle = IdleTracker(timeout: idleTimeout, clock: idleClock, onIdle: onIdle)
     }
 
-    /// Asks every malloc zone to return the pages it holds free to the OS. The engine allocates
-    /// through the system malloc, which keeps freed pages for reuse; after a run they are most
-    /// of the helper's footprint. On macOS 27.2.1 the call returned no pages (#75).
-    public static func returnFreedMemory() {
-        malloc_zone_pressure_relief(nil, 0)
+    /// Exits the helper with success. XPC has no call that asks for an idle service to be
+    /// stopped (transactions are deprecated, and the system stops a clean service only under
+    /// memory pressure), and an XPC service may exit whenever it has no work: the app's
+    /// connection is interrupted, and its next request launches the helper again. This runs
+    /// while the idle tracker holds its lock, so no request starts in the helper meanwhile.
+    public static func exitWhenIdle() {
+        exit(EXIT_SUCCESS)
     }
 
     /// Sets up a connection accepted by the helper's listener to serve `exported`.
@@ -199,6 +206,13 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     public func compressionsRunningForTesting(reply: @escaping @Sendable (Int) -> Void) {
         reply(Int(compressionsRunning()))
     }
+
+    public func setIdleTimeoutForTesting(milliseconds: Int, reply: @escaping @Sendable () -> Void) {
+        watched {
+            idle.timeout = .milliseconds(milliseconds)
+            reply()
+        }
+    }
     #endif
 
     /// Runs `work` on the calling thread, calling `onOverrun` if it is still running after
@@ -225,24 +239,53 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 }
 
-/// Counts the requests in flight, and calls `onIdle` each time the last one ends (#75). A
-/// request ends after its reply went out, so `onIdle` never delays a reply.
+/// Counts the requests in flight, and calls `onIdle` once `timeout` has passed since the last
+/// one ended (#75). Each request stops the countdown; it starts again when no request is left.
 private final class IdleTracker: Sendable {
-    private let running = Mutex(0)
+    private struct State {
+        var running = 0
+        var timeout: Duration
+        var countdown: Task<Void, Never>?
+    }
+
+    private let state: Mutex<State>
+    private let clock: any Clock<Duration>
     private let onIdle: @Sendable () -> Void
 
-    init(onIdle: @escaping @Sendable () -> Void) {
+    init(timeout: Duration, clock: any Clock<Duration>, onIdle: @escaping @Sendable () -> Void) {
+        state = Mutex(State(timeout: timeout))
+        self.clock = clock
         self.onIdle = onIdle
     }
 
+    /// The wait for the countdowns that start from now on.
+    var timeout: Duration {
+        get { state.withLock { $0.timeout } }
+        set { state.withLock { $0.timeout = newValue } }
+    }
+
     func run(_ work: () -> Void) {
-        running.withLock { $0 += 1 }
-        work()
-        let last = running.withLock {
-            $0 -= 1
-            return $0 == 0
+        state.withLock {
+            $0.running += 1
+            $0.countdown?.cancel()
+            $0.countdown = nil
         }
-        if last { onIdle() }
+        work()
+        state.withLock {
+            $0.running -= 1
+            if $0.running == 0 { $0.countdown = countdown($0.timeout) }
+        }
+    }
+
+    private func countdown(_ timeout: Duration) -> Task<Void, Never> {
+        Task { [clock] in
+            guard (try? await clock.sleep(for: timeout)) != nil else { return }
+            // A request that starts cancels this task under the lock, so a cancelled task
+            // never calls `onIdle`.
+            state.withLock { _ in
+                if !Task.isCancelled { onIdle() }
+            }
+        }
     }
 }
 
@@ -376,7 +419,7 @@ extension QualityPreset {
 /// The helper's `NSXPCListener.service()` delegate. Every connection shares one service, so
 /// `cancelOptimize` on one connection reaches a search running for another (#28).
 public final class DecoderListenerDelegate: NSObject, NSXPCListenerDelegate {
-    private let service = DecoderService()
+    private let service = DecoderService(onIdle: DecoderService.exitWhenIdle)
 
     public func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
         DecoderService.configure(connection, exporting: service)

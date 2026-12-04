@@ -4,9 +4,10 @@ import ScrunchDecoderProtocol
 /// `Engine` backed by the decoder helper, an XPC service with its own App Sandbox and no file
 /// or network entitlements.
 ///
-/// One connection is kept open between requests, so the helper stays warm. When the helper
-/// crashes, or its connection is interrupted or invalidated, the request in flight fails and
-/// the next request opens a new connection, which relaunches the helper.
+/// One connection is kept open between requests, so the helper stays warm, until it exits after
+/// `DecoderHelper.idleTimeout` with no request (#75). When the helper exits or crashes, or its
+/// connection is interrupted or invalidated, the request in flight fails and the next request
+/// opens a new connection, which relaunches the helper.
 ///
 /// macOS gives XPC services no reliable hard memory limit. Instead the engine rejects images
 /// over `MAX_PIXELS` or `MAX_DIMENSION` before it allocates their pixels, every request here
@@ -168,6 +169,14 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     public func helperCompressionsRunningForTesting() async throws(EngineFailure) -> Int {
         try await call { helper, finish in
             helper.compressionsRunningForTesting { finish(.success($0)) }
+        }
+    }
+
+    /// Makes the helper exit once `timeout` passes with no request, from this request on.
+    public func setHelperIdleTimeoutForTesting(_ timeout: Duration) async throws(EngineFailure) {
+        let milliseconds = Int(timeout / .milliseconds(1))
+        try await call { helper, finish in
+            helper.setIdleTimeoutForTesting(milliseconds: milliseconds) { finish(.success(())) }
         }
     }
     #endif

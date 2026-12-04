@@ -240,7 +240,7 @@ import Testing
     }
 
     /// Calls `request` on a background thread and returns once the service's call has
-    /// returned: by then a request has ended, and any memory relief it led to has run (#75).
+    /// returned: by then the request has ended, and the idle countdown has started (#75).
     static func untilReturned(_ request: @escaping @Sendable () -> Void) async {
         await withCheckedContinuation { done in
             DispatchQueue.global().async {
@@ -250,59 +250,118 @@ import Testing
         }
     }
 
-    /// Each kind of request returns freed memory to the OS when it ends with no other request
-    /// in flight (#75).
-    @Test(arguments: ["optimize", "optimizeFast", "convert", "decode"])
-    func aRequestReturnsFreedMemoryWhenItEnds(_ kind: String) async {
-        let reliefs = Overruns()
-        let engine = HeldEngine()
-        let service = DecoderService(watchdog: .seconds(60), search: engine.search, relieveMemory: reliefs.record)
-        let image = Fixture.minimal
-        await Self.untilReturned {
-            switch kind {
-            case "optimize":
+    /// A service whose idle exit, after five minutes on `clock`, the test counts in `exits`.
+    static func idleService(_ clock: TestClock, _ exits: Overruns, over engine: HeldEngine = HeldEngine())
+        -> DecoderService
+    {
+        DecoderService(
+            watchdog: .seconds(60), search: engine.search, idleTimeout: .seconds(300), idleClock: clock,
+            onIdle: exits.record)
+    }
+
+    static func decode(on service: DecoderService) async {
+        await untilReturned { service.decode(Fixture.minimal) { _, _, _, _ in } }
+    }
+
+    /// Starts a search that `engine` holds, and returns once it is in the engine.
+    static func heldSearch(_ image: Data, engine: HeldEngine, on service: DecoderService) async throws
+        -> Task<Void, Never>
+    {
+        engine.hold(image)
+        let search = Task {
+            await untilReturned {
                 service.optimize(
                     image, id: UUID(), quality: QualityPreset.balanced.rawValue, budgetMilliseconds: 1000,
                     removeLocation: true, keepOtherMetadata: false
                 ) { _, _, _, _ in }
-            case "optimizeFast":
-                service.optimizeFast(image, removeLocation: true, keepOtherMetadata: false) { _, _, _, _ in }
-            case "convert":
-                service.convert(
-                    image, format: ImageType.jpeg.rawValue, quality: QualityPreset.balanced.rawValue,
-                    removeLocation: true, keepOtherMetadata: false
-                ) { _, _ in }
-            default:
-                service.decode(image) { _, _, _, _ in }
             }
         }
-        #expect(reliefs.value == 1)
+        try #require(try await engine.untilEntered(image))
+        return search
     }
 
-    /// While a search is in the engine, a decode that ends leaves the memory alone: the
-    /// search still uses it. Memory goes back once, when the search ends too (#75).
-    @Test func freedMemoryGoesBackOnlyWhenTheLastOverlappingRequestEnds() async throws {
-        let reliefs = Overruns()
-        let engine = HeldEngine()
-        let service = DecoderService(watchdog: .seconds(60), search: engine.search, relieveMemory: reliefs.record)
-        let held = Self.image("held")
-        engine.hold(held)
-        let search = Task {
-            await Self.untilReturned {
-                service.optimize(
-                    held, id: UUID(), quality: QualityPreset.balanced.rawValue, budgetMilliseconds: 1000,
-                    removeLocation: true, keepOtherMetadata: false
-                ) { _, _, _, _ in }
-            }
+    /// Waits until the helper has exited `count` times, for up to 10 s. False if it did not.
+    static func untilExited(_ exits: Overruns, count: Int = 1) async throws -> Bool {
+        let giveUp = ContinuousClock.now + .seconds(10)
+        while exits.value < count {
+            guard ContinuousClock.now < giveUp else { return false }
+            try await Task.sleep(for: .milliseconds(5))
         }
-        try #require(try await engine.untilEntered(held))
+        return true
+    }
 
-        await Self.untilReturned { service.decode(Fixture.minimal) { _, _, _, _ in } }
-        #expect(reliefs.value == 0)
+    /// Gives a countdown that should not fire a moment to fire anyway, so a wrong exit shows.
+    static func settle() async throws { try await Task.sleep(for: .milliseconds(50)) }
+
+    @Test func theHelperExitsFiveMinutesAfterTheLastRequestEnds() async throws {
+        let (clock, exits) = (TestClock(), Overruns())
+        let service = Self.idleService(clock, exits)
+        await Self.decode(on: service)
+        await clock.untilSomethingSleeps()
+
+        clock.advance(by: .seconds(299))
+        try await Self.settle()
+        #expect(exits.value == 0)
+
+        clock.advance(by: .seconds(1))
+        #expect(try await Self.untilExited(exits))
+    }
+
+    @Test func theHelperDoesNotExitWhileARequestIsInFlight() async throws {
+        let (clock, exits, engine) = (TestClock(), Overruns(), HeldEngine())
+        let service = Self.idleService(clock, exits, over: engine)
+        let held = Self.image("held")
+        let search = try await Self.heldSearch(held, engine: engine, on: service)
+
+        clock.advance(by: .seconds(600))
+        try await Self.settle()
+        #expect(exits.value == 0)
 
         engine.release(held)
         await search.value
-        #expect(reliefs.value == 1)
+        await clock.untilSomethingSleeps()
+        clock.advance(by: .seconds(300))
+        #expect(try await Self.untilExited(exits))
+    }
+
+    /// A request four minutes in starts the five minutes again from its end.
+    @Test func aRequestBeforeTheTimeoutStartsTheCountdownAgain() async throws {
+        let (clock, exits) = (TestClock(), Overruns())
+        let service = Self.idleService(clock, exits)
+        await Self.decode(on: service)
+        await clock.untilSomethingSleeps()
+        clock.advance(by: .seconds(240))
+
+        await Self.decode(on: service)
+        await clock.untilSomethingSleeps()
+        clock.advance(by: .seconds(240))
+        try await Self.settle()
+        #expect(exits.value == 0)
+
+        clock.advance(by: .seconds(60))
+        #expect(try await Self.untilExited(exits))
+        try await Self.settle()
+        #expect(exits.value == 1)
+    }
+
+    /// A decode that ends while a search is still in the engine starts no countdown; the
+    /// search's end does.
+    @Test func overlappingRequestsStartTheCountdownOnlyWhenTheLastOneEnds() async throws {
+        let (clock, exits, engine) = (TestClock(), Overruns(), HeldEngine())
+        let service = Self.idleService(clock, exits, over: engine)
+        let held = Self.image("held")
+        let search = try await Self.heldSearch(held, engine: engine, on: service)
+
+        await Self.decode(on: service)
+        clock.advance(by: .seconds(600))
+        try await Self.settle()
+        #expect(exits.value == 0)
+
+        engine.release(held)
+        await search.value
+        await clock.untilSomethingSleeps()
+        clock.advance(by: .seconds(300))
+        #expect(try await Self.untilExited(exits))
     }
 }
 

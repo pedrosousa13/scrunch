@@ -154,6 +154,7 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
     func processIDForTesting(reply: @escaping @Sendable (Int32) -> Void) {}
     func stallsInProgressForTesting(reply: @escaping @Sendable (Int) -> Void) {}
     func compressionsRunningForTesting(reply: @escaping @Sendable (Int) -> Void) {}
+    func setIdleTimeoutForTesting(milliseconds: Int, reply: @escaping @Sendable () -> Void) {}
     #endif
 }
 
@@ -491,6 +492,7 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     func processIDForTesting(reply: @escaping @Sendable (Int32) -> Void) {}
     func stallsInProgressForTesting(reply: @escaping @Sendable (Int) -> Void) {}
     func compressionsRunningForTesting(reply: @escaping @Sendable (Int) -> Void) {}
+    func setIdleTimeoutForTesting(milliseconds: Int, reply: @escaping @Sendable () -> Void) {}
     #endif
 }
 
@@ -594,6 +596,7 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
     func processIDForTesting(reply: @escaping @Sendable (Int32) -> Void) {}
     func stallsInProgressForTesting(reply: @escaping @Sendable (Int) -> Void) {}
     func compressionsRunningForTesting(reply: @escaping @Sendable (Int) -> Void) {}
+    func setIdleTimeoutForTesting(milliseconds: Int, reply: @escaping @Sendable () -> Void) {}
     #endif
 }
 
