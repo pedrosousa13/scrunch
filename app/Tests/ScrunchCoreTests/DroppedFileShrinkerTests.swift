@@ -1,0 +1,298 @@
+import Foundation
+import ScrunchCore
+import Synchronization
+import Testing
+
+/// Files dropped on the menu bar icon (#103): each PNG or JPEG shrinks in place, in the same
+/// file, after a backup of its original, and only when it gets smaller.
+@Suite struct DroppedFileShrinkerTests {
+    /// The backups and History in `folder/Store`, the dropped files in `folder`.
+    private struct Setup {
+        let folder: URL
+        let backups: BackupStore
+        let history: HistoryStore
+
+        init(_ folder: URL, retention: HistoryRetention = .sevenDays) {
+            self.folder = folder
+            backups = BackupStore(directory: folder.appending(path: "Store/Backups"))
+            history = HistoryStore(
+                directory: folder.appending(path: "Store/History"), limits: HistoryLimits(retention: retention, maximumSize: 500_000_000),
+                backups: backups, copies: ShrunkCopyStore(directory: folder.appending(path: "Store/Copies"))
+            )
+        }
+
+        func shrinker(
+            engine: any Engine = LocalEngine(), write: @escaping @Sendable (Data, URL) throws -> Void = DroppedFileShrinker.writeInPlace
+        ) -> DroppedFileShrinker {
+            DroppedFileShrinker(engine: engine, backups: backups, history: history, clock: TestClock(), write: write)
+        }
+
+        /// A file named `name` in the folder, holding `data`.
+        func file(_ name: String, _ data: Data) throws -> URL {
+            let file = folder.appending(path: name)
+            try data.write(to: file)
+            return file
+        }
+    }
+
+    private func drop(_ urls: [URL], on shrinker: DroppedFileShrinker) async -> DroppedFileShrinker.Result {
+        await shrinker.enqueue(urls, quality: .balanced, metadata: MetadataPolicy()).value
+    }
+
+    @Test func aSmallerResultOverwritesTheFileInPlaceAfterABackup() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let before = try #require(inode(of: file))
+            let backedUpAtWrite = Mutex<Data?>(nil)
+            let shrinker = setup.shrinker { data, url in
+                // The backup's original is on disk before the file is written.
+                let backup = folders(in: setup.backups.directory).first.map {
+                    setup.backups.directory.appending(path: $0).appending(path: "original")
+                }
+                backedUpAtWrite.withLock { $0 = backup.flatMap { try? Data(contentsOf: $0) } }
+                try DroppedFileShrinker.writeInPlace(data, into: url)
+            }
+
+            let result = await drop([file], on: shrinker)
+
+            let written = try Data(contentsOf: file)
+            #expect(written.count < Fixture.compressible.count)
+            #expect(written.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+            #expect(inode(of: file) == before)
+            #expect(backedUpAtWrite.withLock { $0 } == Fixture.compressible)
+            guard case let .replaced(beforeSize, afterSize, entry) = result.outcome else {
+                Issue.record("expected replaced, got \(result.outcome)")
+                return
+            }
+            #expect(beforeSize == Fixture.compressible.count)
+            #expect(afterSize == written.count)
+            #expect(entry != nil)
+            #expect(result.userFileRuns.count == 1)
+        }
+    }
+
+    @Test func aFileThatDoesNotGetSmallerKeepsItsBytesAndModificationDate() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Tiny.png", Fixture.minimal)
+            let date = Date(timeIntervalSince1970: 1_000_000_000)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path(percentEncoded: false))
+
+            let result = await drop([file], on: setup.shrinker())
+
+            #expect(result.outcome == .unchanged(size: Fixture.minimal.count, reason: .alreadyOptimal))
+            #expect(result.userFileRuns.isEmpty)
+            #expect(try Data(contentsOf: file) == Fixture.minimal)
+            let modified = try FileManager.default.attributesOfItem(atPath: file.path(percentEncoded: false))[.modificationDate] as? Date
+            #expect(modified == date)
+            #expect(folders(in: setup.backups.directory).isEmpty)
+        }
+    }
+
+    /// A folder, a non-image, an unsupported image and an unreadable file each give the skip
+    /// reason a copied file gets, and nothing is written.
+    @Test(arguments: [
+        ("folder", SkipReason.folder),
+        ("text", SkipReason.notImageFile),
+        ("gif", SkipReason.unsupportedImage),
+        ("unreadable", SkipReason.fileNotAvailable),
+    ])
+    func anUnsupportedItemIsSkippedWithItsReason(_ kind: String, _ reason: SkipReason) async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let item: URL
+            switch kind {
+            case "folder":
+                item = folder.appending(path: "Photos", directoryHint: .isDirectory)
+                try FileManager.default.createDirectory(at: item, withIntermediateDirectories: false)
+                try Fixture.compressible.write(to: item.appending(path: "Inside.png"))
+            case "text": item = try setup.file("Notes.txt", Data("hello".utf8))
+            case "gif": item = try setup.file("Anim.gif", Data("GIF89a".utf8))
+            default:
+                item = try setup.file("Locked.png", Fixture.compressible)
+                try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: item.path(percentEncoded: false))
+            }
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: item.path(percentEncoded: false)) }
+
+            let result = await drop([item], on: setup.shrinker())
+
+            #expect(result.outcome == .skipped(reason))
+            #expect(result.userFileRuns.isEmpty)
+            #expect(folders(in: setup.backups.directory).isEmpty)
+            if kind == "folder" {
+                #expect(try Data(contentsOf: item.appending(path: "Inside.png")) == Fixture.compressible)
+            }
+        }
+    }
+
+    @Test func threeFilesRunInDropOrder() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let inputs = [Fixture.photoJPEG, Fixture.compressible, Fixture.transparentPNG]
+            let files = try inputs.enumerated().map { try setup.file("File \($0.offset).\($0.element.first == 0xFF ? "jpg" : "png")", $0.element) }
+            let engine = RecordingEngine()
+
+            let result = await drop(files, on: setup.shrinker(engine: engine))
+
+            #expect(engine.optimized == inputs)
+            guard case let .filesReplaced(shrunk, count, _, _) = result.outcome else {
+                Issue.record("expected filesReplaced, got \(result.outcome)")
+                return
+            }
+            #expect(count == 3)
+            #expect(shrunk == result.userFileRuns.count)
+        }
+    }
+
+    /// A drop during a run waits for it, then runs: it does not cancel the first.
+    @Test func aSecondDropQueuesBehindTheFirst() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let first = try setup.file("First.png", Fixture.compressible)
+            let second = try setup.file("Second.jpg", Fixture.photoJPEG)
+            let engine = RecordingEngine(holdFirstCall: true)
+            let shrinker = setup.shrinker(engine: engine)
+
+            let firstRun = shrinker.enqueue([first], quality: .balanced, metadata: MetadataPolicy())
+            await engine.firstCallStarted()
+            let secondRun = shrinker.enqueue([second], quality: .balanced, metadata: MetadataPolicy())
+            // Time for the second drop to start, if it did not wait.
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(engine.optimized == [Fixture.compressible])
+            engine.release()
+
+            let results = await (firstRun.value, secondRun.value)
+
+            #expect(engine.optimized == [Fixture.compressible, Fixture.photoJPEG])
+            #expect(results.0.userFileRuns.count == 1)
+            #expect(results.1.userFileRuns.count == 1)
+            #expect(try Data(contentsOf: first).count < Fixture.compressible.count)
+            #expect(try Data(contentsOf: second).count < Fixture.photoJPEG.count)
+        }
+    }
+
+    @Test func aFailedWriteLeavesTheOriginalBytes() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            struct DiskFull: Error {}
+            let shrinker = setup.shrinker { data, url in
+                // Part of the bytes, then a failure.
+                try DroppedFileShrinker.writeInPlace(data.prefix(10), into: url)
+                throw DiskFull()
+            }
+
+            let result = await drop([file], on: shrinker)
+
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+            #expect(result.userFileRuns.isEmpty)
+            guard case .failed = result.outcome else {
+                Issue.record("expected failed, got \(result.outcome)")
+                return
+            }
+        }
+    }
+
+    /// Also with Keep history Off, when only Undo keeps the backups.
+    @Test(arguments: [HistoryRetention.sevenDays, .off])
+    func undoPutsEveryOriginalBackByteForByte(_ retention: HistoryRetention) async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder, retention: retention)
+            let inputs = [Fixture.compressible, Fixture.photoJPEG]
+            let files = try inputs.enumerated().map { try setup.file("File \($0.offset).\($0.element.first == 0xFF ? "jpg" : "png")", $0.element) }
+            let inodes = files.map(inode(of:))
+            let result = await drop(files, on: setup.shrinker())
+            #expect(result.userFileRuns.count == 2)
+            await setup.history.finishWrites()
+
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+
+            #expect(undo == .restoredInFile)
+            #expect(try files.map { try Data(contentsOf: $0) } == inputs)
+            #expect(files.map(inode(of:)) == inodes)
+        }
+    }
+
+    @Test func fiftyFilesAllRunWithNoCap() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let files = try (0..<50).map { try setup.file("File \($0).png", Fixture.compressible) }
+            let engine = RecordingEngine()
+
+            let result = await drop(files, on: setup.shrinker(engine: engine))
+
+            #expect(engine.optimized.count == 50)
+            #expect(result.userFileRuns.count == 50)
+            #expect(result.outcome.isFilesReplaced(shrunk: 50, files: 50))
+            for file in files { #expect(try Data(contentsOf: file).count < Fixture.compressible.count) }
+        }
+    }
+}
+
+private extension ClipboardOutcome {
+    func isFilesReplaced(shrunk: Int, files: Int) -> Bool {
+        if case let .filesReplaced(s, f, _, _) = self { return s == shrunk && f == files }
+        return false
+    }
+}
+
+/// `LocalEngine`, recording the input of each full search in order, when it starts. With
+/// `holdFirstCall`, every full search waits for `release()`.
+private final class RecordingEngine: Engine, Sendable {
+    private let engine = LocalEngine()
+    private let calls = Mutex<[Data]>([])
+    private let held: Mutex<(isHeld: Bool, waiting: [CheckedContinuation<Void, Never>])>
+
+    init(holdFirstCall: Bool = false) {
+        held = Mutex((holdFirstCall, []))
+    }
+
+    var optimized: [Data] { calls.withLock { $0 } }
+
+    /// Returns once a full search has started.
+    func firstCallStarted() async {
+        while optimized.isEmpty { await Task.yield() }
+    }
+
+    func release() {
+        let waiting = held.withLock { state in
+            state.isHeld = false
+            defer { state.waiting = [] }
+            return state.waiting
+        }
+        waiting.forEach { $0.resume() }
+    }
+
+    private func waitIfHeld() async {
+        await withCheckedContinuation { continuation in
+            let isHeld = held.withLock { state in
+                if state.isHeld { state.waiting.append(continuation) }
+                return state.isHeld
+            }
+            if !isHeld { continuation.resume() }
+        }
+    }
+
+    func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+    ) async throws(EngineFailure) -> OptimizeOutcome {
+        calls.withLock { $0.append(image) }
+        await waitIfHeld()
+        return try await engine.optimize(image, quality: quality, metadata: metadata, budget: budget)
+    }
+
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
+        try await engine.optimizeFast(image, metadata: metadata)
+    }
+
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> Data {
+        try await engine.convert(image, to: format, quality: quality, metadata: metadata)
+    }
+
+    func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
+        try await engine.decode(image)
+    }
+}

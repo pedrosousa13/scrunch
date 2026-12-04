@@ -190,8 +190,9 @@ public struct ClipboardOptimizer: Sendable {
         return Self.total(outcomes, of: urls.count)
     }
 
-    /// The outcome of a run over several files, from each image file's outcome in order.
-    private static func total(_ outcomes: [ClipboardOutcome], of files: Int) -> ClipboardOutcome {
+    /// The outcome of a run over several files, from each image file's outcome in order. Also
+    /// the outcome of a drop of several files (#103).
+    static func total(_ outcomes: [ClipboardOutcome], of files: Int) -> ClipboardOutcome {
         // Only a smaller copy is written over several files (`optimize`'s `onlySmaller`).
         let written = outcomes.compactMap { outcome -> (before: Int, after: Int)? in
             if case let .replaced(before, after, _) = outcome { return (before, after) }
@@ -436,7 +437,7 @@ public struct ClipboardOptimizer: Sendable {
 }
 
 /// The parts of a `Clock` a run uses, so any clock can be injected.
-private struct RunClock: Sendable {
+struct RunClock: Sendable {
     /// Time since the clock was injected.
     let elapsed: @Sendable () -> Duration
     let sleep: @Sendable (Duration) async throws -> Void
