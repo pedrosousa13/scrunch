@@ -238,6 +238,72 @@ import Testing
     @Test func anHDRImageKeepsItsReasonOverXPC() {
         #expect(ScrunchDecoderProtocol.UnchangedReason(ScrunchEngine.UnchangedReason.hdr) == .hdr)
     }
+
+    /// Calls `request` on a background thread and returns once the service's call has
+    /// returned: by then a request has ended, and any memory relief it led to has run (#75).
+    static func untilReturned(_ request: @escaping @Sendable () -> Void) async {
+        await withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                request()
+                done.resume()
+            }
+        }
+    }
+
+    /// Each kind of request returns freed memory to the OS when it ends with no other request
+    /// in flight (#75).
+    @Test(arguments: ["optimize", "optimizeFast", "convert", "decode"])
+    func aRequestReturnsFreedMemoryWhenItEnds(_ kind: String) async {
+        let reliefs = Overruns()
+        let engine = HeldEngine()
+        let service = DecoderService(watchdog: .seconds(60), search: engine.search, relieveMemory: reliefs.record)
+        let image = Fixture.minimal
+        await Self.untilReturned {
+            switch kind {
+            case "optimize":
+                service.optimize(
+                    image, id: UUID(), quality: QualityPreset.balanced.rawValue, budgetMilliseconds: 1000,
+                    removeLocation: true, keepOtherMetadata: false
+                ) { _, _, _, _ in }
+            case "optimizeFast":
+                service.optimizeFast(image, removeLocation: true, keepOtherMetadata: false) { _, _, _, _ in }
+            case "convert":
+                service.convert(
+                    image, format: ImageType.jpeg.rawValue, quality: QualityPreset.balanced.rawValue,
+                    removeLocation: true, keepOtherMetadata: false
+                ) { _, _ in }
+            default:
+                service.decode(image) { _, _, _, _ in }
+            }
+        }
+        #expect(reliefs.value == 1)
+    }
+
+    /// While a search is in the engine, a decode that ends leaves the memory alone: the
+    /// search still uses it. Memory goes back once, when the search ends too (#75).
+    @Test func freedMemoryGoesBackOnlyWhenTheLastOverlappingRequestEnds() async throws {
+        let reliefs = Overruns()
+        let engine = HeldEngine()
+        let service = DecoderService(watchdog: .seconds(60), search: engine.search, relieveMemory: reliefs.record)
+        let held = Self.image("held")
+        engine.hold(held)
+        let search = Task {
+            await Self.untilReturned {
+                service.optimize(
+                    held, id: UUID(), quality: QualityPreset.balanced.rawValue, budgetMilliseconds: 1000,
+                    removeLocation: true, keepOtherMetadata: false
+                ) { _, _, _, _ in }
+            }
+        }
+        try #require(try await engine.untilEntered(held))
+
+        await Self.untilReturned { service.decode(Fixture.minimal) { _, _, _, _ in } }
+        #expect(reliefs.value == 0)
+
+        engine.release(held)
+        await search.value
+        #expect(reliefs.value == 1)
+    }
 }
 
 /// The tests above that depend on a budget, a timeout or the watchdog. A Swift timing test lives

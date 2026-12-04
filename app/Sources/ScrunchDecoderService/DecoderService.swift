@@ -9,6 +9,9 @@ import Synchronization
 /// Every request runs under a watchdog. A request still running after `watchdog` makes the
 /// helper exit: XPC runs one helper process per app, so stuck work would otherwise keep running
 /// and slow every later request. The app's next request relaunches the helper.
+///
+/// When the last request in flight ends, the helper asks malloc to return its freed memory to
+/// the OS, so it does not hold hundreds of MB while Scrunch sits idle in the menu bar (#75).
 public final class DecoderService: NSObject, DecoderXPC, Sendable {
     private let watchdog: Duration
     private let budgetLimit: Duration
@@ -17,6 +20,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     /// The `optimize` searches running now, and the cancels that came first, for
     /// `cancelOptimize` (#28, #42).
     private let searches = Searches()
+    private let idle: IdleTracker
 
     /// The engine call an `optimize` request makes.
     public typealias Search = @Sendable (Data, OptimizeOptions, Cancellation) throws -> OptimizeResult
@@ -27,16 +31,27 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     ///     watchdog allows for no more. Tests raise both so a search outlasts any delay.
     ///   - onOverrun: called when a request runs past `watchdog`; exits the helper.
     ///   - search: the engine's search. Tests replace it to hold a search in the engine.
+    ///   - relieveMemory: called each time the last request in flight ends; returns freed
+    ///     memory to the OS. Tests replace it to count the calls.
     public init(
         watchdog: Duration = DecoderHelper.watchdogTimeout,
         budgetLimit: Duration = DecoderHelper.optimizerBudget,
         onOverrun: @escaping @Sendable () -> Void = { _exit(EXIT_FAILURE) },
-        search: @escaping Search = { try optimizeCancellable(input: $0, options: $1, cancellation: $2) }
+        search: @escaping Search = { try optimizeCancellable(input: $0, options: $1, cancellation: $2) },
+        relieveMemory: @escaping @Sendable () -> Void = DecoderService.returnFreedMemory
     ) {
         self.watchdog = watchdog
         self.budgetLimit = budgetLimit
         self.onOverrun = onOverrun
         self.search = search
+        self.idle = IdleTracker(onIdle: relieveMemory)
+    }
+
+    /// Asks every malloc zone to return the pages it holds free to the OS. The engine allocates
+    /// through the system malloc, which keeps freed pages for reuse; after a run they are most
+    /// of the helper's footprint. On macOS 27.2.1 the call returned no pages (#75).
+    public static func returnFreedMemory() {
+        malloc_zone_pressure_relief(nil, 0)
     }
 
     /// Sets up a connection accepted by the helper's listener to serve `exported`.
@@ -187,13 +202,15 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     #endif
 
     /// Runs `work` on the calling thread, calling `onOverrun` if it is still running after
-    /// `watchdog`.
+    /// `watchdog`. Every request runs here, so this also counts the requests in flight.
     private func watched(_ work: () -> Void) {
-        let overrun = DispatchWorkItem(block: onOverrun)
-        let deadline = DispatchTime.now() + .nanoseconds(Int(watchdog / .nanoseconds(1)))
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: deadline, execute: overrun)
-        work()
-        overrun.cancel()
+        idle.run {
+            let overrun = DispatchWorkItem(block: onOverrun)
+            let deadline = DispatchTime.now() + .nanoseconds(Int(watchdog / .nanoseconds(1)))
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: deadline, execute: overrun)
+            work()
+            overrun.cancel()
+        }
     }
 
     private static func message(_ error: any Error) -> String {
@@ -205,6 +222,27 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         case let EngineError.CannotConvert(reason): return "cannot convert: \(reason)"
         default: return "engine error: \(error.localizedDescription)"
         }
+    }
+}
+
+/// Counts the requests in flight, and calls `onIdle` each time the last one ends (#75). A
+/// request ends after its reply went out, so `onIdle` never delays a reply.
+private final class IdleTracker: Sendable {
+    private let running = Mutex(0)
+    private let onIdle: @Sendable () -> Void
+
+    init(onIdle: @escaping @Sendable () -> Void) {
+        self.onIdle = onIdle
+    }
+
+    func run(_ work: () -> Void) {
+        running.withLock { $0 += 1 }
+        work()
+        let last = running.withLock {
+            $0 -= 1
+            return $0 == 0
+        }
+        if last { onIdle() }
     }
 }
 
