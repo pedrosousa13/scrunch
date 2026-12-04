@@ -10,7 +10,7 @@ public enum AppIcon {
     @MainActor public static func image(in bundle: Bundle = .main) -> NSImage {
         image(
             assetCatalog: { bundle.image(forResource: name) },
-            icns: { bundle.url(forResource: name, withExtension: "icns").flatMap(NSImage.init(contentsOf:)) },
+            icns: { bundle.url(forResource: name, withExtension: "icns").flatMap(NSImage.init(contentsOf:)) }, // decode-allowed #156
             runningApp: { NSApp.applicationIconImage }
         )
     }
