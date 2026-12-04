@@ -1,0 +1,153 @@
+import Foundation
+import Synchronization
+
+/// How `BackupStore` reaches a user file: makes and resolves the bookmark to it, and holds
+/// access while it is read or written. Injectable, so tests run outside the sandbox.
+public protocol BackupFileAccess: Sendable {
+    /// A bookmark to `file`, made while Scrunch has access to it.
+    func bookmark(for file: URL) throws -> Data
+    /// The file `bookmark` points to; nil when it does not resolve, or when the file moved
+    /// since the bookmark was made (a moved file restores as a new file, #105).
+    func resolve(_ bookmark: Data) -> URL?
+    /// Runs `body` with access to `file`.
+    func withAccess<T>(to file: URL, _ body: () throws -> T) rethrows -> T
+}
+
+/// App-scoped security-scoped bookmarks (`com.apple.security.files.bookmarks.app-scope`).
+public struct SecurityScopedFileAccess: BackupFileAccess {
+    public init() {}
+
+    public func bookmark(for file: URL) throws -> Data {
+        try file.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+    }
+
+    public func resolve(_ bookmark: Data) -> URL? {
+        var isStale = false
+        guard let url = try? URL(resolvingBookmarkData: bookmark, options: .withSecurityScope, bookmarkDataIsStale: &isStale),
+              !isStale else { return nil }
+        return url
+    }
+
+    public func withAccess<T>(to file: URL, _ body: () throws -> T) rethrows -> T {
+        let started = file.startAccessingSecurityScopedResource()
+        defer { if started { file.stopAccessingSecurityScopedResource() } }
+        return try body()
+    }
+}
+
+/// The backups of user files Scrunch writes over (#105): before a drop, a watched folder or an
+/// output folder (#103, #108, #109) writes a shrunk file in place, the file's original bytes and
+/// a bookmark to it are saved here, so Restore can put the original back in that file. Each
+/// backup has a folder of its own, mode 0700, named by its id; nothing is written outside
+/// `directory`. The bookmark is never decoded except to restore.
+///
+/// A saved backup is pending until History claims it (`claim`), and no `deleteAll` deletes a
+/// pending one, so a prune that runs between the save and the History write keeps it.
+public final class BackupStore: Sendable {
+    public typealias ID = UUID
+
+    public let directory: URL
+    private let access: any BackupFileAccess
+    private let pending = Mutex<Set<ID>>([])
+
+    public enum Failure: Error, Equatable {
+        /// The file could not be read, or no bookmark could be made to it: do not write over it.
+        case couldNotReadFile
+        case couldNotWrite
+    }
+
+    /// What `restore` did.
+    public enum RestoreResult: Equatable, Sendable {
+        /// The original bytes are back in the file.
+        case restored
+        /// The file is moved, deleted or out of reach: here are its original bytes, for a new file.
+        case fileGone(original: Data)
+        /// No such backup.
+        case backupMissing
+    }
+
+    /// In the app's Application Support folder, inside its sandbox container.
+    public static var defaultDirectory: URL {
+        URL.applicationSupportDirectory.appending(path: "Backups", directoryHint: .isDirectory)
+    }
+
+    public init(directory: URL, access: any BackupFileAccess = SecurityScopedFileAccess()) {
+        self.directory = directory
+        self.access = access
+    }
+
+    /// Saves the bytes of `file` and a bookmark to it. Returns once both are on disk; on a throw,
+    /// nothing is saved and the caller must not write over the file.
+    public func save(_ file: URL) throws(Failure) -> ID {
+        let original: Data
+        let bookmark: Data
+        do {
+            (original, bookmark) = try access.withAccess(to: file) {
+                (try Data(contentsOf: file), try access.bookmark(for: file))
+            }
+        } catch {
+            throw .couldNotReadFile
+        }
+        let id = UUID()
+        pending.withLock { _ = $0.insert(id) }
+        do {
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+            )
+            guard mkdir(folder(id).path(percentEncoded: false), 0o700) == 0 else { throw Failure.couldNotWrite }
+            try original.write(to: originalFile(id), options: .withoutOverwriting)
+            try bookmark.write(to: bookmarkFile(id), options: .withoutOverwriting)
+        } catch {
+            delete(id)
+            throw .couldNotWrite
+        }
+        return id
+    }
+
+    /// History recorded the backup, or chose not to keep it: it is no longer pending.
+    public func claim(_ id: ID) {
+        pending.withLock { _ = $0.remove(id) }
+    }
+
+    /// Writes the backup's original bytes back into its file, keeping the file (same inode).
+    public func restore(_ id: ID) -> RestoreResult {
+        guard let original = try? Data(contentsOf: originalFile(id)) else { return .backupMissing }
+        guard let bookmark = try? Data(contentsOf: bookmarkFile(id)), let file = access.resolve(bookmark) else {
+            return .fileGone(original: original)
+        }
+        let written: Bool = access.withAccess(to: file) {
+            guard let handle = try? FileHandle(forWritingTo: file) else { return false }
+            defer { try? handle.close() }
+            do {
+                try handle.truncate(atOffset: 0)
+                try handle.write(contentsOf: original)
+                return true
+            } catch {
+                return false
+            }
+        }
+        return written ? .restored : .fileGone(original: original)
+    }
+
+    /// Deletes one backup and its bookmark.
+    public func delete(_ id: ID) {
+        pending.withLock { _ = $0.remove(id) }
+        try? FileManager.default.removeItem(at: folder(id))
+    }
+
+    /// Deletes every backup but `kept` and the pending ones.
+    public func deleteAll(keeping kept: Set<ID> = []) {
+        let keep = kept.union(pending.withLock { $0 } as Set<ID>)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
+        for name in names where !(UUID(uuidString: name).map(keep.contains) ?? false) {
+            try? FileManager.default.removeItem(at: directory.appending(path: name))
+        }
+    }
+
+    private func folder(_ id: ID) -> URL {
+        directory.appending(path: id.uuidString, directoryHint: .isDirectory)
+    }
+
+    private func originalFile(_ id: ID) -> URL { folder(id).appending(path: "original") }
+    private func bookmarkFile(_ id: ID) -> URL { folder(id).appending(path: "bookmark") }
+}

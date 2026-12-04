@@ -1,0 +1,128 @@
+import Foundation
+import ScrunchCore
+import Testing
+
+private func inode(of url: URL) -> UInt64? {
+    var info = stat()
+    guard stat(url.path(percentEncoded: false), &info) == 0 else { return nil }
+    return UInt64(info.st_ino)
+}
+
+@Suite struct BackupStoreTests {
+    private let original = Data(repeating: 7, count: 1_000)
+    private let shrunk = Data(repeating: 3, count: 200)
+
+    /// A user file with the original bytes in it, in `folder`.
+    private func userFile(in folder: URL) throws -> URL {
+        let file = folder.appending(path: "Photo.png")
+        try original.write(to: file)
+        return file
+    }
+
+    @Test func aRestorePutsTheOriginalBytesBackInTheSameFile() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            let before = inode(of: file)
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+
+            let backup = try store.save(file)
+            // What #103, #108 and #109 do after the backup: write over the file in place.
+            try FileHandle(forWritingTo: file).truncateAndWrite(shrunk)
+
+            #expect(store.restore(backup) == .restored)
+
+            #expect(try Data(contentsOf: file) == original)
+            #expect(inode(of: file) == before)
+        }
+    }
+
+    @Test func aMovedFileIsNotWrittenAndItsOriginalComesBack() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            let backup = try store.save(file)
+            try FileHandle(forWritingTo: file).truncateAndWrite(shrunk)
+            let moved = folder.appending(path: "Moved.png")
+            try FileManager.default.moveItem(at: file, to: moved)
+
+            #expect(store.restore(backup) == .fileGone(original: original))
+            #expect(try Data(contentsOf: moved) == shrunk)
+        }
+    }
+
+    @Test func aDeletedFileGivesItsOriginalBack() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            let backup = try store.save(file)
+            try FileManager.default.removeItem(at: file)
+
+            #expect(store.restore(backup) == .fileGone(original: original))
+            #expect(!FileManager.default.fileExists(atPath: file.path(percentEncoded: false)))
+        }
+    }
+
+    @Test func eachBackupIsInAFolderOfItsOwnWithMode0700() async throws {
+        try await withTemporaryFolder { folder in
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+
+            let backup = try store.save(try userFile(in: folder))
+
+            #expect(folders(in: store.directory) == [backup.uuidString])
+            #expect(mode(of: store.directory) == 0o700)
+            #expect(mode(of: store.directory.appending(path: backup.uuidString)) == 0o700)
+        }
+    }
+
+    @Test func aFileThatCannotBeReadIsNotBackedUp() async throws {
+        try await withTemporaryFolder { folder in
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+
+            #expect(throws: BackupStore.Failure.couldNotReadFile) {
+                try store.save(folder.appending(path: "Missing.png"))
+            }
+            #expect(folders(in: store.directory).isEmpty)
+        }
+    }
+
+    @Test func deleteRemovesTheBackupAndItsBookmark() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            let kept = try store.save(file)
+            let deleted = try store.save(file)
+
+            store.delete(deleted)
+
+            #expect(folders(in: store.directory) == [kept.uuidString])
+            #expect(store.restore(deleted) == .backupMissing)
+        }
+    }
+
+    @Test func deleteAllKeepsOnlyTheNamedAndThePendingBackups() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            let named = try store.save(file)
+            let claimed = try store.save(file)
+            let pending = try store.save(file)
+            store.claim(named)
+            store.claim(claimed)
+
+            store.deleteAll(keeping: [named])
+
+            #expect(Set(folders(in: store.directory)) == [named.uuidString, pending.uuidString])
+            store.claim(pending)
+            store.deleteAll()
+            #expect(folders(in: store.directory).isEmpty)
+        }
+    }
+}
+
+private extension FileHandle {
+    func truncateAndWrite(_ data: Data) throws {
+        try truncate(atOffset: 0)
+        try write(contentsOf: data)
+        try close()
+    }
+}
