@@ -114,7 +114,10 @@ Opens from the menu bar glyph. Items, top to bottom: Optimize Clipboard (⌃⇧C
 
 ### Result capsule
 
-After each shrink, automatic or from the hotkey, a capsule drops from under the menu bar icon. It stays about 2 seconds, then fades. While the pointer is on it, it stays. Settings > General can turn it off.
+After each shrink, automatic or from the hotkey, a capsule drops from under the menu bar icon. It
+stays about 2 seconds, then fades. While the pointer is on it, it stays. Settings > General can
+turn off the capsules for shrink results ("Show result capsule"). That setting does not cover
+Restored (#87).
 
 - **Shrinking (#64).** When a run is still going after 150 ms (the first-result budget,
   [ADR-0002](../adr/0002-performance-and-configurability.md)), a capsule drops with a system
@@ -153,10 +156,13 @@ After each shrink, automatic or from the hotkey, a capsule drops from under the 
 - **Restored (#79).** Restore Original, from the menu, Undo, History, Recent or Compare, says
   what it did, in the same form as Skipped: a check symbol and "Original on the clipboard". When
   a History entry's original is gone, a warning symbol and "Original is gone: nothing copied";
-  nothing goes on the clipboard then. No buttons. "Show result capsule" off turns it off too.
+  nothing goes on the clipboard then. No buttons. A restore is the user's own action, so this
+  capsule shows even with "Show result capsule" off (#87).
 - **HDR lost.** The same form as Skipped, with a warning symbol: "HDR image: metadata removed, HDR lost", then Undo. Removing the metadata also removed what makes the image HDR (#10). Undo is the same action as in Shrunk: the original, with its HDR, goes back on the clipboard (#13). The capsule is as tall as Shrunk, so the button fits. No Compare. An HDR image that keeps its HDR shows no capsule.
 
-When the menu bar icon is hidden (#23), the capsule shows at the top-right of the screen with the menu bar, just below the menu bar, where the icon would be. The "Show result capsule" setting still turns it off.
+When the menu bar icon is hidden (#23), the capsule shows at the top-right of the screen with the
+menu bar, just below the menu bar, where the icon would be. The "Show result capsule" setting still
+turns off the capsules for shrink results.
 
 ### Compare
 
@@ -186,9 +192,10 @@ A window that lists past results, newest first. Open it from the menu ("History�
 A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped rows. Six panes in this order: General, Quality, Formats, Apps, Advanced, About. Presets come first; every other behavior is a setting in Advanced ([ADR-0002](../adr/0002-performance-and-configurability.md), #17).
 
 - **General.** Launch at login (on). Automatic mode (on). Optimize Clipboard hotkey recorder (⌃⇧C)
-  with Restore Default. Shrink copied image files (on). Show result capsule (on). Show in menu bar
-  (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset. Quit Scrunch, last, so
-  a user whose menu bar panel does not open can still quit (#77).
+  with Restore Default. Shrink copied image files (on). Show result capsule (on), for shrink
+  results only: "Shows the result of each shrink. Restore Original always says what it did." Show
+  in menu bar (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset. Quit
+  Scrunch, last, so a user whose menu bar panel does not open can still quit (#77).
   - Next to Show in menu bar, say how to get back: "When the icon is hidden, open Scrunch again to
     see Settings." Opening the app again (Finder, Spotlight, Launchpad, `open -a`) opens Settings
     with any icons, menu bar only too, so a user whose panel does not open can still get in (#23,
