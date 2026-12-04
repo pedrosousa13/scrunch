@@ -158,7 +158,9 @@ After each shrink, automatic or from the hotkey, a capsule drops from under the 
   a History entry's original is gone, a warning symbol and "Original is gone: nothing copied";
   nothing goes on the clipboard then. No buttons. "Show result capsule" off turns it off too.
   For a user file Scrunch wrote over (#105), the same form says "Original restored", or, when the
-  file was moved or deleted, "File is gone: original on the clipboard".
+  file was moved or deleted, "File is gone: original on the clipboard", or, when the file changed
+  since Scrunch wrote it, "File changed since: original on the clipboard". When writing the file
+  fails, a warning symbol and "Could not restore the file: original on the clipboard".
 - **HDR lost.** The same form as Skipped, with a warning symbol: "HDR image: metadata removed, HDR lost", then Undo. Removing the metadata also removed what makes the image HDR (#10). Undo is the same action as in Shrunk: the original, with its HDR, goes back on the clipboard (#13). The capsule is as tall as Shrunk, so the button fits. No Compare. An HDR image that keeps its HDR shows no capsule.
 
 When the menu bar icon is hidden (#23), the capsule shows at the top-right of the screen with the menu bar, just below the menu bar, where the icon would be. The "Show result capsule" setting still turns it off.
@@ -185,8 +187,10 @@ A window that lists past results, newest first. Open it from the menu ("Historyâ
   folder) writes the original back into that file, which keeps its name and place; the capsule
   says "Original restored". When the file was moved or deleted, the original goes on the
   clipboard as a new file, "Original.png", and the capsule says "File is gone: original on the
-  clipboard" (#105). The file's backup and bookmark go when the entry goes: Keep history and
-  Maximum stored prune them with it. With Keep history Off, the backup lasts until the next shrink
+  clipboard" (#105). When the file changed since Scrunch wrote it, Restore leaves it as it is and
+  puts the original on the clipboard as a new file too; the same when writing the file fails.
+  The file's backup and bookmark go when the entry goes: Keep history and Maximum stored prune
+  them with it, and the backup counts toward Maximum stored. With Keep history Off, the backup lasts until the next shrink
   or until Scrunch quits, so the capsule's Undo still works.
 - "Clear Historyâ€¦" removes all entries. Ask for confirmation first.
 - Empty state: one line, for example "Images you shrink show here."
