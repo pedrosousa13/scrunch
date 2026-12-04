@@ -1,6 +1,8 @@
 # 0001: Engine and UI stack
 
-Status: accepted (2026-11-27). Amended 2026-11-28, 2026-11-29, 2026-11-30 and 2026-12-01 (see the amendments at the end). The license section is superseded by [ADR-0003](0003-gpl-license.md).
+Status: accepted (2026-11-27). Amended 2026-11-28, 2026-11-29, 2026-11-30, 2026-12-01 and
+2026-12-04 (see the amendments at the end). The license section is superseded by
+[ADR-0003](0003-gpl-license.md).
 
 ## Context
 
@@ -64,3 +66,16 @@ This note changes the decision above. The text above stays as it was written.
 - **Updates (built).** Sparkle 2.10.1 is built (#4; it was #19 in the archive repo). This replaces "It is not built yet" in the 2026-11-28 "Updates" note. Update checks are off until the user turns them on: onboarding asks once, and Settings > Advanced changes the choice. "Check for Updates…" in the menu checks once. Sparkle's own "Automatically download and install updates" option is off (`SUAllowsAutomaticUpdates`), so Settings is the only control. Every update DMG and the appcast feed are EdDSA-signed; the app requires both signatures. `scripts/release.sh` makes them.
 - **Privacy (built).** This replaces "Today the app makes no network traffic at all" in the 2026-11-28 "Privacy" note: the opt-in update check is now the only network traffic. The main app still has no network entitlement. Sparkle's downloader XPC service makes the request, signed with the App Sandbox and the network client entitlement only (`app/Sparkle/Downloader.entitlements`). `scripts/check-entitlements.sh` allows a network entitlement there and nowhere else.
 - **Sandbox exceptions.** The main app has one new entitlement: `com.apple.security.temporary-exception.mach-lookup.global-name` for `me.pedrosousa.scrunch-spks` and `me.pedrosousa.scrunch-spki`. A sandboxed app cannot look up Mach services outside its sandbox. Sparkle's installer runs outside the sandbox, to replace the app, and the app talks to it over these two services (the installer connection and its status). Without them, an update downloads but cannot install. They allow no network or file access.
+
+## Amendment (2026-12-04)
+
+- **Decoding untrusted input (enforced, #156).** A check now enforces this row. In
+  `scripts/test.sh`, `scripts/check-engine-isolation.sh` fails when a Mach-O in the app outside
+  `Contents/XPCServices` imports a system decoder (ImageIO image sources, CGPDFDocument,
+  VideoToolbox decompression, PDFDocument, AVAsset, AVAssetReader, NSBitmapImageRep, CIImage),
+  and `scripts/check-decode-sources.sh` fails on a decoding call in Swift code outside the
+  helper, with file and line. Each new format (HEIC, PDF, video) must decode in the helper.
+  One import is allowed: Sparkle's installer uses NSBitmapImageRep to draw the app icon for its
+  authorization prompt, and parses no file bytes with it. A Swift line opts out only with a
+  trailing `// decode-allowed #<issue>` comment, as `AppIcon` does to load Scrunch's own bundled
+  `AppIcon.icns`.
