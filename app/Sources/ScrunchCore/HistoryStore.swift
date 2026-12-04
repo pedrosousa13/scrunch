@@ -1,5 +1,6 @@
 import Foundation
 import Synchronization
+import UniformTypeIdentifiers
 
 /// One past run that changed the clipboard: it shrank the image, or blanked an HDR image's
 /// metadata at the same size (#13). Only sizes, formats, the preset, the time and which HDR
@@ -55,6 +56,10 @@ public actor HistoryStore {
     private var loaded: [HistoryEntry]?
     /// The last write `recordLater` started; each one waits for the one before.
     private let writes = Mutex<Task<Void, Never>?>(nil)
+    /// The copied image file each entry of this session was made from (#71, #79), so Restore
+    /// puts that file back. In memory only: History never stores a path (privacy rule in
+    /// docs/design/README.md), so after a relaunch such an entry restores its image.
+    private var originalFiles: [HistoryEntry.ID: URL] = [:]
     /// Retention is Off, so `recordLater` hands out no id. Mirrors `limits.retention == .off`
     /// because `recordLater` is nonisolated and cannot read `limits`.
     private let isOff: Mutex<Bool>
@@ -80,11 +85,12 @@ public actor HistoryStore {
 
     /// Stores a run that shrank the clipboard, or an HDR run (`hdr`), without making the caller wait for the disk, so a
     /// run's result shows at once (ADR-0002). Writes happen in order; `finishWrites` waits for them.
-    /// Returns the id the entry will have, for `entry(_:)`; nil with retention Off.
+    /// Returns the id the entry will have, for `entry(_:)`; nil with retention Off. `originalFile`
+    /// is the copied image file the run shrank, if any, as for `record`.
     @discardableResult
     public nonisolated func recordLater(
         original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
-        hdr: HistoryEntry.HDR? = nil
+        hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil
     ) -> HistoryEntry.ID? {
         guard !isOff.withLock({ $0 }) else { return nil }
         let id = UUID()
@@ -94,7 +100,7 @@ public actor HistoryStore {
                 await previous?.value
                 await self.record(
                     original: original, originalType: originalType, optimized: optimized, optimizedType: optimizedType, preset: preset,
-                    hdr: hdr, id: id
+                    hdr: hdr, originalFile: originalFile, id: id
                 )
             }
         }
@@ -118,10 +124,12 @@ public actor HistoryStore {
     }
 
     /// Stores a run that shrank the clipboard, or an HDR run (`hdr`). With retention Off, writes nothing and returns nil.
+    /// `originalFile` is the copied image file the run shrank (#71), kept in memory only, for
+    /// Restore.
     @discardableResult
     public func record(
         original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
-        hdr: HistoryEntry.HDR? = nil, id: HistoryEntry.ID = UUID()
+        hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, id: HistoryEntry.ID = UUID()
     ) -> HistoryEntry? {
         var entries = load()
         guard limits.retention != .off else { return nil }
@@ -149,7 +157,9 @@ public actor HistoryStore {
             return nil
         }
         applyRetention()
-        return loaded?.contains(entry) == true ? entry : nil
+        guard loaded?.contains(entry) == true else { return nil }
+        originalFiles[entry.id] = originalFile
+        return entry
     }
 
     /// Settings > Advanced changed: applies the new limits at once, deleting what they drop.
@@ -167,6 +177,7 @@ public actor HistoryStore {
         var entries = load()
         entries.removeAll { $0.id == entry.id }
         loaded = entries
+        originalFiles[entry.id] = nil
         try? save()
         remove(entry.id)
         return entries
@@ -177,6 +188,7 @@ public actor HistoryStore {
     @discardableResult
     public func clear() -> [HistoryEntry] {
         loaded = []
+        originalFiles = [:]
         try? FileManager.default.removeItem(at: directory)
         return []
     }
@@ -211,11 +223,28 @@ public actor HistoryStore {
         Thumbnail.make(from: pixels)
     }
 
-    /// History > Restore and Recent > Restore: the entry's original goes on the clipboard, with
-    /// Scrunch's marker type so automatic mode does not shrink it again. False when its data is gone.
-    public func copyOriginal(of entry: HistoryEntry, to pasteboard: any Pasteboard) async -> Bool {
-        guard let data = originalData(of: entry) else { return false }
-        return await write(data, type: entry.originalType, to: pasteboard)
+    /// What Restore did (#79), for the app to say so.
+    public enum RestoreResult: Equatable, Sendable {
+        /// The original is on the clipboard.
+        case restored
+        /// The original is gone from disk: nothing was written.
+        case originalMissing
+        /// The clipboard changed while Restore wrote: nothing was written.
+        case clipboardChanged
+    }
+
+    /// History > Restore, Recent > Restore and Compare > Restore Original: the entry's original
+    /// goes on the clipboard, with Scrunch's marker type so automatic mode does not shrink it
+    /// again. An entry made from a copied image file this session puts that file's URL back, as
+    /// the menu's Restore Original does (#71, #79); when the file is gone, or after a relaunch,
+    /// its image goes back instead.
+    public func copyOriginal(of entry: HistoryEntry, to pasteboard: any Pasteboard) async -> RestoreResult {
+        if let file = originalFiles[entry.id], FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {
+            let item = [PasteboardEntry(type: UTType.fileURL.identifier, data: Data(file.absoluteString.utf8))]
+            return await write([item], to: pasteboard) ? .restored : .clipboardChanged
+        }
+        guard let data = originalData(of: entry) else { return .originalMissing }
+        return await write(data, type: entry.originalType, to: pasteboard) ? .restored : .clipboardChanged
     }
 
     /// History > Copy Again: the entry's optimized image goes on the clipboard, with Scrunch's marker type.
@@ -225,8 +254,11 @@ public actor HistoryStore {
     }
 
     private func write(_ data: Data, type: ImageType, to pasteboard: any Pasteboard) async -> Bool {
-        let item = [PasteboardEntry(type: type.rawValue, data: data)]
-        return await pasteboard.writeContents([item], ifChangeCountIs: await pasteboard.changeCount) != nil
+        await write([[PasteboardEntry(type: type.rawValue, data: data)]], to: pasteboard)
+    }
+
+    private func write(_ items: [[PasteboardEntry]], to pasteboard: any Pasteboard) async -> Bool {
+        await pasteboard.writeContents(items, ifChangeCountIs: await pasteboard.changeCount) != nil
     }
 
     // MARK: - Disk
@@ -258,6 +290,7 @@ public actor HistoryStore {
         guard limits.retention != .off else {
             try? FileManager.default.removeItem(at: directory)
             loaded = []
+            originalFiles = [:]
             return
         }
         let before = entries
@@ -270,7 +303,11 @@ public actor HistoryStore {
             total -= diskSize(last)
         }
         loaded = entries
-        if entries != before { try? save() }
+        if entries != before {
+            let kept = Set(entries.map(\.id))
+            originalFiles = originalFiles.filter { kept.contains($0.key) }
+            try? save()
+        }
         deleteUnnamedFiles(keeping: Set(entries.map { $0.id.uuidString }))
     }
 

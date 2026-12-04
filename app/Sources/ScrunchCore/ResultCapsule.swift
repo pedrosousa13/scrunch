@@ -18,11 +18,29 @@ public enum ResultCapsule: Equatable, Sendable {
     case skipped(reason: String)
     /// Quiet, like Skipped: "HDR image: metadata removed, HDR lost", with Undo (#13). No Compare.
     case hdrLost
+    /// Restore Original put the original back (#79): quiet, like Skipped, with a check symbol.
+    case restored
+    /// Restore Original found the original gone and wrote nothing (#79): quiet, with a warning
+    /// symbol.
+    case originalMissing
 
     /// What the HDR lost capsule shows and VoiceOver reads.
     public static let hdrLostText = "HDR image: metadata removed, HDR lost"
     /// What the Shrinking capsule shows and VoiceOver reads.
     public static let shrinkingText = "Shrinking…"
+    /// What the Restored capsule shows and VoiceOver reads.
+    public static let restoredText = "Original on the clipboard"
+    /// What the Original missing capsule shows and VoiceOver reads.
+    public static let originalMissingText = "Original is gone: nothing copied"
+
+    /// What a History Restore shows (#79); nil when the clipboard changed while it wrote.
+    public init?(_ restore: HistoryStore.RestoreResult) {
+        switch restore {
+        case .restored: self = .restored
+        case .originalMissing: self = .originalMissing
+        case .clipboardChanged: return nil
+        }
+    }
 
     /// Nil when the outcome shows no capsule.
     public init?(_ outcome: ClipboardOutcome) {
@@ -66,6 +84,10 @@ public enum ResultCapsule: Equatable, Sendable {
             return Self.hdrLostText
         case .shrinking:
             return Self.shrinkingText
+        case .restored:
+            return Self.restoredText
+        case .originalMissing:
+            return Self.originalMissingText
         }
     }
 
@@ -74,14 +96,14 @@ public enum ResultCapsule: Equatable, Sendable {
     public var hasButtons: Bool {
         switch self {
         case .shrunk, .shrunkFiles, .hdrLost: return true
-        case .alreadyOptimal, .skipped, .shrinking: return false
+        case .alreadyOptimal, .skipped, .shrinking, .restored, .originalMissing: return false
         }
     }
 
     /// The smaller, quieter capsule: a symbol and one line.
     public var isCompact: Bool {
         switch self {
-        case .skipped, .hdrLost, .shrinking: return true
+        case .skipped, .hdrLost, .shrinking, .restored, .originalMissing: return true
         case .shrunk, .shrunkFiles, .alreadyOptimal: return false
         }
     }
@@ -111,7 +133,7 @@ public final class ResultCapsuleModel {
     public struct Shown: Equatable, Sendable {
         public let id: Int
         public let content: ResultCapsule
-        /// The run the capsule shows; nil while Shrinking.
+        /// The run the capsule shows; nil while Shrinking, and for Restore Original's capsule.
         public let outcome: ClipboardOutcome?
     }
 
@@ -158,6 +180,12 @@ public final class ResultCapsuleModel {
             return
         }
         shown = Shown(id: isShrinking ? shown!.id : nextID(), content: content, outcome: outcome)
+    }
+
+    /// Restore Original's confirmation or message (#79), in a new capsule: no run, so no outcome.
+    public func show(_ content: ResultCapsule) {
+        guard isEnabled() else { return }
+        shown = Shown(id: nextID(), content: content, outcome: nil)
     }
 
     /// The run is over, with or without a result: cancelled, a quiet skip, or after `show`.

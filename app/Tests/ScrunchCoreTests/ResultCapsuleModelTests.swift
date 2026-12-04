@@ -128,6 +128,26 @@ import Testing
         #expect(model.shown == nil)
     }
 
+    /// Restore Original (#79) shows its confirmation in a capsule of its own, with no run.
+    @Test func aRestoreShowsItsCapsule() {
+        let (model, changes) = makeModel()
+
+        model.show(.restored)
+
+        #expect(model.shown?.content == .restored)
+        #expect(model.shown?.outcome == nil)
+        #expect(changes.contents == [.restored])
+    }
+
+    @Test func withTheCapsuleOffARestoreShowsNothing() {
+        let (model, changes) = makeModel(isEnabled: false)
+
+        model.show(.originalMissing)
+
+        #expect(model.shown == nil)
+        #expect(changes.contents.isEmpty)
+    }
+
     @Test func voiceOverReadsShrinking() {
         #expect(ResultCapsule.shrinking.accessibilityLabel == "Shrinking…")
         #expect(ResultCapsule.shrinking.isCompact)

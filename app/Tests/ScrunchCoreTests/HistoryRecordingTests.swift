@@ -71,6 +71,30 @@ import Testing
         }
     }
 
+    /// A copied image file (#71, #79): History's Restore puts the original file back, not its
+    /// image.
+    @Test func restoringACopiedFilesEntryPutsTheOriginalFileBack() async throws {
+        try await withHistory { history in
+            try await withTemporaryFolder { folder in
+                let file = folder.appending(path: "a.png")
+                try Fixture.compressible.write(to: file)
+
+                _ = await ClipboardOptimizer(
+                    pasteboard: FakePasteboard(files: [file]), engine: LocalEngine(), clock: TestClock(), metadata: MetadataPolicy(),
+                    history: history, copies: ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+                ).run(quality: .balanced)
+                await history.finishWrites()
+                let entry = try #require(await history.pruneAndList().first)
+                let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+                #expect(await history.copyOriginal(of: entry, to: pasteboard) == .restored)
+
+                #expect(await pasteboard.files == [file])
+                #expect(await pasteboard.types == [[FakePasteboard.fileURLType, ClipboardPolicy.markerType]])
+            }
+        }
+    }
+
     @Test func aJPEGRunRecordsTheJPEGs() async throws {
         try await withHistory { history in
             let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)

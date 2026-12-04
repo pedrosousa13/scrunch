@@ -565,12 +565,17 @@ final class AppModel {
         Task { canRestore = await original.canRestore }
     }
 
-    /// Restore Original, and the capsule's Undo: the original goes back on the clipboard.
+    /// Restore Original, and the capsule's Undo: the original goes back on the clipboard, and a
+    /// capsule says so (#79). After a newer copy nothing is written and no capsule shows; the row
+    /// is disabled.
     func restoreOriginal() {
         capsule.hide()
         Task {
-            if await original.restore() { lastOutcome = nil }
+            let restored = await original.restore()
             canRestore = false
+            guard restored else { return }
+            lastOutcome = nil
+            capsule.show(.restored)
         }
     }
 
@@ -600,12 +605,15 @@ final class AppModel {
         updateHistory { await $0.apply(limits) }
     }
 
-    /// History > Restore and Recent > Restore: the entry's original goes on the clipboard.
+    /// History > Restore, Recent > Restore and Compare > Restore Original: the entry's original
+    /// goes on the clipboard, and a capsule says so, or says the original is gone (#79).
     func restoreFromHistory(_ entry: HistoryEntry) {
         capsule.hide()
         Task {
-            if await history.copyOriginal(of: entry, to: pasteboard) { lastOutcome = nil }
+            let result = await history.copyOriginal(of: entry, to: pasteboard)
+            if result == .restored { lastOutcome = nil }
             refreshRestore()
+            if let content = ResultCapsule(result) { capsule.show(content) }
         }
     }
 

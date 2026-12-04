@@ -264,7 +264,7 @@ private let optimized = Data(repeating: 3, count: 200)
             )
             let pasteboard = FakePasteboard(png: Fixture.minimal)
 
-            #expect(await history.copyOriginal(of: entry, to: pasteboard))
+            #expect(await history.copyOriginal(of: entry, to: pasteboard) == .restored)
 
             #expect(await pasteboard.contents == [[
                 PasteboardEntry(type: "public.jpeg", data: original),
@@ -295,8 +295,77 @@ private let optimized = Data(repeating: 3, count: 200)
             await history.delete(entry)
             let pasteboard = FakePasteboard(png: Fixture.minimal)
 
-            #expect(await !history.copyOriginal(of: entry, to: pasteboard))
+            #expect(await history.copyOriginal(of: entry, to: pasteboard) == .originalMissing)
             #expect(await pasteboard.writeCount == 0)
+        }
+    }
+
+    /// An entry from a copied image file (#71, #79): Restore puts the original file back, so
+    /// pasting in Finder makes the file, as the menu's Restore Original does.
+    @Test func restoreOfACopiedFilePutsTheOriginalFileURLOnTheClipboardWithScrunchsMarker() async throws {
+        try await withHistoryDirectory { directory in
+            let file = directory.deletingLastPathComponent().appending(path: "Screenshot.png")
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try original.write(to: file)
+            let history = store(directory)
+            let entry = try #require(
+                await history.record(
+                    original: original, originalType: .png, optimized: optimized, optimizedType: .png, preset: .balanced, originalFile: file
+                )
+            )
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            #expect(await history.copyOriginal(of: entry, to: pasteboard) == .restored)
+
+            #expect(await pasteboard.contents == [[
+                PasteboardEntry(type: "public.file-url", data: Data(file.absoluteString.utf8)),
+                PasteboardEntry(type: ClipboardPolicy.markerType, data: Data()),
+            ]])
+        }
+    }
+
+    /// The copied file was moved or deleted since: its image, kept in History, goes back instead.
+    @Test func restoreOfACopiedFileThatIsGonePutsTheOriginalImageBack() async throws {
+        try await withHistoryDirectory { directory in
+            let file = directory.deletingLastPathComponent().appending(path: "Screenshot.png")
+            let history = store(directory)
+            let entry = try #require(
+                await history.record(
+                    original: original, originalType: .png, optimized: optimized, optimizedType: .png, preset: .balanced, originalFile: file
+                )
+            )
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            #expect(await history.copyOriginal(of: entry, to: pasteboard) == .restored)
+
+            #expect(await pasteboard.contents == [[
+                PasteboardEntry(type: "public.png", data: original),
+                PasteboardEntry(type: ClipboardPolicy.markerType, data: Data()),
+            ]])
+        }
+    }
+
+    /// The file's path is kept in memory only, never on disk (privacy rule in
+    /// docs/design/README.md): after a relaunch, a copied file's entry restores its image.
+    @Test func aCopiedFilesPathIsNotKeptOnDisk() async throws {
+        try await withHistoryDirectory { directory in
+            let file = directory.deletingLastPathComponent().appending(path: "Screenshot.png")
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try original.write(to: file)
+            let entry = try #require(
+                await store(directory).record(
+                    original: original, originalType: .png, optimized: optimized, optimizedType: .png, preset: .balanced, originalFile: file
+                )
+            )
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            #expect(await store(directory).copyOriginal(of: entry, to: pasteboard) == .restored)
+
+            #expect(await pasteboard.contents?.first?.first == PasteboardEntry(type: "public.png", data: original))
+            for name in files(in: directory) {
+                let data = try Data(contentsOf: directory.appending(path: name))
+                #expect(!String(decoding: data, as: UTF8.self).contains("Screenshot"), "\(name) names the file")
+            }
         }
     }
 

@@ -227,6 +227,8 @@ public struct ClipboardOptimizer: Sendable {
         // Shared by both writes' promised formats, so a conversion started for the fast tier
         // serves the final result too (#5). Made for this copy only.
         let conversions = pasteContext.map { _ in CopyConversions(original: input, metadata: metadata, engine: engine) }
+        // The copied file the run shrinks, so History's Restore puts it back (#79).
+        let originalFile = if case let .copy(index, run) = target { run.files[index] } else { URL?.none }
         /// `transparent` comes with the engine's result, read from pixels it decoded anyway.
         func promise(_ optimized: Data, transparent: Bool) -> PromisedFormats? {
             guard let pasteContext, let conversions else { return nil }
@@ -239,7 +241,8 @@ public struct ClipboardOptimizer: Sendable {
         /// for the disk.
         func replaced(by written: Data) -> ClipboardOutcome {
             let entry = history?.recordLater(
-                original: input, originalType: image.type, optimized: written, optimizedType: image.type, preset: quality
+                original: input, originalType: image.type, optimized: written, optimizedType: image.type, preset: quality,
+                originalFile: originalFile
             )
             return .replaced(before: input.count, after: written.count, historyEntry: entry)
         }
@@ -247,7 +250,8 @@ public struct ClipboardOptimizer: Sendable {
         /// original: records it in History with what happened to its HDR.
         func hdr(_ blanked: Data, _ hdr: HistoryEntry.HDR) -> ClipboardOutcome {
             let entry = history?.recordLater(
-                original: input, originalType: image.type, optimized: blanked, optimizedType: image.type, preset: quality, hdr: hdr
+                original: input, originalType: image.type, optimized: blanked, optimizedType: image.type, preset: quality, hdr: hdr,
+                originalFile: originalFile
             )
             switch hdr {
             case .kept: return .hdrMetadataRemoved(size: input.count, historyEntry: entry)
