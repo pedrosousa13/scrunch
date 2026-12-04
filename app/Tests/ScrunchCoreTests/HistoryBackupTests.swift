@@ -176,7 +176,7 @@ import Testing
             let pasteboard = FakePasteboard(png: Fixture.minimal)
             let clipboardRestores = Mutex(0)
 
-            let result = await history.undo(HistoryStore.UserFileRun(backup: backup, originalType: .png), to: pasteboard) {
+            let result = await history.undo([HistoryStore.UserFileRun(backup: backup, originalType: .png)], to: pasteboard) {
                 clipboardRestores.withLock { $0 += 1 }
                 return true
             }
@@ -194,7 +194,7 @@ import Testing
             let history = history(Stores(folder))
             let clipboardRestores = Mutex(0)
 
-            let result = await history.undo(nil, to: FakePasteboard(png: Fixture.minimal)) {
+            let result = await history.undo([], to: FakePasteboard(png: Fixture.minimal)) {
                 clipboardRestores.withLock { $0 += 1 }
                 return restored
             }

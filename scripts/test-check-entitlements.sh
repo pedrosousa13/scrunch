@@ -68,7 +68,8 @@ EOF
 sandbox=com.apple.security.app-sandbox
 client=com.apple.security.network.client
 server=com.apple.security.network.server
-user_selected=com.apple.security.files.user-selected.read-only
+user_selected=com.apple.security.files.user-selected.read-write
+read_only=com.apple.security.files.user-selected.read-only
 bookmarks=com.apple.security.files.bookmarks.app-scope
 get_task_allow=com.apple.security.get-task-allow
 library_validation=com.apple.security.cs.disable-library-validation
@@ -188,10 +189,14 @@ fails "app with a Mach lookup name for another bundle id: the right name is miss
   "Scrunch.app: $mach: $spks is missing" "$other_id_app"
 fails "app with no Mach lookup entry" "Scrunch.app: $mach is missing" \
   "$(APP="$sandbox $user_selected" app mach-missing)"
-fails "app with user-selected read-only access set to false" "Scrunch.app: $user_selected is not true" \
+fails "app with user-selected read-write access set to false" "Scrunch.app: $user_selected is not true" \
   "$(APP="$sandbox $user_selected=false $mach=$spks,$spki" app user-selected-false)"
-fails "app without user-selected read-only access" "Scrunch.app: $user_selected is missing" \
+fails "app without user-selected read-write access" "Scrunch.app: $user_selected is missing" \
   "$(APP="$sandbox $mach=$spks,$spki" app user-selected-missing)"
+fails "app with user-selected read-only access in place of read-write (#103)" "Scrunch.app: $read_only must not be present" \
+  "$(APP="$sandbox $read_only $bookmarks $mach=$spks,$spki" app user-selected-read-only)"
+fails "app with user-selected read-only access as well as read-write" "Scrunch.app: $read_only must not be present" \
+  "$(APP="$good_app $read_only" app user-selected-both)"
 fails "app with app-scoped bookmarks set to false" "Scrunch.app: $bookmarks is not true" \
   "$(APP="$sandbox $user_selected $bookmarks=false $mach=$spks,$spki" app bookmarks-false)"
 fails "app without app-scoped bookmarks" "Scrunch.app: $bookmarks is missing" \

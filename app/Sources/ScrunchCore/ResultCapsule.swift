@@ -25,6 +25,9 @@ public enum ResultCapsule: Equatable, Sendable {
     /// Restore found the user file Scrunch wrote over moved or gone, and put its original on the
     /// clipboard as a new file (#105): like Restored.
     case restoredAsNewFile
+    /// Undo of a drop (#103) put `inFile` originals back in their files and the originals of
+    /// `onClipboard` others on the clipboard, as new files: like Restored.
+    case restoredFiles(inFile: Int, onClipboard: Int)
     /// Restore could not write the original back into the user file, and put it on the
     /// clipboard as a new file (#105): like Original missing, with a warning symbol.
     case fileNotWritten
@@ -48,6 +51,11 @@ public enum ResultCapsule: Equatable, Sendable {
     public static let restoredInFileText = "Original restored"
     /// What the Restored capsule shows when the user file is gone (#105).
     public static let restoredAsNewFileText = "File is gone: original on the clipboard"
+    /// What the capsule shows after Undo of a drop that could not put every original back in
+    /// its file (#103).
+    public static func restoredFilesText(inFile: Int, onClipboard: Int) -> String {
+        "\(inFile) restored, \(onClipboard) on the clipboard"
+    }
     /// What the File changed capsule shows (#105).
     public static let fileChangedText = "File changed since: original on the clipboard"
     /// What the Backup missing capsule shows (#105).
@@ -63,6 +71,7 @@ public enum ResultCapsule: Equatable, Sendable {
         case .restored: self = .restored
         case .restoredInFile: self = .restoredInFile
         case .restoredAsNewFile: self = .restoredAsNewFile
+        case let .restoredFiles(inFile, onClipboard): self = .restoredFiles(inFile: inFile, onClipboard: onClipboard)
         case .fileNotWritten: self = .fileNotWritten
         case .fileChanged: self = .fileChanged
         case .backupMissing: self = .backupMissing
@@ -119,6 +128,8 @@ public enum ResultCapsule: Equatable, Sendable {
             return Self.restoredInFileText
         case .restoredAsNewFile:
             return Self.restoredAsNewFileText
+        case let .restoredFiles(inFile, onClipboard):
+            return Self.restoredFilesText(inFile: inFile, onClipboard: onClipboard)
         case .fileNotWritten:
             return Self.fileNotWrittenText
         case .fileChanged:
@@ -135,7 +146,7 @@ public enum ResultCapsule: Equatable, Sendable {
     public var hasButtons: Bool {
         switch self {
         case .shrunk, .shrunkFiles, .hdrLost: return true
-        case .alreadyOptimal, .skipped, .shrinking, .restored, .restoredInFile, .restoredAsNewFile, .fileNotWritten, .fileChanged, .backupMissing,
+        case .alreadyOptimal, .skipped, .shrinking, .restored, .restoredInFile, .restoredAsNewFile, .restoredFiles, .fileNotWritten, .fileChanged, .backupMissing,
              .originalMissing:
             return false
         }
@@ -144,7 +155,7 @@ public enum ResultCapsule: Equatable, Sendable {
     /// The smaller, quieter capsule: a symbol and one line.
     public var isCompact: Bool {
         switch self {
-        case .skipped, .hdrLost, .shrinking, .restored, .restoredInFile, .restoredAsNewFile, .fileNotWritten, .fileChanged, .backupMissing,
+        case .skipped, .hdrLost, .shrinking, .restored, .restoredInFile, .restoredAsNewFile, .restoredFiles, .fileNotWritten, .fileChanged, .backupMissing,
              .originalMissing:
             return true
         case .shrunk, .shrunkFiles, .alreadyOptimal: return false
