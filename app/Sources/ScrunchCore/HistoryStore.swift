@@ -111,8 +111,10 @@ public actor HistoryStore {
         hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil
     ) -> HistoryEntry.ID? {
         let off = isOff.withLock { $0 }
-        // With retention Off, a backup still goes to `record`, which keeps it for Undo (#105).
-        guard !off || backup != nil else { return nil }
+        // With retention Off, a run still goes to `record` when there are backups: it keeps this
+        // run's backup for Undo and deletes the one kept for the run before, a clipboard run
+        // included (#105).
+        guard !off || backups != nil else { return nil }
         let id = UUID()
         writes.withLock { last in
             let previous = last

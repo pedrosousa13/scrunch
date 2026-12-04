@@ -243,6 +243,24 @@ import Testing
         }
     }
 
+    /// A clipboard shrink is a next shrink too: the backup kept for Undo goes.
+    @Test func withHistoryOffAClipboardShrinkDeletesTheBackupKeptForUndo() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let history = history(stores, retention: .off)
+            let first = try shrinkInPlace(in: stores, name: "A.png").backup
+            history.recordLater(
+                original: original, originalType: .png, optimized: shrunk, optimizedType: .png, preset: .balanced, backup: first
+            )
+            await history.finishWrites()
+
+            history.recordLater(original: original, originalType: .png, optimized: shrunk, optimizedType: .png, preset: .balanced)
+            await history.finishWrites()
+
+            #expect(stores.backupFolders.isEmpty)
+        }
+    }
+
     @Test func withHistoryOffEveryBackupIsDeletedAtQuitAndAtLaunch() async throws {
         try await withTemporaryFolder { folder in
             let stores = Stores(folder)
