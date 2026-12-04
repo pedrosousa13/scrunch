@@ -93,9 +93,12 @@ public final class BackupStore: Sendable {
         }
         do {
             try access.withAccess(to: file) {
+                // A symbolic link backs up the file it points to: its bytes and a bookmark to it,
+                // since the restore writes through the link into that file.
+                let target = file.resolvingSymlinksInPath()
                 // Fails when anything is at the destination, a symbolic link included.
-                try FileManager.default.copyItem(at: file, to: originalFile(id))
-                try access.bookmark(for: file).write(to: bookmarkFile(id), options: .withoutOverwriting)
+                try FileManager.default.copyItem(at: target, to: originalFile(id))
+                try access.bookmark(for: target).write(to: bookmarkFile(id), options: .withoutOverwriting)
             }
         } catch {
             delete(id)

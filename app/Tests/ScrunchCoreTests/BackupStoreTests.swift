@@ -63,6 +63,26 @@ func inode(of url: URL) -> UInt64? {
         }
     }
 
+    /// A symbolic link backs up the file it points to, and the restore goes into that file.
+    @Test func aSymbolicLinkBacksUpAndRestoresItsTarget() async throws {
+        try await withTemporaryFolder { folder in
+            let target = try userFile(in: folder)
+            let link = folder.appending(path: "Link.png")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+            let before = inode(of: target)
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+
+            let backup = try store.save(link)
+            try FileHandle(forWritingTo: target).truncateAndWrite(shrunk)
+
+            #expect(store.restore(backup) == .restored)
+            #expect(try Data(contentsOf: target) == original)
+            #expect(inode(of: target) == before)
+            #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path(percentEncoded: false))
+                == target.path(percentEncoded: false))
+        }
+    }
+
     @Test func eachBackupIsInAFolderOfItsOwnWithMode0700() async throws {
         try await withTemporaryFolder { folder in
             let store = BackupStore(directory: folder.appending(path: "Backups"))
