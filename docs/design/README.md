@@ -11,7 +11,8 @@ The mockups are HTML approximations. When the mockups and this note differ, this
 ## Principles (mood A1)
 
 1. **The size numbers are the hero.** The new size is the boldest thing on screen. Everything else is quieter.
-2. **Clear glass, minimal chrome.** Use native Liquid Glass and native controls. Add no borders, badges or decoration of our own.
+2. **Clear glass, minimal chrome.** Use native Liquid Glass and native controls. Add no borders,
+   badges or decoration of our own. The one exception is the Beta badge (#80).
 3. **The user's accent color, nothing else.** Scrunch has no brand color in the UI.
 4. **System motion only.** Use the default SwiftUI and AppKit animations. Do not write custom
    curves, springs or durations, except the capsule times below. The working glyph's fill (#72) is
@@ -110,6 +111,8 @@ Opens from the menu bar glyph. Items, top to bottom: Optimize Clipboard (⌃⇧C
 - **Paused.** The glyph is dimmed. The status line becomes "Automatic mode paused" with "Copied images stay as they are. Press ⌃⇧C to shrink one." The switch is on. The hotkey still works.
 - **Hotkey unavailable.** Optimize Clipboard loses its shortcut. A warning row says "Hotkey ⌃⇧C unavailable" and who uses the shortcut: "Another app uses this shortcut.", "macOS uses this shortcut." or "Every app uses this shortcut." The next item is "Choose Another Hotkey…". The glyph stays normal.
 - **Clipboard access (#22).** When automatic mode needs "Always Allow", or macOS denies access, use the same warning row form, with a button to the Paste from Other Apps pane.
+- **Beta (#80).** While the version is below 1.0, a header row above Optimize Clipboard shows
+  "Scrunch" in the section header style with the Beta badge after it. From 1.0 the row goes away.
 - **Recent.** The last three results. Each row: thumbnail, "2.4 MB → **380 KB**", "−84%, just now", and a Restore button. History… opens the full list.
 
 ### Result capsule
@@ -213,25 +216,43 @@ A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped ro
   SSIMULACRA2, appear only here.
   - Keep history: 1 day, 7 days (default), 30 days, Until I clear it, Off. One control for History and Restore (#24).
   - Maximum stored: 100 MB, 500 MB (default), 1 GB, 5 GB. The oldest entries go first.
-- **About.** Icon, name, version, the privacy promise in two rows, Acknowledgements and Website.
+- **About.** Icon, name with the Beta badge after it, version, the privacy promise in two rows,
+  Acknowledgements and Website.
   - Acknowledgements shows [`ACKNOWLEDGEMENTS.md`](../../ACKNOWLEDGEMENTS.md): every bundled third-party component and its license. It includes the line "This software is based in part on the work of the Independent JPEG Group", which the mozjpeg license requires in every binary that Scrunch distributes.
 
 ### Onboarding
 
 One glass window, three steps and a finish screen, with page dots. It opens once, on first launch. If the user closes it early, the defaults stay: Balanced, ⌃⇧C, open at login. Update checks stay off; if the window closes before step 2, an alert asks about them once.
 
-1. **What Scrunch does.** Icon, "Scrunch shrinks the images you copy", the 2.4 MB → **380 KB** example. Continue only.
+1. **What Scrunch does.** Icon, the Beta badge under it, "Scrunch shrinks the images you copy", the
+   2.4 MB → **380 KB** example. Continue only.
 2. **Privacy promise.** "Your images stay on your Mac": Sandboxed, No uploads, No telemetry. "No uploads" says Scrunch goes online only to check for updates, if the user lets it. Below them, "Check for updates automatically" (unchecked, #4). Back and Continue.
 3. **Preset and hotkey.** "Choose how small": the three presets (Balanced selected), the hotkey recorder, "Open Scrunch at login" (checked).
 4. **Finish.** "Copy an image to try it". Shows the menu bar glyph and a capsule preview. Done.
 
 The finish screen tells the user about the paste permission (#22). Use: "If macOS asks whether Scrunch may read the clipboard, choose Always Allow. Otherwise macOS asks each time you copy." This replaces the "choose Allow" line in the mockups.
 
+### Beta badge (#80)
+
+A small "Beta" label that says Scrunch is still in beta. It shows in three places: the menu bar
+panel, Settings > About and the onboarding welcome step. All three use one view, `BetaBadge`.
+
+- It shows while the app version (`CFBundleShortVersionString`) is below 1.0, and goes away by
+  itself from 1.0 (`Beta.isBeta(version:)` in ScrunchCore). A version that it cannot read shows no
+  badge. There is no setting and no release-script step.
+- It is quiet: "Beta" in caption 2 semibold, accent text on a light accent capsule
+  (`.tint.quinary`), padding 6 × 1. It is not glass and not a button. It links nowhere.
+- With Increase Contrast it gets a 1 pt accent outline. It uses the user's accent color, so light
+  and dark mode both work.
+- In the menu and About, VoiceOver reads it with the name: "Scrunch, Beta".
+
 ## Where the mockups differ
 
 The approved mockups came before these changes. Build from this note, not from the mock, in these places:
 
 - **Menu.** Add "History…" (⌘Y) after Recent (#24). Add "Check for Updates…" before "Settings…" (#4).
+- **Beta badge.** The mockups have none. Add it to the menu bar panel, About and the onboarding
+  welcome step while the version is below 1.0 (#80).
 - **Onboarding privacy step.** "No network" is now "No uploads", with the "Check for updates automatically" checkbox (#4).
 - **Settings > General.** Add "Show in menu bar" (on) and "Show in Dock" (off), with the line about how to get back (#23).
 - **Settings > Advanced.** "Keep originals for: 7 days" is replaced by "Keep history" and "Maximum stored" (#24).
