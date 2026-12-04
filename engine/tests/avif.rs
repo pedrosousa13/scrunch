@@ -16,7 +16,7 @@ fn options(quality: Quality) -> OptimizeOptions {
 #[test]
 fn a_photo_becomes_an_avif_that_meets_the_quality_target() {
     for (name, quality, target) in [
-        ("photo.png", Quality::Balanced, 85.0),
+        ("photo.png", Quality::Balanced, BALANCED_SCORE),
         ("photo-12mp.jpg", Quality::Smallest, 70.0),
     ] {
         let input = fixture(name);
@@ -58,7 +58,8 @@ fn at_lossless_an_avif_is_at_the_highest_quality_of_the_search() {
     let output = convert(input.clone(), ImageFormat::Avif, options(Quality::Lossless)).unwrap();
 
     let score = ssimulacra2(&decode_rgb(&input), &decode_rgb(&output));
-    assert!(score >= BALANCED_SCORE, "{score}");
+    // A fixed bar above Balanced: the search's top quality, not the preset's target.
+    assert!(score >= 85.0, "{score}");
 }
 
 #[test]
