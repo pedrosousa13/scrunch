@@ -238,6 +238,53 @@ import Testing
     @Test func anHDRImageKeepsItsReasonOverXPC() {
         #expect(ScrunchDecoderProtocol.UnchangedReason(ScrunchEngine.UnchangedReason.hdr) == .hdr)
     }
+
+    /// Calls `request` on a background thread and returns once the service's call has
+    /// returned, so the request has ended.
+    static func untilReturned(_ request: @escaping @Sendable () -> Void) async {
+        await withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                request()
+                done.resume()
+            }
+        }
+    }
+
+    /// The app asks an idle helper to exit; with no request in flight, it does (#75).
+    @Test func anIdleHelperExitsWhenAsked() async {
+        let exits = Overruns()
+        let service = DecoderService(onIdle: exits.record)
+        await Self.untilReturned { service.decode(Fixture.minimal) { _, _, _, _ in } }
+
+        service.exitIfIdle()
+        #expect(exits.value == 1)
+    }
+
+    /// A request still in flight, such as a search from another connection, keeps the helper
+    /// running; once it ends, the helper exits when asked (#75).
+    @Test func aHelperWithARequestInFlightDoesNotExit() async throws {
+        let (exits, engine) = (Overruns(), HeldEngine())
+        let service = DecoderService(watchdog: .seconds(60), search: engine.search, onIdle: exits.record)
+        let held = Self.image("held")
+        engine.hold(held)
+        let search = Task {
+            await Self.untilReturned {
+                service.optimize(
+                    held, id: UUID(), quality: QualityPreset.balanced.rawValue, budgetMilliseconds: 1000,
+                    removeLocation: true, keepOtherMetadata: false
+                ) { _, _, _, _ in }
+            }
+        }
+        try #require(try await engine.untilEntered(held))
+
+        service.exitIfIdle()
+        #expect(exits.value == 0)
+
+        engine.release(held)
+        await search.value
+        service.exitIfIdle()
+        #expect(exits.value == 1)
+    }
 }
 
 /// The tests above that depend on a budget, a timeout or the watchdog. A Swift timing test lives

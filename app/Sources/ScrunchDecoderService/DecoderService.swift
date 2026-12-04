@@ -9,6 +9,10 @@ import Synchronization
 /// Every request runs under a watchdog. A request still running after `watchdog` makes the
 /// helper exit: XPC runs one helper process per app, so stuck work would otherwise keep running
 /// and slow every later request. The app's next request relaunches the helper.
+///
+/// When the app has sent no request for `DecoderHelper.idleTimeout`, it asks the helper to exit
+/// (`exitIfIdle`), so the helper does not hold hundreds of MB while Scrunch sits idle in the
+/// menu bar (#75). The app's next request relaunches it.
 public final class DecoderService: NSObject, DecoderXPC, Sendable {
     private let watchdog: Duration
     private let budgetLimit: Duration
@@ -17,6 +21,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     /// The `optimize` searches running now, and the cancels that came first, for
     /// `cancelOptimize` (#28, #42).
     private let searches = Searches()
+    private let requests: RequestsInFlight
 
     /// The engine call an `optimize` request makes.
     public typealias Search = @Sendable (Data, OptimizeOptions, Cancellation) throws -> OptimizeResult
@@ -27,16 +32,20 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     ///     watchdog allows for no more. Tests raise both so a search outlasts any delay.
     ///   - onOverrun: called when a request runs past `watchdog`; exits the helper.
     ///   - search: the engine's search. Tests replace it to hold a search in the engine.
+    ///   - onIdle: called on `exitIfIdle` when no request is in flight; the helper's exits.
+    ///     The default does nothing, so a service in a test never exits the test process.
     public init(
         watchdog: Duration = DecoderHelper.watchdogTimeout,
         budgetLimit: Duration = DecoderHelper.optimizerBudget,
         onOverrun: @escaping @Sendable () -> Void = { _exit(EXIT_FAILURE) },
-        search: @escaping Search = { try optimizeCancellable(input: $0, options: $1, cancellation: $2) }
+        search: @escaping Search = { try optimizeCancellable(input: $0, options: $1, cancellation: $2) },
+        onIdle: @escaping @Sendable () -> Void = {}
     ) {
         self.watchdog = watchdog
         self.budgetLimit = budgetLimit
         self.onOverrun = onOverrun
         self.search = search
+        self.requests = RequestsInFlight(onIdle: onIdle)
     }
 
     /// Sets up a connection accepted by the helper's listener to serve `exported`.
@@ -145,6 +154,10 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         }
     }
 
+    public func exitIfIdle() {
+        requests.exitIfIdle()
+    }
+
     public func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
         watched {
             do {
@@ -187,13 +200,15 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     #endif
 
     /// Runs `work` on the calling thread, calling `onOverrun` if it is still running after
-    /// `watchdog`.
+    /// `watchdog`. Every request runs here, so this also counts the requests in flight.
     private func watched(_ work: () -> Void) {
-        let overrun = DispatchWorkItem(block: onOverrun)
-        let deadline = DispatchTime.now() + .nanoseconds(Int(watchdog / .nanoseconds(1)))
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: deadline, execute: overrun)
-        work()
-        overrun.cancel()
+        requests.run {
+            let overrun = DispatchWorkItem(block: onOverrun)
+            let deadline = DispatchTime.now() + .nanoseconds(Int(watchdog / .nanoseconds(1)))
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: deadline, execute: overrun)
+            work()
+            overrun.cancel()
+        }
     }
 
     private static func message(_ error: any Error) -> String {
@@ -204,6 +219,31 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         case let EngineError.ImageTooLarge(width, height): return "image is \(width)×\(height), too large"
         case let EngineError.CannotConvert(reason): return "cannot convert: \(reason)"
         default: return "engine error: \(error.localizedDescription)"
+        }
+    }
+}
+
+/// Counts the requests in flight, so that the helper exits on `exitIfIdle` only when it has
+/// none (#75).
+private final class RequestsInFlight: Sendable {
+    private let running = Mutex(0)
+    private let onIdle: @Sendable () -> Void
+
+    init(onIdle: @escaping @Sendable () -> Void) {
+        self.onIdle = onIdle
+    }
+
+    func run(_ work: () -> Void) {
+        running.withLock { $0 += 1 }
+        work()
+        running.withLock { $0 -= 1 }
+    }
+
+    /// Calls `onIdle` when no request is in flight. It runs under the lock, so no request
+    /// starts while the helper exits.
+    func exitIfIdle() {
+        running.withLock {
+            if $0 == 0 { onIdle() }
         }
     }
 }
@@ -338,7 +378,10 @@ extension QualityPreset {
 /// The helper's `NSXPCListener.service()` delegate. Every connection shares one service, so
 /// `cancelOptimize` on one connection reaches a search running for another (#28).
 public final class DecoderListenerDelegate: NSObject, NSXPCListenerDelegate {
-    private let service = DecoderService()
+    // `_exit`, as on an overrun: no atexit handler or static destructor runs while other XPC
+    // threads are alive. XPC has no call to stop an idle service (transactions are deprecated),
+    // and a service may exit when it has no work; the app sends no request until it is gone.
+    private let service = DecoderService(onIdle: { _exit(EXIT_SUCCESS) })
 
     public func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
         DecoderService.configure(connection, exporting: service)
