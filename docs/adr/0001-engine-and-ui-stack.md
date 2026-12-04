@@ -79,3 +79,12 @@ This note changes the decision above. The text above stays as it was written.
   authorization prompt, and parses no file bytes with it. A Swift line opts out only with a
   trailing `// decode-allowed #<issue>` comment, as `AppIcon` does to load Scrunch's own bundled
   `AppIcon.icns`.
+
+- **User file write access (#103).** The main app's
+  `com.apple.security.files.user-selected.read-only` becomes
+  `com.apple.security.files.user-selected.read-write`. A file dropped on the menu bar icon
+  is shrunk in place, in the same file, so the drop must grant write access to that file, and
+  only the read-write key does. It gives access only to files the user drops or picks in an open
+  panel, never to a folder Scrunch chooses. Before each write, the original goes to the backup
+  store (#105), so Undo and History can put it back. `scripts/check-entitlements.sh` now requires
+  the read-write key and fails on the read-only key or any other new key.
