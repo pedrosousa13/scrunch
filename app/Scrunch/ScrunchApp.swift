@@ -566,14 +566,16 @@ final class AppModel {
     }
 
     /// Restore Original, and the capsule's Undo: the original goes back on the clipboard, and a
-    /// capsule says so, or says the original is gone (#79).
+    /// capsule says so (#79). After a newer copy nothing is written and no capsule shows; the row
+    /// is disabled.
     func restoreOriginal() {
         capsule.hide()
         Task {
             let restored = await original.restore()
-            if restored { lastOutcome = nil }
             canRestore = false
-            capsule.show(restored ? .restored : .originalMissing)
+            guard restored else { return }
+            lastOutcome = nil
+            capsule.show(.restored)
         }
     }
 

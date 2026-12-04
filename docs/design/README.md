@@ -24,7 +24,11 @@ Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-
 
 - No accounts, telemetry, analytics, crash reporting or identifiers.
 - Nothing leaves the Mac, except update checks that the user turns on.
-- History and Recent never show or store the source app name, window titles, file names, paths, or text in images. An entry has only sizes, formats, preset, time, whether HDR was kept or lost (#13), a thumbnail and the image data for Restore and Compare (#24).
+- History and Recent never show the source app name, window titles, file names, paths, or text
+  in images, and never store them on disk. An entry has only sizes, formats, preset, time,
+  whether HDR was kept or lost (#13), a thumbnail and the image data for Restore and Compare
+  (#24). The one exception is in memory only: the path of a copied image file, so History's
+  Restore can put that file back while Scrunch runs (#79).
 - Do not add UI that asks for, shows or exports such data.
 
 ## Materials
@@ -147,9 +151,9 @@ After each shrink, automatic or from the hotkey, a capsule drops from under the 
   with the reason the files share, or "Skipped: no PNG or JPEG files" when their reasons differ.
   A new copy during the run stops it.
 - **Restored (#79).** Restore Original, from the menu, Undo, History, Recent or Compare, says
-  what it did, in the same form as Skipped: a check symbol and "Original on the clipboard", or,
-  when the original is gone, a warning symbol and "Original is gone: nothing copied". Nothing goes
-  on the clipboard then. No buttons. "Show result capsule" off turns it off too.
+  what it did, in the same form as Skipped: a check symbol and "Original on the clipboard". When
+  a History entry's original is gone, a warning symbol and "Original is gone: nothing copied";
+  nothing goes on the clipboard then. No buttons. "Show result capsule" off turns it off too.
 - **HDR lost.** The same form as Skipped, with a warning symbol: "HDR image: metadata removed, HDR lost", then Undo. Removing the metadata also removed what makes the image HDR (#10). Undo is the same action as in Shrunk: the original, with its HDR, goes back on the clipboard (#13). The capsule is as tall as Shrunk, so the button fits. No Compare. An HDR image that keeps its HDR shows no capsule.
 
 When the menu bar icon is hidden (#23), the capsule shows at the top-right of the screen with the menu bar, just below the menu bar, where the icon would be. The "Show result capsule" setting still turns it off.
