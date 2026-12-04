@@ -149,15 +149,19 @@ for call in "${variants[@]}"; do
   fi
 done
 
-new_repo allowed
-add app/Sources/ScrunchCore/AppIcon.swift 'let icon = url.flatMap(NSImage.init(contentsOf:))'
-add app/Scrunch/View.swift 'let icon = url.flatMap(NSImage.init(contentsOf:))'
-expect "the allowed AppIcon call passes in AppIcon.swift only" fail "app/Scrunch/View.swift:1:" \
-  scripts/check-decode-sources.sh "$repo"
-if scripts/check-decode-sources.sh "$repo" 2>&1 | grep -q "AppIcon.swift"; then
-  flunk "the allowed AppIcon call is reported"
+new_repo engine-tests
+add engine/tests/fixtures/make.swift 'let image = NSImage(contentsOfFile: path)!'
+add engine/tests/Other.swift 'let image = NSImage(contentsOfFile: path)!'
+out="$(scripts/check-decode-sources.sh "$repo" 2>&1)"
+if [[ "$out" == *"engine/tests/Other.swift:1:"* ]]; then
+  pass "Swift under engine/tests outside its fixtures folder is checked"
 else
-  pass "the allowed AppIcon call is not reported"
+  flunk "engine/tests/Other.swift:1 not reported: $out"
+fi
+if [[ "$out" == *"fixtures/make.swift"* ]]; then
+  flunk "the engine's fixture scripts are checked: $out"
+else
+  pass "the engine's fixture scripts are not checked"
 fi
 
 new_repo string-opt-out

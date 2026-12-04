@@ -76,6 +76,6 @@ This note changes the decision above. The text above stays as it was written.
   and `scripts/check-decode-sources.sh` fails on a decoding call in Swift code outside the
   helper, with file and line. Each new format (HEIC, PDF, video) must decode in the helper.
   One import is allowed: Sparkle's installer uses NSBitmapImageRep to draw the app icon for its
-  authorization prompt, and parses no file bytes with it. One Swift call is allowed: `AppIcon`
-  loads Scrunch's own bundled `AppIcon.icns`. Any other Swift line opts out only with a trailing
-  `// decode-allowed #<issue>` comment.
+  authorization prompt, and parses no file bytes with it. A Swift line opts out only with a
+  trailing `// decode-allowed #<issue>` comment, as `AppIcon` does to load Scrunch's own bundled
+  `AppIcon.icns`.

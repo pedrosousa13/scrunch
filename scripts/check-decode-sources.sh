@@ -22,12 +22,7 @@ calls=(
   "AVAsset${init}url"
 )
 # The helper targets, where decoding belongs, and the test code (targets and fixture scripts).
-excluded='^(app/(Decoder|Sources/ScrunchDecoderService|Tests|IntegrationTests)|engine/tests)/'
-# Calls the check allows, as "<file> <text on the line>", each with the issue that allowed it.
-# #156: AppIcon loads Scrunch's own bundled AppIcon.icns, never a user file.
-allowed_calls=(
-  'app/Sources/ScrunchCore/AppIcon.swift NSImage.init(contentsOf:)'
-)
+excluded='^(app/(Decoder|Sources/ScrunchDecoderService|Tests|IntegrationTests)|engine/tests/fixtures)/'
 
 # Without this, a root that is not a git repo would list no files and pass.
 git -C "$root" rev-parse --git-dir >/dev/null
@@ -46,16 +41,6 @@ hits="$(cd "$root" && git ls-files -z -- '*.swift' | tr '\0' '\n' | grep -vE "$e
       next if $text =~ m{^\s*//} || $text =~ m{//\s*decode-allowed #[0-9]+[^"]*$};
       print "$ARGV:$line: $text\n";
     }' || true)"
-
-kept=""
-while IFS= read -r hit; do
-  [[ -z "$hit" ]] && continue
-  for entry in "${allowed_calls[@]}"; do
-    [[ "$hit" == "${entry%% *}:"* && "$hit" == *"${entry#* }"* ]] && continue 2
-  done
-  kept+="$hit"$'\n'
-done <<<"$hits"
-hits="${kept%$'\n'}"
 
 if [[ -n "$hits" ]]; then
   printf '%s\n' "$hits" | sed 's/^/FAIL: decoding outside the decoder helper: /'
