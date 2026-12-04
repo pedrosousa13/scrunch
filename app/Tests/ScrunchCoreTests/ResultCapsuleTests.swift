@@ -40,6 +40,18 @@ import Testing
         #expect(ResultCapsule(HistoryStore.RestoreResult.clipboardChanged) == nil)
     }
 
+    /// Restore of a user file Scrunch wrote over (#105): back in the file, or, when the file is
+    /// moved or gone, on the clipboard as a new file. Both in the Restored form.
+    @Test func aRestoreOfAUserFileSaysWhereTheOriginalWent() {
+        let inFile = ResultCapsule(HistoryStore.RestoreResult.restoredInFile)
+        let newFile = ResultCapsule(HistoryStore.RestoreResult.restoredAsNewFile)
+
+        #expect(inFile?.accessibilityLabel == "Original restored")
+        #expect(newFile?.accessibilityLabel == "File is gone: original on the clipboard")
+        #expect(inFile?.isCompact == true && newFile?.isCompact == true)
+        #expect(inFile?.hasButtons == false && newFile?.hasButtons == false)
+    }
+
     @Test func anAlreadyOptimalImageShowsItsSizeAndNoChange() {
         let capsule = ResultCapsule(.unchanged(size: 512_000, reason: .alreadyOptimal))
 

@@ -119,6 +119,30 @@ private func inode(of url: URL) -> UInt64? {
     }
 }
 
+/// The budgets of ADR-0002's #105 amendment. A Swift timing test lives in a suite whose name ends
+/// in `TimingTests`: scripts/test.sh skips those suites in the main run and runs them only in its
+/// Timing step.
+@Suite struct BackupStoreTimingTests {
+    @Test func aBackupOfA10MBFileTakesUnder30msAndARestoreUnder50ms() async throws {
+        try await withTemporaryFolder { folder in
+            let file = folder.appending(path: "Photo.png")
+            try Data((0..<10_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31) }).write(to: file)
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            let clock = ContinuousClock()
+
+            var backup: BackupStore.ID?
+            let saving = try clock.measure { backup = try store.save(file) }
+            try FileHandle(forWritingTo: file).truncateAndWrite(Data([1]))
+            var result: BackupStore.RestoreResult?
+            let restoring = clock.measure { result = store.restore(backup!) }
+
+            #expect(result == .restored)
+            #expect(saving < .milliseconds(30))
+            #expect(restoring < .milliseconds(50))
+        }
+    }
+}
+
 private extension FileHandle {
     func truncateAndWrite(_ data: Data) throws {
         try truncate(atOffset: 0)

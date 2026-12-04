@@ -77,17 +77,9 @@ public final class BackupStore: Sendable {
     }
 
     /// Saves the bytes of `file` and a bookmark to it. Returns once both are on disk; on a throw,
-    /// nothing is saved and the caller must not write over the file.
+    /// nothing is saved and the caller must not write over the file. The bytes are a clone of the
+    /// file where the disk can clone (APFS), so a large file costs almost nothing to back up.
     public func save(_ file: URL) throws(Failure) -> ID {
-        let original: Data
-        let bookmark: Data
-        do {
-            (original, bookmark) = try access.withAccess(to: file) {
-                (try Data(contentsOf: file), try access.bookmark(for: file))
-            }
-        } catch {
-            throw .couldNotReadFile
-        }
         let id = UUID()
         pending.withLock { _ = $0.insert(id) }
         do {
@@ -95,11 +87,19 @@ public final class BackupStore: Sendable {
                 at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
             )
             guard mkdir(folder(id).path(percentEncoded: false), 0o700) == 0 else { throw Failure.couldNotWrite }
-            try original.write(to: originalFile(id), options: .withoutOverwriting)
-            try bookmark.write(to: bookmarkFile(id), options: .withoutOverwriting)
         } catch {
             delete(id)
             throw .couldNotWrite
+        }
+        do {
+            try access.withAccess(to: file) {
+                // Fails when anything is at the destination, a symbolic link included.
+                try FileManager.default.copyItem(at: file, to: originalFile(id))
+                try access.bookmark(for: file).write(to: bookmarkFile(id), options: .withoutOverwriting)
+            }
+        } catch {
+            delete(id)
+            throw .couldNotReadFile
         }
         return id
     }

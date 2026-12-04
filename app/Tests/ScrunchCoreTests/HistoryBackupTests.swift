@@ -1,0 +1,279 @@
+import Foundation
+import ScrunchCore
+import Testing
+
+/// History's side of the backups of user files Scrunch writes over (#105): Restore puts the
+/// original back in the file, and each backup goes when its entry goes.
+@Suite struct HistoryBackupTests {
+    private let date = TestDate()
+    private let original = Data(repeating: 7, count: 1_000)
+    private let shrunk = Data(repeating: 3, count: 200)
+
+    /// History, backups and shrunk copies in `folder`, as the app keeps them in its container.
+    private struct Stores {
+        let folder: URL
+        let backups: BackupStore
+        let copies: ShrunkCopyStore
+
+        init(_ folder: URL) {
+            self.folder = folder
+            backups = BackupStore(directory: folder.appending(path: "Backups"))
+            copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+        }
+
+        var backupFolders: Set<String> { Set(folders(in: backups.directory)) }
+    }
+
+    private func history(
+        _ stores: Stores, retention: HistoryRetention = .sevenDays, maximumSize: Int = 500_000_000
+    ) -> HistoryStore {
+        HistoryStore(
+            directory: stores.folder.appending(path: "History"), limits: HistoryLimits(retention: retention, maximumSize: maximumSize),
+            backups: stores.backups, copies: stores.copies
+        ) { [date] in date.now }
+    }
+
+    /// What #103, #108 and #109 do: back the file up, write the shrunk bytes over it in place,
+    /// then record the run. Returns the file and the backup.
+    private func shrinkInPlace(in stores: Stores, name: String = "Photo.png") throws -> (file: URL, backup: BackupStore.ID) {
+        let file = stores.folder.appending(path: name)
+        if !FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) { try original.write(to: file) }
+        let backup = try stores.backups.save(file)
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: 0)
+        try handle.write(contentsOf: shrunk)
+        try handle.close()
+        return (file, backup)
+    }
+
+    @discardableResult
+    private func record(_ history: HistoryStore, backup: BackupStore.ID?) async -> HistoryEntry? {
+        await history.record(
+            original: original, originalType: .png, optimized: shrunk, optimizedType: .png, preset: .balanced, backup: backup
+        )
+    }
+
+    @Test func afterARelaunchRestorePutsTheOriginalBackInTheSameFile() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let (file, backup) = try shrinkInPlace(in: stores)
+            let entry = try #require(await record(history(stores), backup: backup))
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            let relaunched = history(Stores(folder))
+
+            #expect(await relaunched.copyOriginal(of: entry, to: pasteboard) == .restoredInFile)
+            #expect(try Data(contentsOf: file) == original)
+            #expect(await pasteboard.writeCount == 0)
+        }
+    }
+
+    /// The file was moved or deleted since: the original goes on the clipboard as a new file, so
+    /// pasting into Finder makes it, and the moved file is left as it is.
+    @Test(arguments: ["moved", "deleted"])
+    func restoreOfAFileThatIsGonePutsTheOriginalOnTheClipboardAsANewFile(_ change: String) async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let (file, backup) = try shrinkInPlace(in: stores)
+            let entry = try #require(await record(history(stores), backup: backup))
+            if change == "moved" {
+                try FileManager.default.moveItem(at: file, to: folder.appending(path: "Moved.png"))
+            } else {
+                try FileManager.default.removeItem(at: file)
+            }
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            #expect(await history(stores).copyOriginal(of: entry, to: pasteboard) == .restoredAsNewFile)
+
+            let item = try #require(await pasteboard.contents?.first)
+            let url = try #require(item.first.flatMap { URL(string: String(decoding: $0.data, as: UTF8.self)) })
+            #expect(item.map(\.type) == ["public.file-url", ClipboardPolicy.markerType])
+            #expect(url.lastPathComponent == "Original.png")
+            #expect(try Data(contentsOf: url) == original)
+            #expect(url.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL.pathComponents
+                == stores.copies.directory.standardizedFileURL.pathComponents)
+            if change == "moved" { #expect(try Data(contentsOf: folder.appending(path: "Moved.png")) == shrunk) }
+        }
+    }
+
+    @Test func aClipboardEntryStillRestoresItsImageToTheClipboard() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let entry = try #require(await record(history(stores), backup: nil))
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            #expect(await history(stores).copyOriginal(of: entry, to: pasteboard) == .restored)
+
+            #expect(await pasteboard.contents == [[
+                PasteboardEntry(type: "public.png", data: original),
+                PasteboardEntry(type: ClipboardPolicy.markerType, data: Data()),
+            ]])
+        }
+    }
+
+    // MARK: - Backups go with their entries
+
+    @Test func deletingAnEntryDeletesItsBackupAndBookmark() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let history = history(stores)
+            let kept = try #require(await record(history, backup: try shrinkInPlace(in: stores, name: "A.png").backup))
+            let deleted = try #require(await record(history, backup: try shrinkInPlace(in: stores, name: "B.png").backup))
+
+            await history.delete(deleted)
+
+            #expect(stores.backupFolders == [kept.backup!.uuidString])
+        }
+    }
+
+    @Test func clearHistoryDeletesEveryBackup() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let history = history(stores)
+            await record(history, backup: try shrinkInPlace(in: stores, name: "A.png").backup)
+            await record(history, backup: try shrinkInPlace(in: stores, name: "B.png").backup)
+
+            await history.clear()
+
+            #expect(stores.backupFolders.isEmpty)
+        }
+    }
+
+    @Test(arguments: [HistoryRetention.oneDay, .sevenDays, .thirtyDays])
+    func anExpiredEntrysBackupIsDeletedWhileRunningAndAtLaunch(_ retention: HistoryRetention) async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let history = history(stores, retention: retention)
+            await record(history, backup: try shrinkInPlace(in: stores, name: "A.png").backup)
+            date.advance(by: retention.maximumAge! - 60)
+            let recent = try #require(await record(history, backup: try shrinkInPlace(in: stores, name: "B.png").backup))
+            date.advance(by: 120)
+
+            _ = await history.pruneAndList()
+            #expect(stores.backupFolders == [recent.backup!.uuidString])
+
+            date.advance(by: retention.maximumAge!)
+            _ = await self.history(Stores(folder), retention: retention).pruneAndList()
+            #expect(stores.backupFolders.isEmpty)
+        }
+    }
+
+    @Test func untilIClearItKeepsOldBackups() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let entry = try #require(
+                await record(history(stores, retention: .untilCleared), backup: try shrinkInPlace(in: stores).backup)
+            )
+            date.advance(by: 400 * 86_400)
+
+            #expect(await history(stores, retention: .untilCleared).pruneAndList() == [entry])
+            #expect(stores.backupFolders == [entry.backup!.uuidString])
+        }
+    }
+
+    @Test(arguments: HistoryMaximumSize.allCases)
+    func overMaximumStoredTheOldestEntrysBackupIsDeleted(_ maximum: HistoryMaximumSize) async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let history = history(stores, maximumSize: maximum.bytes)
+            let oldest = try #require(await record(history, backup: try shrinkInPlace(in: stores, name: "A.png").backup))
+            date.advance(by: 60)
+            let newest = try #require(await record(history, backup: try shrinkInPlace(in: stores, name: "B.png").backup))
+            #expect(stores.backupFolders == [oldest.backup!.uuidString, newest.backup!.uuidString])
+
+            // Each entry keeps 1,200 bytes: a limit of 1,500 keeps only the newest.
+            await history.apply(HistoryLimits(retention: .sevenDays, maximumSize: 1_500))
+
+            #expect(stores.backupFolders == [newest.backup!.uuidString])
+        }
+    }
+
+    @Test func turningHistoryOffDeletesEveryBackup() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let history = history(stores)
+            await record(history, backup: try shrinkInPlace(in: stores).backup)
+
+            await history.apply(HistoryLimits(retention: .off, maximumSize: 500_000_000))
+
+            #expect(stores.backupFolders.isEmpty)
+        }
+    }
+
+    /// With Keep history Off there is no entry, but the capsule's Undo still puts the original
+    /// back: the backup lives until the next shrink, or until Scrunch quits.
+    @Test func withHistoryOffABackupLivesUntilTheNextShrink() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let history = history(stores, retention: .off)
+            let (file, first) = try shrinkInPlace(in: stores, name: "A.png")
+            #expect(await record(history, backup: first) == nil)
+            _ = await history.pruneAndList()
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            #expect(await history.restore(backup: first, originalType: .png, to: pasteboard) == .restoredInFile)
+            #expect(try Data(contentsOf: file) == original)
+
+            let second = try shrinkInPlace(in: stores, name: "B.png").backup
+            await record(history, backup: second)
+            #expect(stores.backupFolders == [second.uuidString])
+        }
+    }
+
+    @Test func withHistoryOffEveryBackupIsDeletedAtQuitAndAtLaunch() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let history = history(stores, retention: .off)
+            await record(history, backup: try shrinkInPlace(in: stores, name: "A.png").backup)
+
+            history.quit()
+            #expect(stores.backupFolders.isEmpty)
+
+            // A backup an earlier run left behind, say after a crash.
+            let left = try shrinkInPlace(in: stores, name: "B.png").backup
+            stores.backups.claim(left)
+            _ = await self.history(Stores(folder), retention: .off).pruneAndList()
+            #expect(stores.backupFolders.isEmpty)
+        }
+    }
+
+    @Test func withHistoryOnQuitKeepsTheBackups() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let history = history(stores)
+            let entry = try #require(await record(history, backup: try shrinkInPlace(in: stores).backup))
+
+            history.quit()
+
+            #expect(stores.backupFolders == [entry.backup!.uuidString])
+        }
+    }
+
+    /// A drop backs the file up before it writes and records the run after: a prune in between
+    /// keeps the backup.
+    @Test func aBackupNotYetRecordedSurvivesAPrune() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let history = history(stores)
+            let backup = try shrinkInPlace(in: stores).backup
+
+            _ = await history.pruneAndList()
+            await history.clear()
+
+            #expect(stores.backupFolders == [backup.uuidString])
+        }
+    }
+
+    @Test func aBackupNoEntryNamesIsDeletedAtLaunch() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let entry = try #require(await record(history(stores), backup: try shrinkInPlace(in: stores, name: "A.png").backup))
+            let stray = try shrinkInPlace(in: stores, name: "B.png").backup
+            stores.backups.claim(stray)
+
+            _ = await history(Stores(folder)).pruneAndList()
+
+            #expect(stores.backupFolders == [entry.backup!.uuidString])
+        }
+    }
+}

@@ -76,6 +76,7 @@ private let optimized = Data(repeating: 3, count: 200)
                 originalSize: 1_000, optimizedType: .png, optimizedSize: 200
             )])
             #expect(entries.first?.hdr == nil)
+            #expect(entries.first?.backup == nil)
         }
     }
 
@@ -250,9 +251,12 @@ private let optimized = Data(repeating: 3, count: 200)
 
             let fields = Set(Mirror(reflecting: entry).children.compactMap(\.label))
 
-            // Sizes, formats, the preset, the time, which HDR outcome it was (#13), and the id that
-            // names its data files. Nothing else.
-            #expect(fields == ["id", "date", "preset", "originalType", "originalSize", "optimizedType", "optimizedSize", "hdr"])
+            // Sizes, formats, the preset, the time, which HDR outcome it was (#13), the id that
+            // names its data files, and the id of the backup that holds a user file's bookmark
+            // (#105). Nothing else.
+            #expect(fields == [
+                "id", "date", "preset", "originalType", "originalSize", "optimizedType", "optimizedSize", "hdr", "backup",
+            ])
         }
     }
 

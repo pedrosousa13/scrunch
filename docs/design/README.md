@@ -29,6 +29,9 @@ Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-
   whether HDR was kept or lost (#13), a thumbnail and the image data for Restore and Compare
   (#24). The one exception is in memory only: the path of a copied image file, so History's
   Restore can put that file back while Scrunch runs (#79).
+- A file entry, from a user file Scrunch wrote over, keeps a backup of the original and a
+  bookmark to that file until the entry is pruned, deleted or cleared (#105). The bookmark is
+  never shown, and is read only to restore.
 - Do not add UI that asks for, shows or exports such data.
 
 ## Materials
@@ -154,6 +157,8 @@ After each shrink, automatic or from the hotkey, a capsule drops from under the 
   what it did, in the same form as Skipped: a check symbol and "Original on the clipboard". When
   a History entry's original is gone, a warning symbol and "Original is gone: nothing copied";
   nothing goes on the clipboard then. No buttons. "Show result capsule" off turns it off too.
+  For a user file Scrunch wrote over (#105), the same form says "Original restored", or, when the
+  file was moved or deleted, "File is gone: original on the clipboard".
 - **HDR lost.** The same form as Skipped, with a warning symbol: "HDR image: metadata removed, HDR lost", then Undo. Removing the metadata also removed what makes the image HDR (#10). Undo is the same action as in Shrunk: the original, with its HDR, goes back on the clipboard (#13). The capsule is as tall as Shrunk, so the button fits. No Compare. An HDR image that keeps its HDR shows no capsule.
 
 When the menu bar icon is hidden (#23), the capsule shows at the top-right of the screen with the menu bar, just below the menu bar, where the icon would be. The "Show result capsule" setting still turns it off.
@@ -176,6 +181,13 @@ A window that lists past results, newest first. Open it from the menu ("Historyâ
 - Restore of an entry from a copied image file puts the original file's URL back while Scrunch
   runs, so pasting into Finder makes the file; after a relaunch, or when the file is gone, its
   image (#79). The path is kept in memory only, never in History on disk.
+- Restore of an entry from a user file Scrunch wrote over (a drop, a watched folder or an output
+  folder) writes the original back into that file, which keeps its name and place; the capsule
+  says "Original restored". When the file was moved or deleted, the original goes on the
+  clipboard as a new file, "Original.png", and the capsule says "File is gone: original on the
+  clipboard" (#105). The file's backup and bookmark go when the entry goes: Keep history and
+  Maximum stored prune them with it. With Keep history Off, the backup lasts until the next shrink
+  or until Scrunch quits, so the capsule's Undo still works.
 - "Clear Historyâ€¦" removes all entries. Ask for confirmation first.
 - Empty state: one line, for example "Images you shrink show here."
 - With Keep history set to Off, the window says that history is off and links to Settings > Advanced.

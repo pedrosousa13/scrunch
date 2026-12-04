@@ -242,6 +242,8 @@ final class AppModel {
     @ObservationIgnored private var originalCheck: Task<Void, Never>?
     /// The shrunk copies of copied files (#65), in the app's caches folder.
     @ObservationIgnored private let copies = ShrunkCopyStore(directory: ShrunkCopyStore.defaultDirectory)
+    /// The backups of user files Scrunch writes over (#105), pruned with History.
+    @ObservationIgnored private let backups = BackupStore(directory: BackupStore.defaultDirectory)
     /// While a shrunk copy is on disk, checks the change count, even with automatic mode paused,
     /// so the copy is deleted soon after the clipboard changes to something that does not refer
     /// to it. Reads only a clipboard that Scrunch wrote (`ShrunkCopyStore.prune(on:)`).
@@ -292,7 +294,8 @@ final class AppModel {
         historyMaximumSize = settings.historyMaximumSize
         history = HistoryStore(
             directory: URL.applicationSupportDirectory.appending(path: "History", directoryHint: .isDirectory),
-            limits: HistoryLimits(retention: settings.historyRetention, maximumSize: settings.historyMaximumSize)
+            limits: HistoryLimits(retention: settings.historyRetention, maximumSize: settings.historyMaximumSize),
+            backups: backups, copies: copies
         )
         imagesOptimized = statistics.imagesOptimized
         bytesSaved = statistics.bytesSaved
@@ -327,8 +330,10 @@ final class AppModel {
         // Promised formats live in this process: put them on the clipboard before it exits.
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
-        ) { [pasteboard] _ in
+        ) { [pasteboard, history] _ in
             pasteboard.resolvePromises()
+            // With Keep history Off, the backup kept for Undo goes at quit (#105).
+            history.quit()
         }
         // The permission is read on the pasteboard's queue; automatic mode starts once it is known.
         accessMonitorSetup = Task { [weak self, pasteboard] in
@@ -649,7 +654,9 @@ final class AppModel {
         capsule.hide()
         Task {
             let result = await history.copyOriginal(of: entry, to: pasteboard)
-            if result == .restored { lastOutcome = nil }
+            if result == .restored || result == .restoredAsNewFile { lastOutcome = nil }
+            // A user file's original put on the clipboard as a new file is a shrunk copy (#105).
+            if result == .restoredAsNewFile { pruneCopies() }
             refreshRestore()
             if let content = ResultCapsule(result) { capsule.show(content) }
         }

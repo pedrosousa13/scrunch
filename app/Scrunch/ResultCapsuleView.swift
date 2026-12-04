@@ -298,6 +298,10 @@ private struct ResultCapsuleView: View {
                         .accessibilityFocused($focused, equals: .undo)
                 case .restored:
                     quiet(content, symbol: "checkmark", symbolStyle: .secondary, text: ResultCapsule.restoredText)
+                case .restoredInFile:
+                    quiet(content, symbol: "checkmark", symbolStyle: .secondary, text: ResultCapsule.restoredInFileText)
+                case .restoredAsNewFile:
+                    quiet(content, symbol: "checkmark", symbolStyle: .secondary, text: ResultCapsule.restoredAsNewFileText)
                 case .originalMissing:
                     quiet(
                         content, symbol: "exclamationmark.triangle.fill", symbolStyle: .orange,
