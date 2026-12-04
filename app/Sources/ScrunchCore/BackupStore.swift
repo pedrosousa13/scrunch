@@ -73,6 +73,9 @@ public final class BackupStore: Sendable {
         case restored
         /// The file is moved, deleted or out of reach: here are its original bytes, for a new file.
         case fileGone(original: Data)
+        /// The file changed since Scrunch wrote it, or Scrunch never said it wrote it
+        /// (`fileWritten`): it is left as it is. Here are its original bytes, for a new file.
+        case fileChanged(original: Data)
         /// Writing into the file failed, maybe part way, so it may be damaged: here are its
         /// original bytes, for a new file. The backup stays.
         case writeFailed(original: Data)
@@ -93,6 +96,11 @@ public final class BackupStore: Sendable {
     /// Saves the bytes of `file` and a bookmark to it. Returns once both are on disk; on a throw,
     /// nothing is saved and the caller must not write over the file. The bytes are a clone of the
     /// file where the disk can clone (APFS), so a large file costs almost nothing to back up.
+    /// A symbolic link backs up the file it points to.
+    ///
+    /// The producer must then write over the file in place, keeping the file (same inode), and
+    /// call `fileWritten`. A file replaced by a new one, as an atomic write does, is a different
+    /// file: its bookmark goes stale, and Restore treats it as gone (`RestoreResult.fileGone`).
     public func save(_ file: URL) throws(Failure) -> ID {
         let id = UUID()
         pending.withLock { _ = $0.insert(id) }
@@ -121,12 +129,21 @@ public final class BackupStore: Sendable {
         return id
     }
 
+    /// The producer wrote over the backup's file: records the file as Scrunch left it, its size
+    /// and modification date, so `restore` writes over it only while it is unchanged.
+    public func fileWritten(_ id: ID) {
+        guard let bookmark = try? Data(contentsOf: bookmarkFile(id)), let file = access.resolve(bookmark),
+              let fingerprint = access.withAccess(to: file, { Self.fingerprint(of: file) }) else { return }
+        try? fingerprint.write(to: fingerprintFile(id))
+    }
+
     /// History recorded the backup, or chose not to keep it: it is no longer pending.
     public func claim(_ id: ID) {
         pending.withLock { _ = $0.remove(id) }
     }
 
-    /// Writes the backup's original bytes back into its file, keeping the file (same inode).
+    /// Writes the backup's original bytes back into its file, keeping the file (same inode), when
+    /// the file is still as Scrunch left it (`fileWritten`).
     public func restore(_ id: ID) -> RestoreResult {
         guard let original = try? Data(contentsOf: originalFile(id)) else { return .backupMissing }
         guard let bookmark = try? Data(contentsOf: bookmarkFile(id)), let file = access.resolve(bookmark) else {
@@ -136,6 +153,9 @@ public final class BackupStore: Sendable {
             // The bookmark resolved but the file cannot be opened: out of reach.
             guard FileManager.default.isWritableFile(atPath: file.path(percentEncoded: false)) else {
                 return .fileGone(original: original)
+            }
+            guard let written = try? Data(contentsOf: fingerprintFile(id)), Self.fingerprint(of: file) == written else {
+                return .fileChanged(original: original)
             }
             do {
                 try access.write(original, into: file)
@@ -173,4 +193,13 @@ public final class BackupStore: Sendable {
 
     private func originalFile(_ id: ID) -> URL { folder(id).appending(path: "original") }
     private func bookmarkFile(_ id: ID) -> URL { folder(id).appending(path: "bookmark") }
+    private func fingerprintFile(_ id: ID) -> URL { folder(id).appending(path: "fingerprint") }
+
+    /// The file's size and modification date, to the nanosecond; nil when it cannot be read.
+    private static func fingerprint(of file: URL) -> Data? {
+        var info = stat()
+        guard stat(file.path(percentEncoded: false), &info) == 0 else { return nil }
+        let date = info.st_mtimespec
+        return Data("\(info.st_size) \(date.tv_sec) \(date.tv_nsec)".utf8)
+    }
 }

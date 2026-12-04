@@ -27,8 +27,10 @@ func inode(of url: URL) -> UInt64? {
             let store = BackupStore(directory: folder.appending(path: "Backups"))
 
             let backup = try store.save(file)
-            // What #103, #108 and #109 do after the backup: write over the file in place.
+            // What #103, #108 and #109 do after the backup: write over the file in place, then
+            // say so.
             try FileHandle(forWritingTo: file).truncateAndWrite(shrunk)
+            store.fileWritten(backup)
 
             #expect(store.restore(backup) == .restored)
 
@@ -43,6 +45,7 @@ func inode(of url: URL) -> UInt64? {
             let store = BackupStore(directory: folder.appending(path: "Backups"))
             let backup = try store.save(file)
             try FileHandle(forWritingTo: file).truncateAndWrite(shrunk)
+            store.fileWritten(backup)
             let moved = folder.appending(path: "Moved.png")
             try FileManager.default.moveItem(at: file, to: moved)
 
@@ -74,6 +77,7 @@ func inode(of url: URL) -> UInt64? {
 
             let backup = try store.save(link)
             try FileHandle(forWritingTo: target).truncateAndWrite(shrunk)
+            store.fileWritten(backup)
 
             #expect(store.restore(backup) == .restored)
             #expect(try Data(contentsOf: target) == original)
@@ -91,8 +95,55 @@ func inode(of url: URL) -> UInt64? {
             let store = BackupStore(directory: folder.appending(path: "Backups"), access: FailingWriteAccess())
             let backup = try store.save(file)
             try FileHandle(forWritingTo: file).truncateAndWrite(shrunk)
+            store.fileWritten(backup)
 
             #expect(store.restore(backup) == .writeFailed(original: original))
+        }
+    }
+
+    /// The user changed the file after Scrunch wrote it: the restore does not write over the
+    /// change, and the original comes back for a new file.
+    @Test func aFileChangedSinceScrunchWroteItIsNotWritten() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            let backup = try store.save(file)
+            try FileHandle(forWritingTo: file).truncateAndWrite(shrunk)
+            store.fileWritten(backup)
+            let edited = Data(repeating: 9, count: 300)
+            try FileHandle(forWritingTo: file).truncateAndWrite(edited)
+
+            #expect(store.restore(backup) == .fileChanged(original: original))
+            #expect(try Data(contentsOf: file) == edited)
+        }
+    }
+
+    /// With no record of the file as Scrunch left it, the restore cannot tell that it is
+    /// unchanged, so it does not write over it.
+    @Test func aFileScrunchDidNotSayItWroteIsNotWritten() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            let backup = try store.save(file)
+            try FileHandle(forWritingTo: file).truncateAndWrite(shrunk)
+
+            #expect(store.restore(backup) == .fileChanged(original: original))
+            #expect(try Data(contentsOf: file) == shrunk)
+        }
+    }
+
+    /// Producers must write in place: a file replaced by a new one (an atomic write) is a
+    /// different file, so the restore does not write into it.
+    @Test func aFileReplacedByAnAtomicWriteIsNotWritten() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            let backup = try store.save(file)
+            try shrunk.write(to: file, options: .atomic)
+            store.fileWritten(backup)
+
+            #expect(store.restore(backup) == .fileGone(original: original))
+            #expect(try Data(contentsOf: file) == shrunk)
         }
     }
 
@@ -167,6 +218,7 @@ func inode(of url: URL) -> UInt64? {
             var backup: BackupStore.ID?
             let saving = try clock.measure { backup = try store.save(file) }
             try FileHandle(forWritingTo: file).truncateAndWrite(Data([1]))
+            store.fileWritten(backup!)
             var result: BackupStore.RestoreResult?
             let restoring = clock.measure { result = store.restore(backup!) }
 

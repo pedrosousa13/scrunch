@@ -33,8 +33,8 @@ import Testing
         ) { [date] in date.now }
     }
 
-    /// What #103, #108 and #109 do: back the file up, write the shrunk bytes over it in place,
-    /// then record the run. Returns the file and the backup.
+    /// What #103, #108 and #109 do: back the file up, write the shrunk bytes over it in place
+    /// and say so, then record the run. Returns the file and the backup.
     private func shrinkInPlace(in stores: Stores, name: String = "Photo.png") throws -> (file: URL, backup: BackupStore.ID) {
         let file = stores.folder.appending(path: name)
         if !FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) { try original.write(to: file) }
@@ -43,6 +43,7 @@ import Testing
         try handle.truncate(atOffset: 0)
         try handle.write(contentsOf: shrunk)
         try handle.close()
+        stores.backups.fileWritten(backup)
         return (file, backup)
     }
 
@@ -112,6 +113,30 @@ import Testing
             let url = try #require(item.first.flatMap { URL(string: String(decoding: $0.data, as: UTF8.self)) })
             #expect(try Data(contentsOf: url) == original)
             #expect(stores.backupFolders == [entry.backup!.uuidString])
+        }
+    }
+
+    /// The user changed the file after Scrunch wrote it: Restore keeps the change and puts the
+    /// original on the clipboard as a new file.
+    @Test func restoreOfAFileChangedSinceKeepsTheChangeAndPutsTheOriginalOnTheClipboard() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let (file, backup) = try shrinkInPlace(in: stores)
+            let entry = try #require(await record(history(stores), backup: backup))
+            let edited = Data(repeating: 9, count: 300)
+            let handle = try FileHandle(forWritingTo: file)
+            try handle.truncate(atOffset: 0)
+            try handle.write(contentsOf: edited)
+            try handle.close()
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            #expect(await history(stores).copyOriginal(of: entry, to: pasteboard) == .fileChanged)
+
+            #expect(try Data(contentsOf: file) == edited)
+            let item = try #require(await pasteboard.contents?.first)
+            let url = try #require(item.first.flatMap { URL(string: String(decoding: $0.data, as: UTF8.self)) })
+            #expect(url.lastPathComponent == "Original.png")
+            #expect(try Data(contentsOf: url) == original)
         }
     }
 

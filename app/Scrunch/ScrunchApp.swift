@@ -654,7 +654,7 @@ final class AppModel {
         capsule.hide()
         Task {
             let result = await history.copyOriginal(of: entry, to: pasteboard)
-            let asNewFile = result == .restoredAsNewFile || result == .fileNotWritten
+            let asNewFile = [.restoredAsNewFile, .fileNotWritten, .fileChanged].contains(result)
             if result == .restored || asNewFile { lastOutcome = nil }
             // A user file's original put on the clipboard as a new file is a shrunk copy (#105).
             if asNewFile { pruneCopies() }

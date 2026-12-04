@@ -281,6 +281,9 @@ public actor HistoryStore {
         /// Writing the original back into the user file failed, maybe part way: its original is
         /// on the clipboard as a new file (#105).
         case fileNotWritten
+        /// The user file changed since Scrunch wrote it, so it was left as it is: its original
+        /// is on the clipboard as a new file (#105).
+        case fileChanged
         /// The original is gone from disk: nothing was written.
         case originalMissing
         /// The clipboard changed while Restore wrote: nothing was written.
@@ -321,6 +324,9 @@ public actor HistoryStore {
             return .restoredInFile
         case let .fileGone(data):
             return await writeNewFile(data, type: originalType, to: pasteboard)
+        case let .fileChanged(data):
+            let result = await writeNewFile(data, type: originalType, to: pasteboard)
+            return result == .clipboardChanged ? result : .fileChanged
         case let .writeFailed(data):
             let result = await writeNewFile(data, type: originalType, to: pasteboard)
             return result == .clipboardChanged ? result : .fileNotWritten
