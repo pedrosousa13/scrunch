@@ -1,6 +1,9 @@
 # 0002: Performance budgets, configurability and privacy
 
-Status: accepted (2026-11-28), amended (2026-11-29): a JPEG gets a fast tier to remove metadata; amended (2026-11-30): HDR JPEG XMP keeps all but its location, and an Apple gain map JPEG keeps its maker note; amended (2026-12-01): opt-in Sparkle update checks are built
+Status: accepted (2026-11-28), amended (2026-11-29): a JPEG gets a fast tier to remove metadata;
+amended (2026-11-30): HDR JPEG XMP keeps all but its location, and an Apple gain map JPEG keeps its
+maker note; amended (2026-12-01): opt-in Sparkle update checks are built; amended (2026-12-04): the
+decoder helper exits after 5 minutes idle
 
 ## Context
 
@@ -17,6 +20,12 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
 - **No engine work or pasteboard I/O on the main thread.** The one exception is a paste that asks for a promised format (#7). That paste waits at most 300 ms, then gets the best result already made, or the original.
 - **Each feature brief states its own budget.** A brief without a budget is not ready for an agent.
 - **The benchmark reports speed.** The #11 benchmark reports time, together with size and SSIMULACRA2 score.
+- Amendment (2026-12-04): the maintainer decided (#75) that the decoder helper exits after 5 minutes
+  with no request (`DecoderHelper.idleTimeout`), to free the 250 to 990 MB it keeps after a run.
+  malloc does not return that memory to the OS, and Activity Monitor shows it against Scrunch. The
+  first copy after such an exit pays the helper's launch: about 270 ms to the first result on the
+  reference fixture (M3 Pro, Debug build), instead of about 140 ms. That copy alone misses the
+  150 ms budget; copies within 5 minutes of each other keep a warm helper.
 
 ### Configurability
 

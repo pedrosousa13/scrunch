@@ -33,6 +33,10 @@ import Foundation
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
         reply: @escaping @Sendable (Data?, String?) -> Void
     )
+    /// Exits the helper when it has no request in flight, and otherwise does nothing; there is
+    /// no reply. The app sends it after `DecoderHelper.idleTimeout` with no request, and sends
+    /// nothing more on that connection: its next request waits until the helper is gone (#75).
+    func exitIfIdle()
     /// Replies with RGBA8 pixels and the image width and height.
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void)
     #if DEBUG
@@ -90,6 +94,10 @@ public enum DecoderHelper {
     /// outlives it. Longer than `requestTimeout`, so the app reports the timeout first, and so
     /// longer than the budget plus the last step: no valid image up to 6K reaches it.
     public static let watchdogTimeout: Duration = requestTimeout + .seconds(1)
+    /// How long the app sends no request before it asks the helper to exit, to free the memory
+    /// the helper keeps after a run (#75). The first copy after that pays the helper's launch:
+    /// see ADR-0002's amendment of 2026-12-04.
+    public static let idleTimeout: Duration = .seconds(5 * 60)
 }
 
 /// The image formats Scrunch works with, by pasteboard type identifier.

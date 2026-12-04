@@ -87,6 +87,23 @@ import UniformTypeIdentifiers
         #expect(try await engine.helperProcessIDForTesting() != crashed)
     }
 
+    /// The engine asks the helper to exit after its idle timeout, shortened here, and the next
+    /// request launches a fresh helper and succeeds (#75).
+    @Test func anIdleHelperExitsAndTheNextRequestGetsAFreshHelper() async throws {
+        let engine = XPCEngine(timeout: .seconds(30), idleTimeout: .milliseconds(200))
+        let idle = try await engine.helperProcessIDForTesting()
+
+        let giveUp = ContinuousClock.now + .seconds(30)
+        while Self.processExists(idle) {
+            try #require(ContinuousClock.now < giveUp, "the idle helper never exited")
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        let input = try Self.resource("Fixtures", "compressible.png")
+        _ = try await engine.optimizeFast(input, metadata: ScrunchDecoderProtocol.MetadataPolicy())
+        #expect(try await engine.helperProcessIDForTesting() != idle)
+    }
+
     /// Whether a process with this ID exists, a zombie not yet reaped included.
     static func processExists(_ pid: Int32) -> Bool {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
