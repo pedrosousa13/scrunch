@@ -69,68 +69,47 @@ public final class DroppedFileShrinker: Sendable {
     }
 
     private func run(_ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy) async -> Result {
-        var decisions: [ClipboardDecision]
-        switch ClipboardPolicy.decideCopiedFiles(urls.map(CopiedFile.check)) {
-        case let .skip(reason): return Result(outcome: .skipped(reason), userFileRuns: [])
-        case let .shrink(files): decisions = files
-        }
         let runID = HistoryStore.RunID()
         defer { history?.endRunLater(runID) }
-        var outcomes: [ClipboardOutcome] = []
         var runs: [HistoryStore.UserFileRun] = []
-        for (index, url) in urls.enumerated() where decisions[index] == .optimize {
-            switch CopiedFile.read(url) {
-            case let .skipped(reason):
-                decisions[index] = .skip(reason)
-            case let .image(data, type):
-                let (outcome, run) = await shrink(url, data, type, quality: quality, metadata: metadata, run: runID)
-                outcomes.append(outcome)
-                if let run { runs.append(run) }
-            }
+        let outcome = await CopiedFile.shrinkEach(urls, clock: clock) { index, data, type, start in
+            let (outcome, run) = await shrink(urls[index], data, type, start: start, quality: quality, metadata: metadata, run: runID)
+            if let run { runs.append(run) }
+            return outcome
         }
-        if outcomes.isEmpty, case let .skip(reason) = ClipboardPolicy.decideCopiedFiles(decisions) {
-            return Result(outcome: .skipped(reason), userFileRuns: [])
-        }
-        // One dropped file reports as one copied file does: its sizes and Compare.
-        if urls.count == 1, let outcome = outcomes.first { return Result(outcome: outcome, userFileRuns: runs) }
-        return Result(outcome: ClipboardOptimizer.total(outcomes, of: urls.count), userFileRuns: runs)
+        return Result(outcome: outcome, userFileRuns: runs)
     }
 
-    /// Shrinks one file in two tiers, as a copied file is (#28): the fast lossless result, then
-    /// the full search with what is left of the budget. The smallest result smaller than the
-    /// original is written, once. An HDR image whose only change is blanked metadata is not
-    /// written, as over several copied files (#73).
+    /// Shrinks one file in the two tiers a copied file gets (`ShrinkTiers`). The smallest result
+    /// smaller than the original is written, once. An HDR image whose only change is blanked
+    /// metadata is not written, as over several copied files (#73).
     private func shrink(
-        _ file: URL, _ input: Data, _ type: ImageType, quality: QualityPreset, metadata: MetadataPolicy, run runID: HistoryStore.RunID
+        _ file: URL, _ input: Data, _ type: ImageType, start: Duration, quality: QualityPreset, metadata: MetadataPolicy,
+        run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
-        let start = clock.elapsed()
         var best: Data?
-        var reason: UnchangedReason = .alreadyOptimal
-        var failure: String?
-        if type == .png || !metadata.keepsEverything {
-            if case let .changed(fast, _)? = try? await engine.optimizeFast(input, metadata: metadata), fast.count < input.count {
-                best = fast
+        if ShrinkTiers.runsFast(type, metadata: metadata),
+            case let .changed(fast, _) = await ShrinkTiers.outcome(of: { () async throws(EngineFailure) in
+                try await engine.optimizeFast(input, metadata: metadata)
+            }),
+            fast.count < input.count {
+            best = fast
+        }
+        var final = RequestOutcome.unchanged(.outOfTime)
+        if let left = ShrinkTiers.budgetLeft(since: start, clock: clock) {
+            final = await ShrinkTiers.outcome { () async throws(EngineFailure) in
+                try await engine.optimize(input, quality: quality, metadata: metadata, budget: left)
             }
         }
-        // The helper takes whole milliseconds, so less than 1 ms left is no time left.
-        let left = DecoderHelper.optimizerBudget - (clock.elapsed() - start)
-        if left >= .milliseconds(1) {
-            do throws(EngineFailure) {
-                switch try await engine.optimize(input, quality: quality, metadata: metadata, budget: left) {
-                case let .changed(optimized, _) where optimized.count < (best?.count ?? input.count): best = optimized
-                case .changed: break
-                case .hdrMetadataRemoved, .hdrFlattened: reason = .hdr
-                case let .unchanged(unchanged): reason = unchanged
-                }
-            } catch {
-                failure = error.reason
-            }
-        } else {
-            reason = .outOfTime
-        }
+        if case let .changed(optimized, _) = final, optimized.count < (best?.count ?? input.count) { best = optimized }
         guard let best else {
-            if let failure { return (.failed(reason: failure), nil) }
-            return (.unchanged(size: input.count, reason: reason), nil)
+            switch final {
+            case .cancelled: return (.cancelled, nil)
+            case let .failed(reason): return (.failed(reason: reason), nil)
+            case let .unchanged(reason): return (.unchanged(size: input.count, reason: reason), nil)
+            case .hdrMetadataRemoved, .hdrFlattened: return (.unchanged(size: input.count, reason: .hdr), nil)
+            case .changed: return (.unchanged(size: input.count, reason: .alreadyOptimal), nil)
+            }
         }
         let backup: BackupStore.ID
         do {
@@ -139,8 +118,7 @@ public final class DroppedFileShrinker: Sendable {
             return (.failed(reason: "could not write the file"), nil)
         }
         let entry = history?.recordLater(
-            original: input, originalType: type, optimized: best, optimizedType: type, preset: quality, backup: backup,
-            run: runID
+            original: input, originalType: type, optimized: best, optimizedType: type, preset: quality, backup: backup, run: runID
         )
         return (.replaced(before: input.count, after: best.count, historyEntry: entry), HistoryStore.UserFileRun(backup: backup, originalType: type))
     }
