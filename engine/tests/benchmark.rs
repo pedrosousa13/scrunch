@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use common::{SCREENSHOTS, decode_rgb, fixture, ssimulacra2, window_with_shadow};
 use scrunch_engine::{
-    Candidate, ImageFormat, OptimizeOptions, Quality, convert, optimize, optimize_fast,
-    palette_trial,
+    BALANCED_SCORE, Candidate, ImageFormat, OptimizeOptions, Quality, SMALLEST_SCORE, convert,
+    optimize, optimize_fast, palette_trial,
 };
 
 /// ADR-0002: the first result is on the clipboard within 150 ms of the copy.
@@ -193,11 +193,11 @@ fn screenshot_calibration() {
     }
 }
 
-/// The lossy PNG search on the fixture set (#5) and the realistic screenshots (#29): at each
-/// target, the size and score of what the search writes, and the median time of 3 runs. No time
-/// budget. Then the same for window screenshots with a transparent shadow (see
-/// `common::window_with_shadow`). Compares quantizers (#31): run it on each and compare sizes at
-/// the same target.
+/// The lossy PNG search on the fixture set (#5) and the realistic screenshots (#29): at the
+/// Balanced and Smallest targets, the size and score of what the search writes, and the median
+/// time of 3 runs. No time budget. Then the same for window screenshots with a transparent
+/// shadow (see `common::window_with_shadow`). Compares quantizers (#31): run it on each and
+/// compare sizes at the same target.
 ///
 ///     cargo test --release -p scrunch-engine --test benchmark lossy_png_search -- --ignored --nocapture --test-threads 1
 #[test]
@@ -218,7 +218,7 @@ fn lossy_png_search() {
     println!("| Fixture | Target | Output | Score | Time |");
     println!("|---|---:|---:|---:|---:|");
     for (file, input) in opaque.chain(transparent) {
-        for target in [85.0, 70.0] {
+        for target in [BALANCED_SCORE, SMALLEST_SCORE] {
             let run = || {
                 let start = Instant::now();
                 let result = optimize(

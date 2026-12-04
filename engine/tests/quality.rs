@@ -5,7 +5,7 @@ mod common;
 use common::{
     decode_rgb, decode_rgba, fixture, ssimulacra2, ssimulacra2_alpha, window_with_shadow,
 };
-use scrunch_engine::{MetadataPolicy, OptimizeOptions, Quality, optimize};
+use scrunch_engine::{BALANCED_SCORE, MetadataPolicy, OptimizeOptions, Quality, optimize};
 
 /// The scores come from two implementations; allow for rounding differences between them.
 const TOLERANCE: f64 = 0.5;
@@ -66,7 +66,7 @@ fn lossless_keeps_every_fixture_pixel_identical() {
 #[test]
 fn png_fixtures_meet_balanced_and_smallest_targets() {
     for name in ["screenshot.png", "photo.png"] {
-        check_meets_target(name, Quality::Balanced, 85.0);
+        check_meets_target(name, Quality::Balanced, BALANCED_SCORE);
         check_meets_target(name, Quality::Smallest, 70.0);
     }
 }
@@ -136,7 +136,10 @@ fn a_transparent_png_gets_a_lossy_palette_that_keeps_its_alpha() {
     let input = window_with_shadow("screenshots/settings@1x.png");
     let original = decode_rgba(&input);
     let lossless = check_meets_target_rgba(&input, Quality::Lossless, 100.0);
-    for (quality, target) in [(Quality::Balanced, 85.0), (Quality::Smallest, 70.0)] {
+    for (quality, target) in [
+        (Quality::Balanced, BALANCED_SCORE),
+        (Quality::Smallest, 70.0),
+    ] {
         let output = check_meets_target_rgba(&input, quality, target);
         assert!(
             output.len() < lossless.len(),
@@ -201,7 +204,7 @@ fn check_meets_target_rgba(input: &[u8], quality: Quality, target: f64) -> Vec<u
 
 #[test]
 fn jpeg_fixture_meets_balanced_and_smallest_targets() {
-    check_meets_target("photo-12mp.jpg", Quality::Balanced, 85.0);
+    check_meets_target("photo-12mp.jpg", Quality::Balanced, BALANCED_SCORE);
     let smallest = check_meets_target("photo-12mp.jpg", Quality::Smallest, 70.0);
 
     assert!(smallest < fixture("photo-12mp.jpg").len());

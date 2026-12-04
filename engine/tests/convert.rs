@@ -1,7 +1,9 @@
 mod common;
 
 use common::{decode_rgb, fixture, jpeg_is_progressive, ssimulacra2};
-use scrunch_engine::{EngineError, ImageFormat, MetadataPolicy, OptimizeOptions, Quality, convert};
+use scrunch_engine::{
+    BALANCED_SCORE, EngineError, ImageFormat, MetadataPolicy, OptimizeOptions, Quality, convert,
+};
 
 fn options(quality: Quality) -> OptimizeOptions {
     OptimizeOptions {
@@ -44,7 +46,7 @@ fn an_opaque_png_becomes_a_jpeg_that_meets_the_quality_target() {
     let (before, after) = (decode_rgb(&input), decode_rgb(&output));
     assert_eq!((after.width, after.height), (before.width, before.height));
     // A different SSIMULACRA2 implementation from the engine's: allow a little disagreement.
-    assert!(ssimulacra2(&before, &after) >= 83.0);
+    assert!(ssimulacra2(&before, &after) >= BALANCED_SCORE - 2.0);
 }
 
 /// The fallback when the budget is spent is the full encode, as with no budget, at any size up

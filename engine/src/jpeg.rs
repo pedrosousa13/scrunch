@@ -351,20 +351,20 @@ mod tests {
         );
     }
 
-    /// The presets keep the smaller of the rewrite and the search's output. On the photo,
-    /// Balanced only passes at outputs larger than the rewrite, so the rewrite wins; Smallest
-    /// finds a smaller one.
+    /// Lossy output keeps the smaller of the rewrite and the search's output. On the photo, 85
+    /// is a target where the search only passes at outputs larger than the rewrite, so the
+    /// rewrite wins; at Smallest the search finds a smaller one.
     #[test]
-    fn balanced_and_smallest_keep_the_smaller_of_the_rewrite_and_the_search() {
+    fn a_target_of_85_keeps_the_rewrite_and_smallest_beats_it() {
         let _lock = hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner());
         hooks::set_failing(false, false);
         let rewrite = at(Quality::Lossless).bytes;
 
-        let balanced = at(Quality::Balanced);
+        let at_85 = at(Quality::Target { score: 85.0 });
         let smallest = at(Quality::Smallest);
 
-        assert_eq!(balanced.bytes, rewrite);
-        assert_eq!(balanced.report.score, 100.0);
+        assert_eq!(at_85.bytes, rewrite);
+        assert_eq!(at_85.report.score, 100.0);
         assert!(smallest.bytes.len() < rewrite.len());
         assert!(smallest.report.score < 100.0);
     }

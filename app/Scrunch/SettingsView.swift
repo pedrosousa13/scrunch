@@ -492,7 +492,7 @@ extension QualityPreset {
     var verdict: String {
         switch self {
         case .lossless: return "Every pixel is the same"
-        case .balanced: return "Looks the same"
+        case .balanced: return "Looks nearly the same"
         case .smallest: return "Small changes if you zoom in"
         }
     }
@@ -501,7 +501,7 @@ extension QualityPreset {
     var summary: String {
         switch self {
         case .lossless: return "Every pixel stays exactly the same. Smaller files only where that is free."
-        case .balanced: return "Looks the same as the original. Recommended."
+        case .balanced: return "Looks nearly the same as the original. Recommended."
         case .smallest: return "You may see small changes if you zoom in."
         }
     }
