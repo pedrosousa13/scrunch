@@ -220,6 +220,29 @@ import Testing
         }
     }
 
+    /// The same through `recordLater`, as a drop records its run.
+    @Test func withHistoryOffABackupHandedOffWithoutWaitingLivesUntilTheNextShrink() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let history = history(stores, retention: .off)
+            func recordLater(_ backup: BackupStore.ID) -> HistoryEntry.ID? {
+                history.recordLater(
+                    original: original, originalType: .png, optimized: shrunk, optimizedType: .png, preset: .balanced, backup: backup
+                )
+            }
+            let first = try shrinkInPlace(in: stores, name: "A.png").backup
+            #expect(recordLater(first) == nil)
+            await history.finishWrites()
+            #expect(stores.backupFolders == [first.uuidString])
+
+            let second = try shrinkInPlace(in: stores, name: "B.png").backup
+            _ = recordLater(second)
+            await history.finishWrites()
+
+            #expect(stores.backupFolders == [second.uuidString])
+        }
+    }
+
     @Test func withHistoryOffEveryBackupIsDeletedAtQuitAndAtLaunch() async throws {
         try await withTemporaryFolder { folder in
             let stores = Stores(folder)

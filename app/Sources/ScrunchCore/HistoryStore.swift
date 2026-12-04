@@ -103,13 +103,16 @@ public actor HistoryStore {
     /// Stores a run that shrank the clipboard, or an HDR run (`hdr`), without making the caller wait for the disk, so a
     /// run's result shows at once (ADR-0002). Writes happen in order; `finishWrites` waits for them.
     /// Returns the id the entry will have, for `entry(_:)`; nil with retention Off. `originalFile`
-    /// is the copied image file the run shrank, if any, as for `record`.
+    /// is the copied image file the run shrank, if any, and `backup` the backup of the user file
+    /// it wrote over, as for `record`.
     @discardableResult
     public nonisolated func recordLater(
         original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
         hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil
     ) -> HistoryEntry.ID? {
-        guard !isOff.withLock({ $0 }) else { return nil }
+        let off = isOff.withLock { $0 }
+        // With retention Off, a backup still goes to `record`, which keeps it for Undo (#105).
+        guard !off || backup != nil else { return nil }
         let id = UUID()
         writes.withLock { last in
             let previous = last
@@ -121,7 +124,7 @@ public actor HistoryStore {
                 )
             }
         }
-        return id
+        return off ? nil : id
     }
 
     /// Returns once every write `recordLater` started so far is on disk.
