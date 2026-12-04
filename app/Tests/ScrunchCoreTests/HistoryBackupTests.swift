@@ -57,6 +57,7 @@ import Testing
         try await withTemporaryFolder { folder in
             let stores = Stores(folder)
             let (file, backup) = try shrinkInPlace(in: stores)
+            let before = try #require(inode(of: file))
             let entry = try #require(await record(history(stores), backup: backup))
             let pasteboard = FakePasteboard(png: Fixture.minimal)
 
@@ -64,6 +65,7 @@ import Testing
 
             #expect(await relaunched.copyOriginal(of: entry, to: pasteboard) == .restoredInFile)
             #expect(try Data(contentsOf: file) == original)
+            #expect(inode(of: file) == before)
             #expect(await pasteboard.writeCount == 0)
         }
     }

@@ -2,7 +2,8 @@ import Foundation
 import ScrunchCore
 import Testing
 
-private func inode(of url: URL) -> UInt64? {
+/// The file's inode, to tell that a restore kept the same file.
+func inode(of url: URL) -> UInt64? {
     var info = stat()
     guard stat(url.path(percentEncoded: false), &info) == 0 else { return nil }
     return UInt64(info.st_ino)
