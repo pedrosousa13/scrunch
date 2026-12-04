@@ -250,11 +250,12 @@ final class AppModel {
     /// capsule's Undo restores them. Empty after a clipboard run.
     @ObservationIgnored private var lastUserFileRuns: [HistoryStore.UserFileRun] = []
     /// Shrinks files dropped on the menu bar icon in place, one drop after another (#103).
-    @ObservationIgnored private lazy var drops = DroppedFileShrinker(engine: engine, backups: backups, history: history)
+    @ObservationIgnored private lazy var dropShrinker = DroppedFileShrinker(engine: engine, backups: backups, history: history)
     /// The drag destination on the menu bar icon.
     @ObservationIgnored private lazy var statusItemDrop = StatusItemDrop { [weak self] in self?.shrinkDroppedFiles($0) }
-    /// Drops queued or running: the glyph fills while any is, as during a clipboard run.
-    @ObservationIgnored private var dropsInProgress = 0
+    /// Runs in progress: the gate's, and each drop queued or running. The glyph fills while any
+    /// is.
+    @ObservationIgnored private var activeRuns = 0
     /// While a shrunk copy is on disk, checks the change count, even with automatic mode paused,
     /// so the copy is deleted soon after the clipboard changes to something that does not refer
     /// to it. Reads only a clipboard that Scrunch wrote (`ShrunkCopyStore.prune(on:)`).
@@ -559,22 +560,21 @@ final class AppModel {
     /// and metadata policy. Paused automatic mode does not stop a drop: it is the user's own
     /// action. Returns at once; the engine and the file writes run off the main actor.
     private func shrinkDroppedFiles(_ urls: [URL]) {
-        if dropsInProgress == 0 && !gate.isRunning { runStarted() }
-        dropsInProgress += 1
-        let run = drops.enqueue(urls, quality: quality, metadata: settings.metadata)
+        runStarted()
+        let run = dropShrinker.enqueue(urls, quality: quality, metadata: settings.metadata)
         Task { [weak self] in
             let result = await run.value
             guard let self else { return }
-            dropsInProgress -= 1
             finish(result.outcome, userFileRuns: result.userFileRuns)
-            if dropsInProgress == 0 && !gate.isRunning { runEnded() }
+            runEnded()
         }
     }
 
-    /// A run from the hotkey or automatic mode started: the glyph fills, and a slow run shows
-    /// Shrinking. Already filling during a drop.
+    /// A run from the hotkey, automatic mode or a drop started: the glyph fills, and a slow run
+    /// shows Shrinking. Already filling during another run.
     private func runStarted() {
-        guard dropsInProgress == 0 else { return }
+        activeRuns += 1
+        guard activeRuns == 1 else { return }
         if icons.showsMenuBarIcon {
             glyphFill.start { [weak self] in self?.glyphFillFraction = $0 }
         }
@@ -582,9 +582,10 @@ final class AppModel {
     }
 
     /// The run is over, whatever its end: cancelled, a quiet skip, or after `finish`. The glyph
-    /// keeps filling while a drop runs.
+    /// keeps filling while another run is in progress.
     private func runEnded() {
-        guard dropsInProgress == 0 else { return }
+        activeRuns -= 1
+        guard activeRuns == 0 else { return }
         glyphFill.stop()
         glyphFillFraction = 0
         capsule.runEnded()
