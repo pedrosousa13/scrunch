@@ -69,6 +69,7 @@ sandbox=com.apple.security.app-sandbox
 client=com.apple.security.network.client
 server=com.apple.security.network.server
 user_selected=com.apple.security.files.user-selected.read-only
+bookmarks=com.apple.security.files.bookmarks.app-scope
 get_task_allow=com.apple.security.get-task-allow
 library_validation=com.apple.security.cs.disable-library-validation
 # The fake app's bundle id is test.Scrunch (see bundle), so its Sparkle installer names are
@@ -76,7 +77,7 @@ library_validation=com.apple.security.cs.disable-library-validation
 mach=com.apple.security.temporary-exception.mach-lookup.global-name
 spks=test.Scrunch-spks
 spki=test.Scrunch-spki
-good_app="$sandbox $user_selected $mach=$spks,$spki"
+good_app="$sandbox $user_selected $bookmarks $mach=$spks,$spki"
 
 # app <name> [overrides]: a fake Scrunch.app laid out like the real one. Each part's keys can
 # be changed through the variables below, set for one call.
@@ -191,6 +192,12 @@ fails "app with user-selected read-only access set to false" "Scrunch.app: $user
   "$(APP="$sandbox $user_selected=false $mach=$spks,$spki" app user-selected-false)"
 fails "app without user-selected read-only access" "Scrunch.app: $user_selected is missing" \
   "$(APP="$sandbox $mach=$spks,$spki" app user-selected-missing)"
+fails "app with app-scoped bookmarks set to false" "Scrunch.app: $bookmarks is not true" \
+  "$(APP="$sandbox $user_selected $bookmarks=false $mach=$spks,$spki" app bookmarks-false)"
+fails "app without app-scoped bookmarks" "Scrunch.app: $bookmarks is missing" \
+  "$(APP="$sandbox $user_selected $mach=$spks,$spki" app bookmarks-missing)"
+fails "app with document-scoped bookmarks" "Scrunch.app: com.apple.security.files.bookmarks.document-scope must not be present" \
+  "$(APP="$good_app com.apple.security.files.bookmarks.document-scope" app bookmarks-document)"
 fails "cs.* key on Sparkle's installer" "Installer.xpc: $library_validation must not be present" \
   "$(INSTALLER="$library_validation" app installer-cs)"
 debug_app="$(APP="$good_app $get_task_allow" app debug)"

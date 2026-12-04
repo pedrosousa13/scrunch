@@ -5,7 +5,8 @@
 # service, which downloads updates in its own sandbox (#4); no other code in the app may have
 # a network entitlement.
 # The app's entitlements must be exactly this allowlist (#25): the App Sandbox, user-selected
-# read-only file access (#8), and the two Mach lookup exceptions <bundle id>-spks and -spki
+# read-only file access (#8), app-scoped bookmarks, so a backup can restore the user file it
+# came from (#105), and the two Mach lookup exceptions <bundle id>-spks and -spki
 # that let the sandboxed app reach Sparkle's installer (ADR-0001, amendment 2026-12-01).
 # <bundle id> is the app's CFBundleIdentifier, or the literal $(PRODUCT_BUNDLE_IDENTIFIER) in
 # the source tree. Debug builds also carry get-task-allow, so it is allowed on the app except
@@ -93,14 +94,14 @@ check() {
 
 # app_check <target> <bundle id>: the app's entitlements must be exactly the allowlist.
 app_check() {
-  local target="$1" id="$2" all ok=1 key name allowed=("$sandbox" "$user_selected" "$mach")
+  local target="$1" id="$2" all ok=1 key name allowed=("$sandbox" "$user_selected" "$bookmarks" "$mach")
   [[ $release -eq 1 ]] || allowed+=("$get_task_allow")
   if ! all="$(keys "$target" 2>/dev/null)"; then
     echo "FAIL: $target: missing, unsigned or unreadable entitlements"
     fail=1
     return
   fi
-  for key in "$sandbox" "$user_selected"; do
+  for key in "$sandbox" "$user_selected" "$bookmarks"; do
     if ! grep -qxF "$key" <<<"$all"; then
       echo "FAIL: $target: $key is missing"
       ok=0
@@ -165,6 +166,7 @@ forbidden() {
 
 sandbox=com.apple.security.app-sandbox
 user_selected=com.apple.security.files.user-selected.read-only
+bookmarks=com.apple.security.files.bookmarks.app-scope
 mach=com.apple.security.temporary-exception.mach-lookup.global-name
 get_task_allow=com.apple.security.get-task-allow
 # Keys no bundle or executable but the app's own allowlist may have.
