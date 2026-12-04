@@ -52,11 +52,49 @@ private struct MenuBarLabel: View {
     }
 }
 
-/// Applies Show in Dock at launch, opens onboarding on first launch (#38), and opens Settings
-/// when the user opens Scrunch again or launches it with both icons hidden; not at login (#23).
+/// Keeps one Scrunch running at a time (#91), applies Show in Dock at launch, opens onboarding on
+/// first launch (#38), and opens Settings when the user opens Scrunch again or launches it with
+/// both icons hidden; not at login (#23).
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
+    private var quitRequestObserver: NSObjectProtocol?
+
+    /// Only one Scrunch runs at a time (#91), settled before the menu bar item is set up: listen
+    /// for quit requests first, so a newer Scrunch that misses this one's list still reaches it.
+    /// Then quit if a newer Scrunch already runs, or else ask every other Scrunch to quit.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        let own = Self.runningApp(.current)
+        let center = DistributedNotificationCenter.default()
+        quitRequestObserver = center.addObserver(
+            forName: SingleInstance.quitRequest, object: nil, queue: .main
+        ) { request in
+            guard let senderPID = SingleInstance.quitRequestSender(request.object, for: own.pid)
+            else { return }
+            MainActor.assumeIsolated {
+                // The sender itself, not NSWorkspace's list, which can lag behind a new launch.
+                let sender = NSRunningApplication(processIdentifier: senderPID).map(Self.runningApp)
+                guard SingleInstance.shouldObeyQuitRequest(from: sender, own: own) else { return }
+                NSApp.terminate(nil)
+            }
+        }
+        let running = NSWorkspace.shared.runningApplications.map(Self.runningApp)
+        if SingleInstance.newerInstanceRuns(in: running, own: own) {
+            NSApp.terminate(nil)
+            return
+        }
+        SingleInstance.quitOthers(running: running, ownPID: own.pid) { app in
+            center.postNotificationName(
+                SingleInstance.quitRequest,
+                object: SingleInstance.quitRequestObject(target: app.pid, sender: own.pid),
+                userInfo: nil, deliverImmediately: true
+            )
+        }
+    }
+
+    private static func runningApp(_ app: NSRunningApplication) -> RunningApp {
+        RunningApp(bundleID: app.bundleIdentifier, pid: app.processIdentifier, launchDate: app.launchDate)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         model.icons.applyActivationPolicy()
