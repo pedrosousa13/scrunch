@@ -323,6 +323,10 @@ public actor HistoryStore {
         /// The backup of the user file the run wrote over is gone, so the file was left as it
         /// is: History's copy of the original is on the clipboard as a new file (#105).
         case backupMissing
+        /// Undo of several user files, a drop (#103), not every one back in its file: `inFile`
+        /// got their originals back; the originals of `onClipboard` others went on the clipboard
+        /// together, as new files.
+        case restoredFiles(inFile: Int, onClipboard: Int)
         /// The original is gone from disk: nothing was written.
         case originalMissing
         /// The clipboard changed while Restore wrote: nothing was written.
@@ -330,7 +334,8 @@ public actor HistoryStore {
 
         /// The original went on the clipboard as a new file, a shrunk copy (#105).
         public var putsNewFile: Bool {
-            [.restoredAsNewFile, .fileNotWritten, .fileChanged, .backupMissing].contains(self)
+            if case let .restoredFiles(_, onClipboard) = self { return onClipboard > 0 }
+            return [.restoredAsNewFile, .fileNotWritten, .fileChanged, .backupMissing].contains(self)
         }
     }
 
@@ -349,17 +354,28 @@ public actor HistoryStore {
     /// The capsule's Undo: a run that wrote over user files puts each original back in its file
     /// (#105), every file of a drop (#103); any other run, with no `runs`, puts it back on the
     /// clipboard with `restoreClipboard` (#79), which says whether it wrote. Over several files,
-    /// the result is `.restoredInFile` when every file got its original back, else the first
-    /// other result.
+    /// the originals that cannot go back in their files go on the clipboard together, as new
+    /// files, in one write; the result is `.restoredInFile` when every file got its original
+    /// back, else `.restoredFiles` with how many went each way.
     public func undo(
         _ runs: [UserFileRun], to pasteboard: any Pasteboard, orElse restoreClipboard: @Sendable () async -> Bool
     ) async -> RestoreResult {
         guard !runs.isEmpty else { return await restoreClipboard() ? .restored : .clipboardChanged }
-        var results: [RestoreResult] = []
+        if runs.count == 1 { return await restore(backup: runs[0].backup, originalType: runs[0].originalType, to: pasteboard) }
+        var inFile = 0
+        var originals: [(data: Data, type: ImageType)] = []
         for run in runs {
-            results.append(await restore(backup: run.backup, originalType: run.originalType, to: pasteboard))
+            switch backups?.restore(run.backup) {
+            case .restored: inFile += 1
+            case let .fileGone(data), let .fileChanged(data), let .writeFailed(data): originals.append((data, run.originalType))
+            case .backupMissing, nil: break
+            }
         }
-        return results.first { $0 != .restoredInFile } ?? .restoredInFile
+        if inFile == runs.count { return .restoredInFile }
+        if originals.isEmpty { return inFile == 0 ? .originalMissing : .restoredFiles(inFile: inFile, onClipboard: 0) }
+        let written = await writeNewFiles(originals, to: pasteboard) != .clipboardChanged
+        if !written && inFile == 0 { return .clipboardChanged }
+        return .restoredFiles(inFile: inFile, onClipboard: written ? originals.count : 0)
     }
 
     /// History > Restore, Recent > Restore and Compare > Restore Original: the entry's original
@@ -412,16 +428,29 @@ public actor HistoryStore {
     /// The original as a new file, "Original.png", in the shrunk copies' folder, deleted once the
     /// clipboard no longer refers to it. Without that folder, the image itself.
     private func writeNewFile(_ data: Data, type: ImageType, to pasteboard: any Pasteboard) async -> RestoreResult {
-        let name = "Original.\(UTType(type.rawValue)?.preferredFilenameExtension ?? "image")"
-        guard let copies, let file = try? copies.save(data, named: name) else {
-            return await write(data, type: type, to: pasteboard) ? .restored : .clipboardChanged
+        await writeNewFiles([(data, type)], to: pasteboard)
+    }
+
+    /// Each original as a new file, as `writeNewFile`, all on the clipboard in one write, one item
+    /// each. When a file cannot be saved, the images themselves.
+    private func writeNewFiles(_ originals: [(data: Data, type: ImageType)], to pasteboard: any Pasteboard) async -> RestoreResult {
+        var files: [URL] = []
+        for original in originals {
+            let name = "Original.\(UTType(original.type.rawValue)?.preferredFilenameExtension ?? "image")"
+            guard let file = try? copies?.save(original.data, named: name) else { break }
+            files.append(file)
         }
-        let item = [PasteboardEntry(type: UTType.fileURL.identifier, data: Data(file.absoluteString.utf8))]
-        guard let changeCount = await pasteboard.writeContents([item], ifChangeCountIs: await pasteboard.changeCount) else {
-            copies.discard(file)
+        guard let copies, files.count == originals.count else {
+            files.forEach { copies?.discard($0) }
+            let items = originals.map { [PasteboardEntry(type: $0.type.rawValue, data: $0.data)] }
+            return await write(items, to: pasteboard) ? .restored : .clipboardChanged
+        }
+        let items = files.map { [PasteboardEntry(type: UTType.fileURL.identifier, data: Data($0.absoluteString.utf8))] }
+        guard let changeCount = await pasteboard.writeContents(items, ifChangeCountIs: await pasteboard.changeCount) else {
+            files.forEach(copies.discard)
             return .clipboardChanged
         }
-        copies.commit([file], wroteAt: changeCount)
+        copies.commit(files, wroteAt: changeCount)
         return .restoredAsNewFile
     }
 

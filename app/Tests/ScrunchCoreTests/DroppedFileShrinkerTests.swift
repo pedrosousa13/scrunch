@@ -244,6 +244,36 @@ import Testing
         }
     }
 
+    /// Undo of a drop where two files changed or went since: the one left as Scrunch wrote it
+    /// gets its original back, and both other originals go on the clipboard together, as new
+    /// files. The result says how many went each way.
+    @Test func undoPutsEveryOriginalItCannotRestoreOnTheClipboardTogether() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let inputs = [Fixture.compressible, Fixture.photoJPEG, Fixture.transparentPNG]
+            let files = try inputs.enumerated().map { try setup.file("File \($0.offset).\($0.element.first == 0xFF ? "jpg" : "png")", $0.element) }
+            let result = await drop(files, on: setup.shrinker())
+            #expect(result.userFileRuns.count == 3)
+            await setup.history.finishWrites()
+            try DroppedFileShrinker.writeInPlace(Data("edited".utf8), into: files[0])
+            try FileManager.default.removeItem(at: files[1])
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            let undo = await setup.history.undo(result.userFileRuns, to: pasteboard) { false }
+
+            #expect(undo == .restoredFiles(inFile: 1, onClipboard: 2))
+            #expect(undo.putsNewFile)
+            #expect(try Data(contentsOf: files[0]) == Data("edited".utf8))
+            #expect(try Data(contentsOf: files[2]) == inputs[2])
+            let items = await pasteboard.contents ?? []
+            let urls = items.compactMap { item in
+                item.first.flatMap { URL(string: String(decoding: $0.data, as: UTF8.self)) }
+            }
+            #expect(urls.count == 2)
+            #expect(try urls.map { try Data(contentsOf: $0) } == [inputs[0], inputs[1]])
+        }
+    }
+
     @Test func fiftyFilesAllRunWithNoCap() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)

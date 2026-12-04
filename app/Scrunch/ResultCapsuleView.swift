@@ -302,6 +302,11 @@ private struct ResultCapsuleView: View {
                     quiet(content, symbol: "checkmark", symbolStyle: .secondary, text: ResultCapsule.restoredInFileText)
                 case .restoredAsNewFile:
                     quiet(content, symbol: "checkmark", symbolStyle: .secondary, text: ResultCapsule.restoredAsNewFileText)
+                case let .restoredFiles(inFile, onClipboard):
+                    quiet(
+                        content, symbol: "checkmark", symbolStyle: .secondary,
+                        text: ResultCapsule.restoredFilesText(inFile: inFile, onClipboard: onClipboard)
+                    )
                 case .fileChanged:
                     quiet(content, symbol: "checkmark", symbolStyle: .secondary, text: ResultCapsule.fileChangedText)
                 case .backupMissing:
