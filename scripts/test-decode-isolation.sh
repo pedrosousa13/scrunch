@@ -53,20 +53,36 @@ mkdir -p "$bin"
 clang -o "$bin/helper" "$tmp/helper.c" -framework ImageIO
 clang -o "$bin/clean" "$tmp/clean.c"
 clang -o "$bin/leaky" "$tmp/leaky.c" -framework ImageIO
+cat >"$tmp/bitmap.m" <<'EOF'
+#import <AppKit/AppKit.h>
+int main(void) { return [NSBitmapImageRep class] == nil; }
+EOF
+clang -o "$bin/bitmap" "$tmp/bitmap.m" -framework AppKit
 
-# fake_app <name> <main executable>: an app with that executable and the fake helper.
+# fake_app <name> <main executable> [<path in the app> <executable>]: an app with that
+# executable, the fake helper and, if given, one more executable at that path.
 fake_app() {
   local app="$tmp/$1/Scrunch.app"
   mkdir -p "$app/Contents/MacOS" "$app/Contents/XPCServices/ScrunchDecoder.xpc/Contents/MacOS"
   cp "$2" "$app/Contents/MacOS/Scrunch"
   cp "$bin/helper" "$app/Contents/XPCServices/ScrunchDecoder.xpc/Contents/MacOS/ScrunchDecoder"
+  if [[ $# -eq 4 ]]; then
+    mkdir -p "$(dirname "$app/$3")"
+    cp "$4" "$app/$3"
+  fi
   echo "$app"
 }
+installer=Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc/Contents/MacOS
+other=Contents/Frameworks/Other.framework/Versions/B/XPCServices/Installer.xpc/Contents/MacOS
 expect "clean app passes; the helper may import a decoder" pass "" \
   scripts/check-engine-isolation.sh "$(fake_app clean "$bin/clean")"
 expect "app that imports CGImageSourceCreateWithData outside the helper fails" fail \
   "Contents/MacOS/Scrunch imports _CGImageSourceCreateWithData" \
   scripts/check-engine-isolation.sh "$(fake_app leaky "$bin/leaky")"
+expect "Sparkle's installer may import NSBitmapImageRep" pass "" \
+  scripts/check-engine-isolation.sh "$(fake_app sparkle "$bin/clean" "$installer/Installer" "$bin/bitmap")"
+expect "the allowed import at another path fails" fail "$other/Installer imports" \
+  scripts/check-engine-isolation.sh "$(fake_app other "$bin/clean" "$other/Installer" "$bin/bitmap")"
 
 echo "--> Swift source check (scripts/check-decode-sources.sh)"
 # new_repo <name>: a throwaway git repo in $repo.
@@ -108,6 +124,45 @@ fi
 new_repo no-issue
 add app/Scrunch/View.swift 'let image = NSImage(data: bytes) // decode-allowed'
 expect "an opt-out without an issue does not count" fail "app/Scrunch/View.swift:1:" \
+  scripts/check-decode-sources.sh "$repo"
+
+# Variants of the listed calls: spaces, a line break, .init, an initializer reference, other
+# argument labels. One repo, one file per variant; each is reported where the call starts.
+new_repo variants
+variant=0
+variants=('NSImage (data: bytes)' $'NSImage(\n  data: bytes)' 'NSImage.init(data: bytes)'
+  'bytes.map(NSImage.init(data:))' 'NSImage(contentsOfFile: path)' 'PDFDocument.init(url: url)'
+  'AVURLAsset.init(url: url)' 'AVAsset (url: url)' 'NSBitmapImageRep.init(data: bytes)')
+for call in "${variants[@]}"; do
+  variant=$((variant + 1))
+  printf '%s\n' 'import AppKit' "let image = $call" >"$repo/V$variant.swift"
+done
+git -C "$repo" add .
+out="$(scripts/check-decode-sources.sh "$repo" 2>&1)"
+variant=0
+for call in "${variants[@]}"; do
+  variant=$((variant + 1))
+  if [[ "$out" == *"V$variant.swift:2:"* ]]; then
+    pass "variant fails: ${call//$'\n'/ }"
+  else
+    flunk "variant not reported at V$variant.swift:2: ${call//$'\n'/ }: $out"
+  fi
+done
+
+new_repo allowed
+add app/Sources/ScrunchCore/AppIcon.swift 'let icon = url.flatMap(NSImage.init(contentsOf:))'
+add app/Scrunch/View.swift 'let icon = url.flatMap(NSImage.init(contentsOf:))'
+expect "the allowed AppIcon call passes in AppIcon.swift only" fail "app/Scrunch/View.swift:1:" \
+  scripts/check-decode-sources.sh "$repo"
+if scripts/check-decode-sources.sh "$repo" 2>&1 | grep -q "AppIcon.swift"; then
+  flunk "the allowed AppIcon call is reported"
+else
+  pass "the allowed AppIcon call is not reported"
+fi
+
+new_repo string-opt-out
+add app/Scrunch/View.swift 'let image = NSImage(data: bytes); print("// decode-allowed #1")'
+expect "an opt-out inside a string literal does not count" fail "app/Scrunch/View.swift:1:" \
   scripts/check-decode-sources.sh "$repo"
 
 if ((fail)); then

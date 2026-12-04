@@ -2,7 +2,7 @@
 # Checks that workflow actions are pinned to commit SHAs. Tests the release script's cask,
 # appcast and preconditions, the entitlements check, the timing step's load gate, the engine
 # build lock, the hook that blocks glob deletes in the temp folders, the line width check and the
-# decode isolation checks, checks that no Swift code outside the decoder helper decodes (#156),
+# decode isolation checks (#156),
 # checks dependency licenses and that the fuzz crate's lockfile is current, checks both
 # lockfiles (Cargo.lock and engine/fuzz/Cargo.lock) against the RustSec advisories, bans and
 # sources in deny.toml, builds the engine and the app, runs Rust and Swift tests, proves that a
