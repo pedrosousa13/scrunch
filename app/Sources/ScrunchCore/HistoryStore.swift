@@ -284,10 +284,40 @@ public actor HistoryStore {
         /// The user file changed since Scrunch wrote it, so it was left as it is: its original
         /// is on the clipboard as a new file (#105).
         case fileChanged
+        /// The backup of the user file the run wrote over is gone, so the file was left as it
+        /// is: History's copy of the original is on the clipboard as a new file (#105).
+        case backupMissing
         /// The original is gone from disk: nothing was written.
         case originalMissing
         /// The clipboard changed while Restore wrote: nothing was written.
         case clipboardChanged
+
+        /// The original went on the clipboard as a new file, a shrunk copy (#105).
+        public var putsNewFile: Bool {
+            [.restoredAsNewFile, .fileNotWritten, .fileChanged, .backupMissing].contains(self)
+        }
+    }
+
+    /// A run that wrote over a user file (#103, #108, #109): its backup, and the type of the
+    /// original, for the capsule's Undo.
+    public struct UserFileRun: Equatable, Sendable {
+        public let backup: BackupStore.ID
+        public let originalType: ImageType
+
+        public init(backup: BackupStore.ID, originalType: ImageType) {
+            self.backup = backup
+            self.originalType = originalType
+        }
+    }
+
+    /// The capsule's Undo: a run that wrote over a user file puts the original back in that file
+    /// (#105); any other run puts it back on the clipboard with `restoreClipboard` (#79), which
+    /// says whether it wrote.
+    public func undo(
+        _ run: UserFileRun?, to pasteboard: any Pasteboard, orElse restoreClipboard: @Sendable () async -> Bool
+    ) async -> RestoreResult {
+        guard let run else { return await restoreClipboard() ? .restored : .clipboardChanged }
+        return await restore(backup: run.backup, originalType: run.originalType, to: pasteboard)
     }
 
     /// History > Restore, Recent > Restore and Compare > Restore Original: the entry's original
@@ -332,7 +362,8 @@ public actor HistoryStore {
             return result == .clipboardChanged ? result : .fileNotWritten
         case .backupMissing, nil:
             guard let original else { return .originalMissing }
-            return await writeNewFile(original, type: originalType, to: pasteboard)
+            let result = await writeNewFile(original, type: originalType, to: pasteboard)
+            return result == .clipboardChanged ? result : .backupMissing
         }
     }
 

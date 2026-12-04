@@ -304,6 +304,8 @@ private struct ResultCapsuleView: View {
                     quiet(content, symbol: "checkmark", symbolStyle: .secondary, text: ResultCapsule.restoredAsNewFileText)
                 case .fileChanged:
                     quiet(content, symbol: "checkmark", symbolStyle: .secondary, text: ResultCapsule.fileChangedText)
+                case .backupMissing:
+                    quiet(content, symbol: "checkmark", symbolStyle: .secondary, text: ResultCapsule.backupMissingText)
                 case .fileNotWritten:
                     quiet(
                         content, symbol: "exclamationmark.triangle.fill", symbolStyle: .orange,

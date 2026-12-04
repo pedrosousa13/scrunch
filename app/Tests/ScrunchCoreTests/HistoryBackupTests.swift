@@ -1,5 +1,6 @@
 import Foundation
 import ScrunchCore
+import Synchronization
 import Testing
 
 /// History's side of the backups of user files Scrunch writes over (#105): Restore puts the
@@ -137,6 +138,69 @@ import Testing
             let url = try #require(item.first.flatMap { URL(string: String(decoding: $0.data, as: UTF8.self)) })
             #expect(url.lastPathComponent == "Original.png")
             #expect(try Data(contentsOf: url) == original)
+        }
+    }
+
+    /// The backup itself is gone: History's copy of the original goes on the clipboard as a new
+    /// file, the file is left as it is, and Restore says the backup is gone, not the file.
+    @Test func restoreWithTheBackupGonePutsHistorysOriginalOnTheClipboardAndSaysSo() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let (file, backup) = try shrinkInPlace(in: stores)
+            let entry = try #require(await record(history(stores), backup: backup))
+            stores.backups.delete(backup)
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            let result = await history(stores).copyOriginal(of: entry, to: pasteboard)
+
+            #expect(result == .backupMissing)
+            #expect(result.putsNewFile)
+            #expect(try Data(contentsOf: file) == shrunk)
+            let item = try #require(await pasteboard.contents?.first)
+            let url = try #require(item.first.flatMap { URL(string: String(decoding: $0.data, as: UTF8.self)) })
+            #expect(url.lastPathComponent == "Original.png")
+            #expect(try Data(contentsOf: url) == original)
+        }
+    }
+
+    // MARK: - The capsule's Undo
+
+    /// Undo of a run that wrote over a user file puts the original back in that file, not on the
+    /// clipboard.
+    @Test func undoOfAUserFileRunRestoresTheFile() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let history = history(stores)
+            let (file, backup) = try shrinkInPlace(in: stores)
+            await record(history, backup: backup)
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+            let clipboardRestores = Mutex(0)
+
+            let result = await history.undo(HistoryStore.UserFileRun(backup: backup, originalType: .png), to: pasteboard) {
+                clipboardRestores.withLock { $0 += 1 }
+                return true
+            }
+
+            #expect(result == .restoredInFile)
+            #expect(clipboardRestores.withLock { $0 } == 0)
+            #expect(try Data(contentsOf: file) == original)
+        }
+    }
+
+    /// Undo of a clipboard run puts the original back on the clipboard, as before #105.
+    @Test(arguments: [true, false])
+    func undoOfAClipboardRunRestoresTheClipboard(_ restored: Bool) async throws {
+        await withTemporaryFolder { folder in
+            let history = history(Stores(folder))
+            let clipboardRestores = Mutex(0)
+
+            let result = await history.undo(nil, to: FakePasteboard(png: Fixture.minimal)) {
+                clipboardRestores.withLock { $0 += 1 }
+                return restored
+            }
+
+            #expect(result == (restored ? .restored : .clipboardChanged))
+            #expect(clipboardRestores.withLock { $0 } == 1)
         }
     }
 

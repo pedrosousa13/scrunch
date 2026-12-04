@@ -244,6 +244,8 @@ final class AppModel {
     @ObservationIgnored private let copies = ShrunkCopyStore(directory: ShrunkCopyStore.defaultDirectory)
     /// The backups of user files Scrunch writes over (#105), pruned with History.
     @ObservationIgnored private let backups = BackupStore(directory: BackupStore.defaultDirectory)
+    /// The last run, when it wrote over a user file (#105): the capsule's Undo restores that file.
+    @ObservationIgnored private var lastUserFileRun: HistoryStore.UserFileRun?
     /// While a shrunk copy is on disk, checks the change count, even with automatic mode paused,
     /// so the copy is deleted soon after the clipboard changes to something that does not refer
     /// to it. Reads only a clipboard that Scrunch wrote (`ShrunkCopyStore.prune(on:)`).
@@ -556,8 +558,10 @@ final class AppModel {
     }
 
     /// A run from the hotkey or automatic mode ended: show it, count it, and offer Restore.
-    private func finish(_ outcome: ClipboardOutcome) {
+    /// `userFileRun` is set when the run wrote over a user file (#103, #108, #109).
+    private func finish(_ outcome: ClipboardOutcome, userFileRun: HistoryStore.UserFileRun? = nil) {
         lastOutcome = outcome
+        lastUserFileRun = userFileRun
         statistics.record(outcome)
         imagesOptimized = statistics.imagesOptimized
         bytesSaved = statistics.bytesSaved
@@ -609,16 +613,18 @@ final class AppModel {
     }
 
     /// Restore Original, and the capsule's Undo: the original goes back on the clipboard, and a
-    /// capsule says so (#79). After a newer copy nothing is written and no capsule shows; the row
-    /// is disabled.
+    /// capsule says so (#79); after a run that wrote over a user file, back in that file (#105).
+    /// After a newer copy nothing is written and no capsule shows; the row is disabled.
     func restoreOriginal() {
         capsule.hide()
-        Task {
-            let restored = await original.restore()
+        let run = lastUserFileRun
+        lastUserFileRun = nil
+        Task { [original] in
+            let result = await history.undo(run, to: pasteboard) { await original.restore() }
             canRestore = false
-            guard restored else { return }
-            lastOutcome = nil
-            capsule.show(.restored)
+            if result == .restored || result.putsNewFile { lastOutcome = nil }
+            if result.putsNewFile { pruneCopies() }
+            if let content = ResultCapsule(result) { capsule.show(content) }
         }
     }
 
@@ -654,10 +660,9 @@ final class AppModel {
         capsule.hide()
         Task {
             let result = await history.copyOriginal(of: entry, to: pasteboard)
-            let asNewFile = [.restoredAsNewFile, .fileNotWritten, .fileChanged].contains(result)
-            if result == .restored || asNewFile { lastOutcome = nil }
+            if result == .restored || result.putsNewFile { lastOutcome = nil }
             // A user file's original put on the clipboard as a new file is a shrunk copy (#105).
-            if asNewFile { pruneCopies() }
+            if result.putsNewFile { pruneCopies() }
             refreshRestore()
             if let content = ResultCapsule(result) { capsule.show(content) }
         }

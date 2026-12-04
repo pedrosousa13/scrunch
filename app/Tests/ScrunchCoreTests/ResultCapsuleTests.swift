@@ -61,6 +61,15 @@ import Testing
         #expect(changed?.isCompact == true && changed?.hasButtons == false)
     }
 
+    /// The backup is gone, not the file: the capsule does not say the file is gone.
+    @Test func aRestoreWithTheBackupGoneSaysSo() {
+        let missing = ResultCapsule(HistoryStore.RestoreResult.backupMissing)
+
+        #expect(missing == .backupMissing)
+        #expect(missing?.accessibilityLabel == "Backup is gone: original on the clipboard")
+        #expect(missing?.isCompact == true && missing?.hasButtons == false)
+    }
+
     /// Writing into the user file failed: not the same as a file that is gone.
     @Test func aRestoreThatCouldNotWriteTheFileSaysSo() {
         let notWritten = ResultCapsule(HistoryStore.RestoreResult.fileNotWritten)
