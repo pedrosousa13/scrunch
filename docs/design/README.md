@@ -160,7 +160,11 @@ When the menu bar icon is hidden (#23), the capsule shows at the top-right of th
 
 ### Compare
 
-A window with the original and the optimized image in one frame and a divider at 50%. Tags in the top corners: "Original 2.4 MB" and "Optimized 380 KB". A popup selects "Actual Size". The footer says "Looks the same" and "Balanced preset, PNG, 2560 × 1600", with Restore Original and Done (default). Restore Original is the same action as Undo. The user can drag the divider, or focus it and use the arrow keys.
+A window with the original and the optimized image in one frame and a divider at 50%. Tags in the
+top corners: "Original 2.4 MB" and "Optimized 380 KB". A popup selects "Actual Size". The footer
+says "Looks nearly the same" and "Balanced preset, PNG, 2560 × 1600", with Restore Original and Done
+(default). Restore Original is the same action as Undo. The user can drag the divider, or focus it
+and use the arrow keys.
 
 ### History (#24)
 
