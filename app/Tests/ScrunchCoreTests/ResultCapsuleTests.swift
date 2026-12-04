@@ -52,6 +52,17 @@ import Testing
         #expect(inFile?.hasButtons == false && newFile?.hasButtons == false)
     }
 
+    /// Undo of a drop (#103) where some files could not get their original back: how many did,
+    /// and how many originals went on the clipboard instead.
+    @Test func anUndoOfSeveralFilesSaysHowManyWentEachWay() {
+        let some = ResultCapsule(HistoryStore.RestoreResult.restoredFiles(inFile: 3, onClipboard: 2))
+        let none = ResultCapsule(HistoryStore.RestoreResult.restoredFiles(inFile: 0, onClipboard: 1))
+
+        #expect(some?.accessibilityLabel == "3 restored, 2 on the clipboard")
+        #expect(none?.accessibilityLabel == "0 restored, 1 on the clipboard")
+        #expect(some?.isCompact == true && some?.hasButtons == false)
+    }
+
     /// The user file changed since Scrunch wrote it: Restore left it as it is.
     @Test func aRestoreOfAChangedFileSaysSo() {
         let changed = ResultCapsule(HistoryStore.RestoreResult.fileChanged)

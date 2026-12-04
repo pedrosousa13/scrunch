@@ -71,9 +71,13 @@ public actor HistoryStore {
     /// puts that file back. In memory only: History never stores a path (privacy rule in
     /// docs/design/README.md), so after a relaunch such an entry restores its image.
     private var originalFiles: [HistoryEntry.ID: URL] = [:]
-    /// The backup of the last run that History did not keep (Keep history Off), so the capsule's
-    /// Undo still works; deleted at the next run and at quit (#105).
-    private var unrecordedBackup: BackupStore.ID?
+    /// The backups History did not keep (Keep history Off), by run, so the capsule's Undo still
+    /// works (#105): a run still recording keeps them, and so does the run that ended last, the
+    /// Undo target, until another run ends. Deleted at quit. A drop is one run with a backup for
+    /// each file it wrote over (#103), so a clipboard run that ends during a drop leaves them.
+    private var undoBackups: [RunID: Set<BackupStore.ID>] = [:]
+    /// The runs that recorded and have not ended yet.
+    private var openRuns: Set<RunID> = []
     /// Retention is Off, so `recordLater` hands out no id. Mirrors `limits.retention == .off`
     /// because `recordLater` is nonisolated and cannot read `limits`.
     private let isOff: Mutex<Bool>
@@ -104,11 +108,11 @@ public actor HistoryStore {
     /// run's result shows at once (ADR-0002). Writes happen in order; `finishWrites` waits for them.
     /// Returns the id the entry will have, for `entry(_:)`; nil with retention Off. `originalFile`
     /// is the copied image file the run shrank, if any, and `backup` the backup of the user file
-    /// it wrote over, as for `record`.
+    /// it wrote over, and `run`, as for `record`.
     @discardableResult
     public nonisolated func recordLater(
         original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
-        hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil
+        hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil, run: RunID? = nil
     ) -> HistoryEntry.ID? {
         let off = isOff.withLock { $0 }
         // With retention Off, a run still goes to `record` when there are backups: it keeps this
@@ -122,11 +126,38 @@ public actor HistoryStore {
                 await previous?.value
                 await self.record(
                     original: original, originalType: originalType, optimized: optimized, optimizedType: optimizedType, preset: preset,
-                    hdr: hdr, originalFile: originalFile, backup: backup, id: id
+                    hdr: hdr, originalFile: originalFile, backup: backup, run: run, id: id
                 )
             }
         }
         return off ? nil : id
+    }
+
+    /// A run of several records, a drop (#103): each of its records names it, and `endRunLater`
+    /// ends it once its last file is done.
+    public struct RunID: Hashable, Sendable {
+        private let id = UUID()
+
+        public init() {}
+    }
+
+    /// Ends `run` after every record started so far: it becomes the Undo target, and the backups
+    /// kept for the run that ended before it go.
+    public nonisolated func endRunLater(_ run: RunID) {
+        guard !isOff.withLock({ $0 }) || backups != nil else { return }
+        writes.withLock { last in
+            let previous = last
+            last = Task {
+                await previous?.value
+                await self.endRun(run)
+            }
+        }
+    }
+
+    private func endRun(_ run: RunID) {
+        openRuns.remove(run)
+        undoBackups = undoBackups.filter { $0.key == run || openRuns.contains($0.key) }
+        deleteUnnamedBackups()
     }
 
     /// Returns once every write `recordLater` started so far is on disk.
@@ -148,19 +179,24 @@ public actor HistoryStore {
     /// Stores a run that shrank the clipboard, or an HDR run (`hdr`). With retention Off, writes nothing and returns nil.
     /// `originalFile` is the copied image file the run shrank (#71), kept in memory only, for
     /// Restore. `backup` is the backup of the user file the run wrote over (#105): it goes with
-    /// the entry, or, when no entry is kept, at the next run or at quit.
+    /// the entry, or, when no entry is kept, once a later run ends, or at quit. `run` is the run
+    /// of several records this one is part of, a drop (#103); nil for a run of this record only,
+    /// which ends with it.
     @discardableResult
     public func record(
         original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
-        hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil, id: HistoryEntry.ID = UUID()
+        hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil, run: RunID? = nil,
+        id: HistoryEntry.ID = UUID()
     ) -> HistoryEntry? {
         let entry = insert(
             original: original, originalType: originalType, optimized: optimized, optimizedType: optimizedType, preset: preset,
             hdr: hdr, originalFile: originalFile, backup: backup, id: id
         )
         if let backup { backups?.claim(backup) }
-        unrecordedBackup = entry == nil ? backup : nil
-        deleteUnnamedBackups()
+        let runID = run ?? RunID()
+        openRuns.insert(runID)
+        if entry == nil, let backup { undoBackups[runID, default: []].insert(backup) }
+        if run == nil { endRun(runID) } else { deleteUnnamedBackups() }
         return entry
     }
 
@@ -287,6 +323,10 @@ public actor HistoryStore {
         /// The backup of the user file the run wrote over is gone, so the file was left as it
         /// is: History's copy of the original is on the clipboard as a new file (#105).
         case backupMissing
+        /// Undo of several user files, a drop (#103), not every one back in its file: `inFile`
+        /// got their originals back; the originals of `onClipboard` others went on the clipboard
+        /// together, as new files.
+        case restoredFiles(inFile: Int, onClipboard: Int)
         /// The original is gone from disk: nothing was written.
         case originalMissing
         /// The clipboard changed while Restore wrote: nothing was written.
@@ -294,7 +334,8 @@ public actor HistoryStore {
 
         /// The original went on the clipboard as a new file, a shrunk copy (#105).
         public var putsNewFile: Bool {
-            [.restoredAsNewFile, .fileNotWritten, .fileChanged, .backupMissing].contains(self)
+            if case let .restoredFiles(_, onClipboard) = self { return onClipboard > 0 }
+            return [.restoredAsNewFile, .fileNotWritten, .fileChanged, .backupMissing].contains(self)
         }
     }
 
@@ -310,14 +351,31 @@ public actor HistoryStore {
         }
     }
 
-    /// The capsule's Undo: a run that wrote over a user file puts the original back in that file
-    /// (#105); any other run puts it back on the clipboard with `restoreClipboard` (#79), which
-    /// says whether it wrote.
+    /// The capsule's Undo: a run that wrote over user files puts each original back in its file
+    /// (#105), every file of a drop (#103); any other run, with no `runs`, puts it back on the
+    /// clipboard with `restoreClipboard` (#79), which says whether it wrote. Over several files,
+    /// the originals that cannot go back in their files go on the clipboard together, as new
+    /// files, in one write; the result is `.restoredInFile` when every file got its original
+    /// back, else `.restoredFiles` with how many went each way.
     public func undo(
-        _ run: UserFileRun?, to pasteboard: any Pasteboard, orElse restoreClipboard: @Sendable () async -> Bool
+        _ runs: [UserFileRun], to pasteboard: any Pasteboard, orElse restoreClipboard: @Sendable () async -> Bool
     ) async -> RestoreResult {
-        guard let run else { return await restoreClipboard() ? .restored : .clipboardChanged }
-        return await restore(backup: run.backup, originalType: run.originalType, to: pasteboard)
+        guard !runs.isEmpty else { return await restoreClipboard() ? .restored : .clipboardChanged }
+        if runs.count == 1 { return await restore(backup: runs[0].backup, originalType: runs[0].originalType, to: pasteboard) }
+        var inFile = 0
+        var originals: [(data: Data, type: ImageType)] = []
+        for run in runs {
+            switch backups?.restore(run.backup) {
+            case .restored: inFile += 1
+            case let .fileGone(data), let .fileChanged(data), let .writeFailed(data): originals.append((data, run.originalType))
+            case .backupMissing, nil: break
+            }
+        }
+        if inFile == runs.count { return .restoredInFile }
+        if originals.isEmpty { return inFile == 0 ? .originalMissing : .restoredFiles(inFile: inFile, onClipboard: 0) }
+        let written = await writeNewFiles(originals, to: pasteboard) != .clipboardChanged
+        if !written && inFile == 0 { return .clipboardChanged }
+        return .restoredFiles(inFile: inFile, onClipboard: written ? originals.count : 0)
     }
 
     /// History > Restore, Recent > Restore and Compare > Restore Original: the entry's original
@@ -370,16 +428,29 @@ public actor HistoryStore {
     /// The original as a new file, "Original.png", in the shrunk copies' folder, deleted once the
     /// clipboard no longer refers to it. Without that folder, the image itself.
     private func writeNewFile(_ data: Data, type: ImageType, to pasteboard: any Pasteboard) async -> RestoreResult {
-        let name = "Original.\(UTType(type.rawValue)?.preferredFilenameExtension ?? "image")"
-        guard let copies, let file = try? copies.save(data, named: name) else {
-            return await write(data, type: type, to: pasteboard) ? .restored : .clipboardChanged
+        await writeNewFiles([(data, type)], to: pasteboard)
+    }
+
+    /// Each original as a new file, as `writeNewFile`, all on the clipboard in one write, one item
+    /// each. When a file cannot be saved, the images themselves.
+    private func writeNewFiles(_ originals: [(data: Data, type: ImageType)], to pasteboard: any Pasteboard) async -> RestoreResult {
+        var files: [URL] = []
+        for original in originals {
+            let name = "Original.\(UTType(original.type.rawValue)?.preferredFilenameExtension ?? "image")"
+            guard let file = try? copies?.save(original.data, named: name) else { break }
+            files.append(file)
         }
-        let item = [PasteboardEntry(type: UTType.fileURL.identifier, data: Data(file.absoluteString.utf8))]
-        guard let changeCount = await pasteboard.writeContents([item], ifChangeCountIs: await pasteboard.changeCount) else {
-            copies.discard(file)
+        guard let copies, files.count == originals.count else {
+            files.forEach { copies?.discard($0) }
+            let items = originals.map { [PasteboardEntry(type: $0.type.rawValue, data: $0.data)] }
+            return await write(items, to: pasteboard) ? .restored : .clipboardChanged
+        }
+        let items = files.map { [PasteboardEntry(type: UTType.fileURL.identifier, data: Data($0.absoluteString.utf8))] }
+        guard let changeCount = await pasteboard.writeContents(items, ifChangeCountIs: await pasteboard.changeCount) else {
+            files.forEach(copies.discard)
             return .clipboardChanged
         }
-        copies.commit([file], wroteAt: changeCount)
+        copies.commit(files, wroteAt: changeCount)
         return .restoredAsNewFile
     }
 
@@ -452,8 +523,8 @@ public actor HistoryStore {
     /// Deletes every backup that no kept entry names and that is not kept for Undo (#105).
     /// A backup not yet recorded is pending in the store and stays.
     private func deleteUnnamedBackups() {
-        let named = (loaded ?? []).compactMap(\.backup) + [unrecordedBackup].compactMap { $0 }
-        backups?.deleteAll(keeping: Set(named))
+        let named = (loaded ?? []).compactMap(\.backup)
+        backups?.deleteAll(keeping: undoBackups.values.reduce(Set(named)) { $0.union($1) })
     }
 
     /// The entry's images, once made its thumbnail, and its backup's original (#105).

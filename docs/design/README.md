@@ -104,11 +104,12 @@ Settings uses `Form` with `.formStyle(.grouped)`. That gives these groups, radii
 Opens from the menu bar glyph. Items, top to bottom: Optimize Clipboard (⌃⇧C), status line, Pause Automatic Mode (switch), Restore Original (disabled when there is nothing to restore), totals status line ("12 images optimized, 48 MB saved"), Recent, History… (⌘Y), Settings… (⌘,), Quit Scrunch (⌘Q).
 
 - **Open.** The status line shows the last result: "Shrunk 2.4 MB → **380 KB** (−84%)".
-- **Working (#64, #72).** While a run is in progress, automatic or from the hotkey, the glyph fills
-  from the bottom up, like a progress bar. The fill follows the time since the run started against
-  the 1 s budget (ADR-0002), not the engine's progress. It stops one pixel row short of full while
-  the run lasts past the budget. When the run ends, is cancelled or skips, the glyph goes back to
-  its idle look. It always shows, even with the result capsule off, because it is the quiet signal.
+- **Working (#64, #72).** While a run is in progress, automatic, from the hotkey or from files
+  dropped on the icon (#103), the glyph fills from the bottom up, like a progress bar. The fill
+  follows the time since the run started against the 1 s budget (ADR-0002), not the engine's
+  progress. It stops one pixel row short of full while the run lasts past the budget. When the
+  run ends, is cancelled or skips, the glyph goes back to its idle look. It always shows, even
+  with the result capsule off, because it is the quiet signal.
   With Reduce Motion, the glyph is half filled for the whole run. The dimmed look stays as it is.
   When the menu bar icon is hidden (#23), there is nothing to fill.
 - **Paused.** The glyph is dimmed. The status line becomes "Automatic mode paused" with "Copied images stay as they are. Press ⌃⇧C to shrink one." The switch is on. The hotkey still works.
@@ -120,10 +121,10 @@ Opens from the menu bar glyph. Items, top to bottom: Optimize Clipboard (⌃⇧C
 
 ### Result capsule
 
-After each shrink, automatic or from the hotkey, a capsule drops from under the menu bar icon. It
-stays about 2 seconds, then fades. While the pointer is on it, it stays. Settings > General can
-turn off the capsules for shrink results ("Show result capsule"). That setting does not cover
-Restored (#87).
+After each shrink, automatic, from the hotkey or from files dropped on the icon (#103), a capsule
+drops from under the menu bar icon. It stays about 2 seconds, then fades. While the pointer is on
+it, it stays. Settings > General can turn off the capsules for shrink results ("Show result
+capsule"). That setting does not cover Restored (#87).
 
 - **Shrinking (#64).** When a run is still going after 150 ms (the first-result budget,
   [ADR-0002](../adr/0002-performance-and-configurability.md)), a capsule drops with a system
@@ -159,6 +160,17 @@ Restored (#87).
   images) and the clipboard stays as it is. When no file is a PNG or a JPEG, the copy is skipped
   with the reason the files share, or "Skipped: no PNG or JPEG files" when their reasons differ.
   A new copy during the run stops it.
+- **Dropped files (#103).** Files dropped on the menu bar icon are shrunk in place: each PNG or
+  JPEG file gets the same decision and the same two tiers as a copied file, and every other item
+  is skipped with its reason, as above. A file is written once, with only the smaller final
+  result; there is no first-result write. A file that does not get smaller stays as it is, with
+  its modification date. An HDR image is written only when it gets smaller. Before Scrunch writes
+  a file, it keeps a backup of the original (#105). For one file, the capsule is Shrunk, with
+  Undo and Compare. For several, it shows the total, as for several copied files: "Shrunk 3 of
+  5", "**3.7 MB** saved", then Undo; no Compare. Undo puts every original back in its file. The
+  originals it cannot put back go on the clipboard together, as new files, and the capsule says
+  how many went each way: "3 restored, 2 on the clipboard". A drop during another drop waits for it;
+  paused automatic mode does not stop a drop, because it is the user's own action.
 - **Restored (#79).** Restore Original, from the menu, Undo, History, Recent or Compare, says
   what it did, in the same form as Skipped: a check symbol and "Original on the clipboard". When
   a History entry's original is gone, a warning symbol and "Original is gone: nothing copied";

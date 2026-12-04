@@ -5,8 +5,9 @@
 # service, which downloads updates in its own sandbox (#4); no other code in the app may have
 # a network entitlement.
 # The app's entitlements must be exactly this allowlist (#25): the App Sandbox, user-selected
-# read-only file access (#8), app-scoped bookmarks, so a backup can restore the user file it
-# came from (#105), and the two Mach lookup exceptions <bundle id>-spks and -spki
+# read-write file access, so a file dropped on the menu bar icon can be shrunk in place (#103;
+# it also covers the open panel's read, #8), app-scoped bookmarks, so a backup can restore the
+# user file it came from (#105), and the two Mach lookup exceptions <bundle id>-spks and -spki
 # that let the sandboxed app reach Sparkle's installer (ADR-0001, amendment 2026-12-01).
 # <bundle id> is the app's CFBundleIdentifier, or the literal $(PRODUCT_BUNDLE_IDENTIFIER) in
 # the source tree. Debug builds also carry get-task-allow, so it is allowed on the app except
@@ -165,7 +166,7 @@ forbidden() {
 }
 
 sandbox=com.apple.security.app-sandbox
-user_selected=com.apple.security.files.user-selected.read-only
+user_selected=com.apple.security.files.user-selected.read-write
 bookmarks=com.apple.security.files.bookmarks.app-scope
 mach=com.apple.security.temporary-exception.mach-lookup.global-name
 get_task_allow=com.apple.security.get-task-allow

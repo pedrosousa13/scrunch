@@ -161,37 +161,17 @@ public struct ClipboardOptimizer: Sendable {
         let (urls, changeCount) = await pasteboard.fileURLs()
         guard changeCount == expected else { return .clipboardChanged }
         guard !urls.isEmpty, urls.count == items else { return .skipped(.fileNotAvailable) }
-        var decisions: [ClipboardDecision]
-        switch ClipboardPolicy.decideCopiedFiles(urls.map(CopiedFile.check)) {
-        case let .skip(reason): return .skipped(reason)
-        case let .shrink(files): decisions = files
-        }
         let run = FileRun(files: urls, store: copies, changeCount: changeCount)
-        var outcomes: [ClipboardOutcome] = []
-        files: for (index, url) in urls.enumerated() where decisions[index] == .optimize {
-            let start = clock.elapsed()
-            if !outcomes.isEmpty, await pasteboard.changeCount != run.changeCount {
-                outcomes.append(.clipboardChanged)
-                break files
-            }
-            switch CopiedFile.read(url) {
-            case let .skipped(reason):
-                decisions[index] = .skip(reason)
-            case let .image(data, type):
-                let image = ClipboardImage(data: data, type: type, changeCount: run.changeCount)
-                let outcome = await optimize(image, into: .copy(at: index, of: run), quality: quality, start: start)
-                outcomes.append(outcome)
-                if outcome == .cancelled || outcome == .clipboardChanged || Task.isCancelled { break files }
-            }
+        return await CopiedFile.shrinkEach(urls, clock: clock) {
+            await pasteboard.changeCount != run.changeCount ? .clipboardChanged : nil
+        } shrink: { index, data, type, start in
+            let image = ClipboardImage(data: data, type: type, changeCount: run.changeCount)
+            return await optimize(image, into: .copy(at: index, of: run), quality: quality, start: start)
         }
-        if outcomes.isEmpty, case let .skip(reason) = ClipboardPolicy.decideCopiedFiles(decisions) { return .skipped(reason) }
-        // One copied file reports as #65 does, as a copied image: its sizes, HDR and Compare.
-        if urls.count == 1, let outcome = outcomes.first { return outcome }
-        return Self.total(outcomes, of: urls.count)
     }
 
     /// The outcome of a run over several files, from each image file's outcome in order.
-    private static func total(_ outcomes: [ClipboardOutcome], of files: Int) -> ClipboardOutcome {
+    static func total(_ outcomes: [ClipboardOutcome], of files: Int) -> ClipboardOutcome {
         // Only a smaller copy is written over several files (`optimize`'s `onlySmaller`).
         let written = outcomes.compactMap { outcome -> (before: Int, after: Int)? in
             if case let .replaced(before, after, _) = outcome { return (before, after) }
@@ -323,8 +303,8 @@ public struct ClipboardOptimizer: Sendable {
         // What the run ends with when tier 1's write is the last; evaluated only then, so History
         // records the run once.
         var firstWrite: (() -> ClipboardOutcome)?
-        if image.type == .png || !metadata.keepsEverything {
-            switch await outcome(of: { () async throws(EngineFailure) in try await engine.optimizeFast(input, metadata: metadata) }) {
+        if ShrinkTiers.runsFast(image.type, metadata: metadata) {
+            switch await ShrinkTiers.outcome(of: { () async throws(EngineFailure) in try await engine.optimizeFast(input, metadata: metadata) }) {
             case .cancelled: return .cancelled
             case .failed, .unchanged: break
             case .hdrMetadataRemoved where onlySmaller, .hdrFlattened where onlySmaller: break
@@ -349,10 +329,10 @@ public struct ClipboardOptimizer: Sendable {
         // Tier 2: the full search, on the original, with the time left since the run started.
         // Its result replaces tier 1's only when it is smaller; when tier 1 wrote nothing, any
         // changed image goes on the clipboard, even at the same size (metadata blanked
-        // where it is). A new copy cancels the search. The helper takes whole milliseconds, so
-        // less than 1 ms left is no time left.
-        let left = DecoderHelper.optimizerBudget - (clock.elapsed() - start)
-        guard left >= .milliseconds(1) else { return firstWrite?() ?? .unchanged(size: input.count, reason: .outOfTime) }
+        // where it is). A new copy cancels the search.
+        guard let left = ShrinkTiers.budgetLeft(since: start, clock: clock) else {
+            return firstWrite?() ?? .unchanged(size: input.count, reason: .outOfTime)
+        }
         let final = await cancellingOnNewCopy(since: current.changeCount) { () async throws(EngineFailure) in
             try await engine.optimize(input, quality: quality, metadata: metadata, budget: left)
         }
@@ -387,33 +367,6 @@ public struct ClipboardOptimizer: Sendable {
         }
     }
 
-    /// What one engine request gave, with a cancelled calling task taking precedence.
-    private enum RequestOutcome {
-        case changed(Data, transparent: Bool)
-        case hdrMetadataRemoved(Data)
-        case hdrFlattened(Data)
-        case unchanged(UnchangedReason)
-        case failed(String)
-        case cancelled
-    }
-
-    private func outcome(of request: () async throws(EngineFailure) -> OptimizeOutcome) async -> RequestOutcome {
-        let result: Result<OptimizeOutcome, EngineFailure>
-        do throws(EngineFailure) {
-            result = .success(try await request())
-        } catch {
-            result = .failure(error)
-        }
-        if Task.isCancelled { return .cancelled }
-        switch result {
-        case let .failure(failure): return .failed(failure.reason)
-        case let .success(.unchanged(reason)): return .unchanged(reason)
-        case let .success(.changed(data, transparent)): return .changed(data, transparent: transparent)
-        case let .success(.hdrMetadataRemoved(data)): return .hdrMetadataRemoved(data)
-        case let .success(.hdrFlattened(data)): return .hdrFlattened(data)
-        }
-    }
-
     /// Runs `request` while checking the pasteboard every `copyCheckInterval`. When its change
     /// count moves past `changeCount`, cancels the request and returns nil.
     private func cancellingOnNewCopy(
@@ -421,7 +374,7 @@ public struct ClipboardOptimizer: Sendable {
         _ request: @escaping @Sendable () async throws(EngineFailure) -> OptimizeOutcome
     ) async -> RequestOutcome? {
         await withTaskGroup(of: RequestOutcome?.self) { group in
-            group.addTask { await outcome(of: request) }
+            group.addTask { await ShrinkTiers.outcome(of: request) }
             group.addTask {
                 while (try? await clock.sleep(Self.copyCheckInterval)) != nil {
                     if await pasteboard.changeCount != changeCount { return nil }
@@ -436,7 +389,7 @@ public struct ClipboardOptimizer: Sendable {
 }
 
 /// The parts of a `Clock` a run uses, so any clock can be injected.
-private struct RunClock: Sendable {
+struct RunClock: Sendable {
     /// Time since the clock was injected.
     let elapsed: @Sendable () -> Duration
     let sleep: @Sendable (Duration) async throws -> Void
@@ -445,5 +398,51 @@ private struct RunClock: Sendable {
         let origin = clock.now
         elapsed = { origin.duration(to: clock.now) }
         sleep = { try await clock.sleep(for: $0) }
+    }
+}
+
+/// What one engine request gave, with a cancelled calling task taking precedence.
+enum RequestOutcome {
+    case changed(Data, transparent: Bool)
+    case hdrMetadataRemoved(Data)
+    case hdrFlattened(Data)
+    case unchanged(UnchangedReason)
+    case failed(String)
+    case cancelled
+}
+
+/// The two tiers of a shrink (#28), for the clipboard, copied files and dropped files (#103):
+/// a fast lossless result first, then the full search with what is left of
+/// `DecoderHelper.optimizerBudget`. Each caller decides what it writes, and when.
+enum ShrinkTiers {
+    /// Whether the fast tier runs. A JPEG has no fast lossless step, but when the policy removes
+    /// metadata the fast step removes it.
+    static func runsFast(_ type: ImageType, metadata: MetadataPolicy) -> Bool {
+        type == .png || !metadata.keepsEverything
+    }
+
+    /// The full search's budget: what is left of `DecoderHelper.optimizerBudget` since `start`.
+    /// Nil when no time is left: the helper takes whole milliseconds, so less than 1 ms left is
+    /// no time left.
+    static func budgetLeft(since start: Duration, clock: RunClock) -> Duration? {
+        let left = DecoderHelper.optimizerBudget - (clock.elapsed() - start)
+        return left >= .milliseconds(1) ? left : nil
+    }
+
+    static func outcome(of request: () async throws(EngineFailure) -> OptimizeOutcome) async -> RequestOutcome {
+        let result: Result<OptimizeOutcome, EngineFailure>
+        do throws(EngineFailure) {
+            result = .success(try await request())
+        } catch {
+            result = .failure(error)
+        }
+        if Task.isCancelled { return .cancelled }
+        switch result {
+        case let .failure(failure): return .failed(failure.reason)
+        case let .success(.unchanged(reason)): return .unchanged(reason)
+        case let .success(.changed(data, transparent)): return .changed(data, transparent: transparent)
+        case let .success(.hdrMetadataRemoved(data)): return .hdrMetadataRemoved(data)
+        case let .success(.hdrFlattened(data)): return .hdrFlattened(data)
+        }
     }
 }
