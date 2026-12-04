@@ -74,6 +74,8 @@ public final class DroppedFileShrinker: Sendable {
         case let .skip(reason): return Result(outcome: .skipped(reason), userFileRuns: [])
         case let .shrink(files): decisions = files
         }
+        let runID = HistoryStore.RunID()
+        defer { history?.endRunLater(runID) }
         var outcomes: [ClipboardOutcome] = []
         var runs: [HistoryStore.UserFileRun] = []
         for (index, url) in urls.enumerated() where decisions[index] == .optimize {
@@ -81,7 +83,7 @@ public final class DroppedFileShrinker: Sendable {
             case let .skipped(reason):
                 decisions[index] = .skip(reason)
             case let .image(data, type):
-                let (outcome, run) = await shrink(url, data, type, quality: quality, metadata: metadata, sameRunAsLast: !runs.isEmpty)
+                let (outcome, run) = await shrink(url, data, type, quality: quality, metadata: metadata, run: runID)
                 outcomes.append(outcome)
                 if let run { runs.append(run) }
             }
@@ -99,7 +101,7 @@ public final class DroppedFileShrinker: Sendable {
     /// original is written, once. An HDR image whose only change is blanked metadata is not
     /// written, as over several copied files (#73).
     private func shrink(
-        _ file: URL, _ input: Data, _ type: ImageType, quality: QualityPreset, metadata: MetadataPolicy, sameRunAsLast: Bool
+        _ file: URL, _ input: Data, _ type: ImageType, quality: QualityPreset, metadata: MetadataPolicy, run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
         let start = clock.elapsed()
         var best: Data?
@@ -138,7 +140,7 @@ public final class DroppedFileShrinker: Sendable {
         }
         let entry = history?.recordLater(
             original: input, originalType: type, optimized: best, optimizedType: type, preset: quality, backup: backup,
-            sameRunAsLast: sameRunAsLast
+            run: runID
         )
         return (.replaced(before: input.count, after: best.count, historyEntry: entry), HistoryStore.UserFileRun(backup: backup, originalType: type))
     }

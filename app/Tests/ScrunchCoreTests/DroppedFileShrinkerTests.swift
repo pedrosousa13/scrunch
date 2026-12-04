@@ -214,6 +214,36 @@ import Testing
         }
     }
 
+    /// With Keep history Off, a clipboard run that records between two files of a drop does not
+    /// take the drop's backups: Undo of the drop still puts every original back.
+    @Test func aClipboardRunDuringADropKeepsTheDropsBackupsForUndo() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder, retention: .off)
+            let inputs = [Fixture.compressible, Fixture.photoJPEG]
+            let files = try inputs.enumerated().map { try setup.file("File \($0.offset).\($0.element.first == 0xFF ? "jpg" : "png")", $0.element) }
+            let writes = Mutex(0)
+            let shrinker = setup.shrinker { data, url in
+                // Between the drop's first and second file, a clipboard run records.
+                if writes.withLock({ $0 += 1; return $0 }) == 2 {
+                    setup.history.recordLater(
+                        original: Fixture.compressible, originalType: .png, optimized: Fixture.minimal, optimizedType: .png,
+                        preset: .balanced
+                    )
+                }
+                try DroppedFileShrinker.writeInPlace(data, into: url)
+            }
+
+            let result = await drop(files, on: shrinker)
+            await setup.history.finishWrites()
+            #expect(result.userFileRuns.count == 2)
+
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+
+            #expect(undo == .restoredInFile)
+            #expect(try files.map { try Data(contentsOf: $0) } == inputs)
+        }
+    }
+
     @Test func fiftyFilesAllRunWithNoCap() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)

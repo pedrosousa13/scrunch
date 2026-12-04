@@ -71,10 +71,13 @@ public actor HistoryStore {
     /// puts that file back. In memory only: History never stores a path (privacy rule in
     /// docs/design/README.md), so after a relaunch such an entry restores its image.
     private var originalFiles: [HistoryEntry.ID: URL] = [:]
-    /// The backups of the last run that History did not keep (Keep history Off), so the capsule's
-    /// Undo still works; deleted at the next run and at quit (#105). A drop of several files is
-    /// one run with a backup for each file it wrote over (#103).
-    private var unrecordedBackups: Set<BackupStore.ID> = []
+    /// The backups History did not keep (Keep history Off), by run, so the capsule's Undo still
+    /// works (#105): a run still recording keeps them, and so does the run that ended last, the
+    /// Undo target, until another run ends. Deleted at quit. A drop is one run with a backup for
+    /// each file it wrote over (#103), so a clipboard run that ends during a drop leaves them.
+    private var undoBackups: [RunID: Set<BackupStore.ID>] = [:]
+    /// The runs that recorded and have not ended yet.
+    private var openRuns: Set<RunID> = []
     /// Retention is Off, so `recordLater` hands out no id. Mirrors `limits.retention == .off`
     /// because `recordLater` is nonisolated and cannot read `limits`.
     private let isOff: Mutex<Bool>
@@ -105,11 +108,11 @@ public actor HistoryStore {
     /// run's result shows at once (ADR-0002). Writes happen in order; `finishWrites` waits for them.
     /// Returns the id the entry will have, for `entry(_:)`; nil with retention Off. `originalFile`
     /// is the copied image file the run shrank, if any, and `backup` the backup of the user file
-    /// it wrote over, and `sameRunAsLast`, as for `record`.
+    /// it wrote over, and `run`, as for `record`.
     @discardableResult
     public nonisolated func recordLater(
         original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
-        hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil, sameRunAsLast: Bool = false
+        hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil, run: RunID? = nil
     ) -> HistoryEntry.ID? {
         let off = isOff.withLock { $0 }
         // With retention Off, a run still goes to `record` when there are backups: it keeps this
@@ -123,11 +126,38 @@ public actor HistoryStore {
                 await previous?.value
                 await self.record(
                     original: original, originalType: originalType, optimized: optimized, optimizedType: optimizedType, preset: preset,
-                    hdr: hdr, originalFile: originalFile, backup: backup, sameRunAsLast: sameRunAsLast, id: id
+                    hdr: hdr, originalFile: originalFile, backup: backup, run: run, id: id
                 )
             }
         }
         return off ? nil : id
+    }
+
+    /// A run of several records, a drop (#103): each of its records names it, and `endRunLater`
+    /// ends it once its last file is done.
+    public struct RunID: Hashable, Sendable {
+        private let id = UUID()
+
+        public init() {}
+    }
+
+    /// Ends `run` after every record started so far: it becomes the Undo target, and the backups
+    /// kept for the run that ended before it go.
+    public nonisolated func endRunLater(_ run: RunID) {
+        guard !isOff.withLock({ $0 }) || backups != nil else { return }
+        writes.withLock { last in
+            let previous = last
+            last = Task {
+                await previous?.value
+                await self.endRun(run)
+            }
+        }
+    }
+
+    private func endRun(_ run: RunID) {
+        openRuns.remove(run)
+        undoBackups = undoBackups.filter { $0.key == run || openRuns.contains($0.key) }
+        deleteUnnamedBackups()
     }
 
     /// Returns once every write `recordLater` started so far is on disk.
@@ -149,13 +179,13 @@ public actor HistoryStore {
     /// Stores a run that shrank the clipboard, or an HDR run (`hdr`). With retention Off, writes nothing and returns nil.
     /// `originalFile` is the copied image file the run shrank (#71), kept in memory only, for
     /// Restore. `backup` is the backup of the user file the run wrote over (#105): it goes with
-    /// the entry, or, when no entry is kept, at the next run or at quit. `sameRunAsLast`: this
-    /// file is part of the run recorded last, a drop of several files (#103), so that run's
-    /// backups stay for Undo too.
+    /// the entry, or, when no entry is kept, once a later run ends, or at quit. `run` is the run
+    /// of several records this one is part of, a drop (#103); nil for a run of this record only,
+    /// which ends with it.
     @discardableResult
     public func record(
         original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
-        hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil, sameRunAsLast: Bool = false,
+        hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil, run: RunID? = nil,
         id: HistoryEntry.ID = UUID()
     ) -> HistoryEntry? {
         let entry = insert(
@@ -163,9 +193,10 @@ public actor HistoryStore {
             hdr: hdr, originalFile: originalFile, backup: backup, id: id
         )
         if let backup { backups?.claim(backup) }
-        if !sameRunAsLast { unrecordedBackups = [] }
-        if entry == nil, let backup { unrecordedBackups.insert(backup) }
-        deleteUnnamedBackups()
+        let runID = run ?? RunID()
+        openRuns.insert(runID)
+        if entry == nil, let backup { undoBackups[runID, default: []].insert(backup) }
+        if run == nil { endRun(runID) } else { deleteUnnamedBackups() }
         return entry
     }
 
@@ -464,7 +495,7 @@ public actor HistoryStore {
     /// A backup not yet recorded is pending in the store and stays.
     private func deleteUnnamedBackups() {
         let named = (loaded ?? []).compactMap(\.backup)
-        backups?.deleteAll(keeping: Set(named).union(unrecordedBackups))
+        backups?.deleteAll(keeping: undoBackups.values.reduce(Set(named)) { $0.union($1) })
     }
 
     /// The entry's images, once made its thumbnail, and its backup's original (#105).
