@@ -43,9 +43,14 @@ _Avoid_: Wide-range image
 ### Files
 
 **User file**:
-A file of the user's that Scrunch writes a shrunk image over, in place: from a drop, a watched folder or an output folder. A file copied to the clipboard is not a user file: Scrunch never writes over it.
+A file of the user's that Scrunch writes a shrunk image over, in place: from a drop, a watched
+folder or an output folder. A file copied to the clipboard is not a user file: Scrunch never
+writes over it.
 _Avoid_: Source file, input file
 
 **Backup**:
-The original bytes of a **User file**, saved in the app's container before Scrunch writes over the file, with a bookmark to the file and its size and modification date as Scrunch left it. Restore writes the original back into the file only while the file is unchanged; otherwise it puts the original on the clipboard as a new file. A backup goes with its History entry.
+The original bytes of a **User file**, saved in the app's container before Scrunch writes over the
+file, with a bookmark to the file and its size and modification date as Scrunch left it. Restore
+writes the original back into the file only while the file is unchanged; otherwise it puts the
+original on the clipboard as a new file. A backup goes with its History entry.
 _Avoid_: Undo copy, snapshot

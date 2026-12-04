@@ -190,8 +190,8 @@ A window that lists past results, newest first. Open it from the menu ("Historyâ
   clipboard" (#105). When the file changed since Scrunch wrote it, Restore leaves it as it is and
   puts the original on the clipboard as a new file too; the same when writing the file fails.
   The file's backup and bookmark go when the entry goes: Keep history and Maximum stored prune
-  them with it, and the backup counts toward Maximum stored. With Keep history Off, the backup lasts until the next shrink
-  or until Scrunch quits, so the capsule's Undo still works.
+  them with it, and the backup counts toward Maximum stored. With Keep history Off, the backup
+  lasts until the next shrink or until Scrunch quits, so the capsule's Undo still works.
 - "Clear Historyâ€¦" removes all entries. Ask for confirmation first.
 - Empty state: one line, for example "Images you shrink show here."
 - With Keep history set to Off, the window says that history is off and links to Settings > Advanced.
