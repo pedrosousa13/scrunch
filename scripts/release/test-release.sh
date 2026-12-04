@@ -422,4 +422,30 @@ else
   flunk "release.sh signs the app with the source entitlements and their placeholders"
 fi
 
+echo "--> The site names the release it deploys with"
+site="$tmp/site"
+mkdir -p "$site"
+cp website/index.html "$site/index.html"
+printf '## What'"'"'s new\n\n- **Fish & <chips> at once.** Body. (#1)\n- **Second.** More.\n' >"$site/notes.md"
+scripts/release/stamp-site.sh "$site/index.html" 1.2.3 "$site/notes.md"
+if grep -q '<b>1.2.3</b>Fish &amp; &lt;chips&gt; at once</a>' "$site/index.html" \
+  && grep -q 'Install Scrunch 1.2.3</h2>' "$site/index.html" \
+  && ! grep -q '{{' "$site/index.html"; then
+  pass "the hero note and Install heading carry the version and the escaped first headline"
+else
+  flunk "stamped site: $(grep -n '1\.2\.3\|{{' "$site/index.html")"
+fi
+cp website/index.html "$site/plain.html"
+printf 'No bold here.\n' >"$site/plain.md"
+scripts/release/stamp-site.sh "$site/plain.html" 1.2.3 "$site/plain.md"
+if grep -q "<b>1.2.3</b>What's new</a>" "$site/plain.html"; then
+  pass "notes with no bold phrase give the headline What's new"
+else
+  flunk "notes with no bold phrase: $(grep -n '1\.2\.3' "$site/plain.html")"
+fi
+refuses "a page without the markers" 'has no \{\{version\}\}' \
+  scripts/release/stamp-site.sh "$site/plain.html" 1.2.3 "$site/plain.md"
+refuses "a version that is not numbers" 'version must be numbers' \
+  scripts/release/stamp-site.sh "$site/index.html" '1.2.3"><script>' "$site/notes.md"
+
 exit $fail

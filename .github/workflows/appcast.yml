@@ -4,7 +4,8 @@ name: Site and appcast
 # Cloudflare Pages project "scrunch", served at https://scrunch.pedrosousa.me (the feed at
 # /appcast.xml). scripts/release.sh attaches the appcast to the draft release; publishing the
 # draft runs this. A push to main that changes website/ redeploys the site with the latest
-# release's appcast. Run it by hand with a tag to redeploy that release's appcast.
+# release's appcast. Either way the site shows that release's version and headline
+# (scripts/release/stamp-site.sh). Run it by hand with a tag to redeploy that release's appcast.
 
 on:
   release:
@@ -59,6 +60,10 @@ jobs:
             echo "::error::Release $TAG has no appcast.xml asset."
             exit 1
           fi
+          # The hero note and the Install heading name this release: its version and the first
+          # bold phrase of its notes.
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json body --jq .body >notes.md
+          scripts/release/stamp-site.sh site/index.html "${TAG#v}" notes.md
           # A published release deploys only if it is the latest, so publishing an older release
           # or a pre-release cannot take the feed backwards. A run by hand deploys the tag given.
           if [[ "$GITHUB_EVENT_NAME" == release ]]; then
