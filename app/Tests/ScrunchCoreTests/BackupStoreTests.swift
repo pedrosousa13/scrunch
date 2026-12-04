@@ -26,11 +26,8 @@ func inode(of url: URL) -> UInt64? {
             let before = inode(of: file)
             let store = BackupStore(directory: folder.appending(path: "Backups"))
 
-            let backup = try store.save(file)
-            // What #103, #108 and #109 do after the backup: write over the file in place, then
-            // say so.
-            try FileHandle(forWritingTo: file).truncateAndWrite(shrunk)
-            store.fileWritten(backup)
+            // What #103, #108 and #109 do: back the file up, then write over it in place.
+            let backup = try store.backUp(file) { try FileHandle(forWritingTo: $0).truncateAndWrite(shrunk) }
 
             #expect(store.restore(backup) == .restored)
 
@@ -43,9 +40,7 @@ func inode(of url: URL) -> UInt64? {
         try await withTemporaryFolder { folder in
             let file = try userFile(in: folder)
             let store = BackupStore(directory: folder.appending(path: "Backups"))
-            let backup = try store.save(file)
-            try FileHandle(forWritingTo: file).truncateAndWrite(shrunk)
-            store.fileWritten(backup)
+            let backup = try store.backUp(file) { try FileHandle(forWritingTo: $0).truncateAndWrite(shrunk) }
             let moved = folder.appending(path: "Moved.png")
             try FileManager.default.moveItem(at: file, to: moved)
 
@@ -58,7 +53,7 @@ func inode(of url: URL) -> UInt64? {
         try await withTemporaryFolder { folder in
             let file = try userFile(in: folder)
             let store = BackupStore(directory: folder.appending(path: "Backups"))
-            let backup = try store.save(file)
+            let backup = try store.backUp(file) { try FileHandle(forWritingTo: $0).truncateAndWrite(shrunk) }
             try FileManager.default.removeItem(at: file)
 
             #expect(store.restore(backup) == .fileGone(original: original))
@@ -75,9 +70,7 @@ func inode(of url: URL) -> UInt64? {
             let before = inode(of: target)
             let store = BackupStore(directory: folder.appending(path: "Backups"))
 
-            let backup = try store.save(link)
-            try FileHandle(forWritingTo: target).truncateAndWrite(shrunk)
-            store.fileWritten(backup)
+            let backup = try store.backUp(link) { try FileHandle(forWritingTo: $0).truncateAndWrite(shrunk) }
 
             #expect(store.restore(backup) == .restored)
             #expect(try Data(contentsOf: target) == original)
@@ -93,9 +86,7 @@ func inode(of url: URL) -> UInt64? {
         try await withTemporaryFolder { folder in
             let file = try userFile(in: folder)
             let store = BackupStore(directory: folder.appending(path: "Backups"), access: FailingWriteAccess())
-            let backup = try store.save(file)
-            try FileHandle(forWritingTo: file).truncateAndWrite(shrunk)
-            store.fileWritten(backup)
+            let backup = try store.backUp(file) { try FileHandle(forWritingTo: $0).truncateAndWrite(shrunk) }
 
             #expect(store.restore(backup) == .writeFailed(original: original))
         }
@@ -107,28 +98,12 @@ func inode(of url: URL) -> UInt64? {
         try await withTemporaryFolder { folder in
             let file = try userFile(in: folder)
             let store = BackupStore(directory: folder.appending(path: "Backups"))
-            let backup = try store.save(file)
-            try FileHandle(forWritingTo: file).truncateAndWrite(shrunk)
-            store.fileWritten(backup)
+            let backup = try store.backUp(file) { try FileHandle(forWritingTo: $0).truncateAndWrite(shrunk) }
             let edited = Data(repeating: 9, count: 300)
             try FileHandle(forWritingTo: file).truncateAndWrite(edited)
 
             #expect(store.restore(backup) == .fileChanged(original: original))
             #expect(try Data(contentsOf: file) == edited)
-        }
-    }
-
-    /// With no record of the file as Scrunch left it, the restore cannot tell that it is
-    /// unchanged, so it does not write over it.
-    @Test func aFileScrunchDidNotSayItWroteIsNotWritten() async throws {
-        try await withTemporaryFolder { folder in
-            let file = try userFile(in: folder)
-            let store = BackupStore(directory: folder.appending(path: "Backups"))
-            let backup = try store.save(file)
-            try FileHandle(forWritingTo: file).truncateAndWrite(shrunk)
-
-            #expect(store.restore(backup) == .fileChanged(original: original))
-            #expect(try Data(contentsOf: file) == shrunk)
         }
     }
 
@@ -138,12 +113,41 @@ func inode(of url: URL) -> UInt64? {
         try await withTemporaryFolder { folder in
             let file = try userFile(in: folder)
             let store = BackupStore(directory: folder.appending(path: "Backups"))
-            let backup = try store.save(file)
-            try shrunk.write(to: file, options: .atomic)
-            store.fileWritten(backup)
+            let backup = try store.backUp(file) { try shrunk.write(to: $0, options: .atomic) }
 
             #expect(store.restore(backup) == .fileGone(original: original))
             #expect(try Data(contentsOf: file) == shrunk)
+        }
+    }
+
+    /// The write starts only once the original is on disk in the backup.
+    @Test func theWriteRunsOnlyOnceTheBackupIsOnDisk() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            var backedUp: Data?
+
+            try store.backUp(file) { written in
+                #expect(written == file)
+                let backup = try #require(folders(in: store.directory).first)
+                backedUp = try Data(contentsOf: store.directory.appending(path: "\(backup)/original"))
+                try FileHandle(forWritingTo: written).truncateAndWrite(shrunk)
+            }
+
+            #expect(backedUp == original)
+        }
+    }
+
+    /// A write that fails leaves no backup, and the error reaches the producer.
+    @Test func aFailedWriteLeavesNoBackup() async throws {
+        struct WriteFailed: Error {}
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+
+            #expect(throws: WriteFailed.self) { try store.backUp(file) { _ in throw WriteFailed() } }
+
+            #expect(folders(in: store.directory).isEmpty)
         }
     }
 
@@ -151,7 +155,7 @@ func inode(of url: URL) -> UInt64? {
         try await withTemporaryFolder { folder in
             let store = BackupStore(directory: folder.appending(path: "Backups"))
 
-            let backup = try store.save(try userFile(in: folder))
+            let backup = try store.backUp(try userFile(in: folder)) { _ in }
 
             #expect(folders(in: store.directory) == [backup.uuidString])
             #expect(mode(of: store.directory) == 0o700)
@@ -160,12 +164,14 @@ func inode(of url: URL) -> UInt64? {
     }
 
     @Test func aFileThatCannotBeReadIsNotBackedUp() async throws {
-        try await withTemporaryFolder { folder in
+        await withTemporaryFolder { folder in
             let store = BackupStore(directory: folder.appending(path: "Backups"))
 
+            var wrote = false
             #expect(throws: BackupStore.Failure.couldNotReadFile) {
-                try store.save(folder.appending(path: "Missing.png"))
+                try store.backUp(folder.appending(path: "Missing.png")) { _ in wrote = true }
             }
+            #expect(!wrote)
             #expect(folders(in: store.directory).isEmpty)
         }
     }
@@ -174,8 +180,8 @@ func inode(of url: URL) -> UInt64? {
         try await withTemporaryFolder { folder in
             let file = try userFile(in: folder)
             let store = BackupStore(directory: folder.appending(path: "Backups"))
-            let kept = try store.save(file)
-            let deleted = try store.save(file)
+            let kept = try store.backUp(file) { _ in }
+            let deleted = try store.backUp(file) { _ in }
 
             store.delete(deleted)
 
@@ -188,9 +194,9 @@ func inode(of url: URL) -> UInt64? {
         try await withTemporaryFolder { folder in
             let file = try userFile(in: folder)
             let store = BackupStore(directory: folder.appending(path: "Backups"))
-            let named = try store.save(file)
-            let claimed = try store.save(file)
-            let pending = try store.save(file)
+            let named = try store.backUp(file) { _ in }
+            let claimed = try store.backUp(file) { _ in }
+            let pending = try store.backUp(file) { _ in }
             store.claim(named)
             store.claim(claimed)
 
@@ -216,9 +222,10 @@ func inode(of url: URL) -> UInt64? {
             let clock = ContinuousClock()
 
             var backup: BackupStore.ID?
-            let saving = try clock.measure { backup = try store.save(file) }
-            try FileHandle(forWritingTo: file).truncateAndWrite(Data([1]))
-            store.fileWritten(backup!)
+            // The write of one byte costs next to nothing next to the backup.
+            let saving = try clock.measure {
+                backup = try store.backUp(file) { try FileHandle(forWritingTo: $0).truncateAndWrite(Data([1])) }
+            }
             var result: BackupStore.RestoreResult?
             let restoring = clock.measure { result = store.restore(backup!) }
 

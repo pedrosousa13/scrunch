@@ -73,8 +73,8 @@ public final class BackupStore: Sendable {
         case restored
         /// The file is moved, deleted or out of reach: here are its original bytes, for a new file.
         case fileGone(original: Data)
-        /// The file changed since Scrunch wrote it, or Scrunch never said it wrote it
-        /// (`fileWritten`): it is left as it is. Here are its original bytes, for a new file.
+        /// The file changed since Scrunch wrote it, or how Scrunch left it is not known: it is
+        /// left as it is. Here are its original bytes, for a new file.
         case fileChanged(original: Data)
         /// Writing into the file failed, maybe part way, so it may be damaged: here are its
         /// original bytes, for a new file. The backup stays.
@@ -93,15 +93,34 @@ public final class BackupStore: Sendable {
         self.access = access
     }
 
-    /// Saves the bytes of `file` and a bookmark to it. Returns once both are on disk; on a throw,
-    /// nothing is saved and the caller must not write over the file. The bytes are a clone of the
-    /// file where the disk can clone (APFS), so a large file costs almost nothing to back up.
-    /// A symbolic link backs up the file it points to.
+    /// Backs `file` up, then runs `write`, then records the file as Scrunch left it: what
+    /// #103, #108 and #109 call to write over a user file. `write` gets `file` and runs only once
+    /// the backup is on disk; it must write over the file in place, keeping the file (same
+    /// inode). A file replaced by a new one, as an atomic write does, is a different file: its
+    /// bookmark goes stale, and Restore treats it as gone (`RestoreResult.fileGone`).
     ///
-    /// The producer must then write over the file in place, keeping the file (same inode), and
-    /// call `fileWritten`. A file replaced by a new one, as an atomic write does, is a different
-    /// file: its bookmark goes stale, and Restore treats it as gone (`RestoreResult.fileGone`).
-    public func save(_ file: URL) throws(Failure) -> ID {
+    /// Throws `Failure` when the backup cannot be saved, and `write` does not run; throws what
+    /// `write` throws, and deletes the backup. The returned backup is pending until History
+    /// claims it.
+    @discardableResult
+    public func backUp(_ file: URL, thenWrite write: (URL) throws -> Void) throws -> ID {
+        let id = try save(file)
+        do {
+            try access.withAccess(to: file) {
+                try write(file)
+                if let fingerprint = Self.fingerprint(of: file) { try? fingerprint.write(to: fingerprintFile(id)) }
+            }
+        } catch {
+            delete(id)
+            throw error
+        }
+        return id
+    }
+
+    /// Saves the bytes of `file` and a bookmark to it. Returns once both are on disk; on a throw,
+    /// nothing is saved. The bytes are a clone of the file where the disk can clone (APFS), so a
+    /// large file costs almost nothing to back up. A symbolic link backs up the file it points to.
+    private func save(_ file: URL) throws(Failure) -> ID {
         let id = UUID()
         pending.withLock { _ = $0.insert(id) }
         do {
@@ -129,21 +148,13 @@ public final class BackupStore: Sendable {
         return id
     }
 
-    /// The producer wrote over the backup's file: records the file as Scrunch left it, its size
-    /// and modification date, so `restore` writes over it only while it is unchanged.
-    public func fileWritten(_ id: ID) {
-        guard let bookmark = try? Data(contentsOf: bookmarkFile(id)), let file = access.resolve(bookmark),
-              let fingerprint = access.withAccess(to: file, { Self.fingerprint(of: file) }) else { return }
-        try? fingerprint.write(to: fingerprintFile(id))
-    }
-
     /// History recorded the backup, or chose not to keep it: it is no longer pending.
     public func claim(_ id: ID) {
         pending.withLock { _ = $0.remove(id) }
     }
 
     /// Writes the backup's original bytes back into its file, keeping the file (same inode), when
-    /// the file is still as Scrunch left it (`fileWritten`).
+    /// the file is still as Scrunch left it (`backUp`).
     public func restore(_ id: ID) -> RestoreResult {
         guard let original = try? Data(contentsOf: originalFile(id)) else { return .backupMissing }
         guard let bookmark = try? Data(contentsOf: bookmarkFile(id)), let file = access.resolve(bookmark) else {

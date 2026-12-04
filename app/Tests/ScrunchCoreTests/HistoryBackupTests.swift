@@ -33,17 +33,17 @@ import Testing
         ) { [date] in date.now }
     }
 
-    /// What #103, #108 and #109 do: back the file up, write the shrunk bytes over it in place
-    /// and say so, then record the run. Returns the file and the backup.
+    /// What #103, #108 and #109 do: back the file up and write the shrunk bytes over it in
+    /// place, then record the run. Returns the file and the backup.
     private func shrinkInPlace(in stores: Stores, name: String = "Photo.png") throws -> (file: URL, backup: BackupStore.ID) {
         let file = stores.folder.appending(path: name)
         if !FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) { try original.write(to: file) }
-        let backup = try stores.backups.save(file)
-        let handle = try FileHandle(forWritingTo: file)
-        try handle.truncate(atOffset: 0)
-        try handle.write(contentsOf: shrunk)
-        try handle.close()
-        stores.backups.fileWritten(backup)
+        let backup = try stores.backups.backUp(file) { [shrunk] file in
+            let handle = try FileHandle(forWritingTo: file)
+            try handle.truncate(atOffset: 0)
+            try handle.write(contentsOf: shrunk)
+            try handle.close()
+        }
         return (file, backup)
     }
 
