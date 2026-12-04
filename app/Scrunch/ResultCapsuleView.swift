@@ -45,6 +45,9 @@ final class ResultCapsulePresenter {
     /// The run ended with `outcome`: shows its result, if it has one.
     func show(_ outcome: ClipboardOutcome) { model.show(outcome) }
 
+    /// Restore Original's confirmation or message (#79).
+    func show(_ content: ResultCapsule) { model.show(content) }
+
     /// The run is over: Shrinking goes away if no result took its place.
     func runEnded() { model.runEnded() }
 
@@ -282,6 +285,13 @@ private struct ResultCapsuleView: View {
                     // both images are the same pixels.
                     CapsuleButton(title: "Undo", action: undo)
                         .accessibilityFocused($focused, equals: .undo)
+                case .restored:
+                    quiet(content, symbol: "checkmark", symbolStyle: .secondary, text: ResultCapsule.restoredText)
+                case .originalMissing:
+                    quiet(
+                        content, symbol: "exclamationmark.triangle.fill", symbolStyle: .orange,
+                        text: ResultCapsule.originalMissingText
+                    )
                 }
             }
             .resultCapsuleShape(content)

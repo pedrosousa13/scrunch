@@ -25,6 +25,21 @@ import Testing
         #expect(capsule?.accessibilityLabel == "Shrunk 3 of 5 files, 3.7 megabytes saved")
     }
 
+    /// Restore Original (#79): a quiet confirmation, or a message when the original is gone.
+    @Test func aRestoreSaysTheOriginalIsOnTheClipboardOrIsGone() {
+        let restored = ResultCapsule(HistoryStore.RestoreResult.restored)
+        let missing = ResultCapsule(HistoryStore.RestoreResult.originalMissing)
+
+        #expect(restored == .restored)
+        #expect(restored?.accessibilityLabel == "Original on the clipboard")
+        #expect(missing == .originalMissing)
+        #expect(missing?.accessibilityLabel == "Original is gone: nothing copied")
+        #expect(restored?.isCompact == true && missing?.isCompact == true)
+        #expect(restored?.hasButtons == false && missing?.hasButtons == false)
+        // A new copy while Restore wrote: the clipboard holds that copy; nothing to say.
+        #expect(ResultCapsule(HistoryStore.RestoreResult.clipboardChanged) == nil)
+    }
+
     @Test func anAlreadyOptimalImageShowsItsSizeAndNoChange() {
         let capsule = ResultCapsule(.unchanged(size: 512_000, reason: .alreadyOptimal))
 
