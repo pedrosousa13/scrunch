@@ -10,9 +10,9 @@ import Synchronization
 /// helper exit: XPC runs one helper process per app, so stuck work would otherwise keep running
 /// and slow every later request. The app's next request relaunches the helper.
 ///
-/// After `DecoderHelper.idleTimeout` with no request, the helper exits, so it does not hold
-/// hundreds of MB while Scrunch sits idle in the menu bar (#75). The app's next request
-/// relaunches it.
+/// When the app has sent no request for `DecoderHelper.idleTimeout`, it asks the helper to exit
+/// (`exitIfIdle`), so the helper does not hold hundreds of MB while Scrunch sits idle in the
+/// menu bar (#75). The app's next request relaunches it.
 public final class DecoderService: NSObject, DecoderXPC, Sendable {
     private let watchdog: Duration
     private let budgetLimit: Duration
@@ -21,7 +21,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     /// The `optimize` searches running now, and the cancels that came first, for
     /// `cancelOptimize` (#28, #42).
     private let searches = Searches()
-    private let idle: IdleTracker
+    private let requests: RequestsInFlight
 
     /// The engine call an `optimize` request makes.
     public typealias Search = @Sendable (Data, OptimizeOptions, Cancellation) throws -> OptimizeResult
@@ -32,33 +32,20 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     ///     watchdog allows for no more. Tests raise both so a search outlasts any delay.
     ///   - onOverrun: called when a request runs past `watchdog`; exits the helper.
     ///   - search: the engine's search. Tests replace it to hold a search in the engine.
-    ///   - idleTimeout: how long the helper waits with no request before `onIdle`.
-    ///   - idleClock: times `idleTimeout`. Tests pass a clock they move themselves.
-    ///   - onIdle: called when `idleTimeout` passes with no request. The helper passes
-    ///     `exitWhenIdle`; the default does nothing, so a service in a test never exits it.
+    ///   - onIdle: called on `exitIfIdle` when no request is in flight; the helper's exits it.
+    ///     The default does nothing, so a service in a test never exits the test process.
     public init(
         watchdog: Duration = DecoderHelper.watchdogTimeout,
         budgetLimit: Duration = DecoderHelper.optimizerBudget,
         onOverrun: @escaping @Sendable () -> Void = { _exit(EXIT_FAILURE) },
         search: @escaping Search = { try optimizeCancellable(input: $0, options: $1, cancellation: $2) },
-        idleTimeout: Duration = DecoderHelper.idleTimeout,
-        idleClock: any Clock<Duration> = ContinuousClock(),
         onIdle: @escaping @Sendable () -> Void = {}
     ) {
         self.watchdog = watchdog
         self.budgetLimit = budgetLimit
         self.onOverrun = onOverrun
         self.search = search
-        self.idle = IdleTracker(timeout: idleTimeout, clock: idleClock, onIdle: onIdle)
-    }
-
-    /// Exits the helper with success. XPC has no call that asks for an idle service to be
-    /// stopped (transactions are deprecated, and the system stops a clean service only under
-    /// memory pressure), and an XPC service may exit whenever it has no work: the app's
-    /// connection is interrupted, and its next request launches the helper again. This runs
-    /// while the idle tracker holds its lock, so no request starts in the helper meanwhile.
-    public static func exitWhenIdle() {
-        exit(EXIT_SUCCESS)
+        self.requests = RequestsInFlight(onIdle: onIdle)
     }
 
     /// Sets up a connection accepted by the helper's listener to serve `exported`.
@@ -167,6 +154,10 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         }
     }
 
+    public func exitIfIdle() {
+        requests.exitIfIdle()
+    }
+
     public func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
         watched {
             do {
@@ -206,19 +197,12 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     public func compressionsRunningForTesting(reply: @escaping @Sendable (Int) -> Void) {
         reply(Int(compressionsRunning()))
     }
-
-    public func setIdleTimeoutForTesting(milliseconds: Int, reply: @escaping @Sendable () -> Void) {
-        watched {
-            idle.timeout = .milliseconds(milliseconds)
-            reply()
-        }
-    }
     #endif
 
     /// Runs `work` on the calling thread, calling `onOverrun` if it is still running after
     /// `watchdog`. Every request runs here, so this also counts the requests in flight.
     private func watched(_ work: () -> Void) {
-        idle.run {
+        requests.run {
             let overrun = DispatchWorkItem(block: onOverrun)
             let deadline = DispatchTime.now() + .nanoseconds(Int(watchdog / .nanoseconds(1)))
             DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: deadline, execute: overrun)
@@ -239,52 +223,27 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 }
 
-/// Counts the requests in flight, and calls `onIdle` once `timeout` has passed since the last
-/// one ended (#75). Each request stops the countdown; it starts again when no request is left.
-private final class IdleTracker: Sendable {
-    private struct State {
-        var running = 0
-        var timeout: Duration
-        var countdown: Task<Void, Never>?
-    }
-
-    private let state: Mutex<State>
-    private let clock: any Clock<Duration>
+/// Counts the requests in flight, so that the helper exits on `exitIfIdle` only when it has
+/// none (#75).
+private final class RequestsInFlight: Sendable {
+    private let running = Mutex(0)
     private let onIdle: @Sendable () -> Void
 
-    init(timeout: Duration, clock: any Clock<Duration>, onIdle: @escaping @Sendable () -> Void) {
-        state = Mutex(State(timeout: timeout))
-        self.clock = clock
+    init(onIdle: @escaping @Sendable () -> Void) {
         self.onIdle = onIdle
     }
 
-    /// The wait for the countdowns that start from now on.
-    var timeout: Duration {
-        get { state.withLock { $0.timeout } }
-        set { state.withLock { $0.timeout = newValue } }
-    }
-
     func run(_ work: () -> Void) {
-        state.withLock {
-            $0.running += 1
-            $0.countdown?.cancel()
-            $0.countdown = nil
-        }
+        running.withLock { $0 += 1 }
         work()
-        state.withLock {
-            $0.running -= 1
-            if $0.running == 0 { $0.countdown = countdown($0.timeout) }
-        }
+        running.withLock { $0 -= 1 }
     }
 
-    private func countdown(_ timeout: Duration) -> Task<Void, Never> {
-        Task { [clock] in
-            guard (try? await clock.sleep(for: timeout)) != nil else { return }
-            // A request that starts cancels this task under the lock, so a cancelled task
-            // never calls `onIdle`.
-            state.withLock { _ in
-                if !Task.isCancelled { onIdle() }
-            }
+    /// Calls `onIdle` when no request is in flight. It runs under the lock, so no request
+    /// starts while the helper exits.
+    func exitIfIdle() {
+        running.withLock {
+            if $0 == 0 { onIdle() }
         }
     }
 }
@@ -419,7 +378,10 @@ extension QualityPreset {
 /// The helper's `NSXPCListener.service()` delegate. Every connection shares one service, so
 /// `cancelOptimize` on one connection reaches a search running for another (#28).
 public final class DecoderListenerDelegate: NSObject, NSXPCListenerDelegate {
-    private let service = DecoderService(onIdle: DecoderService.exitWhenIdle)
+    // `_exit`, as on an overrun: no atexit handler or static destructor runs while other XPC
+    // threads are alive. XPC has no call to stop an idle service (transactions are deprecated),
+    // and a service may exit when it has no work; the app sends no request until it is gone.
+    private let service = DecoderService(onIdle: { _exit(EXIT_SUCCESS) })
 
     public func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
         DecoderService.configure(connection, exporting: service)

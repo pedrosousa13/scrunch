@@ -33,6 +33,10 @@ import Foundation
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
         reply: @escaping @Sendable (Data?, String?) -> Void
     )
+    /// Exits the helper when it has no request in flight, and otherwise does nothing; there is
+    /// no reply. The app sends it after `DecoderHelper.idleTimeout` with no request, and sends
+    /// nothing more on that connection: its next request waits until the helper is gone (#75).
+    func exitIfIdle()
     /// Replies with RGBA8 pixels and the image width and height.
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void)
     #if DEBUG
@@ -48,9 +52,6 @@ import Foundation
     /// Replies with how many oxipng compressions of `optimize` searches run in the helper
     /// process, including those of cancelled searches.
     func compressionsRunningForTesting(reply: @escaping @Sendable (Int) -> Void)
-    /// Sets how long the helper waits with no request before it exits, from the end of this
-    /// request on, instead of `DecoderHelper.idleTimeout`.
-    func setIdleTimeoutForTesting(milliseconds: Int, reply: @escaping @Sendable () -> Void)
     #endif
 }
 
@@ -93,11 +94,9 @@ public enum DecoderHelper {
     /// outlives it. Longer than `requestTimeout`, so the app reports the timeout first, and so
     /// longer than the budget plus the last step: no valid image up to 6K reaches it.
     public static let watchdogTimeout: Duration = requestTimeout + .seconds(1)
-    /// How long the helper waits with no request before it exits (#75). After a run it keeps
-    /// 0.6 to 1 GB that malloc does not return to the OS, and Activity Monitor shows it against
-    /// Scrunch. The next copy after the exit pays the helper's launch: about 270 ms to the first
-    /// result instead of 140 ms on an M3 Pro, over ADR-0002's 150 ms. Five minutes keeps copies
-    /// that come in a burst warm.
+    /// How long the app sends no request before it asks the helper to exit, to free the memory
+    /// the helper keeps after a run (#75). The first copy after that pays the helper's launch:
+    /// see ADR-0002's amendment of 2026-12-04.
     public static let idleTimeout: Duration = .seconds(5 * 60)
 }
 

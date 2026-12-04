@@ -87,13 +87,12 @@ import UniformTypeIdentifiers
         #expect(try await engine.helperProcessIDForTesting() != crashed)
     }
 
-    /// The helper exits after its idle timeout, shortened here, and the next request launches
-    /// a fresh helper and succeeds (#75).
+    /// The engine asks the helper to exit after its idle timeout, shortened here, and the next
+    /// request launches a fresh helper and succeeds (#75).
     @Test func anIdleHelperExitsAndTheNextRequestGetsAFreshHelper() async throws {
-        let engine = Self.patientEngine()
+        let engine = XPCEngine(timeout: .seconds(30), idleTimeout: .milliseconds(200))
         let idle = try await engine.helperProcessIDForTesting()
 
-        try await engine.setHelperIdleTimeoutForTesting(.milliseconds(200))
         let giveUp = ContinuousClock.now + .seconds(30)
         while Self.processExists(idle) {
             try #require(ContinuousClock.now < giveUp, "the idle helper never exited")

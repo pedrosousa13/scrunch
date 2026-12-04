@@ -148,13 +148,14 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
         answer { self.real.decode(image, reply: reply) }
     }
 
+    func exitIfIdle() {}
+
     #if DEBUG
     func crashForTesting(reply: @escaping @Sendable () -> Void) {}
     func stallForTesting(seconds: Double, reply: @escaping @Sendable () -> Void) {}
     func processIDForTesting(reply: @escaping @Sendable (Int32) -> Void) {}
     func stallsInProgressForTesting(reply: @escaping @Sendable (Int) -> Void) {}
     func compressionsRunningForTesting(reply: @escaping @Sendable (Int) -> Void) {}
-    func setIdleTimeoutForTesting(milliseconds: Int, reply: @escaping @Sendable () -> Void) {}
     #endif
 }
 
@@ -486,13 +487,14 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
         reply(nil, 0, 0, "unused")
     }
 
+    func exitIfIdle() {}
+
     #if DEBUG
     func crashForTesting(reply: @escaping @Sendable () -> Void) {}
     func stallForTesting(seconds: Double, reply: @escaping @Sendable () -> Void) {}
     func processIDForTesting(reply: @escaping @Sendable (Int32) -> Void) {}
     func stallsInProgressForTesting(reply: @escaping @Sendable (Int) -> Void) {}
     func compressionsRunningForTesting(reply: @escaping @Sendable (Int) -> Void) {}
-    func setIdleTimeoutForTesting(milliseconds: Int, reply: @escaping @Sendable () -> Void) {}
     #endif
 }
 
@@ -590,13 +592,14 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
         reply(nil, 0, 0, "unused")
     }
 
+    func exitIfIdle() {}
+
     #if DEBUG
     func crashForTesting(reply: @escaping @Sendable () -> Void) {}
     func stallForTesting(seconds: Double, reply: @escaping @Sendable () -> Void) {}
     func processIDForTesting(reply: @escaping @Sendable (Int32) -> Void) {}
     func stallsInProgressForTesting(reply: @escaping @Sendable (Int) -> Void) {}
     func compressionsRunningForTesting(reply: @escaping @Sendable (Int) -> Void) {}
-    func setIdleTimeoutForTesting(milliseconds: Int, reply: @escaping @Sendable () -> Void) {}
     #endif
 }
 
@@ -624,5 +627,206 @@ extension XPCEngineTests {
         }
 
         #expect(helper.collisions == 0)
+    }
+}
+
+/// A helper that records its requests and `exitIfIdle`, and on `exitIfIdle` ends its
+/// connections, as the helper's exit does, once the test calls `exit()` (#75).
+final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchecked Sendable {
+    private let listener = NSXPCListener.anonymous()
+    private let lock = NSLock()
+    private var connections: [NSXPCConnection] = []
+    private var requests = 0
+    private var exitsAsked = 0
+    /// The connection `exitIfIdle` came on, and the requests that came on it after that.
+    private var exiting: NSXPCConnection?
+    private var requestsToTheExitingHelper = 0
+    /// Holds decode replies while true.
+    private var holding = false
+    private var held: [@Sendable () -> Void] = []
+
+    var requestCount: Int { lock.withLock { requests } }
+    var exitsAskedCount: Int { lock.withLock { exitsAsked } }
+    var requestsToTheExitingHelperCount: Int { lock.withLock { requestsToTheExitingHelper } }
+
+    override init() {
+        super.init()
+        listener.delegate = self
+        listener.resume()
+    }
+
+    func engine(clock: TestClock) -> XPCEngine {
+        XPCEngine(idleTimeout: .seconds(300), idleClock: clock) {
+            NSXPCConnection(listenerEndpoint: self.listener.endpoint)
+        }
+    }
+
+    func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        connection.exportedInterface = NSXPCInterface(with: DecoderXPC.self)
+        connection.exportedObject = self
+        lock.withLock { connections.append(connection) }
+        connection.resume()
+        return true
+    }
+
+    func hold() { lock.withLock { holding = true } }
+
+    func releaseHeld() {
+        let replies = lock.withLock {
+            holding = false
+            defer { held = [] }
+            return held
+        }
+        replies.forEach { $0() }
+    }
+
+    /// Ends every connection open now, as the helper process's exit would.
+    func exit() {
+        let open = lock.withLock {
+            defer { connections = [] }
+            return connections
+        }
+        open.forEach { $0.invalidate() }
+    }
+
+    func exitIfIdle() {
+        let connection = NSXPCConnection.current()
+        lock.withLock {
+            exitsAsked += 1
+            exiting = connection
+        }
+    }
+
+    func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
+        let answer: @Sendable () -> Void = { reply(Data(count: 4), 1, 1, nil) }
+        let connection = NSXPCConnection.current()
+        let hold = lock.withLock {
+            requests += 1
+            if let exiting, exiting === connection { requestsToTheExitingHelper += 1 }
+            if holding { held.append(answer) }
+            return holding
+        }
+        if !hold { answer() }
+    }
+
+    func optimize(
+        _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+    ) {}
+    func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) { reply() }
+    func optimizeFast(
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+    ) {}
+    func convert(
+        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
+        reply: @escaping @Sendable (Data?, String?) -> Void
+    ) {}
+
+    #if DEBUG
+    func crashForTesting(reply: @escaping @Sendable () -> Void) {}
+    func stallForTesting(seconds: Double, reply: @escaping @Sendable () -> Void) {}
+    func processIDForTesting(reply: @escaping @Sendable (Int32) -> Void) {}
+    func stallsInProgressForTesting(reply: @escaping @Sendable (Int) -> Void) {}
+    func compressionsRunningForTesting(reply: @escaping @Sendable (Int) -> Void) {}
+    #endif
+}
+
+/// The engine asks an idle helper to exit, and never races that exit (#75).
+@Suite struct XPCEngineIdleExitTests {
+    /// Gives a countdown that should not fire a moment to fire anyway, so a wrong ask shows.
+    static func settle() async throws { try await Task.sleep(for: .milliseconds(50)) }
+
+    @Test func theEngineAsksTheHelperToExitFiveMinutesAfterTheLastReply() async throws {
+        let (helper, clock) = (IdleExitHelper(), TestClock())
+        let engine = helper.engine(clock: clock)
+        _ = try await engine.decode(Fixture.minimal)
+        await clock.untilSomethingSleeps()
+
+        clock.advance(by: .seconds(299))
+        try await Self.settle()
+        #expect(helper.exitsAskedCount == 0)
+
+        clock.advance(by: .seconds(1))
+        try await XPCEngineTests.eventually { helper.exitsAskedCount == 1 }
+    }
+
+    @Test func noExitIsAskedWhileARequestIsInFlight() async throws {
+        let (helper, clock) = (IdleExitHelper(), TestClock())
+        let engine = helper.engine(clock: clock)
+        helper.hold()
+        let request = Task { try await engine.decode(Fixture.minimal) }
+        try await XPCEngineTests.eventually { helper.requestCount == 1 }
+
+        clock.advance(by: .seconds(600))
+        try await Self.settle()
+        #expect(helper.exitsAskedCount == 0)
+
+        helper.releaseHeld()
+        _ = try await request.value
+        await clock.untilSomethingSleeps()
+        clock.advance(by: .seconds(300))
+        try await XPCEngineTests.eventually { helper.exitsAskedCount == 1 }
+    }
+
+    /// A request four minutes in starts the five minutes again from its reply.
+    @Test func aRequestBeforeTheTimeoutStartsTheCountdownAgain() async throws {
+        let (helper, clock) = (IdleExitHelper(), TestClock())
+        let engine = helper.engine(clock: clock)
+        _ = try await engine.decode(Fixture.minimal)
+        await clock.untilSomethingSleeps()
+        clock.advance(by: .seconds(240))
+
+        _ = try await engine.decode(Fixture.minimal)
+        await clock.untilSomethingSleeps()
+        clock.advance(by: .seconds(240))
+        try await Self.settle()
+        #expect(helper.exitsAskedCount == 0)
+
+        clock.advance(by: .seconds(60))
+        try await XPCEngineTests.eventually { helper.exitsAskedCount == 1 }
+    }
+
+    /// Two requests at once: the countdown starts only when the second is answered too.
+    @Test func overlappingRequestsStartTheCountdownOnlyWhenTheLastIsAnswered() async throws {
+        let (helper, clock) = (IdleExitHelper(), TestClock())
+        let engine = helper.engine(clock: clock)
+        helper.hold()
+        let first = Task { try await engine.decode(Fixture.minimal) }
+        try await XPCEngineTests.eventually { helper.requestCount == 1 }
+        helper.releaseHeld()
+        _ = try await first.value
+        helper.hold()
+        let second = Task { try await engine.decode(Fixture.minimal) }
+        try await XPCEngineTests.eventually { helper.requestCount == 2 }
+        clock.advance(by: .seconds(600))
+        try await Self.settle()
+        #expect(helper.exitsAskedCount == 0)
+
+        helper.releaseHeld()
+        _ = try await second.value
+        await clock.untilSomethingSleeps()
+        clock.advance(by: .seconds(300))
+        try await XPCEngineTests.eventually { helper.exitsAskedCount == 1 }
+    }
+
+    /// A request made while the helper exits waits until it is gone, then gets a fresh helper
+    /// and succeeds: it never reaches the exiting helper, so it cannot die with it.
+    @Test func aRequestDuringTheExitWaitsForItAndSucceedsOnAFreshHelper() async throws {
+        let (helper, clock) = (IdleExitHelper(), TestClock())
+        let engine = helper.engine(clock: clock)
+        _ = try await engine.decode(Fixture.minimal)
+        await clock.untilSomethingSleeps()
+        clock.advance(by: .seconds(300))
+        try await XPCEngineTests.eventually { helper.exitsAskedCount == 1 }
+
+        let request = Task { try await engine.decode(Fixture.minimal) }
+        try await Self.settle()
+        #expect(helper.requestCount == 1)
+
+        helper.exit()
+        let image = try await request.value
+        #expect(image.width == 1)
+        #expect(helper.requestCount == 2)
+        #expect(helper.requestsToTheExitingHelperCount == 0)
     }
 }

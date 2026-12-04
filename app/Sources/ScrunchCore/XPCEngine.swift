@@ -4,10 +4,13 @@ import ScrunchDecoderProtocol
 /// `Engine` backed by the decoder helper, an XPC service with its own App Sandbox and no file
 /// or network entitlements.
 ///
-/// One connection is kept open between requests, so the helper stays warm, until it exits after
-/// `DecoderHelper.idleTimeout` with no request (#75). When the helper exits or crashes, or its
-/// connection is interrupted or invalidated, the request in flight fails and the next request
-/// opens a new connection, which relaunches the helper.
+/// One connection is kept open between requests, so the helper stays warm. When the helper
+/// crashes, or its connection is interrupted or invalidated, the request in flight fails and
+/// the next request opens a new connection, which relaunches the helper.
+///
+/// After `idleTimeout` with no request, the engine asks the helper to exit, to free the memory
+/// it keeps after a run (#75). It sends nothing more to that helper: the next request waits
+/// until the helper is gone, then launches a fresh one, so no request races the exit.
 ///
 /// macOS gives XPC services no reliable hard memory limit. Instead the engine rejects images
 /// over `MAX_PIXELS` or `MAX_DIMENSION` before it allocates their pixels, every request here
@@ -29,32 +32,51 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     private let lock = NSLock()
     private var current: NSXPCConnection?
     /// The connection to a helper whose request timed out or was cancelled, until that helper
-    /// exits or has answered every request sent on it.
+    /// exits or has answered every request sent on it; or to a helper asked to exit when idle,
+    /// until it exits.
     private var stuck: Stuck?
     /// How many requests on each connection the helper has not answered yet.
     private var unanswered: [ObjectIdentifier: Int] = [:]
     /// How many requests wait for the stuck helper before they are sent.
     private var waiting = 0
+    private let idleTimeout: Duration
+    private let idleClock: any Clock<Duration>
+    /// Runs out `idleTimeout` after the last request was answered. The next answer replaces it,
+    /// and it asks nothing while a request is in flight.
+    private var idleCountdown: Task<Void, Never>?
+
+    /// How long the next request waits for a helper asked to exit when idle. It exits at once
+    /// unless a request reached it first, from another engine; the request then goes ahead.
+    static let idleExitWait: Duration = .seconds(2)
 
     /// Connects to the decoder helper embedded in the app.
-    public convenience init(timeout: Duration = defaultTimeout) {
-        self.init(timeout: timeout) { NSXPCConnection(serviceName: DecoderHelper.serviceName) }
+    public convenience init(timeout: Duration = defaultTimeout, idleTimeout: Duration = DecoderHelper.idleTimeout) {
+        self.init(timeout: timeout, idleTimeout: idleTimeout) {
+            NSXPCConnection(serviceName: DecoderHelper.serviceName)
+        }
     }
 
     /// - Parameters:
     ///   - helperWatchdog: how long a request may run before the helper exits.
+    ///   - idleTimeout: how long the engine sends no request before it asks the helper to exit.
+    ///   - idleClock: times `idleTimeout`. Tests pass a clock they move themselves.
     ///   - makeConnection: opens a new, not yet resumed, connection to a helper.
     public init(
         timeout: Duration = defaultTimeout,
         helperWatchdog: Duration = DecoderHelper.watchdogTimeout,
+        idleTimeout: Duration = DecoderHelper.idleTimeout,
+        idleClock: any Clock<Duration> = ContinuousClock(),
         makeConnection: @escaping @Sendable () -> NSXPCConnection
     ) {
         self.timeout = timeout
         self.helperWatchdog = helperWatchdog
+        self.idleTimeout = idleTimeout
+        self.idleClock = idleClock
         self.makeConnection = makeConnection
     }
 
     deinit {
+        idleCountdown?.cancel()
         current?.invalidate()
         stuck?.connection.invalidate()
     }
@@ -169,14 +191,6 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     public func helperCompressionsRunningForTesting() async throws(EngineFailure) -> Int {
         try await call { helper, finish in
             helper.compressionsRunningForTesting { finish(.success($0)) }
-        }
-    }
-
-    /// Makes the helper exit once `timeout` passes with no request, from this request on.
-    public func setHelperIdleTimeoutForTesting(_ timeout: Duration) async throws(EngineFailure) {
-        let milliseconds = Int(timeout / .milliseconds(1))
-        try await call { helper, finish in
-            helper.setIdleTimeoutForTesting(milliseconds: milliseconds) { finish(.success(())) }
         }
     }
     #endif
@@ -316,10 +330,34 @@ public final class XPCEngine: Engine, @unchecked Sendable {
             unanswered[id, default: 1] -= 1
             guard unanswered[id] == 0 else { return nil }
             unanswered[id] = nil
+            if unanswered.isEmpty, waiting == 0, stuck == nil, current != nil {
+                idleCountdown?.cancel()
+                idleCountdown = Task { [weak self, idleClock, idleTimeout] in
+                    guard (try? await idleClock.sleep(for: idleTimeout)) != nil else { return }
+                    self?.askTheIdleHelperToExit()
+                }
+            }
             guard let stuck, ObjectIdentifier(stuck.connection) == id else { return nil }
             return stuck.idle
         }
         idle?.fire()
+    }
+
+    /// No request for `idleTimeout`: asks the helper to exit, and holds the next request until
+    /// it has, or for `idleExitWait` (#75).
+    private func askTheIdleHelperToExit() {
+        let idle: NSXPCConnection? = lock.withLock {
+            // A countdown replaced by a later one is cancelled under the lock, so only the
+            // latest gets past this check.
+            guard !Task.isCancelled, unanswered.isEmpty, waiting == 0, stuck == nil, let current else {
+                return nil
+            }
+            self.current = nil
+            stuck = Stuck(connection: current, idle: Signal(), deadline: .now + Self.idleExitWait)
+            return current
+        }
+        let helper = idle?.remoteObjectProxyWithErrorHandler { _ in } as? DecoderXPC
+        helper?.exitIfIdle()
     }
 
     /// Stops using the connection with this identity: its helper exited or it failed.
@@ -337,7 +375,8 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     }
 }
 
-/// A connection whose helper may still be busy with a request that timed out or was cancelled.
+/// A connection whose helper may still be busy with a request that timed out or was cancelled,
+/// or whose helper was asked to exit when idle.
 private struct Stuck: @unchecked Sendable {
     let connection: NSXPCConnection
     /// Fires when the helper exits or has answered every request on the connection.
