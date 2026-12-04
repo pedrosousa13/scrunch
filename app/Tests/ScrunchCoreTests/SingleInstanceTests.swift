@@ -6,16 +6,6 @@ import Testing
 @Suite struct SingleInstanceTests {
     private let ownPID: pid_t = 500
 
-    @Test func quitsOtherReleaseAndDebugInstances() {
-        let running = [
-            RunningApp(bundleID: "me.pedrosousa.scrunch", pid: 100),
-            RunningApp(bundleID: "me.pedrosousa.scrunch.debug", pid: 200),
-            RunningApp(bundleID: "me.pedrosousa.scrunch.debug", pid: ownPID),
-        ]
-
-        #expect(SingleInstance.appsToQuit(in: running, ownPID: ownPID).map(\.pid) == [100, 200])
-    }
-
     @Test func neverQuitsItself() {
         let running = [RunningApp(bundleID: "me.pedrosousa.scrunch", pid: ownPID)]
 
@@ -54,6 +44,7 @@ import Testing
         #expect(SingleInstance.appsToQuit(in: [older, newer], ownPID: newer.pid) == [older])
     }
 
+    /// Both the Release and the Debug build quit, through the injected quit action.
     @Test func atLaunchTheQuitActionGetsExactlyTheOtherInstances() {
         let running = [
             RunningApp(bundleID: "me.pedrosousa.scrunch", pid: 100),
@@ -75,5 +66,52 @@ import Testing
         #expect(SingleInstance.isQuitRequest(request, for: 100))
         #expect(!SingleInstance.isQuitRequest(request, for: 200))
         #expect(!SingleInstance.isQuitRequest(nil, for: 100))
+    }
+
+    @Test func obeysAQuitRequestWhenANewerInstanceRuns() {
+        let own = RunningApp(bundleID: "me.pedrosousa.scrunch", pid: 100, launchDate: date(0))
+        let newer = RunningApp(bundleID: "me.pedrosousa.scrunch.debug", pid: 50, launchDate: date(1))
+
+        #expect(SingleInstance.shouldObeyQuitRequest(running: [own, newer], own: own))
+    }
+
+    @Test func ignoresAQuitRequestWhenItIsTheNewest() {
+        let older = RunningApp(bundleID: "me.pedrosousa.scrunch", pid: 100, launchDate: date(0))
+        let own = RunningApp(bundleID: "me.pedrosousa.scrunch", pid: 50, launchDate: date(1))
+
+        #expect(!SingleInstance.shouldObeyQuitRequest(running: [older, own], own: own))
+        #expect(!SingleInstance.shouldObeyQuitRequest(running: [own], own: own))
+    }
+
+    /// Two instances that start at nearly the same time ask each other to quit: exactly one obeys.
+    @Test func aTieOnLaunchDateIsBrokenByPIDSoExactlyOneSurvives() {
+        let first = RunningApp(bundleID: "me.pedrosousa.scrunch", pid: 100, launchDate: date(0))
+        let second = RunningApp(bundleID: "me.pedrosousa.scrunch.debug", pid: 200, launchDate: date(0))
+        let running = [first, second]
+
+        #expect(SingleInstance.shouldObeyQuitRequest(running: running, own: first))
+        #expect(!SingleInstance.shouldObeyQuitRequest(running: running, own: second))
+    }
+
+    @Test func anInstanceWithoutALaunchDateCountsAsOldest() {
+        let own = RunningApp(bundleID: "me.pedrosousa.scrunch", pid: 100, launchDate: date(0))
+        let unknown = RunningApp(bundleID: "me.pedrosousa.scrunch", pid: 200, launchDate: nil)
+
+        #expect(!SingleInstance.shouldObeyQuitRequest(running: [own, unknown], own: own))
+        #expect(SingleInstance.shouldObeyQuitRequest(running: [own, unknown], own: unknown))
+    }
+
+    @Test func ignoresAQuitRequestWhenOnlyALookAlikeIsNewer() {
+        let own = RunningApp(bundleID: "me.pedrosousa.scrunch", pid: 100, launchDate: date(0))
+        let running = [own] + [
+            "me.pedrosousa.scrunch.decoder", "me.pedrosousa.scrunch.debug.decoder",
+            "me.pedrosousa.scrunch.integration-tests", "com.apple.finder",
+        ].enumerated().map { RunningApp(bundleID: $1, pid: pid_t(200 + $0), launchDate: date(1)) }
+
+        #expect(!SingleInstance.shouldObeyQuitRequest(running: running, own: own))
+    }
+
+    private func date(_ seconds: TimeInterval) -> Date {
+        Date(timeIntervalSinceReferenceDate: 800_000_000 + seconds)
     }
 }
