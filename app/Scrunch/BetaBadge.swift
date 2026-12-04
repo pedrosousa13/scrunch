@@ -6,10 +6,11 @@ import SwiftUI
 /// from 1.0 on. Accent text on a light accent capsule; with Increase Contrast, an accent outline
 /// too.
 struct BetaBadge: View {
-    /// Whether this build is a beta, from its `CFBundleShortVersionString`.
-    static let isShown = Beta.isBeta(
-        version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-    )
+    /// This build's `CFBundleShortVersionString`, such as "0.1.2". Settings > About shows it too.
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+
+    /// Whether this build is a beta, from its version.
+    static let isShown = Beta.isBeta(version: version)
 
     @Environment(\.colorSchemeContrast) private var contrast
 

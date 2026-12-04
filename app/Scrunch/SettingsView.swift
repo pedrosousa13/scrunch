@@ -395,12 +395,9 @@ struct AppsPane: View {
     }
 }
 
-/// Settings > Advanced: the metadata switches (#10) and History limits (#24); the other rows come in later issues.
 /// Settings > About: icon, name and version, with the beta badge (#80). The privacy promise,
 /// Acknowledgements and Website from docs/design/README.md come in a later issue.
 struct AboutPane: View {
-    private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-
     var body: some View {
         VStack(spacing: 8) {
             Image(nsImage: AppIcon.image())
@@ -413,7 +410,7 @@ struct AboutPane: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            Text("Version \(version)")
+            Text("Version \(BetaBadge.version)")
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
         }
@@ -422,6 +419,7 @@ struct AboutPane: View {
     }
 }
 
+/// Settings > Advanced: the metadata switches (#10) and History limits (#24); the other rows come in later issues.
 struct AdvancedPane: View {
     @Bindable var model: AppModel
     @Environment(\.openWindow) private var openWindow
