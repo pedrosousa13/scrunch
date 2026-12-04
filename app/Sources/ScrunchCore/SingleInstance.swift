@@ -5,7 +5,7 @@ public struct RunningApp: Equatable, Sendable {
     public let bundleID: String?
     public let pid: pid_t
     /// When the app launched; nil when macOS does not know, which counts as the oldest.
-    /// Trade-off: an instance with no date never makes another quit, so two may survive, never none.
+    /// Trade-off: one with no date never makes another quit, so two may survive, never none.
     public let launchDate: Date?
 
     public init(bundleID: String?, pid: pid_t, launchDate: Date? = nil) {
@@ -38,8 +38,9 @@ public enum SingleInstance {
     public static let appBundleIDs: Set<String> = ["me.pedrosousa.scrunch", "me.pedrosousa.scrunch.debug"]
 
     /// The distributed notification that asks one Scrunch to quit. Its object is
-    /// `quitRequestObject(target:sender:)`: a sandboxed app can post no userInfo. A sandboxed app cannot quit another app with
-    /// `NSRunningApplication.terminate()` (it returns false), but it can post this notification.
+    /// `quitRequestObject(target:sender:)`, as a sandboxed app can post no userInfo. A sandboxed
+    /// app cannot quit another app with `NSRunningApplication.terminate()` (it returns false),
+    /// but it can post this notification.
     public static let quitRequest = Notification.Name("me.pedrosousa.scrunch.quit-request")
 
     /// The other Scrunch instances in `running`, which the instance with `ownPID` asks to quit.
