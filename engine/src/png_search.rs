@@ -647,13 +647,17 @@ mod tests {
 
     use super::{Quantizer, hooks, lossy};
     use crate::budget::Deadline;
+    use crate::decode_png;
     use crate::test_common as common;
-    use crate::{BALANCED_SCORE, decode_png};
 
     /// A budget no test comes near.
     const HOUR: Duration = Duration::from_secs(3600);
 
-    /// The lossy search on `input` at Balanced, under a budget of an hour, with the hooks set;
+    /// The target of the quantizer benchmark (docs/benchmarks/2026-11-29-libimagequant.md): the
+    /// Balanced of that time. Fixed, so the quantizer facts below do not move with Balanced (#92).
+    const TARGET: f64 = 85.0;
+
+    /// The lossy search on `input` at [`TARGET`], under a budget of an hour, with the hooks set;
     /// and the quantizations per quantizer. Holds the hooks' lock while it runs.
     fn lossy_png(
         input: &[u8],
@@ -677,7 +681,7 @@ mod tests {
         }
         let (decoded, facts) = decode_png(input).unwrap();
         let deadline = Deadline::new(Some(HOUR));
-        let found = lossy(input, decoded, &facts, BALANCED_SCORE, &deadline)
+        let found = lossy(input, decoded, &facts, TARGET, &deadline)
             .ok()
             .unwrap();
         let runs = (
@@ -689,7 +693,7 @@ mod tests {
     }
 
     /// The benchmark (docs/benchmarks/2026-11-29-libimagequant.md) has quantette smaller on
-    /// `code` and `chart` at Balanced, libimagequant on `settings`.
+    /// `code` and `chart` at 85, libimagequant on `settings`.
     #[test]
     fn on_opaque_screenshots_the_output_is_never_larger_than_libimagequant_alone() {
         for name in ["code@1x", "chart@1x", "settings@1x"] {
@@ -700,7 +704,7 @@ mod tests {
 
             assert_eq!(quantette_alone, 0, "{name}");
             assert!(libimagequant > 0 && quantette > 0, "{name}");
-            assert!(both.score >= BALANCED_SCORE, "{name}");
+            assert!(both.score >= TARGET, "{name}");
             assert!(both.bytes.len() <= alone.bytes.len(), "{name}");
             if name == "settings@1x" {
                 assert_eq!(both.bytes, alone.bytes, "{name}");

@@ -3,9 +3,7 @@
 mod common;
 
 use common::{decode_rgb, fixture, is_webp, ssimulacra2, to_png_with_imageio};
-use scrunch_engine::{
-    BALANCED_SCORE, EngineError, ImageFormat, OptimizeOptions, Quality, convert,
-};
+use scrunch_engine::{BALANCED_SCORE, EngineError, ImageFormat, OptimizeOptions, Quality, convert};
 
 fn options(quality: Quality) -> OptimizeOptions {
     OptimizeOptions {

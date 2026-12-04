@@ -42,8 +42,8 @@ pub const BALANCED_SCORE: f64 = 80.0;
 pub const SMALLEST_SCORE: f64 = 70.0;
 
 /// How far the engine may change the pixels. Lossy output must score at least the target on
-/// SSIMULACRA2 (100 = identical, 85 = no visible difference on screenshots, 80 = Balanced, 70 = small
-/// changes when zoomed in).
+/// SSIMULACRA2 (100 = identical, 85 = no visible difference on screenshots, 80 = Balanced,
+/// 70 = small changes when zoomed in).
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
 pub enum Quality {
     /// Pixel-identical output.
