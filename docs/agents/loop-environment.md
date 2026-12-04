@@ -79,10 +79,11 @@ machine's speed fail under load. `scripts/test.sh` keeps them apart (#6):
   and `.sh` files, and every line in `.md` files. Code lines are not checked. A line that is
   mostly a URL (URLs make up at least half of it), a Markdown table row and a line in a fenced
   code block are exempt. Each failure is printed as `file:line (N chars)`. With no merge-base,
-  or on `main` itself, it passes. `scripts/typecheck.sh` runs it; CI does not, as CI runs only
-  `scripts/test.sh`, which tests the script.
+  or on `main` itself, it passes. `scripts/typecheck.sh` runs it.
 - **Rust doc links.** `scripts/typecheck.sh` fails on a broken or ambiguous Rust doc link (#59).
-  Like the width check, CI does not run it (#61).
+- **CI** runs `scripts/typecheck.sh` and then `scripts/test.sh`, both in the required `test` job
+  (#61). In CI, `origin/main` is set to the first parent of the PR's merge commit, which is the
+  base the width check diffs against.
 - Implementer checks: see "Implementer brief" below.
 - `scripts/typecheck.sh`, `scripts/test.sh` and `scripts/release.sh` all rebuild
   `app/Frameworks` through `scripts/build-engine.sh`, which takes the lock

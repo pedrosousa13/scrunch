@@ -19,6 +19,17 @@ jobs:
           # The engine builds jpegli, highway and libjpeg-turbo from pinned submodules.
           submodules: true
           persist-credentials: false
+          # The merge commit and its parents, so the line-width check finds the PR's base.
+          fetch-depth: 2
+      - name: Base ref for the line-width check
+        # scripts/check-line-width.sh diffs against origin/main. On a pull_request run, HEAD is
+        # GitHub's merge commit and its first parent is the base it merged against, so point
+        # origin/main there: no extra fetch, and no race with a push to main. HEAD^2 fails the
+        # step if HEAD is not a merge commit.
+        run: |
+          git rev-parse --verify --quiet HEAD^2 >/dev/null
+          git update-ref refs/remotes/origin/main HEAD^1
+          git log --oneline -1 origin/main
       - name: Toolchain
         env:
           # Pinned (#23). Bump both together; the hash is the release's xcodegen.zip.
@@ -26,7 +37,7 @@ jobs:
           XCODEGEN_SHA256: 6ef12a3ef5327c2c713397f46d9160550f8b1cdc5c925cd884d65c77c9f696cd
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -vi beta | sort -V | tail -1)"
-          # Installs the version in rust-toolchain.toml.
+          # Installs the version in rust-toolchain.toml, with its clippy and rustfmt components.
           rustup toolchain install
           rustc --version
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
@@ -40,6 +51,10 @@ jobs:
         with:
           tool: cargo-deny@0.22.2
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Before the tests: fmt, clippy and the width check fail in minutes, not after the full
+      # run, and the engine and Swift test builds it makes are reused by scripts/test.sh.
+      - name: Typecheck (fmt, clippy, rustdoc links, Swift test build, line width)
+        run: scripts/typecheck.sh
       - name: Test (includes the license and RustSec advisory checks, which need network)
         run: scripts/test.sh
         env:
