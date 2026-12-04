@@ -153,6 +153,7 @@ struct OnboardingView: View {
                 .resizable()
                 .frame(width: 92, height: 92)
                 .accessibilityHidden(true)
+            BetaBadge()
             title("Scrunch shrinks the images you copy")
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("\(FileSize.string(Self.exampleBefore)) →").font(.title3).foregroundStyle(.secondary)
