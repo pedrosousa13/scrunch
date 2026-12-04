@@ -57,6 +57,29 @@ private struct MenuBarLabel: View {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
+    private var quitRequestObserver: NSObjectProtocol?
+
+    /// Only one Scrunch runs at a time (#91): ask every other Scrunch to quit, before the menu
+    /// bar item is set up, and quit when a newer Scrunch asks this one to.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let center = DistributedNotificationCenter.default()
+        quitRequestObserver = center.addObserver(
+            forName: SingleInstance.quitRequest, object: nil, queue: .main
+        ) { request in
+            guard SingleInstance.isQuitRequest(request.object, for: ownPID) else { return }
+            MainActor.assumeIsolated { NSApp.terminate(nil) }
+        }
+        let running = NSWorkspace.shared.runningApplications.map {
+            RunningApp(bundleID: $0.bundleIdentifier, pid: $0.processIdentifier)
+        }
+        SingleInstance.quitOthers(running: running, ownPID: ownPID) { app in
+            center.postNotificationName(
+                SingleInstance.quitRequest, object: SingleInstance.quitRequestObject(for: app.pid),
+                userInfo: nil, deliverImmediately: true
+            )
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         model.icons.applyActivationPolicy()
