@@ -720,6 +720,14 @@ struct MenuView: View {
         // The window-style MenuBarExtra panel is already glass on macOS 26; rows add none (#16).
         // Rows sit flush, as native menu items do; only separators add space.
         VStack(alignment: .leading, spacing: 0) {
+            // The name, only to carry the beta badge (#80). From 1.0 the menu has no name row.
+            if BetaBadge.isShown {
+                sectionHeader(HStack(spacing: 6) {
+                    Text("Scrunch")
+                    BetaBadge()
+                })
+                .accessibilityElement(children: .combine)
+            }
             row(
                 "Optimize Clipboard",
                 shortcut: model.hotkey.isRegistered ? model.hotkey.shortcut.displayString : ""
@@ -787,13 +795,18 @@ struct MenuView: View {
         if focusedRow != highlight.focusedRow { focusedRow = highlight.focusedRow }
     }
 
+    /// The menu section header style ("Recent" and the beta name row): 11.5 pt semibold, secondary.
+    private func sectionHeader(_ content: some View) -> some View {
+        content
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+    }
+
     /// The last three results, each with Restore.
     private var recent: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Recent")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
+            sectionHeader(Text("Recent"))
             ForEach(model.historyEntries.prefix(3)) { entry in
                 HStack(spacing: 10) {
                     EntryRowLabel(entry: entry, model: model, showsFormat: false)

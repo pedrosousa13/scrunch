@@ -13,6 +13,7 @@ struct SettingsView: View {
         case formats = "Formats"
         case apps = "Apps"
         case advanced = "Advanced"
+        case about = "About"
         var id: Self { self }
         var symbol: String {
             switch self {
@@ -21,6 +22,7 @@ struct SettingsView: View {
             case .formats: return "photo.on.rectangle.angled"
             case .apps: return "square.grid.2x2"
             case .advanced: return "slider.horizontal.3"
+            case .about: return "info.circle"
             }
         }
     }
@@ -38,6 +40,7 @@ struct SettingsView: View {
             case .formats: FormatsPane(pasteTargetFormats: $model.pasteTargetFormats)
             case .apps: AppsPane(rules: $model.appRules)
             case .advanced: AdvancedPane(model: model)
+            case .about: AboutPane()
             }
         }
         .frame(width: 640, height: 420)
@@ -113,7 +116,10 @@ struct GeneralPane: View {
                     Text("Shrink copied image files")
                     Text("A copied PNG or JPEG file is shrunk into a new copy. The original file stays as it is.")
                 }
-                Toggle("Show result capsule", isOn: $model.showResultCapsule)
+                Toggle(isOn: $model.showResultCapsule) {
+                    Text("Show result capsule")
+                    Text("Shows the result of each shrink. Restore Original always says what it did.")
+                }
                 Toggle(isOn: icon(\.showInMenuBar)) {
                     Text("Show in menu bar")
                     Text("When the icon is hidden, open Scrunch again to see Settings.")
@@ -389,6 +395,30 @@ struct AppsPane: View {
             ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
             ?? url.deletingPathExtension().lastPathComponent
         if let rule = newRule(bundleID: bundleID, name: name) { rules.append(rule) }
+    }
+}
+
+/// Settings > About: icon, name and version, with the beta badge (#80). The privacy promise,
+/// Acknowledgements and Website from docs/design/README.md come in a later issue.
+struct AboutPane: View {
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(nsImage: AppIcon.image())
+                .resizable()
+                .frame(width: 92, height: 92)
+                .accessibilityHidden(true)
+            HStack(spacing: 6) {
+                Text("Scrunch").font(.title2.bold())
+                BetaBadge()
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            Text("Version \(BetaBadge.version)")
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(22)
     }
 }
 

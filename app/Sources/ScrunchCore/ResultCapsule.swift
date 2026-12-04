@@ -168,7 +168,8 @@ public enum ResultCapsule: Equatable, Sendable {
 /// capsule"). A run still going after `shrinkingDelay` shows Shrinking; its result then takes the
 /// same capsule, so it does not drop a second time. A faster run shows only its result. A run
 /// that ends with no capsule to show (cancelled, a quiet skip) takes Shrinking away. With "Show
-/// result capsule" off, nothing shows. How long a result stays is the presenter's job.
+/// result capsule" off, no run shows a capsule; Restore Original's still does (#87). How long a
+/// result stays is the presenter's job.
 @MainActor
 public final class ResultCapsuleModel {
     /// One capsule on screen. A new `id` drops a new capsule; a new `content` with the same `id`
@@ -196,7 +197,7 @@ public final class ResultCapsuleModel {
     private var shrinkingTask: Task<Void, Never>?
     private var lastID = 0
 
-    /// - Parameter isEnabled: the "Show result capsule" setting, read at each change.
+    /// - Parameter isEnabled: the "Show result capsule" setting, read at each run's change.
     public init(clock: some Clock<Duration> = ContinuousClock(), isEnabled: @escaping () -> Bool) {
         sleep = { try await clock.sleep(for: $0) }
         self.isEnabled = isEnabled
@@ -226,8 +227,8 @@ public final class ResultCapsuleModel {
     }
 
     /// Restore Original's confirmation or message (#79), in a new capsule: no run, so no outcome.
+    /// A restore is the user's own action, so it shows with "Show result capsule" off (#87).
     public func show(_ content: ResultCapsule) {
-        guard isEnabled() else { return }
         shown = Shown(id: nextID(), content: content, outcome: nil)
     }
 
