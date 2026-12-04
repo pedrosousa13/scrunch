@@ -129,6 +129,12 @@ public final class BackupStore: Sendable {
         return written ? .restored : .fileGone(original: original)
     }
 
+    /// The size of the backup's original bytes, for Maximum stored; 0 when there is no such backup.
+    public func size(of id: ID) -> Int {
+        let size = try? FileManager.default.attributesOfItem(atPath: originalFile(id).path(percentEncoded: false))[.size] as? Int
+        return size ?? 0
+    }
+
     /// Deletes one backup and its bookmark.
     public func delete(_ id: ID) {
         pending.withLock { _ = $0.remove(id) }

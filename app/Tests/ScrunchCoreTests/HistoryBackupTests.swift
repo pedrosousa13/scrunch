@@ -181,9 +181,25 @@ import Testing
             let newest = try #require(await record(history, backup: try shrinkInPlace(in: stores, name: "B.png").backup))
             #expect(stores.backupFolders == [oldest.backup!.uuidString, newest.backup!.uuidString])
 
-            // Each entry keeps 1,200 bytes: a limit of 1,500 keeps only the newest.
-            await history.apply(HistoryLimits(retention: .sevenDays, maximumSize: 1_500))
+            // Each entry keeps 2,200 bytes, its backup's 1,000 included: 3,000 keeps only the newest.
+            await history.apply(HistoryLimits(retention: .sevenDays, maximumSize: 3_000))
 
+            #expect(stores.backupFolders == [newest.backup!.uuidString])
+        }
+    }
+
+    /// The backup's original counts toward Maximum stored, so History and its backups together
+    /// stay under it.
+    @Test func aBackupCountsTowardMaximumStored() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            // Two entries keep 2,400 bytes of History data, and 2,000 more in their backups.
+            let history = history(stores, maximumSize: 4_000)
+            _ = try #require(await record(history, backup: try shrinkInPlace(in: stores, name: "A.png").backup))
+            date.advance(by: 60)
+            let newest = try #require(await record(history, backup: try shrinkInPlace(in: stores, name: "B.png").backup))
+
+            #expect(await history.pruneAndList() == [newest])
             #expect(stores.backupFolders == [newest.backup!.uuidString])
         }
     }

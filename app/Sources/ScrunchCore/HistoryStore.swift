@@ -413,10 +413,11 @@ public actor HistoryStore {
         backups?.deleteAll(keeping: Set(named))
     }
 
-    /// The entry's images and, once made, its thumbnail.
+    /// The entry's images, once made its thumbnail, and its backup's original (#105).
     private func diskSize(_ entry: HistoryEntry) -> Int {
         let thumbnail = try? FileManager.default.attributesOfItem(atPath: file(entry.id, .thumbnail).path)[.size] as? Int
-        return entry.storedSize + (thumbnail ?? 0)
+        let backup = entry.backup.flatMap { backups?.size(of: $0) } ?? 0
+        return entry.storedSize + (thumbnail ?? 0) + backup
     }
 
     /// Deletes every file in the directory except the index and the files of `kept` ids.
