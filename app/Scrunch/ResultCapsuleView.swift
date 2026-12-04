@@ -163,13 +163,24 @@ final class ResultCapsulePresenter {
     /// the icon is hidden or its window is not found. A hidden icon's window stays visible.
     private static func origin(underMenuBarIcon: Bool) -> CGPoint {
         let size = panelSize
-        let icon = underMenuBarIcon ? NSApp.windows.first { $0.className == "NSStatusBarWindow" } : nil
+        let icon = underMenuBarIcon ? menuBarIcon() : nil
         guard let screen = icon?.screen ?? NSScreen.screens.first else { return .zero }
         let visible = screen.visibleFrame
         let midX = icon?.frame.midX ?? (visible.maxX - size.width / 2)
         let top = icon?.frame.minY ?? visible.maxY
         let x = min(max(midX - size.width / 2, visible.minX), visible.maxX - size.width)
         return CGPoint(x: x, y: top - size.height)
+    }
+
+    /// The menu bar icon's window on the screen the user is working on: each display's menu bar
+    /// has its own (#97).
+    private static func menuBarIcon() -> NSWindow? {
+        let windows = NSApp.windows.filter { $0.className == "NSStatusBarWindow" }
+        let index = CapsuleScreen.statusItem(
+            in: windows.map { StatusItemWindow(frame: $0.frame, screenFrame: $0.screen?.frame) },
+            mouse: NSEvent.mouseLocation, mainScreen: NSScreen.main?.frame
+        )
+        return index.map { windows[$0] }
     }
 }
 
