@@ -99,20 +99,25 @@ public final class BackupStore: Sendable {
     /// inode). A file replaced by a new one, as an atomic write does, is a different file: its
     /// bookmark goes stale, and Restore treats it as gone (`RestoreResult.fileGone`).
     ///
-    /// Throws `Failure` when the backup cannot be saved, and `write` does not run; throws what
-    /// `write` throws, and deletes the backup. The returned backup is pending until History
-    /// claims it.
+    /// Throws `Failure` when the backup cannot be saved, and `write` does not run. When `write`
+    /// throws, puts the original back in the file in place, deletes the backup, and rethrows; when
+    /// the original cannot be put back, the backup stays. The returned backup is pending until
+    /// History claims it.
     @discardableResult
     public func backUp(_ file: URL, thenWrite write: (URL) throws -> Void) throws -> ID {
         let id = try save(file)
-        do {
-            try access.withAccess(to: file) {
+        try access.withAccess(to: file) {
+            do {
                 try write(file)
-                if let fingerprint = Self.fingerprint(of: file) { try? fingerprint.write(to: fingerprintFile(id)) }
+            } catch {
+                // Put the original back in the file, in place. When that fails too, the backup
+                // stays, so the original is not lost.
+                if let original = try? Data(contentsOf: originalFile(id)), (try? access.write(original, into: file)) != nil {
+                    delete(id)
+                }
+                throw error
             }
-        } catch {
-            delete(id)
-            throw error
+            if let fingerprint = Self.fingerprint(of: file) { try? fingerprint.write(to: fingerprintFile(id)) }
         }
         return id
     }

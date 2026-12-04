@@ -138,16 +138,45 @@ func inode(of url: URL) -> UInt64? {
         }
     }
 
-    /// A write that fails leaves no backup, and the error reaches the producer.
-    @Test func aFailedWriteLeavesNoBackup() async throws {
+    /// A write that fails part way: the original goes back in the file, the same file, the backup
+    /// goes, and the error reaches the producer.
+    @Test func aFailedWritePutsTheOriginalBackAndLeavesNoBackup() async throws {
         struct WriteFailed: Error {}
         try await withTemporaryFolder { folder in
             let file = try userFile(in: folder)
+            let before = inode(of: file)
             let store = BackupStore(directory: folder.appending(path: "Backups"))
 
-            #expect(throws: WriteFailed.self) { try store.backUp(file) { _ in throw WriteFailed() } }
+            #expect(throws: WriteFailed.self) {
+                try store.backUp(file) {
+                    try FileHandle(forWritingTo: $0).truncateAndWrite(shrunk.prefix(50))
+                    throw WriteFailed()
+                }
+            }
 
+            #expect(try Data(contentsOf: file) == original)
+            #expect(inode(of: file) == before)
             #expect(folders(in: store.directory).isEmpty)
+        }
+    }
+
+    /// The write fails and so does putting the original back: the backup stays, so the original
+    /// is not lost, and the producer gets the write's error.
+    @Test func aFailedWriteThatCannotBeUndoneKeepsTheBackup() async throws {
+        struct WriteFailed: Error {}
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            let store = BackupStore(directory: folder.appending(path: "Backups"), access: FailingWriteAccess())
+
+            #expect(throws: WriteFailed.self) {
+                try store.backUp(file) {
+                    try FileHandle(forWritingTo: $0).truncateAndWrite(shrunk)
+                    throw WriteFailed()
+                }
+            }
+
+            let backup = try #require(folders(in: store.directory).first)
+            #expect(try Data(contentsOf: store.directory.appending(path: "\(backup)/original")) == original)
         }
     }
 
