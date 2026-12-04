@@ -83,6 +83,19 @@ func inode(of url: URL) -> UInt64? {
         }
     }
 
+    /// A write that fails part way is not a file that is gone: the restore says so, and the
+    /// original comes back for a new file.
+    @Test func aWriteThatFailsPartWayIsReportedAsAWriteFailure() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            let store = BackupStore(directory: folder.appending(path: "Backups"), access: FailingWriteAccess())
+            let backup = try store.save(file)
+            try FileHandle(forWritingTo: file).truncateAndWrite(shrunk)
+
+            #expect(store.restore(backup) == .writeFailed(original: original))
+        }
+    }
+
     @Test func eachBackupIsInAFolderOfItsOwnWithMode0700() async throws {
         try await withTemporaryFolder { folder in
             let store = BackupStore(directory: folder.appending(path: "Backups"))
@@ -161,6 +174,24 @@ func inode(of url: URL) -> UInt64? {
             #expect(saving < .milliseconds(30))
             #expect(restoring < .milliseconds(50))
         }
+    }
+}
+
+/// Real bookmarks, but every write into the file stops part way, as when the disk fills.
+struct FailingWriteAccess: BackupFileAccess {
+    struct DiskFull: Error {}
+    private let real = SecurityScopedFileAccess()
+
+    func bookmark(for file: URL) throws -> Data { try real.bookmark(for: file) }
+    func resolve(_ bookmark: Data) -> URL? { real.resolve(bookmark) }
+    func withAccess<T>(to file: URL, _ body: () throws -> T) rethrows -> T { try body() }
+
+    func write(_ data: Data, into file: URL) throws {
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: 0)
+        try handle.write(contentsOf: data.prefix(data.count / 2))
+        throw DiskFull()
     }
 }
 

@@ -52,6 +52,15 @@ import Testing
         #expect(inFile?.hasButtons == false && newFile?.hasButtons == false)
     }
 
+    /// Writing into the user file failed: not the same as a file that is gone.
+    @Test func aRestoreThatCouldNotWriteTheFileSaysSo() {
+        let notWritten = ResultCapsule(HistoryStore.RestoreResult.fileNotWritten)
+
+        #expect(notWritten == .fileNotWritten)
+        #expect(notWritten?.accessibilityLabel == "Could not restore the file: original on the clipboard")
+        #expect(notWritten?.isCompact == true && notWritten?.hasButtons == false)
+    }
+
     @Test func anAlreadyOptimalImageShowsItsSizeAndNoChange() {
         let capsule = ResultCapsule(.unchanged(size: 512_000, reason: .alreadyOptimal))
 

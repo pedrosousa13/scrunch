@@ -11,6 +11,17 @@ public protocol BackupFileAccess: Sendable {
     func resolve(_ bookmark: Data) -> URL?
     /// Runs `body` with access to `file`.
     func withAccess<T>(to file: URL, _ body: () throws -> T) rethrows -> T
+    /// Writes `data` into `file` in place, keeping the file (same inode). Called with access.
+    func write(_ data: Data, into file: URL) throws
+}
+
+public extension BackupFileAccess {
+    func write(_ data: Data, into file: URL) throws {
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: 0)
+        try handle.write(contentsOf: data)
+    }
 }
 
 /// App-scoped security-scoped bookmarks (`com.apple.security.files.bookmarks.app-scope`).
@@ -62,6 +73,9 @@ public final class BackupStore: Sendable {
         case restored
         /// The file is moved, deleted or out of reach: here are its original bytes, for a new file.
         case fileGone(original: Data)
+        /// Writing into the file failed, maybe part way, so it may be damaged: here are its
+        /// original bytes, for a new file. The backup stays.
+        case writeFailed(original: Data)
         /// No such backup.
         case backupMissing
     }
@@ -118,18 +132,18 @@ public final class BackupStore: Sendable {
         guard let bookmark = try? Data(contentsOf: bookmarkFile(id)), let file = access.resolve(bookmark) else {
             return .fileGone(original: original)
         }
-        let written: Bool = access.withAccess(to: file) {
-            guard let handle = try? FileHandle(forWritingTo: file) else { return false }
-            defer { try? handle.close() }
+        return access.withAccess(to: file) {
+            // The bookmark resolved but the file cannot be opened: out of reach.
+            guard FileManager.default.isWritableFile(atPath: file.path(percentEncoded: false)) else {
+                return .fileGone(original: original)
+            }
             do {
-                try handle.truncate(atOffset: 0)
-                try handle.write(contentsOf: original)
-                return true
+                try access.write(original, into: file)
+                return .restored
             } catch {
-                return false
+                return .writeFailed(original: original)
             }
         }
-        return written ? .restored : .fileGone(original: original)
     }
 
     /// The size of the backup's original bytes, for Maximum stored; 0 when there is no such backup.

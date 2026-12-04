@@ -15,9 +15,9 @@ import Testing
         let backups: BackupStore
         let copies: ShrunkCopyStore
 
-        init(_ folder: URL) {
+        init(_ folder: URL, access: any BackupFileAccess = SecurityScopedFileAccess()) {
             self.folder = folder
-            backups = BackupStore(directory: folder.appending(path: "Backups"))
+            backups = BackupStore(directory: folder.appending(path: "Backups"), access: access)
             copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
         }
 
@@ -95,6 +95,23 @@ import Testing
             #expect(url.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL.pathComponents
                 == stores.copies.directory.standardizedFileURL.pathComponents)
             if change == "moved" { #expect(try Data(contentsOf: folder.appending(path: "Moved.png")) == shrunk) }
+        }
+    }
+
+    /// Writing into the file failed part way: the original goes on the clipboard as a new file,
+    /// and Restore says it could not write the file, not that the file is gone.
+    @Test func restoreThatCannotWriteTheFilePutsTheOriginalOnTheClipboardAndSaysSo() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder, access: FailingWriteAccess())
+            let entry = try #require(await record(history(stores), backup: try shrinkInPlace(in: stores).backup))
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            #expect(await history(stores).copyOriginal(of: entry, to: pasteboard) == .fileNotWritten)
+
+            let item = try #require(await pasteboard.contents?.first)
+            let url = try #require(item.first.flatMap { URL(string: String(decoding: $0.data, as: UTF8.self)) })
+            #expect(try Data(contentsOf: url) == original)
+            #expect(stores.backupFolders == [entry.backup!.uuidString])
         }
     }
 
@@ -183,7 +200,7 @@ import Testing
             let newest = try #require(await record(history, backup: try shrinkInPlace(in: stores, name: "B.png").backup))
             #expect(stores.backupFolders == [oldest.backup!.uuidString, newest.backup!.uuidString])
 
-            // Each entry keeps 2,200 bytes, its backup's 1,000 included: 3,000 keeps only the newest.
+            // Each entry keeps 2,200 bytes, its backup's 1,000 included: 3,000 keeps the newest.
             await history.apply(HistoryLimits(retention: .sevenDays, maximumSize: 3_000))
 
             #expect(stores.backupFolders == [newest.backup!.uuidString])
