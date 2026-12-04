@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks that workflow actions are pinned to commit SHAs. Tests the release script's cask,
 # appcast and preconditions, the entitlements check, the timing step's load gate, the engine
-# build lock, the hook that blocks glob deletes in the temp folders and the line width check,
+# build lock, the hook that blocks glob deletes in the temp folders, the line width check and the
+# decode isolation checks, checks that no Swift code outside the decoder helper decodes (#156),
 # checks dependency licenses and that the fuzz crate's lockfile is current, checks both
 # lockfiles (Cargo.lock and engine/fuzz/Cargo.lock) against the RustSec advisories, bans and
 # sources in deny.toml, builds the engine and the app, runs Rust and Swift tests, proves that a
@@ -165,6 +166,8 @@ step "CI wait script (waits for the run of the pushed head, not the latest run)"
 step "Engine build lock (concurrent runs wait and reuse; stale locks are taken over)" scripts/test-engine-lock.sh
 step "Temp glob delete hook (rm with a glob in /tmp or \$TMPDIR is blocked, outside a scratchpad)" scripts/test-block-tmp-glob-rm.sh
 step "Line width check (long comment and doc lines a branch adds fail; code, URLs, tables and fenced code pass)" scripts/test-check-line-width.sh
+step "Decode isolation checks (fake apps and source trees: decoding outside the helper fails)" scripts/test-decode-isolation.sh
+step "No Swift code outside the decoder helper decodes image, PDF or video bytes" scripts/check-decode-sources.sh
 step "Workflow actions are pinned to commit SHAs" pinned_actions
 step "Timing test names (Rust tests, integration suites)" scripts/check-timing-tests.sh
 step "Licenses" cargo deny --locked check licenses
@@ -181,7 +184,7 @@ step "App build" app_build
 step "Sparkle rejects unsigned and badly signed updates (throwaway key, no keychain)" scripts/release/test-update-signature.sh
 step "Integration tests (inside Scrunch.app, against the real decoder helper)" integration_tests
 step "Entitlements" entitlements
-step "The app does not link the engine; only the decoder helper does" engine_isolation
+step "The app does not link the engine or import a decoder; only the decoder helper does" engine_isolation
 echo "==> Timing (tests that depend on a budget or timeout, when the machine is not busy)"
 timing
 
