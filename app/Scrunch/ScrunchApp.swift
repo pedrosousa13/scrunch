@@ -60,25 +60,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
     private var quitRequestObserver: NSObjectProtocol?
 
-    /// Only one Scrunch runs at a time (#91): ask every other Scrunch to quit, before the menu
-    /// bar item is set up, and quit when asked while a newer Scrunch runs.
+    /// Only one Scrunch runs at a time (#91), settled before the menu bar item is set up: listen
+    /// for quit requests first, so a newer Scrunch that misses this one's list still reaches it.
+    /// Then quit if a newer Scrunch already runs, or else ask every other Scrunch to quit.
     func applicationWillFinishLaunching(_ notification: Notification) {
         let own = Self.runningApp(.current)
         let center = DistributedNotificationCenter.default()
         quitRequestObserver = center.addObserver(
             forName: SingleInstance.quitRequest, object: nil, queue: .main
         ) { request in
-            guard SingleInstance.isQuitRequest(request.object, for: own.pid) else { return }
+            guard let senderPID = SingleInstance.quitRequestSender(request.object, for: own.pid)
+            else { return }
             MainActor.assumeIsolated {
-                let running = NSWorkspace.shared.runningApplications.map(Self.runningApp)
-                guard SingleInstance.shouldObeyQuitRequest(running: running, own: own) else { return }
+                // The sender itself, not NSWorkspace's list, which can lag behind a new launch.
+                let sender = NSRunningApplication(processIdentifier: senderPID).map(Self.runningApp)
+                guard SingleInstance.shouldObeyQuitRequest(from: sender, own: own) else { return }
                 NSApp.terminate(nil)
             }
         }
         let running = NSWorkspace.shared.runningApplications.map(Self.runningApp)
+        if SingleInstance.newerInstanceRuns(in: running, own: own) {
+            NSApp.terminate(nil)
+            return
+        }
         SingleInstance.quitOthers(running: running, ownPID: own.pid) { app in
             center.postNotificationName(
-                SingleInstance.quitRequest, object: SingleInstance.quitRequestObject(for: app.pid),
+                SingleInstance.quitRequest,
+                object: SingleInstance.quitRequestObject(target: app.pid, sender: own.pid),
                 userInfo: nil, deliverImmediately: true
             )
         }
