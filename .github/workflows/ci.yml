@@ -27,7 +27,7 @@ jobs:
         # origin/main there: no extra fetch, and no race with a push to main. HEAD^2 fails the
         # step if HEAD is not a merge commit.
         run: |
-          git rev-parse --verify --quiet HEAD^2 >/dev/null
+          git rev-parse --verify --quiet HEAD^2 >/dev/null || { echo "HEAD is not a merge commit" >&2; exit 1; }
           git update-ref refs/remotes/origin/main HEAD^1
           git log --oneline -1 origin/main
       - name: Toolchain
