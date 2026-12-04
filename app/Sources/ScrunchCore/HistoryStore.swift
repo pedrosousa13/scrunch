@@ -5,7 +5,9 @@ import UniformTypeIdentifiers
 /// One past run that changed the clipboard: it shrank the image, or blanked an HDR image's
 /// metadata at the same size (#13). Only sizes, formats, the preset, the time and which HDR
 /// outcome it was; the image data lives in files named by `id`. Never the source app, a window
-/// title, a file name, a path or text in the image (privacy rule in docs/design/README.md).
+/// title, a file name, a path or text in the image (privacy rule in docs/design/README.md). A
+/// run that wrote over a user file names its backup (#105), whose bookmark to that file is kept
+/// in the `BackupStore`, not here.
 public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     public let date: Date
@@ -17,6 +19,10 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     /// Set when the run was an HDR image with its metadata blanked: the same size on both sides.
     /// Nil for a shrink, and in an index written before this field existed (#13).
     public let hdr: HDR?
+    /// The `BackupStore` backup of the user file the run wrote over, so Restore puts the original
+    /// back in that file (#105). Nil for a clipboard run, and in an index written before this
+    /// field existed.
+    public let backup: BackupStore.ID?
 
     /// What an HDR run did to the image (GLOSSARY.md, "HDR image").
     public enum HDR: String, Codable, Sendable {
@@ -28,7 +34,7 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
 
     public init(
         id: UUID, date: Date, preset: QualityPreset, originalType: ImageType, originalSize: Int, optimizedType: ImageType,
-        optimizedSize: Int, hdr: HDR? = nil
+        optimizedSize: Int, hdr: HDR? = nil, backup: BackupStore.ID? = nil
     ) {
         self.id = id
         self.date = date
@@ -38,6 +44,7 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
         self.optimizedType = optimizedType
         self.optimizedSize = optimizedSize
         self.hdr = hdr
+        self.backup = backup
     }
 
     /// The image data this entry keeps on disk, for Maximum stored.
@@ -50,6 +57,10 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
 /// never only hides them. An actor, so disk work never runs on the main actor.
 public actor HistoryStore {
     private let directory: URL
+    /// The backups of user files Scrunch wrote over (#105), deleted with their entries.
+    private let backups: BackupStore?
+    /// Where Restore writes a user file's original as a new file when the file is gone (#105).
+    private let copies: ShrunkCopyStore?
     private var limits: HistoryLimits
     private let now: @Sendable () -> Date
     /// Newest first; nil until the first use reads the index.
@@ -60,6 +71,9 @@ public actor HistoryStore {
     /// puts that file back. In memory only: History never stores a path (privacy rule in
     /// docs/design/README.md), so after a relaunch such an entry restores its image.
     private var originalFiles: [HistoryEntry.ID: URL] = [:]
+    /// The backup of the last run that History did not keep (Keep history Off), so the capsule's
+    /// Undo still works; deleted at the next run and at quit (#105).
+    private var unrecordedBackup: BackupStore.ID?
     /// Retention is Off, so `recordLater` hands out no id. Mirrors `limits.retention == .off`
     /// because `recordLater` is nonisolated and cannot read `limits`.
     private let isOff: Mutex<Bool>
@@ -67,9 +81,12 @@ public actor HistoryStore {
     /// Cheap: reads nothing. The first use reads the index and applies retention, so retention
     /// also applies at launch.
     public init(
-        directory: URL, limits: HistoryLimits, now: @escaping @Sendable () -> Date = { Date() }
+        directory: URL, limits: HistoryLimits, backups: BackupStore? = nil, copies: ShrunkCopyStore? = nil,
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.directory = directory
+        self.backups = backups
+        self.copies = copies
         self.limits = limits
         self.now = now
         isOff = Mutex(limits.retention == .off)
@@ -86,13 +103,18 @@ public actor HistoryStore {
     /// Stores a run that shrank the clipboard, or an HDR run (`hdr`), without making the caller wait for the disk, so a
     /// run's result shows at once (ADR-0002). Writes happen in order; `finishWrites` waits for them.
     /// Returns the id the entry will have, for `entry(_:)`; nil with retention Off. `originalFile`
-    /// is the copied image file the run shrank, if any, as for `record`.
+    /// is the copied image file the run shrank, if any, and `backup` the backup of the user file
+    /// it wrote over, as for `record`.
     @discardableResult
     public nonisolated func recordLater(
         original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
-        hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil
+        hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil
     ) -> HistoryEntry.ID? {
-        guard !isOff.withLock({ $0 }) else { return nil }
+        let off = isOff.withLock { $0 }
+        // With retention Off, a run still goes to `record` when there are backups: it keeps this
+        // run's backup for Undo and deletes the one kept for the run before, a clipboard run
+        // included (#105).
+        guard !off || backups != nil else { return nil }
         let id = UUID()
         writes.withLock { last in
             let previous = last
@@ -100,11 +122,11 @@ public actor HistoryStore {
                 await previous?.value
                 await self.record(
                     original: original, originalType: originalType, optimized: optimized, optimizedType: optimizedType, preset: preset,
-                    hdr: hdr, originalFile: originalFile, id: id
+                    hdr: hdr, originalFile: originalFile, backup: backup, id: id
                 )
             }
         }
-        return id
+        return off ? nil : id
     }
 
     /// Returns once every write `recordLater` started so far is on disk.
@@ -125,17 +147,32 @@ public actor HistoryStore {
 
     /// Stores a run that shrank the clipboard, or an HDR run (`hdr`). With retention Off, writes nothing and returns nil.
     /// `originalFile` is the copied image file the run shrank (#71), kept in memory only, for
-    /// Restore.
+    /// Restore. `backup` is the backup of the user file the run wrote over (#105): it goes with
+    /// the entry, or, when no entry is kept, at the next run or at quit.
     @discardableResult
     public func record(
         original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
-        hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, id: HistoryEntry.ID = UUID()
+        hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil, id: HistoryEntry.ID = UUID()
+    ) -> HistoryEntry? {
+        let entry = insert(
+            original: original, originalType: originalType, optimized: optimized, optimizedType: optimizedType, preset: preset,
+            hdr: hdr, originalFile: originalFile, backup: backup, id: id
+        )
+        if let backup { backups?.claim(backup) }
+        unrecordedBackup = entry == nil ? backup : nil
+        deleteUnnamedBackups()
+        return entry
+    }
+
+    private func insert(
+        original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
+        hdr: HistoryEntry.HDR?, originalFile: URL?, backup: BackupStore.ID?, id: HistoryEntry.ID
     ) -> HistoryEntry? {
         var entries = load()
         guard limits.retention != .off else { return nil }
         let entry = HistoryEntry(
             id: id, date: now(), preset: preset, originalType: originalType, originalSize: original.count,
-            optimizedType: optimizedType, optimizedSize: optimized.count, hdr: hdr
+            optimizedType: optimizedType, optimizedSize: optimized.count, hdr: hdr, backup: backup
         )
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -180,6 +217,7 @@ public actor HistoryStore {
         originalFiles[entry.id] = nil
         try? save()
         remove(entry.id)
+        if let backup = entry.backup { backups?.delete(backup) }
         return entries
     }
 
@@ -190,7 +228,15 @@ public actor HistoryStore {
         loaded = []
         originalFiles = [:]
         try? FileManager.default.removeItem(at: directory)
+        deleteUnnamedBackups()
         return []
+    }
+
+    /// Scrunch quits: with Keep history Off, the backup kept for Undo goes (#105). Synchronous,
+    /// so it is done before the process exits.
+    public nonisolated func quit() {
+        guard isOff.withLock({ $0 }) else { return }
+        backups?.deleteAll()
     }
 
     public func originalData(of entry: HistoryEntry) -> Data? {
@@ -227,24 +273,114 @@ public actor HistoryStore {
     public enum RestoreResult: Equatable, Sendable {
         /// The original is on the clipboard.
         case restored
+        /// The original is back in the user file the run wrote over (#105).
+        case restoredInFile
+        /// The user file the run wrote over is moved or gone: its original is on the clipboard as
+        /// a new file (#105).
+        case restoredAsNewFile
+        /// Writing the original back into the user file failed, maybe part way: its original is
+        /// on the clipboard as a new file (#105).
+        case fileNotWritten
+        /// The user file changed since Scrunch wrote it, so it was left as it is: its original
+        /// is on the clipboard as a new file (#105).
+        case fileChanged
+        /// The backup of the user file the run wrote over is gone, so the file was left as it
+        /// is: History's copy of the original is on the clipboard as a new file (#105).
+        case backupMissing
         /// The original is gone from disk: nothing was written.
         case originalMissing
         /// The clipboard changed while Restore wrote: nothing was written.
         case clipboardChanged
+
+        /// The original went on the clipboard as a new file, a shrunk copy (#105).
+        public var putsNewFile: Bool {
+            [.restoredAsNewFile, .fileNotWritten, .fileChanged, .backupMissing].contains(self)
+        }
+    }
+
+    /// A run that wrote over a user file (#103, #108, #109): its backup, and the type of the
+    /// original, for the capsule's Undo.
+    public struct UserFileRun: Equatable, Sendable {
+        public let backup: BackupStore.ID
+        public let originalType: ImageType
+
+        public init(backup: BackupStore.ID, originalType: ImageType) {
+            self.backup = backup
+            self.originalType = originalType
+        }
+    }
+
+    /// The capsule's Undo: a run that wrote over a user file puts the original back in that file
+    /// (#105); any other run puts it back on the clipboard with `restoreClipboard` (#79), which
+    /// says whether it wrote.
+    public func undo(
+        _ run: UserFileRun?, to pasteboard: any Pasteboard, orElse restoreClipboard: @Sendable () async -> Bool
+    ) async -> RestoreResult {
+        guard let run else { return await restoreClipboard() ? .restored : .clipboardChanged }
+        return await restore(backup: run.backup, originalType: run.originalType, to: pasteboard)
     }
 
     /// History > Restore, Recent > Restore and Compare > Restore Original: the entry's original
     /// goes on the clipboard, with Scrunch's marker type so automatic mode does not shrink it
     /// again. An entry made from a copied image file this session puts that file's URL back, as
     /// the menu's Restore Original does (#71, #79); when the file is gone, or after a relaunch,
-    /// its image goes back instead.
+    /// its image goes back instead. An entry from a user file Scrunch wrote over goes back in that
+    /// file (#105).
     public func copyOriginal(of entry: HistoryEntry, to pasteboard: any Pasteboard) async -> RestoreResult {
+        if let backup = entry.backup, backups != nil {
+            return await restore(backup: backup, originalType: entry.originalType, orElse: originalData(of: entry), to: pasteboard)
+        }
         if let file = originalFiles[entry.id], FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {
             let item = [PasteboardEntry(type: UTType.fileURL.identifier, data: Data(file.absoluteString.utf8))]
             return await write([item], to: pasteboard) ? .restored : .clipboardChanged
         }
         guard let data = originalData(of: entry) else { return .originalMissing }
         return await write(data, type: entry.originalType, to: pasteboard) ? .restored : .clipboardChanged
+    }
+
+    /// The capsule's Undo of a run that wrote over a user file, also with Keep history Off (#105):
+    /// the backup's original goes back in the file; when the file is moved or gone, on the
+    /// clipboard as a new file.
+    public func restore(backup: BackupStore.ID, originalType: ImageType, to pasteboard: any Pasteboard) async -> RestoreResult {
+        await restore(backup: backup, originalType: originalType, orElse: nil, to: pasteboard)
+    }
+
+    /// `original` is History's copy of the original, for when the backup itself is gone.
+    private func restore(
+        backup: BackupStore.ID, originalType: ImageType, orElse original: Data?, to pasteboard: any Pasteboard
+    ) async -> RestoreResult {
+        switch backups?.restore(backup) {
+        case .restored:
+            return .restoredInFile
+        case let .fileGone(data):
+            return await writeNewFile(data, type: originalType, to: pasteboard)
+        case let .fileChanged(data):
+            let result = await writeNewFile(data, type: originalType, to: pasteboard)
+            return result == .clipboardChanged ? result : .fileChanged
+        case let .writeFailed(data):
+            let result = await writeNewFile(data, type: originalType, to: pasteboard)
+            return result == .clipboardChanged ? result : .fileNotWritten
+        case .backupMissing, nil:
+            guard let original else { return .originalMissing }
+            let result = await writeNewFile(original, type: originalType, to: pasteboard)
+            return result == .clipboardChanged ? result : .backupMissing
+        }
+    }
+
+    /// The original as a new file, "Original.png", in the shrunk copies' folder, deleted once the
+    /// clipboard no longer refers to it. Without that folder, the image itself.
+    private func writeNewFile(_ data: Data, type: ImageType, to pasteboard: any Pasteboard) async -> RestoreResult {
+        let name = "Original.\(UTType(type.rawValue)?.preferredFilenameExtension ?? "image")"
+        guard let copies, let file = try? copies.save(data, named: name) else {
+            return await write(data, type: type, to: pasteboard) ? .restored : .clipboardChanged
+        }
+        let item = [PasteboardEntry(type: UTType.fileURL.identifier, data: Data(file.absoluteString.utf8))]
+        guard let changeCount = await pasteboard.writeContents([item], ifChangeCountIs: await pasteboard.changeCount) else {
+            copies.discard(file)
+            return .clipboardChanged
+        }
+        copies.commit([file], wroteAt: changeCount)
+        return .restoredAsNewFile
     }
 
     /// History > Copy Again: the entry's optimized image goes on the clipboard, with Scrunch's marker type.
@@ -291,6 +427,7 @@ public actor HistoryStore {
             try? FileManager.default.removeItem(at: directory)
             loaded = []
             originalFiles = [:]
+            deleteUnnamedBackups()
             return
         }
         let before = entries
@@ -309,12 +446,21 @@ public actor HistoryStore {
             try? save()
         }
         deleteUnnamedFiles(keeping: Set(entries.map { $0.id.uuidString }))
+        deleteUnnamedBackups()
     }
 
-    /// The entry's images and, once made, its thumbnail.
+    /// Deletes every backup that no kept entry names and that is not kept for Undo (#105).
+    /// A backup not yet recorded is pending in the store and stays.
+    private func deleteUnnamedBackups() {
+        let named = (loaded ?? []).compactMap(\.backup) + [unrecordedBackup].compactMap { $0 }
+        backups?.deleteAll(keeping: Set(named))
+    }
+
+    /// The entry's images, once made its thumbnail, and its backup's original (#105).
     private func diskSize(_ entry: HistoryEntry) -> Int {
         let thumbnail = try? FileManager.default.attributesOfItem(atPath: file(entry.id, .thumbnail).path)[.size] as? Int
-        return entry.storedSize + (thumbnail ?? 0)
+        let backup = entry.backup.flatMap { backups?.size(of: $0) } ?? 0
+        return entry.storedSize + (thumbnail ?? 0) + backup
     }
 
     /// Deletes every file in the directory except the index and the files of `kept` ids.

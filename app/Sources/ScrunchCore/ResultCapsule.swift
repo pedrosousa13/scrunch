@@ -20,6 +20,20 @@ public enum ResultCapsule: Equatable, Sendable {
     case hdrLost
     /// Restore Original put the original back (#79): quiet, like Skipped, with a check symbol.
     case restored
+    /// Restore put the original back in the user file Scrunch wrote over (#105): like Restored.
+    case restoredInFile
+    /// Restore found the user file Scrunch wrote over moved or gone, and put its original on the
+    /// clipboard as a new file (#105): like Restored.
+    case restoredAsNewFile
+    /// Restore could not write the original back into the user file, and put it on the
+    /// clipboard as a new file (#105): like Original missing, with a warning symbol.
+    case fileNotWritten
+    /// Restore found the user file changed since Scrunch wrote it, left it as it is, and put its
+    /// original on the clipboard as a new file (#105): like Restored.
+    case fileChanged
+    /// Restore found the backup of the user file gone, left the file as it is, and put History's
+    /// copy of the original on the clipboard as a new file (#105): like Restored.
+    case backupMissing
     /// Restore Original found the original gone and wrote nothing (#79): quiet, with a warning
     /// symbol.
     case originalMissing
@@ -30,6 +44,16 @@ public enum ResultCapsule: Equatable, Sendable {
     public static let shrinkingText = "Shrinking…"
     /// What the Restored capsule shows and VoiceOver reads.
     public static let restoredText = "Original on the clipboard"
+    /// What the Restored capsule shows for a user file put back in place (#105).
+    public static let restoredInFileText = "Original restored"
+    /// What the Restored capsule shows when the user file is gone (#105).
+    public static let restoredAsNewFileText = "File is gone: original on the clipboard"
+    /// What the File changed capsule shows (#105).
+    public static let fileChangedText = "File changed since: original on the clipboard"
+    /// What the Backup missing capsule shows (#105).
+    public static let backupMissingText = "Backup is gone: original on the clipboard"
+    /// What the File not written capsule shows (#105).
+    public static let fileNotWrittenText = "Could not restore the file: original on the clipboard"
     /// What the Original missing capsule shows and VoiceOver reads.
     public static let originalMissingText = "Original is gone: nothing copied"
 
@@ -37,6 +61,11 @@ public enum ResultCapsule: Equatable, Sendable {
     public init?(_ restore: HistoryStore.RestoreResult) {
         switch restore {
         case .restored: self = .restored
+        case .restoredInFile: self = .restoredInFile
+        case .restoredAsNewFile: self = .restoredAsNewFile
+        case .fileNotWritten: self = .fileNotWritten
+        case .fileChanged: self = .fileChanged
+        case .backupMissing: self = .backupMissing
         case .originalMissing: self = .originalMissing
         case .clipboardChanged: return nil
         }
@@ -86,6 +115,16 @@ public enum ResultCapsule: Equatable, Sendable {
             return Self.shrinkingText
         case .restored:
             return Self.restoredText
+        case .restoredInFile:
+            return Self.restoredInFileText
+        case .restoredAsNewFile:
+            return Self.restoredAsNewFileText
+        case .fileNotWritten:
+            return Self.fileNotWrittenText
+        case .fileChanged:
+            return Self.fileChangedText
+        case .backupMissing:
+            return Self.backupMissingText
         case .originalMissing:
             return Self.originalMissingText
         }
@@ -96,14 +135,18 @@ public enum ResultCapsule: Equatable, Sendable {
     public var hasButtons: Bool {
         switch self {
         case .shrunk, .shrunkFiles, .hdrLost: return true
-        case .alreadyOptimal, .skipped, .shrinking, .restored, .originalMissing: return false
+        case .alreadyOptimal, .skipped, .shrinking, .restored, .restoredInFile, .restoredAsNewFile, .fileNotWritten, .fileChanged, .backupMissing,
+             .originalMissing:
+            return false
         }
     }
 
     /// The smaller, quieter capsule: a symbol and one line.
     public var isCompact: Bool {
         switch self {
-        case .skipped, .hdrLost, .shrinking, .restored, .originalMissing: return true
+        case .skipped, .hdrLost, .shrinking, .restored, .restoredInFile, .restoredAsNewFile, .fileNotWritten, .fileChanged, .backupMissing,
+             .originalMissing:
+            return true
         case .shrunk, .shrunkFiles, .alreadyOptimal: return false
         }
     }
