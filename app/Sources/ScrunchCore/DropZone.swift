@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 /// The drop zone that shows while the user drags files Scrunch can shrink (#104). No AppKit: the
 /// app feeds it the drag's events and shows the panel where `placement` says. A drag shows
 /// nothing by itself: a shake shows the zone near the pointer, and Option shows it at the
-/// pointer. Settings > General turns each of these, and the menu bar icon's drops, on and off.
+/// pointer. Settings > General turns each of these on and off.
 public struct DropZone: Equatable {
     /// Where the drop zone shows.
     public enum Placement: Equatable, Sendable {
@@ -24,16 +24,12 @@ public struct DropZone: Equatable {
     public var shakeToShow: Bool
     /// Settings > General: "Option shows the drop zone while dragging". Off, Option does nothing.
     public var optionShows: Bool
-    /// Settings > General: "Shrink files dropped on the menu bar icon". Off, the icon takes no
-    /// drop and shows no highlight.
-    public var iconTakesDrops: Bool
     /// The drag in progress carries a file Scrunch can shrink (`isEligible(fileURLs:)`).
     private var isEligibleDrag = false
 
-    public init(shakeToShow: Bool, optionShows: Bool = true, iconTakesDrops: Bool = true) {
+    public init(shakeToShow: Bool, optionShows: Bool = true) {
         self.shakeToShow = shakeToShow
         self.optionShows = optionShows
-        self.iconTakesDrops = iconTakesDrops
     }
 
     /// Whether the app must look for a shake now: during an eligible drag, with the setting on,
@@ -85,10 +81,10 @@ public struct DropZone: Equatable {
         isHovered = false
     }
 
-    /// A drag entered the menu bar icon: only an eligible drag highlights it, and only while the
-    /// icon takes drops.
+    /// A drag entered the menu bar icon: only an eligible drag highlights it. The icon takes a
+    /// drag only while "Shrink files dropped on the menu bar icon" is on.
     public mutating func dragEnteredIcon(isEligible: Bool) {
-        isIconHighlighted = isEligible && iconTakesDrops
+        isIconHighlighted = isEligible
     }
 
     /// The drag left the menu bar icon.

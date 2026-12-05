@@ -201,7 +201,6 @@ final class AppModel {
         didSet {
             settings.shrinkFilesDroppedOnIcon = shrinkFilesDroppedOnIcon
             statusItemDrop.acceptsIconDrops = shrinkFilesDroppedOnIcon
-            dropZone.iconTakesDrops = shrinkFilesDroppedOnIcon
         }
     }
     /// Onboarding's "Open Scrunch at login": checked unless the user unchecks it. Applies when the
@@ -301,9 +300,7 @@ final class AppModel {
     /// Option (#104). A drop on it takes the icon's path.
     @ObservationIgnored private lazy var dropZone: DropZonePresenter = DropZonePresenter(
         drop: statusItemDrop,
-        zone: DropZone(
-            shakeToShow: shakeToShowDropZone, optionShows: optionShowsDropZone, iconTakesDrops: shrinkFilesDroppedOnIcon
-        ),
+        zone: DropZone(shakeToShow: shakeToShowDropZone, optionShows: optionShowsDropZone),
         iconHighlight: { [weak self] in self?.highlightIcon($0) }
     )
     /// Runs in progress: the gate's, and each drop queued or running. The glyph fills while any

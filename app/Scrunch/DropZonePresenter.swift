@@ -82,13 +82,6 @@ final class DropZonePresenter {
         set { zone.optionShows = newValue }
     }
 
-    /// "Shrink files dropped on the menu bar icon" changed: applies from the next time a drag
-    /// enters the icon.
-    var iconTakesDrops: Bool {
-        get { zone.iconTakesDrops }
-        set { zone.iconTakesDrops = newValue }
-    }
-
     /// Starts watching for drags. The panel is made now, so the first drag shows it at once.
     func start() {
         guard monitors.isEmpty else { return }

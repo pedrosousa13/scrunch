@@ -133,12 +133,6 @@ import Testing
         #expect(!zone.isIconHighlighted)
     }
 
-    @Test func withIconDropsOffAnEligibleDragOverTheIconDoesNotHighlightIt() {
-        var zone = DropZone(shakeToShow: true, iconTakesDrops: false)
-        zone.dragEnteredIcon(isEligible: true)
-        #expect(!zone.isIconHighlighted)
-    }
-
     @Test func theDragLeavingTheIconClearsTheHighlight() {
         var zone = DropZone(shakeToShow: true)
         zone.dragEnteredIcon(isEligible: true)
