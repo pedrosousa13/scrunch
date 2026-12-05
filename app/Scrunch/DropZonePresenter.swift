@@ -135,13 +135,17 @@ final class DropZonePresenter {
 
     /// Polls the drag pasteboard's change count on its queue while the left button is down:
     /// once another app's drag session starts, a global monitor may get no more of its events.
-    /// Only a new count, or the button going up, hops to the main actor.
+    /// Only a new count, or the button going up, hops to the main actor, once per poll: the
+    /// ticks until the main actor stops the poll read nothing.
     private func startPolling(_ poll: Int, known: Int) {
         let pasteboard = dragPasteboard
+        let reported = PollReported()
         pasteboardCheck.start { [weak self] in
+            guard !reported.value else { return }
             let count = pasteboard.changeCountOnQueue()
             let isButtonDown = Self.isLeftButtonDown
             guard count != known || !isButtonDown else { return }
+            reported.value = true
             // The types first, which run no data provider: a drag of text or a window reads no
             // item.
             let isEligible = count != known && pasteboard.assumeIsolated {
@@ -300,6 +304,12 @@ final class DropZonePresenter {
         panel.contentView = NSHostingView(rootView: DropZoneView(look: look).scrunchTint())
         return panel
     }
+}
+
+/// Whether a poll of the drag pasteboard already hopped to the main actor. Read and written only
+/// on the pasteboard's queue, where the poll's ticks run one after another.
+private final class PollReported: @unchecked Sendable {
+    var value = false
 }
 
 /// What the drop zone view shows, set by `DropZonePresenter` inside its animations.
