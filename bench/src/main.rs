@@ -59,6 +59,7 @@ fn scrunch_once(preset: &str, budget: &str, input: &str, output: &str) {
             metadata: Default::default(),
             shrink_hdr: true,
             pure_rust_png: false,
+            pure_rust_webp: false,
         },
     )
     .expect("optimize");

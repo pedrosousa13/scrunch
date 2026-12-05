@@ -361,6 +361,7 @@ pub fn engine_convert(
         metadata: Default::default(),
         shrink_hdr: true,
         pure_rust_png: false,
+        pure_rust_webp: false,
     };
     let (bytes, search) = timed(|| scrunch_engine::convert(input, format, options));
     let bytes = bytes.ok()?;

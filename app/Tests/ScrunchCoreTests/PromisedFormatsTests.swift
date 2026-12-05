@@ -12,6 +12,7 @@ final class FakeConverter: Engine, Sendable {
     let delay: Duration
     let fails: Bool
     private let requests = Mutex<[String]>([])
+    private let pureRustWebPs = Mutex<[Bool]>([])
 
     init(delay: Duration = .zero, fails: Bool = false) {
         self.delay = delay
@@ -20,15 +21,18 @@ final class FakeConverter: Engine, Sendable {
 
     /// Each request as "<type> <preset>".
     var recorded: [String] { requests.withLock { $0 } }
+    /// The "Pure-Rust WebP encoder" flag of each request.
+    var recordedPureRustWebP: [Bool] { pureRustWebPs.withLock { $0 } }
 
     static func image(_ format: ImageType, _ quality: QualityPreset) -> Data {
         Data(format == .png ? pngSignature : jpegSignature) + Data(quality.rawValue.utf8)
     }
 
     func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool, pureRustWebP: Bool
     ) async throws(EngineFailure) -> Data {
         requests.withLock { $0.append("\(format.rawValue) \(quality.rawValue)") }
+        pureRustWebPs.withLock { $0.append(pureRustWebP) }
         try? await Task.sleep(for: delay)
         if fails || Task.isCancelled { throw .rejected("cannot convert") }
         return Self.image(format, quality)
@@ -74,7 +78,7 @@ final class Frontmost: Sendable {
     private func copyAndWrite(
         _ original: Data, type: ImageType, optimized: Data? = nil, opaque: Bool = true, engine: any Engine,
         waitBudget: Duration = PasteContext.defaultWaitBudget, metadata: MetadataPolicy = MetadataPolicy(),
-        to nsPasteboard: NSPasteboard
+        pureRustWebP: Bool = false, to nsPasteboard: NSPasteboard
     ) async -> (PromisedFormats, SystemPasteboard) {
         let item = NSPasteboardItem()
         item.setData(original, forType: .init(type.rawValue))
@@ -82,7 +86,7 @@ final class Frontmost: Sendable {
         nsPasteboard.clearContents()
         nsPasteboard.writeObjects([item])
         let frontmost = self.frontmost
-        let context = PasteContext(waitBudget: waitBudget) { frontmost() }
+        let context = PasteContext(waitBudget: waitBudget, pureRustWebP: pureRustWebP) { frontmost() }
         let promise = PromisedFormats(
             original: original, copied: type, optimized: optimized ?? FakeConverter.image(type, .balanced),
             opaque: opaque, quality: .balanced, metadata: metadata, engine: engine, context: context
@@ -247,6 +251,22 @@ final class Frontmost: Sendable {
             let item = try item(nsPasteboard)
 
             #expect(item.data(forType: .png) == FakeConverter.image(.png, .lossless))
+        }
+    }
+
+    /// "Pure-Rust WebP encoder" (#185) reaches every conversion, on or off.
+    @Test(arguments: [true, false])
+    func thePureRustWebPSettingReachesTheConversions(pureRustWebP: Bool) async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.figma)
+            let engine = FakeConverter()
+            let (promise, _) = await copyAndWrite(
+                Fixture.compressible, type: .png, engine: engine, pureRustWebP: pureRustWebP, to: nsPasteboard
+            )
+            await promise.prepared()
+
+            #expect(!engine.recordedPureRustWebP.isEmpty)
+            #expect(engine.recordedPureRustWebP.allSatisfy { $0 == pureRustWebP })
         }
     }
 
@@ -440,7 +460,7 @@ final class Frontmost: Sendable {
             let optimized = Data(pngSignature) + Data("second".utf8)
             let promise = PromisedFormats(
                 original: Fixture.compressible, copied: .png, optimized: optimized, opaque: true, quality: .balanced,
-                metadata: MetadataPolicy(), engine: FakeConverter(delay: .seconds(3)), context: PasteContext { nil }
+                metadata: MetadataPolicy(), engine: FakeConverter(delay: .seconds(3)), context: PasteContext(pureRustWebP: false) { nil }
             )
             let changeCount = nsPasteboard.changeCount
             let write = Task { await pasteboard.replaceImage(optimized, type: .png, promising: promise, ifChangeCountIs: changeCount) }
@@ -474,7 +494,7 @@ final class Frontmost: Sendable {
                 racer.clearContents()
                 racer.setString("copied meanwhile", forType: .string)
             }
-            let context = PasteContext { nil }
+            let context = PasteContext(pureRustWebP: false) { nil }
             let promise = PromisedFormats(
                 original: Fixture.compressible, copied: .png, optimized: FakeConverter.image(.png, .balanced),
                 opaque: true, quality: .balanced, metadata: MetadataPolicy(), engine: FakeConverter(), context: context

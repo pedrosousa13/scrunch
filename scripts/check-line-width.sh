@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fails when a line that this branch adds is longer than 100 characters and is prose: a // comment
 # line in a .swift or .rs file, a # comment line in a .sh file, or a line in a .md file (#56).
+# ACKNOWLEDGEMENTS.md is not checked: scripts/acknowledgements.sh writes it (#185).
 # Code lines, such as a Rust #[...] attribute or a Swift #if, are not checked. Third-party code
 # copied into vendor/ keeps its own style and is not checked.
 #
@@ -36,7 +37,7 @@ cd "$(git rev-parse --show-toplevel)"
 added_lines() {
   git -c core.quotePath=false diff --no-ext-diff --no-color -M --src-prefix=a/ \
     --dst-prefix=b/ -U0 --diff-filter=AMR "$merge_base" -- \
-    '*.swift' '*.rs' '*.sh' '*.md' ':!vendor/' |
+    '*.swift' '*.rs' '*.sh' '*.md' ':(exclude)ACKNOWLEDGEMENTS.md' ':!vendor/' |
     perl -ne '
       BEGIN { %esc = (a => "\a", b => "\b", t => "\t", n => "\n", v => "\013", f => "\f",
                       r => "\r", "\"" => "\"", "\\" => "\\") }

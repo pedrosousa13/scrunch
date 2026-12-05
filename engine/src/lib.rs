@@ -122,6 +122,12 @@ pub struct OptimizeOptions {
     /// Advanced setting of that name, off by default. [`optimize_fast`] takes it as an argument.
     /// No default in the bindings, so every Swift caller passes the setting.
     pub pure_rust_png: bool,
+    /// Encodes lossy WebP with zenwebp, a pure-Rust encoder, instead of libwebp (#185): the
+    /// "Pure-Rust WebP encoder" Advanced setting, off by default. Lossless WebP stays with
+    /// libwebp either way: zenwebp missed the time bar there. Only [`convert()`] reads it, so
+    /// the Swift conversion path passes the setting and `optimize` callers pass false. It has
+    /// no UniFFI default, so every Swift caller names it.
+    pub pure_rust_webp: bool,
 }
 
 impl Default for OptimizeOptions {
@@ -132,6 +138,7 @@ impl Default for OptimizeOptions {
             metadata: MetadataPolicy::default(),
             shrink_hdr: true,
             pure_rust_png: false,
+            pure_rust_webp: false,
         }
     }
 }

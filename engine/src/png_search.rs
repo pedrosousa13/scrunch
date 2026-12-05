@@ -822,6 +822,7 @@ mod tests {
                 metadata: Default::default(),
                 shrink_hdr: true,
                 pure_rust_png: false,
+                pure_rust_webp: false,
             },
         )
         .unwrap();
@@ -843,6 +844,7 @@ mod tests {
                 metadata: Default::default(),
                 shrink_hdr: true,
                 pure_rust_png: false,
+                pure_rust_webp: false,
             },
         )
         .unwrap();

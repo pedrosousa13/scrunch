@@ -34,7 +34,8 @@ import Testing
 
         _ = try await engine.optimizeFast(Fixture.compressible, metadata: ScrunchCore.MetadataPolicy(), pureRustPNG: pureRustPNG)
         _ = try await engine.convert(
-            Fixture.photoJPEG, to: .png, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), pureRustPNG: pureRustPNG
+            Fixture.photoJPEG, to: .png, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), pureRustPNG: pureRustPNG,
+            pureRustWebP: false
         )
 
         #expect(helper.seen == [pureRustPNG, pureRustPNG])
@@ -66,7 +67,7 @@ private final class RecordsPureRustPNG: NSObject, DecoderXPC, @unchecked Sendabl
     }
     func convert(
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        pureRustWebP: Bool, reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         record(pureRustPNG)
         reply(Data([0x89, 0x50, 0x4E, 0x47]), nil)

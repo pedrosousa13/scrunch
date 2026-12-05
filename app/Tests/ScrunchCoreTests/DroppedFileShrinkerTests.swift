@@ -979,9 +979,12 @@ private final class RecordingEngine: Engine, Sendable {
     }
 
     func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
+        pureRustWebP: Bool
     ) async throws(EngineFailure) -> Data {
-        try await engine.convert(image, to: format, quality: quality, metadata: metadata, pureRustPNG: pureRustPNG)
+        try await engine.convert(
+            image, to: format, quality: quality, metadata: metadata, pureRustPNG: pureRustPNG, pureRustWebP: pureRustWebP
+        )
     }
 
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
