@@ -5,12 +5,14 @@
 #     in scripts/acknowledgements/. It runs offline and reads only the crate sources in Cargo.lock.
 #   - C and C++ libraries: their license files, copied from the pinned submodules and crates.
 #   - Sparkle (#4): its license file, from the Swift package at the revision pinned in
-#     app/project.yml, which xcodebuild resolves into build/SourcePackages. The script checks the
-#     checkout is that commit and the commit of the tag named in the `# version:` line above it
-#     (#27), and prints that version.
+#     app/project.yml, which xcodebuild resolves into SourcePackages under the build root. The
+#     script checks the checkout is that commit and the commit of the tag named in the
+#     `# version:` line above it (#27), and prints that version.
 # Run it again after any dependency or submodule change.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/build-dir.sh
+build_root_mark
 
 if ! command -v cargo-about >/dev/null; then
   echo "cargo-about is missing. Install it with: cargo install cargo-about --version 0.9.3 --locked --features cli" >&2
@@ -74,8 +76,8 @@ sparkle_version="$(sed -nE 's/^[[:space:]]*#[[:space:]]*version:[[:space:]]*([^[
 [[ -n "$sparkle_version" ]] || { echo "no Sparkle '# version:' line in app/project.yml" >&2; exit 1; }
 (cd app && xcodegen generate --quiet)
 xcodebuild -resolvePackageDependencies -project app/Scrunch.xcodeproj \
-  -clonedSourcePackagesDirPath build/SourcePackages >/dev/null
-sparkle=build/SourcePackages/checkouts/Sparkle
+  -clonedSourcePackagesDirPath "$SCRUNCH_BUILD_ROOT/SourcePackages" >/dev/null
+sparkle="$SCRUNCH_BUILD_ROOT/SourcePackages/checkouts/Sparkle"
 resolved="$(git -C "$sparkle" rev-parse HEAD)"
 [[ "$resolved" == "$sparkle_revision" ]] \
   || { echo "Sparkle resolved to commit $resolved, not the revision $sparkle_revision in app/project.yml" >&2; exit 1; }

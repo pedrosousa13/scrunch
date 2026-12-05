@@ -17,6 +17,9 @@
 # GitHub, and the step fails, saying so, when it cannot.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit
+# Build output goes under $SCRUNCH_BUILD_ROOT, outside the checkout (#195).
+source scripts/build-dir.sh
+build_root_mark
 
 if ! command -v cargo-deny >/dev/null; then
   echo "cargo-deny is missing. Install it with: cargo install cargo-deny --locked" >&2
@@ -51,11 +54,12 @@ while IFS= read -r suite; do
   skip_timing+=("-skip-testing:ScrunchIntegrationTests/$suite")
   only_timing+=("-only-testing:ScrunchIntegrationTests/$suite")
 done < <(git ls-files -z 'app/IntegrationTests/*.swift' | xargs -0 grep -ohE '^(@[^ ]+ )*struct [A-Za-z0-9_]+TimingTests' | awk '{print $NF}')
-app=build/DerivedData/Build/Products/Debug/Scrunch.app
+build="$SCRUNCH_BUILD_ROOT"
+app="$build/DerivedData/Build/Products/Debug/Scrunch.app"
 
 app_build() {
   (cd app && xcodegen generate --quiet) &&
-    xcodebuild "${project[@]}" -derivedDataPath build/DerivedData -quiet build
+    xcodebuild "${project[@]}" -derivedDataPath "$build/DerivedData" -quiet build
 }
 
 # A separate build: building for testing adds test-only entitlements, such as read access to
@@ -63,9 +67,9 @@ app_build() {
 # The run writes a result bundle; on a failure, the failing tests and their messages are
 # printed from it, as -quiet lists failing Swift Testing tests as blank lines.
 integration_tests() {
-  local bundle=build/IntegrationTests.xcresult status=0
+  local bundle="$build/IntegrationTests.xcresult" status=0
   rm -rf "$bundle"
-  xcodebuild "${project[@]}" -derivedDataPath build/DerivedDataTests -quiet test \
+  xcodebuild "${project[@]}" -derivedDataPath "$build/DerivedDataTests" -quiet test \
     -resultBundlePath "$bundle" ${skip_timing[@]+"${skip_timing[@]}"} || status=$?
   if ((status != 0)); then scripts/xcresult-failures.sh "$bundle"; fi
   return "$status"
@@ -143,8 +147,8 @@ timing() {
   local log status=0 line integration_timing="true"
   # With no timing suite, -only-testing would select nothing and xcodebuild would run them all.
   if ((${#only_timing[@]})); then
-    local bundle=build/IntegrationTimingTests.xcresult
-    integration_timing="rm -rf $bundle; xcodebuild ${project[*]} -derivedDataPath build/DerivedDataTests -quiet test"
+    local bundle="$build/IntegrationTimingTests.xcresult"
+    integration_timing="rm -rf $bundle; xcodebuild ${project[*]} -derivedDataPath $build/DerivedDataTests -quiet test"
     integration_timing+=" -resultBundlePath $bundle ${only_timing[*]}"
     integration_timing+=" || { status=\$?; scripts/xcresult-failures.sh $bundle; exit \$status; }"
   fi
@@ -163,6 +167,8 @@ step "Release script (cask rendering, the appcast check, preconditions, what get
 step "Entitlements check (fake apps: the app's allowlist, network only in Sparkle's downloader, signed mode)" scripts/test-check-entitlements.sh
 step "Timing step scripts (load gate, retry, summary and Rust test names)" scripts/test-timing-step.sh
 step "CI wait script (waits for the run of the pushed head, not the latest run)" scripts/test-wait-for-ci.sh
+step "Build root helper (one root per checkout, outside it; SCRUNCH_BUILD_ROOT wins)" scripts/test-build-dir.sh
+step "Build root cleanup (this checkout's root; --merged deletes gone and merged checkouts' roots)" scripts/test-clean-build.sh
 step "Engine build lock (concurrent runs wait and reuse; stale locks are taken over)" scripts/test-engine-lock.sh
 step "Temp glob delete hook (rm with a glob in /tmp or \$TMPDIR is blocked, outside a scratchpad)" scripts/test-block-tmp-glob-rm.sh
 step "Line width check (long comment and doc lines a branch adds fail; code, URLs, tables and fenced code pass)" scripts/test-check-line-width.sh
@@ -196,3 +202,4 @@ if ((failed)); then
   exit 1
 fi
 echo "All tests passed."
+echo "Debug app: $app"

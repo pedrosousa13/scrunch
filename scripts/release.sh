@@ -23,9 +23,10 @@
 # SPARKLE_PUBLIC_ED_KEY in app/project.yml. Every Sparkle call goes through
 # scripts/release/sparkle.sh, which is given that account. Key backup, loss and rotation:
 # docs/security/sparkle-key.md.
-# Everything is written under build/release.
+# Everything is written under $SCRUNCH_BUILD_ROOT/release, outside the checkout (#195).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/build-dir.sh
 
 repo=pedrosousa13/scrunch
 tap=pedrosousa13/homebrew-tap
@@ -94,7 +95,7 @@ done
 # nothing, so a release without it could never update.
 public_ed_key="$(sed -nE 's/^[[:space:]]*SPARKLE_PUBLIC_ED_KEY:[[:space:]]*"?([^"]*)"?[[:space:]]*$/\1/p' app/project.yml)"
 if [[ -z "$public_ed_key" ]]; then
-  die "no Sparkle public key: SPARKLE_PUBLIC_ED_KEY in app/project.yml is empty. It is the public half of the key in the login keychain under account $sparkle_account; outside the Bash sandbox, print it with Sparkle's generate_keys --account $sparkle_account -p, put it back in SPARKLE_PUBLIC_ED_KEY and commit. Never run generate_keys without -p: that makes a new key. generate_keys is in build/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin after any app build; see docs/security/sparkle-key.md."
+  die "no Sparkle public key: SPARKLE_PUBLIC_ED_KEY in app/project.yml is empty. It is the public half of the key in the login keychain under account $sparkle_account; outside the Bash sandbox, print it with Sparkle's generate_keys --account $sparkle_account -p, put it back in SPARKLE_PUBLIC_ED_KEY and commit. Never run generate_keys without -p: that makes a new key. generate_keys is in DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin under the build root ($SCRUNCH_BUILD_ROOT) after any app build; see docs/security/sparkle-key.md."
 fi
 [[ "$public_ed_key" =~ ^[A-Za-z0-9+/]{43}=$ ]] \
   || die "SPARKLE_PUBLIC_ED_KEY $public_ed_key in app/project.yml is not an EdDSA public key (44 base64 characters, as generate_keys prints it)"
@@ -138,7 +139,8 @@ fi
 
 # --- Build ---
 
-out=build/release
+build_root_mark
+out="$SCRUNCH_BUILD_ROOT/release"
 app="$out/Scrunch.app"
 dmg="$out/Scrunch-$version.dmg"
 rm -rf "$out"

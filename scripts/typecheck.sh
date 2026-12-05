@@ -6,6 +6,9 @@
 # private, and their doc links would otherwise go unchecked.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Cargo builds into $CARGO_TARGET_DIR, outside the checkout (#195).
+source scripts/build-dir.sh
+build_root_mark
 
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings

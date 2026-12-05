@@ -5,11 +5,12 @@
 # them, with a throwaway key made in a temporary folder. It never reads or writes the login
 # keychain. The app holds the public half of the real key; Sparkle checks with it the same way.
 # Usage: test-update-signature.sh [Sparkle bin folder]
-#   Defaults to the tools of the last app build, in build/DerivedData.
+#   Defaults to the tools of the last app build, in DerivedData under the build root.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+source scripts/build-dir.sh
 
-bin="${1:-build/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin}"
+bin="${1:-$SCRUNCH_BUILD_ROOT/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin}"
 sign_update="$bin/sign_update"
 if [[ ! -x "$sign_update" ]]; then
   echo "test-update-signature.sh: $sign_update is missing; build the app first" >&2
