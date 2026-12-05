@@ -28,9 +28,15 @@ extension ClipboardOptimizer {
 }
 
 extension DroppedFileShrinker {
-    /// `enqueue` with "Shrink HDR images" on.
+    /// `enqueue` with "Shrink HDR images" on, writing in place.
     @discardableResult
     func enqueue(_ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy) -> Task<Result, Never> {
         enqueue(urls, quality: quality, metadata: metadata, shrinkHDR: true)
+    }
+
+    /// `enqueue` writing in place, the default "Save shrunk files" (#109).
+    @discardableResult
+    func enqueue(_ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool) -> Task<Result, Never> {
+        enqueue(urls, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, destination: .inPlace)
     }
 }

@@ -21,6 +21,7 @@ public final class DroppedFileShrinker: Sendable {
 
     private let engine: any Engine
     private let backups: BackupStore
+    private let access: any BackupFileAccess
     private let history: HistoryStore?
     private let write: @Sendable (Data, URL) throws -> Void
     /// The last drop's run, which each new drop waits for; and every drop queued or running,
@@ -35,12 +36,15 @@ public final class DroppedFileShrinker: Sendable {
     ///     sandboxed decoder helper.
     ///   - history: when set, records each file that shrank, with its backup.
     ///   - write: writes the shrunk bytes over the file, in place; `writeInPlace` in the app.
+    ///   - access: resolves the bookmark of the output folder (#109) and holds access to it.
     public init(
         engine: any Engine, backups: BackupStore, history: HistoryStore? = nil,
-        write: @escaping @Sendable (Data, URL) throws -> Void = DroppedFileShrinker.writeInPlace
+        write: @escaping @Sendable (Data, URL) throws -> Void = DroppedFileShrinker.writeInPlace,
+        access: any BackupFileAccess = SecurityScopedFileAccess()
     ) {
         self.engine = engine
         self.backups = backups
+        self.access = access
         self.history = history
         self.write = write
     }
@@ -54,12 +58,33 @@ public final class DroppedFileShrinker: Sendable {
         try handle.write(contentsOf: data)
     }
 
+    /// Writes `data` as a new file named `name` in `folder` (#109), and returns it. When the name
+    /// is taken, " 2", " 3" and so on go before the extension; nothing is overwritten.
+    public static func writeNew(_ data: Data, named name: String, in folder: URL) throws -> URL {
+        let stem = (name as NSString).deletingPathExtension
+        let suffix = (name as NSString).pathExtension
+        for number in 1...10_000 {
+            let base = number == 1 ? stem : "\(stem) \(number)"
+            let file = folder.appending(path: suffix.isEmpty ? base : "\(base).\(suffix)", directoryHint: .notDirectory)
+            do {
+                try data.write(to: file, options: .withoutOverwriting)
+                return file
+            } catch where FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {
+                continue
+            }
+        }
+        throw CocoaError(.fileWriteFileExists)
+    }
+
     /// Adds a drop to the end of the queue and returns at once. Its run starts once every earlier
     /// drop's run has ended; it never cancels one. With `shrinkHDR` off ("Shrink HDR images",
-    /// #171), an HDR image is not written, as before #171.
+    /// #171), an HDR image is not written, as before #171. `destination` is where each shrunk
+    /// file goes (#109): when its folder cannot be found, every file is skipped, and nothing is
+    /// written in place instead.
     @discardableResult
     public func enqueue(
-        _ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool
+        _ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool,
+        destination: ShrunkFileDestination
     ) -> Task<Result, Never> {
         queue.withLock { queue in
             let (previous, number) = (queue.last, queue.next)
@@ -68,7 +93,9 @@ public final class DroppedFileShrinker: Sendable {
                 await previous?.value
                 defer { _ = self.queue.withLock { $0.runs.removeValue(forKey: number) } }
                 guard !Task.isCancelled else { return Result(outcome: .cancelled, userFileRuns: []) }
-                return await self.run(urls, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR)
+                return await self.run(
+                    urls, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, destination: destination
+                )
             }
             queue.runs[number] = run
             queue.last = Task { _ = await run.value }
@@ -84,18 +111,51 @@ public final class DroppedFileShrinker: Sendable {
         writing.withLock { _ in queue.withLock { $0.runs.values }.forEach { $0.cancel() } }
     }
 
-    private func run(_ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool) async -> Result {
+    private func run(
+        _ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool,
+        destination: ShrunkFileDestination
+    ) async -> Result {
+        var folder: URL?
+        if case let .folder(bookmark) = destination {
+            guard let resolved = access.resolve(bookmark), exists(folder: resolved) else {
+                return Result(outcome: .skipped(.outputFolderNotFound), userFileRuns: [])
+            }
+            folder = resolved
+        }
         let runID = HistoryStore.RunID()
         defer { history?.endRunLater(runID) }
         var runs: [HistoryStore.UserFileRun] = []
         let outcome = await CopiedFile.shrinkEach(urls) { index, data, type in
             let (outcome, run) = await shrink(
-                urls[index], data, type, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, run: runID
+                urls[index], data, type, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, into: folder, run: runID
             )
             if let run { runs.append(run) }
             return outcome
         }
         return Result(outcome: outcome, userFileRuns: runs)
+    }
+
+    private func exists(folder: URL) -> Bool {
+        access.withAccess(to: folder) {
+            var isFolder: ObjCBool = false
+            return FileManager.default.fileExists(atPath: folder.path(percentEncoded: false), isDirectory: &isFolder)
+                && isFolder.boolValue
+        }
+    }
+
+    /// Writes `best` for `file`: over it after a backup, or, with a `folder`, as a new file there,
+    /// recorded so Restore deletes it. Returns the backup.
+    private func place(_ best: Data, for file: URL, into folder: URL?) throws -> BackupStore.ID {
+        guard let folder else { return try backups.backUp(file) { try write(best, $0) } }
+        return try access.withAccess(to: folder) {
+            let copy = try Self.writeNew(best, named: file.lastPathComponent, in: folder)
+            do {
+                return try backups.recordCopy(copy)
+            } catch {
+                try? FileManager.default.removeItem(at: copy)
+                throw error
+            }
+        }
     }
 
     /// Shrinks one file in the two tiers a copied file gets (`ShrinkTiers`). The smallest result
@@ -104,7 +164,7 @@ public final class DroppedFileShrinker: Sendable {
     /// stays HDR is (#171).
     private func shrink(
         _ file: URL, _ input: Data, _ type: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
-        shrinkHDR: Bool, run runID: HistoryStore.RunID
+        shrinkHDR: Bool, into folder: URL?, run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
         var best: Data?
         if ShrinkTiers.runsFast(type, metadata: metadata),
@@ -138,7 +198,7 @@ public final class DroppedFileShrinker: Sendable {
         }
         let written = writing.withLock { _ -> Swift.Result<BackupStore.ID, any Error>? in
             guard !Task.isCancelled else { return nil }
-            return Swift.Result { try backups.backUp(file) { try write(best, $0) } }
+            return Swift.Result { try place(best, for: file, into: folder) }
         }
         let backup: BackupStore.ID
         switch written {

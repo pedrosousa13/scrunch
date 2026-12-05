@@ -122,6 +122,29 @@ public final class BackupStore: Sendable {
         return id
     }
 
+    /// Records `copy`, a new file Scrunch wrote in the output folder (#109), as Scrunch left it:
+    /// a bookmark to it and no original, since the original file was not touched. Restore of
+    /// this backup deletes the copy. Call with access to `copy`. The returned backup is pending
+    /// until History claims it.
+    @discardableResult
+    public func recordCopy(_ copy: URL) throws -> ID {
+        let id = UUID()
+        pending.withLock { _ = $0.insert(id) }
+        do {
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+            )
+            guard mkdir(folder(id).path(percentEncoded: false), 0o700) == 0 else { throw Failure.couldNotWrite }
+            try access.bookmark(for: copy).write(to: bookmarkFile(id), options: .withoutOverwriting)
+            if let fingerprint = Self.fingerprint(of: copy) { try fingerprint.write(to: fingerprintFile(id)) }
+            try Data().write(to: copyMarkerFile(id), options: .withoutOverwriting)
+        } catch {
+            delete(id)
+            throw Failure.couldNotWrite
+        }
+        return id
+    }
+
     /// Saves the bytes of `file` and a bookmark to it. Returns once both are on disk; on a throw,
     /// nothing is saved. The bytes are a clone of the file where the disk can clone (APFS), so a
     /// large file costs almost nothing to back up. A symbolic link backs up the file it points to.
@@ -210,6 +233,8 @@ public final class BackupStore: Sendable {
     private func originalFile(_ id: ID) -> URL { folder(id).appending(path: "original") }
     private func bookmarkFile(_ id: ID) -> URL { folder(id).appending(path: "bookmark") }
     private func fingerprintFile(_ id: ID) -> URL { folder(id).appending(path: "fingerprint") }
+    /// Present when the backup is of a new file in the output folder (#109), with no original.
+    private func copyMarkerFile(_ id: ID) -> URL { folder(id).appending(path: "copy") }
 
     /// The file's size and modification date, to the nanosecond; nil when it cannot be read.
     private static func fingerprint(of file: URL) -> Data? {

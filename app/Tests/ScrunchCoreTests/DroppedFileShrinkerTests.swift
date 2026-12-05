@@ -395,6 +395,42 @@ import Testing
         }
     }
 
+    // MARK: Save shrunk files in a folder you choose (#109)
+
+    /// A folder named `name` in `folder`, and the bookmark Settings keeps for it.
+    private func outputFolder(_ name: String, in folder: URL) throws -> (URL, ShrunkFileDestination) {
+        let output = folder.appending(path: name, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+        return (output, .folder(bookmark: try SecurityScopedFileAccess().bookmark(for: output)))
+    }
+
+    private func drop(_ urls: [URL], on shrinker: DroppedFileShrinker, to destination: ShrunkFileDestination) async -> DroppedFileShrinker.Result {
+        await shrinker.enqueue(urls, quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, destination: destination).value
+    }
+
+    @Test func aFolderGetsTheShrunkFileUnderItsNameAndTheOriginalStays() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let (output, destination) = try outputFolder("Out", in: folder)
+
+            let result = await drop([file], on: setup.shrinker(), to: destination)
+
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+            let written = try Data(contentsOf: output.appending(path: "Photo.png"))
+            #expect(written.count < Fixture.compressible.count)
+            #expect(written.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+            #expect(folders(in: output) == ["Photo.png"])
+            guard case let .replaced(_, afterSize, entry, _) = result.outcome else {
+                Issue.record("expected replaced, got \(result.outcome)")
+                return
+            }
+            #expect(afterSize == written.count)
+            #expect(entry != nil)
+            #expect(result.userFileRuns.count == 1)
+        }
+    }
+
     @Test func fiftyFilesAllRunWithNoCap() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)
