@@ -9,8 +9,8 @@ import Foundation
     /// `Bool` is true when the image has a pixel that is not fully opaque (never for a JPEG).
     /// `quality` is a `QualityPreset` raw value. The search stops after `budgetMilliseconds`, at
     /// most `DecoderHelper.optimizerBudget`, from when the request reaches the helper: a wait for
-    /// a cancelled search to end comes off it (#42). With `DecoderHelper.noBudget` (any negative
-    /// value) it has no time limit and runs to its end (#172). `removeLocation` and
+    /// a cancelled search to end comes off it (#42). With `DecoderHelper.noBudget` it has no time
+    /// limit and runs to its end (#172); any other negative value is no time. `removeLocation` and
     /// `keepOtherMetadata` are the two halves of a `MetadataPolicy`, here and in `optimizeFast`
     /// and `convert`. `id` names the request for `cancelOptimize`; send a new one with each
     /// request.
@@ -90,7 +90,8 @@ public enum DecoderHelper {
     /// about 0.7 s instead of 2 s on noise (#10).
     public static let lastStepMargin: Duration = .seconds(4)
     /// The `budgetMilliseconds` of an `optimize` request with no time limit: the full search
-    /// runs to its end, however long it takes (#172). Any negative value means the same.
+    /// runs to its end, however long it takes (#172). Only this value means it: any other
+    /// negative value is no time, so the engine searches nothing.
     public static let noBudget = -1
     /// How long the app waits for a reply before it fails the request.
     public static let requestTimeout: Duration = optimizerBudget + lastStepMargin

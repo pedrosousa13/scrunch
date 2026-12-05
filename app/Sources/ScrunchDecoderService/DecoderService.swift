@@ -78,7 +78,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         // left the engine searches nothing, but still removes the metadata the policy removes.
         let waitedMilliseconds = Int(waited / .milliseconds(1))
         // With no budget the full search runs to its end (#172), under the search's hang guard.
-        let unlimited = budgetMilliseconds < 0
+        let unlimited = budgetMilliseconds == DecoderHelper.noBudget
         watched(for: unlimited ? searchWatchdog : watchdog) {
             do {
                 // Never more than the watchdog allows for.

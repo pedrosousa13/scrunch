@@ -18,9 +18,17 @@ import Testing
         _ image: Data, id: UUID = UUID(), quality: QualityPreset = .smallest,
         budget: Duration? = DecoderHelper.optimizerBudget, on service: DecoderService
     ) async -> (Data?, String?, String?) {
+        let budget = budget.map { Int($0 / .milliseconds(1)) } ?? DecoderHelper.noBudget
+        return await optimize(image, id: id, quality: quality, budgetMilliseconds: budget, on: service)
+    }
+
+    /// Runs `optimize` on `service` with `budgetMilliseconds` as sent over XPC. Returns its reply.
+    static func optimize(
+        _ image: Data, id: UUID = UUID(), quality: QualityPreset = .smallest, budgetMilliseconds budget: Int,
+        on service: DecoderService
+    ) async -> (Data?, String?, String?) {
         await withCheckedContinuation { done in
             DispatchQueue.global().async {
-                let budget = budget.map { Int($0 / .milliseconds(1)) } ?? DecoderHelper.noBudget
                 service.optimize(
                     image, id: id, quality: quality.rawValue, budgetMilliseconds: budget,
                     removeLocation: true, keepOtherMetadata: false
@@ -241,6 +249,17 @@ import Testing
         _ = await Self.optimize(image, budget: nil, on: Self.service(over: engine))
 
         #expect(engine.budget(of: image) == .some(nil))
+    }
+
+    /// Only `DecoderHelper.noBudget` means no time limit (#172). Any other negative budget is no
+    /// time: the engine searches nothing.
+    @Test func aNegativeBudgetOtherThanNoBudgetIsNoTime() async {
+        let engine = HeldEngine()
+        let image = Self.image("negative budget")
+
+        _ = await Self.optimize(image, budgetMilliseconds: DecoderHelper.noBudget - 1, on: Self.service(over: engine))
+
+        #expect(engine.budget(of: image) == .some(0))
     }
 
     /// The engine lets the first step of a kind end up to its slack past the budget (#40); the
