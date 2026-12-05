@@ -61,7 +61,7 @@ import Testing
             #expect(written.starts(with: [0x89, 0x50, 0x4E, 0x47]))
             #expect(inode(of: file) == before)
             #expect(backedUpAtWrite.withLock { $0 } == Fixture.compressible)
-            guard case let .replaced(beforeSize, afterSize, entry) = result.outcome else {
+            guard case let .replaced(beforeSize, afterSize, entry, _) = result.outcome else {
                 Issue.record("expected replaced, got \(result.outcome)")
                 return
             }
@@ -69,6 +69,29 @@ import Testing
             #expect(afterSize == written.count)
             #expect(entry != nil)
             #expect(result.userFileRuns.count == 1)
+        }
+    }
+
+    /// An HDR image that gets smaller and stays HDR (#171) is written over its file like any
+    /// other image, and recorded with its real sizes, HDR kept.
+    @Test func aSmallerHDRImageOverwritesTheFile() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("HDR.jpg", Fixture.photoJPEG)
+            let blanked = Data(repeating: 7, count: Fixture.photoJPEG.count)
+            let shrunk = Fixture.photoJPEG.prefix(Fixture.photoJPEG.count / 2)
+            let engine = HDRFileEngine(hdr: Fixture.photoJPEG, answer: .hdrShrunk(shrunk), fast: .hdrMetadataRemoved(blanked))
+
+            let result = await drop([file], on: setup.shrinker(engine: engine))
+            await setup.history.finishWrites()
+
+            #expect(try Data(contentsOf: file) == shrunk)
+            let entry = try #require(result.outcome.historyEntry, "expected an entry, got \(result.outcome)")
+            #expect(result.outcome == .replaced(before: Fixture.photoJPEG.count, after: shrunk.count, historyEntry: entry, hdrKept: true))
+            #expect(result.userFileRuns.count == 1)
+            let recorded = try #require(await setup.history.entry(entry))
+            #expect(recorded.hdr == .kept)
+            #expect(recorded.optimizedSize == shrunk.count)
         }
     }
 

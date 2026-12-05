@@ -18,6 +18,9 @@ public enum OptimizeOutcome: Equatable, Sendable {
     /// An HDR JPEG with the metadata the policy removes blanked where it was, every other byte
     /// as it was. An HDR JPEG with nothing to remove comes back as `unchanged(.hdr)`.
     case hdrMetadataRemoved(Data)
+    /// A smaller HDR JPEG that is still HDR: its primary image and gain map re-encoded and put
+    /// back together with their gain map settings (#171).
+    case hdrShrunk(Data)
     /// An HDR JPEG whose metadata, blanked where it was, took what makes it HDR with it: a gain
     /// map that could not be read, or gain map settings that had to be blanked. The same size,
     /// shown as SDR.

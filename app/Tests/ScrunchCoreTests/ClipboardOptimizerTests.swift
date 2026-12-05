@@ -760,6 +760,34 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         #expect(await history.optimizedData(of: entry) == blanked)
     }
 
+    /// A smaller HDR image from the final search (#171) replaces tier 1's blanked one, or the
+    /// original when every metadata is kept and tier 1 does not run. It is a shrink that stays
+    /// HDR: one History entry with the real sizes, marked HDR kept.
+    @Test(arguments: [MetadataPolicy(), MetadataPolicy(removeLocation: false, keepOther: true)])
+    func aSmallerHDRImageIsWrittenAndRecordedAsAShrinkThatKeptItsHDR(metadata: MetadataPolicy) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "scrunch-history-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let history = HistoryStore(directory: directory, limits: HistoryLimits(retention: .sevenDays, maximumSize: 500_000_000))
+        let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
+        var blanked = Fixture.photoJPEG
+        blanked[blanked.count - 3] ^= 0xFF
+        let shrunk = Fixture.photoJPEG.prefix(Fixture.photoJPEG.count / 2)
+        let engine = TwoTierEngine(fast: .hdrMetadataRemoved(blanked), final: .hdrShrunk(shrunk))
+
+        let outcome = await ClipboardOptimizer(
+            pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: metadata, history: history
+        ).run(quality: .balanced)
+
+        let id = try #require(outcome.historyEntry, "expected an entry, got \(outcome)")
+        #expect(outcome == .replaced(before: Fixture.photoJPEG.count, after: shrunk.count, historyEntry: id, hdrKept: true))
+        #expect(await pasteboard.writes.last == shrunk)
+        let entry = try #require(await history.entry(id))
+        #expect(entry.originalSize == Fixture.photoJPEG.count)
+        #expect(entry.optimizedSize == shrunk.count)
+        #expect(entry.hdr == .kept)
+        #expect(await history.optimizedData(of: entry) == shrunk)
+    }
+
     @Test(arguments: [true, false], [true, false])
     func anHDRRunRecordsNothingWithHistoryOff(lost: Bool, inFastTier: Bool) async {
         let directory = FileManager.default.temporaryDirectory.appending(path: "scrunch-history-\(UUID().uuidString)")

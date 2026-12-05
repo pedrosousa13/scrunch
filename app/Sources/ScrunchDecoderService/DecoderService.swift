@@ -114,7 +114,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     /// Replies with the changed image and whether it has transparent pixels, or with why the
     /// image stays as it is (and `false`, as on errors: no image goes out). An HDR JPEG whose
-    /// metadata was blanked comes with both: the image and the `hdr` or `hdrFlattened` reason.
+    /// metadata was blanked comes with both: the image and the `hdr` or `hdrFlattened` reason. So
+    /// does a smaller HDR JPEG that is still HDR (#171), with `hdr`: its size tells it apart.
     private static func reply(_ result: OptimizeResult, _ reply: @Sendable (Data?, Bool, String?, String?) -> Void) {
         let reason = ScrunchDecoderProtocol.UnchangedReason(result.report.unchangedReason)
         if result.report.changed {

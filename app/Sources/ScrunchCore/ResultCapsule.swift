@@ -83,10 +83,10 @@ public enum ResultCapsule: Equatable, Sendable {
     /// Nil when the outcome shows no capsule.
     public init?(_ outcome: ClipboardOutcome) {
         switch outcome {
-        case let .replaced(before, after, _) where after == before:
+        case let .replaced(before, after, _, _) where after == before:
             // No size change to show; the status line says metadata was removed.
             return nil
-        case let .replaced(before, after, _):
+        case let .replaced(before, after, _, _):
             self = .shrunk(
                 before: FileSize.string(before), after: FileSize.string(after), change: FileSize.change(from: before, to: after)
             )

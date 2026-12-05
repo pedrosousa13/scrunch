@@ -4,9 +4,9 @@ extension ClipboardOutcome {
     /// The menu's status line for this outcome.
     public var summary: String {
         switch self {
-        case let .replaced(before, after, _) where after == before:
+        case let .replaced(before, after, _, _) where after == before:
             return "Metadata removed; same size"
-        case let .replaced(before, after, _):
+        case let .replaced(before, after, _, _):
             return "Shrunk \(FileSize.string(before)) → \(FileSize.string(after)) (\(FileSize.change(from: before, to: after)))"
         case let .filesReplaced(shrunk, files, before, after):
             return "Shrunk \(shrunk) of \(files) files; \(FileSize.string(before - after)) saved"

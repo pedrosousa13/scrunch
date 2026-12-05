@@ -94,26 +94,28 @@ public final class XPCEngine: Engine, @unchecked Sendable {
             helper.optimize(
                 image, id: id, quality: quality.rawValue, budgetMilliseconds: milliseconds,
                 removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther
-            ) { Self.finish(finish, $0, $1, $2, $3) }
+            ) { Self.finish(finish, input: image.count, $0, $1, $2, $3) }
         }
     }
 
     public func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
         try await call { helper, finish in
             helper.optimizeFast(image, removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther) {
-                Self.finish(finish, $0, $1, $2, $3)
+                Self.finish(finish, input: image.count, $0, $1, $2, $3)
             }
         }
     }
 
-    /// Finishes an `optimize` or `optimizeFast` request with the helper's reply.
+    /// Finishes an `optimize` or `optimizeFast` request with the helper's reply. An HDR image
+    /// with only its metadata blanked keeps the `input` size; one the final tier re-encoded
+    /// (#171) comes back smaller, so its size tells the two apart.
     private static func finish(
-        _ finish: Finish<OptimizeOutcome>, _ data: Data?, _ transparent: Bool, _ reason: String?, _ error: String?
+        _ finish: Finish<OptimizeOutcome>, input: Int, _ data: Data?, _ transparent: Bool, _ reason: String?, _ error: String?
     ) {
         if let error {
             finish(.failure(.rejected(error)))
         } else if let data, reason == UnchangedReason.hdr.rawValue {
-            finish(.success(.hdrMetadataRemoved(data)))
+            finish(.success(data.count < input ? .hdrShrunk(data) : .hdrMetadataRemoved(data)))
         } else if let data, reason == UnchangedReason.hdrFlattened.rawValue {
             finish(.success(.hdrFlattened(data)))
         } else if let data {

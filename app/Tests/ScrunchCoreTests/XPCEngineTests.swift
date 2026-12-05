@@ -259,6 +259,19 @@ extension XPCEngineTests {
         #expect(kept == .unchanged(.hdr))
     }
 
+    /// A gain map JPEG the final tier can split and rebuild comes back smaller and still HDR
+    /// (#171), told apart from an image whose metadata was only blanked at the same size.
+    @Test(arguments: [Fixture.isoGainMapJPEG, Fixture.appleGainMapJPEG])
+    func anHDRPhotoThatShrinksComesBackSmallerAndStillHDR(input: Data) async throws {
+        let outcome = try await InProcessHelper().engine().optimize(input, quality: .balanced, metadata: MetadataPolicy())
+
+        guard case let .hdrShrunk(shrunk) = outcome else {
+            Issue.record("expected a smaller HDR image, got \(outcome)")
+            return
+        }
+        #expect(shrunk.count < input.count)
+    }
+
     /// A GPS position inside the gain map's settings, in a layout that is not blanked on its
     /// own, takes the settings with it: the helper says the image is no longer HDR.
     @Test func anHDRPhotoThatLosesItsGainMapSettingsSaysSo() async throws {

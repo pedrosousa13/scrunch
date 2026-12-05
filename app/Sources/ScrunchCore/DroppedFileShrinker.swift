@@ -82,7 +82,8 @@ public final class DroppedFileShrinker: Sendable {
 
     /// Shrinks one file in the two tiers a copied file gets (`ShrinkTiers`). The smallest result
     /// smaller than the original is written, once. An HDR image whose only change is blanked
-    /// metadata is not written, as over several copied files (#73).
+    /// metadata is not written, as over several copied files (#73); one that gets smaller and
+    /// stays HDR is (#171).
     private func shrink(
         _ file: URL, _ input: Data, _ type: ImageType, start: Duration, quality: QualityPreset, metadata: MetadataPolicy,
         run runID: HistoryStore.RunID
@@ -101,13 +102,20 @@ public final class DroppedFileShrinker: Sendable {
                 try await engine.optimize(input, quality: quality, metadata: metadata, budget: left)
             }
         }
-        if case let .changed(optimized, _) = final, optimized.count < (best?.count ?? input.count) { best = optimized }
+        var hdrKept = false
+        switch final {
+        case let .changed(optimized, _) where optimized.count < (best?.count ?? input.count): best = optimized
+        case let .hdrShrunk(optimized) where optimized.count < (best?.count ?? input.count):
+            best = optimized
+            hdrKept = true
+        default: break
+        }
         guard let best else {
             switch final {
             case .cancelled: return (.cancelled, nil)
             case let .failed(reason): return (.failed(reason: reason), nil)
             case let .unchanged(reason): return (.unchanged(size: input.count, reason: reason), nil)
-            case .hdrMetadataRemoved, .hdrFlattened: return (.unchanged(size: input.count, reason: .hdr), nil)
+            case .hdrMetadataRemoved, .hdrShrunk, .hdrFlattened: return (.unchanged(size: input.count, reason: .hdr), nil)
             case .changed: return (.unchanged(size: input.count, reason: .alreadyOptimal), nil)
             }
         }
@@ -118,8 +126,12 @@ public final class DroppedFileShrinker: Sendable {
             return (.failed(reason: "could not write the file"), nil)
         }
         let entry = history?.recordLater(
-            original: input, originalType: type, optimized: best, optimizedType: type, preset: quality, backup: backup, run: runID
+            original: input, originalType: type, optimized: best, optimizedType: type, preset: quality, hdr: hdrKept ? .kept : nil,
+            backup: backup, run: runID
         )
-        return (.replaced(before: input.count, after: best.count, historyEntry: entry), HistoryStore.UserFileRun(backup: backup, originalType: type))
+        return (
+            .replaced(before: input.count, after: best.count, historyEntry: entry, hdrKept: hdrKept),
+            HistoryStore.UserFileRun(backup: backup, originalType: type)
+        )
     }
 }
