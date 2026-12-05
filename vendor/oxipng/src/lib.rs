@@ -30,7 +30,7 @@ pub use crate::{
     error::PngError,
     filters::{FilterStrategy, RowFilter},
     headers::StripChunks,
-    options::{InFile, Options, OutFile},
+    options::{InFile, Options, OutFile, StopToken},
 };
 use crate::{
     evaluate::{Candidate, Evaluator},
@@ -145,7 +145,7 @@ impl RawImage {
             .collect();
         preprocess_chunks(&mut aux_chunks, &mut opts);
 
-        let deadline = Arc::new(Deadline::new(opts.timeout));
+        let deadline = Arc::new(Deadline::new(opts.timeout, opts.stop.clone()));
         let Some(result) = optimize_raw(self.png.clone(), &opts, deadline, None) else {
             return Err(PngError::new("Failed to optimize input data"));
         };
@@ -169,7 +169,7 @@ pub fn optimize(input: &InFile, output: &OutFile, opts: &Options) -> Optimizatio
     // Read in the file and try to decode as PNG.
     info!("Processing: {input}");
 
-    let deadline = Arc::new(Deadline::new(opts.timeout));
+    let deadline = Arc::new(Deadline::new(opts.timeout, opts.stop.clone()));
 
     let in_data = match *input {
         InFile::Path(ref input_path) => PngData::read_file(input_path)?,
@@ -287,7 +287,7 @@ pub fn optimize_from_memory(data: &[u8], opts: &Options) -> PngResult<Vec<u8>> {
     // Read in the file and try to decode as PNG.
     info!("Processing from memory");
 
-    let deadline = Arc::new(Deadline::new(opts.timeout));
+    let deadline = Arc::new(Deadline::new(opts.timeout, opts.stop.clone()));
 
     let original_size = data.len();
     let mut png = PngData::from_slice(data, opts)?;
@@ -393,12 +393,12 @@ fn optimize_raw(
     // 8 is a little slower but not noticeably when used only for reductions (o3 and higher)
     // 9 is not appreciably better than 8
     // 10 and higher are quite slow - good for filters but only good for reductions if matching the main zc level
-    let compression = match opts.deflater {
-        Deflater::Libdeflater { compression } if compression < 11 => 5.min(compression),
+    let compression = match opts.deflater.level() {
+        Some(compression) if compression < 11 => 5.min(compression),
         _ if opts.filters.len() <= 4 => 7,
         _ => 8,
     };
-    let eval_deflater = Deflater::Libdeflater { compression };
+    let eval_deflater = opts.deflater.at_level(compression);
     // If only one or two filters are given, use them for evaluations
     let eval_filters = if opts.filters.len() <= 2 {
         opts.filters.clone()
@@ -477,7 +477,7 @@ fn perform_trials(
         if !filters.is_empty() {
             trace!("Evaluating {} filters", filters.len());
             let eval = Evaluator::new(
-                deadline,
+                deadline.clone(),
                 filters,
                 eval_deflater,
                 opts.optimize_alpha,
@@ -499,7 +499,7 @@ fn perform_trials(
             // Compress with the main deflater
             debug!("Trying filter {} with {}", result.filter, opts.deflater);
             let (data, _) = image.filter_image(result.filter_used.clone(), opts.optimize_alpha);
-            match opts.deflater.deflate(&data, max_size) {
+            match opts.deflater.deflate_until(&data, max_size, deadline.stop()) {
                 Ok(idat_data) => {
                     result.estimated_output_size = result.image.estimated_output_size(&idat_data);
                     result.idat_data = Some(idat_data);
@@ -536,24 +536,36 @@ struct DeadlineImp {
 #[derive(Debug)]
 pub struct Deadline {
     imp: Option<DeadlineImp>,
+    stop: Option<StopToken>,
 }
 
 impl Deadline {
     #[must_use]
-    pub fn new(timeout: Option<Duration>) -> Self {
+    pub fn new(timeout: Option<Duration>, stop: Option<StopToken>) -> Self {
         Self {
             imp: timeout.map(|timeout| DeadlineImp {
                 start: Instant::now(),
                 timeout,
                 print_message: AtomicBool::new(true),
             }),
+            stop,
         }
     }
 
-    /// True if the timeout has passed, and no new work should be done.
+    /// The caller's stop token ([`Options::stop`]), for a deflater that can stop mid-compression.
+    #[must_use]
+    pub const fn stop(&self) -> Option<&StopToken> {
+        self.stop.as_ref()
+    }
+
+    /// True if the timeout has passed or the caller asked to stop, and no new work should be
+    /// done.
     ///
     /// If the verbose option is on, it also prints a timeout message once.
     pub fn passed(&self) -> bool {
+        if self.stop.as_ref().is_some_and(StopToken::should_stop) {
+            return true;
+        }
         if let Some(imp) = &self.imp {
             let elapsed = imp.start.elapsed();
             if elapsed > imp.timeout {
@@ -613,7 +625,7 @@ fn recompress_frames(
             let image = PngImage::new(ihdr, &frame.data)?;
             let (filtered, _) = image.filter_image(filter.clone(), opts.optimize_alpha);
             let max_size = Some(frame.data.len() - 1);
-            if let Ok(data) = opts.deflater.deflate(&filtered, max_size) {
+            if let Ok(data) = opts.deflater.deflate_until(&filtered, max_size, deadline.stop()) {
                 debug!(
                     "Recompressed fdAT #{:<2}: {} ({} bytes decrease)",
                     i,

@@ -26,7 +26,9 @@ libwebp-sys = "=0.14.4"
 # never calls it: csrc/mozjpeg_shim.c does. No unwinding: the shim handles errors with
 # setjmp/longjmp.
 mozjpeg-sys = { version = "2.2.3", default-features = false, features = ["with_simd"] }
-oxipng = { version = "10.2.1", default-features = false, features = ["parallel"] }
+# Patched (vendor/oxipng, #183) with zenflate, a pure-Rust deflate back end that writes the same
+# bytes as C libdeflate; Pure-Rust PNG compression (OptimizeOptions::pure_rust_png) selects it.
+oxipng = { version = "10.2.1", default-features = false, features = ["parallel", "zenflate"] }
 png = "0.18.1"
 # A thread pool of the fast tier's own, so the work of a final tier never delays it (#42).
 # oxipng and the other dependencies already use it.

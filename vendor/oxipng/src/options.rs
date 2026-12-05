@@ -1,6 +1,7 @@
 use std::{
     fmt,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
@@ -8,6 +9,33 @@ use indexmap::{IndexSet, indexset};
 use log::warn;
 
 use crate::{deflate::Deflater, filters::FilterStrategy, headers::StripChunks};
+
+/// Asks a running optimization to stop, from another thread (see [`Options::stop`]).
+#[derive(Clone)]
+pub struct StopToken(Arc<dyn enough::Stop>);
+
+impl StopToken {
+    pub fn new(stop: impl enough::Stop + 'static) -> Self {
+        Self(Arc::new(stop))
+    }
+
+    #[must_use]
+    pub fn should_stop(&self) -> bool {
+        self.0.should_stop()
+    }
+}
+
+impl enough::Stop for StopToken {
+    fn check(&self) -> Result<(), enough::StopReason> {
+        self.0.check()
+    }
+}
+
+impl fmt::Debug for StopToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("StopToken")
+    }
+}
 
 /// Write destination for [`optimize`][crate::optimize].
 /// You can use [`optimize_from_memory`](crate::optimize_from_memory) to avoid external I/O.
@@ -154,6 +182,12 @@ pub struct Options {
     ///
     /// Default: `None`
     pub timeout: Option<Duration>,
+    /// Stops the optimization once it says so, like a timeout that has passed: no new trial
+    /// starts. A deflater that can stop mid-compression (Zenflate) also stops the one running.
+    /// An optimization that stops returns what it found so far, or an error.
+    ///
+    /// Default: `None`
+    pub stop: Option<StopToken>,
     /// Maximum decompressed size of the input IDAT.
     /// If decompression would exceed this size, it will be rejected.
     ///
@@ -303,6 +337,7 @@ impl Default for Options {
             deflater: Deflater::Libdeflater { compression: 11 },
             fast_evaluation: true,
             timeout: None,
+            stop: None,
             max_decompressed_size: None,
         }
     }

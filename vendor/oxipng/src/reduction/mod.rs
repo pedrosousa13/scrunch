@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::{Deadline, Deflater, Options, evaluate::Evaluator, png::PngImage};
+use crate::{Deadline, Options, evaluate::Evaluator, png::PngImage};
 
 pub mod alpha;
 use crate::alpha::*;
@@ -23,16 +23,16 @@ pub(crate) fn perform_reductions(
 
     // Try to infer the optimization level from the settings
     // TODO: [v11] Store the level in the settings
-    let effort = match opts.deflater {
-        Deflater::Libdeflater { compression } => match compression {
+    let effort = opts
+        .deflater
+        .level()
+        .map_or(4, |compression| match compression {
             0..=9 => 0,
             10 => 1,
             11 if opts.filters.len() <= 4 => 2,
             11 => 3,
             _ => 4,
-        },
-        _ => 4,
-    };
+        });
 
     // If alpha optimization is enabled, clean the alpha channel before continuing
     // This can allow some color type reductions which may not have been possible otherwise

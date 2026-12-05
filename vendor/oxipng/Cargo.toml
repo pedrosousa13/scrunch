@@ -99,6 +99,7 @@ parallel = [
 ]
 sanity-checks = ["dep:image"]
 system-libdeflate = ["libdeflater/dynamic"]
+zenflate = ["dep:zenflate"]
 zopfli = ["dep:zopfli"]
 
 [lib]
@@ -128,6 +129,10 @@ features = ["png"]
 optional = true
 default-features = false
 
+[dependencies.enough]
+version = "0.4.5"
+default-features = false
+
 [dependencies.indexmap]
 version = "2.14.0"
 
@@ -150,6 +155,17 @@ version = "0.8.53"
 
 [dependencies.rustc-hash]
 version = "2.1.2"
+
+[dependencies.zenflate]
+version = "=0.5.0"
+features = [
+    "std",
+    "compress",
+    "simd",
+    "avx512",
+]
+optional = true
+default-features = false
 
 [dependencies.zopfli]
 version = "0.8.3"

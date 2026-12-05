@@ -1070,12 +1070,14 @@ dependencies = [
 name = "oxipng"
 version = "10.2.1"
 dependencies = [
+ "enough",
  "indexmap",
  "libdeflater",
  "log",
  "rayon",
  "rgb",
  "rustc-hash",
+ "zenflate",
 ]
 
 [[package]]
@@ -2191,6 +2193,16 @@ name = "yuvxyb-math"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00f1f60154ad4ef9871d606765c3ea037cde93bbd77536327b594de8f82df1cb"
+
+[[package]]
+name = "zenflate"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0009f72be513a6c97ad44ed5f5090715922700aae9bfebf4c2934a0a773e2cf0"
+dependencies = [
+ "archmage",
+ "enough",
+]
 
 [[package]]
 name = "zenpixels"
