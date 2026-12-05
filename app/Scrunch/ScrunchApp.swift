@@ -232,6 +232,10 @@ final class AppModel {
     var shrinkHDRImages: Bool {
         didSet { settings.shrinkHDRImages = shrinkHDRImages }
     }
+    /// Settings > Advanced: encode lossy WebP with zenwebp (#185). Applies from the next copy.
+    var pureRustWebP: Bool {
+        didSet { settings.pureRustWebP = pureRustWebP }
+    }
     /// Whether Restore Original can put the last original back: only until the next copy.
     /// Checked after each run and when the menu opens.
     private(set) var canRestore = false
@@ -357,6 +361,7 @@ final class AppModel {
         removeLocation = settings.removeLocation
         keepOtherMetadata = settings.keepOtherMetadata
         shrinkHDRImages = settings.shrinkHDRImages
+        pureRustWebP = settings.pureRustWebP
         historyRetention = settings.historyRetention
         historyMaximumSize = settings.historyMaximumSize
         history = HistoryStore(
