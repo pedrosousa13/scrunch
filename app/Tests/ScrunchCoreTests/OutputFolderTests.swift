@@ -23,6 +23,12 @@ import Testing
         }
     }
 
+    /// The warning row form from docs/design, with its title from the design note.
+    @Test func theNotFoundWarningSaysFilesAreSkipped() {
+        #expect(OutputFolder.notFoundNotice.title == "Output folder not found")
+        #expect(OutputFolder.notFoundNotice.detail.hasPrefix("Shrunk files are skipped."))
+    }
+
     @Test func aDeletedFolderIsNotFound() async throws {
         try await withTemporaryFolder { folder in
             let output = try makeFolder("Shrunk", in: folder)

@@ -138,10 +138,7 @@ struct GeneralPane: View {
                     Text("Save shrunk files")
                 }
                 if model.outputFolderMissing {
-                    WarningRow(
-                        title: "Output folder not found",
-                        detail: "Shrunk files are skipped. Choose the folder again, or save in place."
-                    )
+                    WarningRow(notice: OutputFolder.notFoundNotice)
                 }
                 if model.destination != .inPlace {
                     LabeledContent("Folder") {

@@ -12,6 +12,12 @@ public enum OutputFolder {
         public let refreshedBookmark: Data?
     }
 
+    /// The warning row Settings shows when the folder cannot be found.
+    public static let notFoundNotice = WarningNotice(
+        title: "Output folder not found",
+        detail: "Shrunk files are skipped. Choose the folder again, or save in place."
+    )
+
     /// The folder `bookmark` points to; nil when the bookmark does not resolve, or the folder is
     /// gone or in the Trash. A stale bookmark that still resolves finds the folder, with a new
     /// bookmark to keep.
