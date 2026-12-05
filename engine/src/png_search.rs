@@ -938,7 +938,13 @@ mod tests {
                 palette: (0..=255)
                     .map(|v| imagequant::RGBA::new(v, v, v, 255))
                     .collect(),
-                indices: decoded.rgba.chunks_exact(4).map(|p| p[1]).collect(),
+                indices: decoded
+                    .rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|p| p[1])
+                    .collect(),
             };
             let cancellation = crate::Cancellation::new();
             let deadline = Deadline::cancellable(budget, std::sync::Arc::clone(&cancellation));
