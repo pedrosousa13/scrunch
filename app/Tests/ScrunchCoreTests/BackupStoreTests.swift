@@ -343,10 +343,13 @@ func inode(of url: URL) -> UInt64? {
             let store = BackupStore(directory: folder.appending(path: "Backups"))
             let clock = ContinuousClock()
 
+            // A large output that does not repeat, so the hash of the file as Scrunch left it
+            // (#110) is inside both times: the save hashes it, and the restore hashes it again.
+            let output = Data((0..<10_000_000).map { UInt8(truncatingIfNeeded: ($0 &* 2_654_435_761) >> 13) })
+
             var backup: BackupStore.ID?
-            // The write of one byte costs next to nothing next to the backup.
             let saving = try clock.measure {
-                backup = try store.backUp(file) { try FileHandle(forWritingTo: $0).truncateAndWrite(Data([1])) }
+                backup = try store.backUp(file) { try FileHandle(forWritingTo: $0).truncateAndWrite(output) }
             }
             var result: BackupStore.RestoreResult?
             let restoring = clock.measure { result = store.restore(backup!) }
