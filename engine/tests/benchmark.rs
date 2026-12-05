@@ -85,6 +85,7 @@ fn fixture_set_benchmark() {
                     quality,
                     time_budget_ms: budget,
                     metadata: Default::default(),
+                    shrink_hdr: true,
                 },
             )
             .unwrap();
@@ -124,6 +125,7 @@ fn screenshot_calibration() {
                         quality,
                         time_budget_ms: None,
                         metadata: Default::default(),
+                        shrink_hdr: true,
                     },
                 )
                 .unwrap()
@@ -172,6 +174,7 @@ fn screenshot_calibration() {
                         quality,
                         time_budget_ms: None,
                         metadata: Default::default(),
+                        shrink_hdr: true,
                     },
                 )
                 .unwrap()
@@ -227,6 +230,7 @@ fn lossy_png_search() {
                         quality: Quality::Target { score: target },
                         time_budget_ms: None,
                         metadata: Default::default(),
+                        shrink_hdr: true,
                     },
                 )
                 .unwrap();
@@ -285,6 +289,7 @@ fn webp_avif_benchmark() {
                 quality,
                 time_budget_ms: budget,
                 metadata: Default::default(),
+                shrink_hdr: true,
             };
             let content = optimize(input.clone(), options.clone())
                 .unwrap()
@@ -338,6 +343,7 @@ fn hdr_photo_12mp() -> Vec<u8> {
         quality: Quality::Lossless,
         time_budget_ms: None,
         metadata: Default::default(),
+        shrink_hdr: true,
     };
     let gain_map = convert(png, ImageFormat::Jpeg, options).unwrap();
     common::ultra_hdr(&photo, &common::camera_jpeg_segments(), &gain_map)
@@ -372,6 +378,7 @@ fn hdr_jpeg_final_tier_benchmark() {
             quality,
             time_budget_ms: None,
             metadata: Default::default(),
+            shrink_hdr: true,
         };
         let median = |name: &str, input: &[u8]| {
             let mut runs: Vec<_> = (0..3)

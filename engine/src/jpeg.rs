@@ -242,6 +242,7 @@ mod tests {
             quality: Quality::Smallest,
             time_budget_ms: None,
             metadata: KEEP_ALL,
+            shrink_hdr: true,
         };
         let result = optimize(photo(), options);
         let counts = (
@@ -284,6 +285,7 @@ mod tests {
             quality: Quality::Target { score: 90.0 },
             time_budget_ms: None,
             metadata: KEEP_ALL,
+            shrink_hdr: true,
         };
 
         let result = optimize(photo(), options).unwrap();
@@ -310,6 +312,7 @@ mod tests {
             quality,
             time_budget_ms: None,
             metadata: KEEP_ALL,
+            shrink_hdr: true,
         };
         optimize(photo(), options).unwrap()
     }
@@ -394,6 +397,7 @@ mod tests {
                 quality,
                 time_budget_ms: None,
                 metadata: KEEP_ALL,
+                shrink_hdr: true,
             };
             let result = optimize(input.clone(), options).unwrap();
 

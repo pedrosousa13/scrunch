@@ -13,6 +13,7 @@ fn options(quality: Quality, metadata: MetadataPolicy) -> OptimizeOptions {
         quality,
         time_budget_ms: None,
         metadata,
+        shrink_hdr: true,
     }
 }
 
@@ -220,11 +221,13 @@ fn a_gain_map_jpeg_loses_the_metadata_the_policy_removes() {
         let result = optimize(input.clone(), options(quality, MetadataPolicy::default())).unwrap();
         // At Lossless the images, the engine's own output, are already as small as a rewrite
         // makes them: the metadata is blanked in place, at the same size.
-        if quality == Quality::Lossless {
+        let reason = if quality == Quality::Lossless {
             assert_eq!(result.bytes.len(), input.len());
+            UnchangedReason::Hdr
         } else {
             assert!(result.bytes.len() < input.len(), "{quality:?}");
-        }
+            UnchangedReason::HdrShrunk
+        };
         assert!(!has_gps_exif(&result.bytes), "{quality:?}");
         // Other metadata is off by default: the EXIF make ("Acme", NUL-ended) and the comment
         // go, the orientation stays. The XMP keeps its creator tool: XMP loses only its
@@ -233,7 +236,7 @@ fn a_gain_map_jpeg_loses_the_metadata_the_policy_removes() {
         assert!(!contains(&result.bytes, b"Shot on"), "{quality:?}");
         assert_eq!(exif_orientation(&result.bytes), Some(6), "{quality:?}");
         assert!(result.report.changed);
-        assert_eq!(result.report.unchanged_reason, Some(UnchangedReason::Hdr));
+        assert_eq!(result.report.unchanged_reason, Some(reason), "{quality:?}");
     }
     let fast = optimize_fast(input.clone(), MetadataPolicy::default()).unwrap();
     assert_eq!(fast.bytes.len(), input.len());

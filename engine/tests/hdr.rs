@@ -16,6 +16,7 @@ fn options(quality: Quality, metadata: MetadataPolicy) -> OptimizeOptions {
         quality,
         time_budget_ms: None,
         metadata,
+        shrink_hdr: true,
     }
 }
 
@@ -116,7 +117,7 @@ fn shrink(input: &[u8], quality: Quality, metadata: MetadataPolicy) -> OptimizeR
     optimize(input.to_vec(), options(quality, metadata)).unwrap()
 }
 
-/// The report of a smaller output that is still HDR: changed, and the HDR reason.
+/// The report of a smaller output that is still HDR: changed, and the reason that says so.
 fn assert_shrunk_hdr(input: &[u8], result: &OptimizeResult) {
     assert!(
         result.bytes.len() < input.len(),
@@ -126,7 +127,10 @@ fn assert_shrunk_hdr(input: &[u8], result: &OptimizeResult) {
     );
     assert!(result.report.changed);
     assert_eq!(result.report.output_size, result.bytes.len() as u64);
-    assert_eq!(result.report.unchanged_reason, Some(UnchangedReason::Hdr));
+    assert_eq!(
+        result.report.unchanged_reason,
+        Some(UnchangedReason::HdrShrunk)
+    );
 }
 
 #[test]
@@ -299,6 +303,24 @@ fn a_file_that_does_not_split_is_blanked_in_place_as_before() {
     let input = [ultra_hdr().as_slice(), b"trailing bytes"].concat();
 
     let result = shrink(&input, Quality::Balanced, MetadataPolicy::default());
+
+    assert_eq!(result.bytes.len(), input.len());
+    assert!(result.report.changed);
+    assert_eq!(result.report.unchanged_reason, Some(UnchangedReason::Hdr));
+    assert!(!common::has_gps_exif(&result.bytes));
+}
+
+/// With HDR shrinking off ("Shrink HDR images", #171), the final tier blanks the metadata in
+/// place, as before #171: the same size, and the reason of a blanked file.
+#[test]
+fn with_hdr_shrinking_off_the_final_tier_blanks_in_place() {
+    let input = ultra_hdr();
+    let options = OptimizeOptions {
+        shrink_hdr: false,
+        ..options(Quality::Balanced, MetadataPolicy::default())
+    };
+
+    let result = optimize(input.clone(), options).unwrap();
 
     assert_eq!(result.bytes.len(), input.len());
     assert!(result.report.changed);

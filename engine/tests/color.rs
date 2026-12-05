@@ -23,6 +23,7 @@ fn options(quality: Quality) -> OptimizeOptions {
         quality,
         time_budget_ms: None,
         metadata: MetadataPolicy::default(),
+        shrink_hdr: true,
     }
 }
 

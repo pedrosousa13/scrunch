@@ -14,7 +14,7 @@ fuzz_target!(|data: &[u8]| {
     let options = OptimizeOptions {
         quality: Quality::Smallest,
         time_budget_ms: Some(1000),
-        metadata: MetadataPolicy::default(),
+        metadata: MetadataPolicy::default(), shrink_hdr: true,
     };
     let _ = optimize(data.to_vec(), options.clone());
     // Each metadata setting reads the EXIF differently: rebuilt, or with the GPS data blanked.
