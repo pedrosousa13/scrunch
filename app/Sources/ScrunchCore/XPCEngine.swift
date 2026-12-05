@@ -100,7 +100,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     }
 
     public func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
         let milliseconds = budget.map { Int($0 / .milliseconds(1)) } ?? DecoderHelper.noBudget
         let id = UUID()
@@ -108,29 +108,29 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         return try await call(endsSearchWhenCancelled: id, limits: budget == nil ? searchLimits : limits) { helper, finish in
             helper.optimize(
                 image, id: id, quality: quality.rawValue, budgetMilliseconds: milliseconds,
-                removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther
-            ) { Self.finish(finish, input: image.count, $0, $1, $2, $3) }
+                removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther, shrinkHDR: shrinkHDR
+            ) { Self.finish(finish, $0, $1, $2, $3) }
         }
     }
 
     public func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
         try await call { helper, finish in
             helper.optimizeFast(image, removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther) {
-                Self.finish(finish, input: image.count, $0, $1, $2, $3)
+                Self.finish(finish, $0, $1, $2, $3)
             }
         }
     }
 
-    /// Finishes an `optimize` or `optimizeFast` request with the helper's reply. An HDR image
-    /// with only its metadata blanked keeps the `input` size; one the final tier re-encoded
-    /// (#171) comes back smaller, so its size tells the two apart.
+    /// Finishes an `optimize` or `optimizeFast` request with the helper's reply.
     private static func finish(
-        _ finish: Finish<OptimizeOutcome>, input: Int, _ data: Data?, _ transparent: Bool, _ reason: String?, _ error: String?
+        _ finish: Finish<OptimizeOutcome>, _ data: Data?, _ transparent: Bool, _ reason: String?, _ error: String?
     ) {
         if let error {
             finish(.failure(.rejected(error)))
         } else if let data, reason == UnchangedReason.hdr.rawValue {
-            finish(.success(data.count < input ? .hdrShrunk(data) : .hdrMetadataRemoved(data)))
+            finish(.success(.hdrMetadataRemoved(data)))
+        } else if let data, reason == UnchangedReason.hdrShrunk.rawValue {
+            finish(.success(.hdrShrunk(data)))
         } else if let data, reason == UnchangedReason.hdrFlattened.rawValue {
             finish(.success(.hdrFlattened(data)))
         } else if let data {

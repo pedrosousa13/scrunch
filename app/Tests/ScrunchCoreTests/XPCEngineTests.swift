@@ -110,12 +110,12 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         answer {
             self.real.optimize(
                 image, id: id, quality: quality, budgetMilliseconds: budgetMilliseconds, removeLocation: removeLocation,
-                keepOtherMetadata: keepOtherMetadata, reply: reply
+                keepOtherMetadata: keepOtherMetadata, shrinkHDR: shrinkHDR, reply: reply
             )
         }
     }
@@ -281,6 +281,20 @@ extension XPCEngineTests {
             return
         }
         #expect(shrunk.count < input.count)
+    }
+
+    /// With "Shrink HDR images" off (#171), the request tells the engine so, and a gain map JPEG
+    /// that would shrink comes back with its metadata blanked in place, at the same size.
+    @Test(arguments: [Fixture.isoGainMapJPEG, Fixture.appleGainMapJPEG])
+    func withShrinkHDROffAnHDRPhotoComesBackBlankedInPlace(input: Data) async throws {
+        let outcome = try await InProcessHelper().engine()
+            .optimize(input, quality: .balanced, metadata: MetadataPolicy(), budget: nil, shrinkHDR: false)
+
+        guard case let .hdrMetadataRemoved(blanked) = outcome else {
+            Issue.record("expected the metadata blanked in place, got \(outcome)")
+            return
+        }
+        #expect(blanked.count == input.count)
     }
 
     /// A GPS position inside the gain map's settings, in a layout that is not blanked on its
@@ -491,7 +505,7 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         lock.withLock {
             searched.append(id)
@@ -608,7 +622,7 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         _ = arrive()
         reply(nil, false, UnchangedReason.alreadyOptimal.rawValue, nil)
@@ -749,7 +763,7 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {}
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) { reply() }
     func optimizeFast(

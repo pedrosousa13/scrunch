@@ -13,7 +13,7 @@ extension ClipboardOutcome {
         case .unchanged(_, .alreadyOptimal): return "Already optimal; clipboard left as is"
         case .unchanged(_, .outOfTime): return "Ran out of time; clipboard left as is"
         case .unchanged(_, .encodeFailed): return "Could not encode a smaller image; clipboard left as is"
-        case .unchanged(_, .hdr), .unchanged(_, .hdrFlattened): return "HDR image; clipboard left as is"
+        case .unchanged(_, .hdr), .unchanged(_, .hdrShrunk), .unchanged(_, .hdrFlattened): return "HDR image; clipboard left as is"
         case .hdrMetadataRemoved: return "HDR image; metadata removed"
         case .hdrFlattened: return "HDR image; metadata removed, HDR lost"
         case .noImage: return "No PNG or JPEG on the clipboard"

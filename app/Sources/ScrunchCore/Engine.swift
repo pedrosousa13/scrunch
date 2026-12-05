@@ -75,8 +75,10 @@ public enum EngineFailure: Error, Equatable, Sendable {
 public protocol Engine: Sendable {
     /// Shrinks a PNG or JPEG as far as `quality` allows within `budget`, keeping its format and
     /// the metadata `metadata` keeps. With no budget the full search runs to its end (#172).
+    /// With `shrinkHDR` off ("Shrink HDR images", #171), an HDR JPEG only has its metadata
+    /// blanked in place, as before #171: never `hdrShrunk`.
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome
     /// The first tier (#28): a fast, lossless result, whatever the preset, with no quality search.
     /// A JPEG only loses the metadata `metadata` removes.
@@ -92,15 +94,10 @@ public protocol Engine: Sendable {
 }
 
 extension Engine {
-    /// `optimize`, with "Shrink HDR images" (#171). Off, a smaller HDR result is not used: the
-    /// request gives what the final tier gave before #171, the fast tier's blanking in place. A
-    /// cancelled task does not start that fast request (#172).
-    func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
+    /// `optimize` with "Shrink HDR images" on, its default (#171).
+    public func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?
     ) async throws(EngineFailure) -> OptimizeOutcome {
-        let outcome = try await optimize(image, quality: quality, metadata: metadata, budget: budget)
-        guard !shrinkHDR, case .hdrShrunk = outcome else { return outcome }
-        if Task.isCancelled { throw .cancelled }
-        return try await optimizeFast(image, metadata: metadata)
+        try await optimize(image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: true)
     }
 }

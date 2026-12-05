@@ -656,9 +656,13 @@ struct HDRFileEngine: Engine {
     var fast: OptimizeOutcome?
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
-        image == hdr ? answer : try await LocalEngine().optimize(image, quality: quality, metadata: metadata, budget: budget)
+        // Off, the engine blanks an HDR image in place, as its fast tier does (#171).
+        guard image == hdr else {
+            return try await LocalEngine().optimize(image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR)
+        }
+        return shrinkHDR ? answer : fast ?? answer
     }
 
     func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
