@@ -19,13 +19,18 @@ const FIRST_RESULT_BUDGET: Duration = Duration::from_millis(150);
 /// decoder helper stays warm between copies), checking each result changed. Prints the median,
 /// the slowest and the cold time under `label`, with `sizes`, and returns the median.
 fn median_first_tier(label: &str, sizes: &str, input: &[u8]) -> Duration {
+    median_first_tier_with(label, sizes, input, false)
+}
+
+/// [`median_first_tier`], with Pure-Rust PNG compression on when `pure_rust_png` (#183).
+fn median_first_tier_with(label: &str, sizes: &str, input: &[u8], pure_rust_png: bool) -> Duration {
     let cold = Instant::now();
-    optimize_fast(input.to_vec(), Default::default(), false).unwrap();
+    optimize_fast(input.to_vec(), Default::default(), pure_rust_png).unwrap();
     let cold = cold.elapsed();
     let mut times: Vec<Duration> = (0..7)
         .map(|_| {
             let start = Instant::now();
-            let result = optimize_fast(input.to_vec(), Default::default(), false).unwrap();
+            let result = optimize_fast(input.to_vec(), Default::default(), pure_rust_png).unwrap();
             assert!(result.report.changed);
             start.elapsed()
         })
@@ -52,6 +57,60 @@ fn first_tier_is_within_150_ms_on_the_screenshot() {
     let median = median_first_tier("screenshot.png", &sizes, &input);
 
     assert!(median <= FIRST_RESULT_BUDGET, "first tier took {median:?}");
+}
+
+/// The first tier with Pure-Rust PNG compression on (#183) is within the same 150 ms.
+#[test]
+#[ignore = "benchmark; run in release mode with --ignored --nocapture"]
+fn first_tier_with_pure_rust_png_is_within_150_ms_on_the_screenshot() {
+    let input = fixture("screenshot.png");
+    let sizes = format!("{} KB", input.len() / 1000);
+
+    let median = median_first_tier_with("screenshot.png, zenflate", &sizes, &input, true);
+
+    assert!(median <= FIRST_RESULT_BUDGET, "first tier took {median:?}");
+}
+
+/// #183's bar: with Pure-Rust PNG compression on, the final search of the screenshot takes at
+/// most 15% longer than with C libdeflate, at each preset, with no budget so both do the same
+/// work. Each back end runs 5 times, taking turns, after one cold run each; the medians count.
+#[test]
+#[ignore = "benchmark; run in release mode with --ignored --nocapture"]
+fn final_search_with_pure_rust_png_is_at_most_15_percent_slower() {
+    let input = fixture("screenshot.png");
+    println!("| Preset | libdeflate | zenflate | zenflate / libdeflate |");
+    println!("|---|---:|---:|---:|");
+    let mut slowest = 0.0_f64;
+    for quality in [Quality::Lossless, Quality::Balanced, Quality::Smallest] {
+        let run = |pure_rust_png| {
+            let options = OptimizeOptions {
+                quality,
+                pure_rust_png,
+                ..OptimizeOptions::default()
+            };
+            let start = Instant::now();
+            optimize(input.clone(), options).unwrap();
+            start.elapsed()
+        };
+        run(false);
+        run(true);
+        let (mut libdeflate, mut zenflate) = (Vec::new(), Vec::new());
+        for _ in 0..5 {
+            libdeflate.push(run(false));
+            zenflate.push(run(true));
+        }
+        libdeflate.sort();
+        zenflate.sort();
+        let (libdeflate, zenflate) = (libdeflate[2], zenflate[2]);
+        let ratio = zenflate.as_secs_f64() / libdeflate.as_secs_f64();
+        slowest = slowest.max(ratio);
+        println!(
+            "| {quality:?} | {} ms | {} ms | {ratio:.3} |",
+            libdeflate.as_millis(),
+            zenflate.as_millis()
+        );
+    }
+    assert!(slowest <= 1.15, "zenflate took {slowest:.3} times as long");
 }
 
 /// ADR-0002: a JPEG gets a first tier only to remove metadata, within the same 150 ms. The
