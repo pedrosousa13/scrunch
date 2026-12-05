@@ -87,8 +87,14 @@ public final class BackupStore: Sendable {
     /// What `restore` did.
     public enum RestoreResult: Equatable, Sendable {
         /// The original bytes are back in the file; or, for a new file in the output folder
-        /// (#109), the original was never changed (`recordCopy`).
+        /// (#109), the original was never changed and the copy is deleted or gone (`recordCopy`).
         case restored
+        /// A new file in the output folder (#109) changed since Scrunch wrote it: it is the
+        /// user's now, and stays. The original was never changed.
+        case copyKept
+        /// Deleting a new file in the output folder (#109) failed: it stays. The original was
+        /// never changed.
+        case copyNotDeleted
         /// The file is moved, deleted or out of reach: here are its original bytes, for a new file.
         case fileGone(original: Data)
         /// The file changed since Scrunch wrote it, or how Scrunch left it is not known: it is
@@ -141,11 +147,12 @@ public final class BackupStore: Sendable {
     }
 
     /// Records `copy`, a new file Scrunch wrote in the output folder (#109), as Scrunch left it:
-    /// a bookmark to it and no original, since the original file was not touched. Restore of
-    /// this backup deletes the copy. Call with access to `copy`. The returned backup is pending
-    /// until History claims it.
+    /// a bookmark to it and no original, since the original file was not touched; and
+    /// `folderBookmark`, the output folder's bookmark, since deleting a file in the sandbox needs
+    /// access to its folder. Restore of this backup deletes the copy. Call with access to `copy`.
+    /// The returned backup is pending until History claims it.
     @discardableResult
-    public func recordCopy(_ copy: URL) throws -> ID {
+    public func recordCopy(_ copy: URL, in folderBookmark: Data) throws -> ID {
         let id = UUID()
         pending.withLock { _ = $0.insert(id) }
         do {
@@ -154,6 +161,7 @@ public final class BackupStore: Sendable {
             )
             guard mkdir(folder(id).path(percentEncoded: false), 0o700) == 0 else { throw Failure.couldNotWrite }
             try access.bookmark(for: copy).write(to: bookmarkFile(id), options: .withoutOverwriting)
+            try folderBookmark.write(to: folderBookmarkFile(id), options: .withoutOverwriting)
             if let fingerprint = Self.fingerprint(of: copy) { try fingerprint.write(to: fingerprintFile(id)) }
             try Data().write(to: copyMarkerFile(id), options: .withoutOverwriting)
         } catch {
@@ -225,16 +233,29 @@ public final class BackupStore: Sendable {
     }
 
     /// Restore of a new file in the output folder (#109): its original was never changed, so
-    /// the copy is deleted, when it is still as Scrunch left it. A copy that changed since is the
-    /// user's now and stays; one that is gone needs nothing. Each is `.restored`: the original is
-    /// as it was before the run.
+    /// the copy is deleted, when it is still as Scrunch left it (`.restored`). One that is gone
+    /// needs nothing (`.restored`); one that changed since is the user's now and stays
+    /// (`.copyKept`); one that cannot be deleted stays (`.copyNotDeleted`). The delete runs with
+    /// access to the output folder, which the sandbox needs to remove a file from it, and the
+    /// copy is checked just before it, under the same access.
     private func deleteCopy(_ id: ID) -> RestoreResult {
         guard let bookmark = try? Data(contentsOf: bookmarkFile(id)), let copy = access.resolve(bookmark) else { return .restored }
-        access.withAccess(to: copy) {
-            guard let written = try? Data(contentsOf: fingerprintFile(id)), Self.fingerprint(of: copy) == written else { return }
-            try? FileManager.default.removeItem(at: copy)
+        func delete() -> RestoreResult {
+            access.withAccess(to: copy) { () -> RestoreResult in
+                guard let written = try? Data(contentsOf: fingerprintFile(id)), Self.fingerprint(of: copy) == written else {
+                    return .copyKept
+                }
+                do {
+                    try FileManager.default.removeItem(at: copy)
+                    return .restored
+                } catch {
+                    return .copyNotDeleted
+                }
+            }
         }
-        return .restored
+        guard let folderBookmark = try? Data(contentsOf: folderBookmarkFile(id)),
+              let folder = access.resolveAllowingStale(folderBookmark)?.url else { return delete() }
+        return access.withAccess(to: folder, delete)
     }
 
     /// The size of the backup's original bytes, for Maximum stored; 0 when there is no such backup.
@@ -265,6 +286,8 @@ public final class BackupStore: Sendable {
     private func originalFile(_ id: ID) -> URL { folder(id).appending(path: "original") }
     private func bookmarkFile(_ id: ID) -> URL { folder(id).appending(path: "bookmark") }
     private func fingerprintFile(_ id: ID) -> URL { folder(id).appending(path: "fingerprint") }
+    /// The output folder's bookmark, for a new file there (#109).
+    private func folderBookmarkFile(_ id: ID) -> URL { folder(id).appending(path: "folder") }
     /// Present when the backup is of a new file in the output folder (#109), with no original.
     private func copyMarkerFile(_ id: ID) -> URL { folder(id).appending(path: "copy") }
 

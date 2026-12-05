@@ -65,5 +65,6 @@ _Avoid_: Undo copy, snapshot
 **Output folder**:
 The folder the user chooses in Settings > General > Save shrunk files (#109). A shrunk file is
 written there as a new file under its original's name, with " 2", " 3" and so on when the name is
-taken; the original is not touched, so it needs no **Backup**. Restore deletes the new file.
+taken; the original is not touched, so it needs no **Backup**. Restore deletes the new file,
+unless the user edited it since. A folder in the Trash counts as not found.
 _Avoid_: Destination folder, export folder

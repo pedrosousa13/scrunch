@@ -231,7 +231,9 @@ capsule"). That setting does not cover Restored (#87).
   gone, "Backup is gone: original on the clipboard". When writing the file fails, a warning
   symbol and "Could not restore the file: original on the clipboard".
   For a shrunk file Scrunch wrote in the output folder (#109), Restore deletes that file, while it
-  is unchanged, and says "Original restored": the original was never changed.
+  is unchanged, and says "Original restored": the original was never changed. When the user
+  edited that file since, it stays, and the capsule says "Original restored: your edited copy was
+  kept". When deleting it fails, a warning symbol and "Could not delete the shrunk file".
 - **HDR lost.** The same form as Skipped, with a warning symbol: "HDR image: metadata removed, HDR
   lost", then Undo. Removing the metadata also removed what makes the image HDR (#10). Undo is the
   same action as in Shrunk: the original, with its HDR, goes back on the clipboard (#13). The
@@ -287,7 +289,8 @@ A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped ro
 - **General.** Launch at login (on). Automatic mode (on). Optimize Clipboard hotkey recorder (⌃⇧C)
   with Restore Default. Shrink copied image files (on). Save shrunk files (#109): "In place
   (original backed up)" (default) or "In a folder you choose…", which opens a folder picker; the
-  folder's name shows below the choice with "Change…". When the folder cannot be found, a warning
+  folder's name shows below the choice with "Change…". When the folder cannot be found, or is in
+  the Trash, a warning
   row "Output folder not found" says files are skipped, and the button reads "Choose…"; a drop
   then shows "Skipped: output folder not found". Show result capsule (on), for shrink
   results only: "Shows the result of each shrink. Restore Original always says what it did." Show

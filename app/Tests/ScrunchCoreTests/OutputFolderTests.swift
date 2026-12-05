@@ -55,7 +55,7 @@ import Testing
         #expect(OutputFolder.isInTrash(URL(filePath: path, directoryHint: .isDirectory)) == inTrash)
     }
 
-    /// Apple's guidance for a stale bookmark that still resolves: make it again and keep the new one.
+    /// Apple's guidance for a stale bookmark that still resolves: make it again, keep the new one.
     @Test func aStaleBookmarkFindsTheFolderAndGivesANewBookmark() async throws {
         try await withTemporaryFolder { folder in
             let output = try makeFolder("Shrunk", in: folder)

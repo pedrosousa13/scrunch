@@ -595,7 +595,7 @@ import Testing
         }
     }
 
-    /// A copy the user changed since Scrunch wrote it is theirs now: Restore leaves it.
+    /// A copy the user changed since Scrunch wrote it is theirs now: Restore keeps it, says so.
     @Test func restoreLeavesACopyThatChangedSince() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)
@@ -608,8 +608,44 @@ import Testing
 
             let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
 
-            #expect(undo == .restoredInFile)
+            #expect(undo == .restoredCopyKept)
             #expect(try Data(contentsOf: copy) == Data("edited".utf8))
+        }
+    }
+
+    /// Undo of a drop of several files, one copy edited since: the edited one is kept, the rest
+    /// deleted, and the result says a copy was kept.
+    @Test func undoOfSeveralSaysAnEditedCopyWasKept() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let files = try [setup.file("A.png", Fixture.compressible), setup.file("B.jpg", Fixture.photoJPEG)]
+            let (output, destination) = try outputFolder("Out", in: folder)
+            let result = await drop(files, on: setup.shrinker(), to: destination)
+            await setup.history.finishWrites()
+            try Data("edited".utf8).write(to: output.appending(path: "A.png"))
+
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+
+            #expect(undo == .restoredCopyKept)
+            #expect(folders(in: output) == ["A.png"])
+        }
+    }
+
+    /// A copy that cannot be deleted stays, and Restore does not say it went.
+    @Test func undoSaysWhenACopyCouldNotBeDeleted() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let (output, destination) = try outputFolder("Out", in: folder)
+            let result = await drop([file], on: setup.shrinker(), to: destination)
+            await setup.history.finishWrites()
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: output.path(percentEncoded: false))
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: output.path(percentEncoded: false)) }
+
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+
+            #expect(undo == .copyNotDeleted)
+            #expect(folders(in: output) == ["Photo.png"])
         }
     }
 

@@ -139,12 +139,12 @@ public final class DroppedFileShrinker: Sendable {
     private func run(_ urls: [URL], options: Options) async -> Result {
         // A Cancel that came first wins over a missing output folder.
         guard !Task.isCancelled else { return Result(outcome: .cancelled, userFileRuns: []) }
-        var folder: URL?
+        var folder: OutputTarget?
         if case let .folder(bookmark) = options.destination {
             guard let found = OutputFolder.find(bookmark, access: access) else {
                 return Result(outcome: .skipped(.outputFolderNotFound), userFileRuns: [])
             }
-            folder = found.url
+            folder = OutputTarget(url: found.url, bookmark: found.refreshedBookmark ?? bookmark)
         }
         let runID = HistoryStore.RunID()
         defer { history?.endRunLater(runID) }
@@ -159,14 +159,20 @@ public final class DroppedFileShrinker: Sendable {
         return Result(outcome: outcome, userFileRuns: runs)
     }
 
+    /// The output folder a run writes in (#109), and its bookmark, for Restore to delete a copy.
+    private struct OutputTarget {
+        let url: URL
+        let bookmark: Data
+    }
+
     /// Writes `best` for `file`: over it after a backup, or, with a `folder`, as a new file there,
     /// recorded so Restore deletes it. Returns the backup.
-    private func place(_ best: Data, for file: URL, into folder: URL?) throws -> BackupStore.ID {
+    private func place(_ best: Data, for file: URL, into folder: OutputTarget?) throws -> BackupStore.ID {
         guard let folder else { return try backups.backUp(file) { try write(best, $0) } }
-        return try access.withAccess(to: folder) {
-            let copy = try Self.writeNew(best, named: file.lastPathComponent, in: folder)
+        return try access.withAccess(to: folder.url) {
+            let copy = try Self.writeNew(best, named: file.lastPathComponent, in: folder.url)
             do {
-                return try backups.recordCopy(copy)
+                return try backups.recordCopy(copy, in: folder.bookmark)
             } catch {
                 try? FileManager.default.removeItem(at: copy)
                 throw error
@@ -179,7 +185,7 @@ public final class DroppedFileShrinker: Sendable {
     /// metadata is not written, as over several copied files (#73); one that gets smaller and
     /// stays HDR is (#171).
     private func shrink(
-        _ file: URL, _ input: Data, _ type: ImageType, options: Options, into folder: URL?,
+        _ file: URL, _ input: Data, _ type: ImageType, options: Options, into folder: OutputTarget?,
         run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
         let (quality, metadata) = (options.quality, options.metadata)

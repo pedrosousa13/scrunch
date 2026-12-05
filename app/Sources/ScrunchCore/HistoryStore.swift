@@ -310,8 +310,15 @@ public actor HistoryStore {
     public enum RestoreResult: Equatable, Sendable {
         /// The original is on the clipboard.
         case restored
-        /// The original is back in the user file the run wrote over (#105).
+        /// The original is back in the user file the run wrote over (#105); or, for a shrunk file
+        /// written in the output folder (#109), that file is deleted: the original never changed.
         case restoredInFile
+        /// The shrunk file written in the output folder (#109) changed since Scrunch wrote it, so
+        /// it was kept: it is the user's now. The original never changed.
+        case restoredCopyKept
+        /// Deleting the shrunk file written in the output folder (#109) failed: it is still
+        /// there. The original never changed.
+        case copyNotDeleted
         /// The user file the run wrote over is moved or gone: its original is on the clipboard as
         /// a new file (#105).
         case restoredAsNewFile
@@ -364,15 +371,22 @@ public actor HistoryStore {
         guard !runs.isEmpty else { return await restoreClipboard() ? .restored : .clipboardChanged }
         if runs.count == 1 { return await restore(backup: runs[0].backup, originalType: runs[0].originalType, to: pasteboard) }
         var inFile = 0
+        var (copiesKept, copiesNotDeleted) = (0, 0)
         var originals: [(data: Data, type: ImageType)] = []
         for run in runs {
             switch backups?.restore(run.backup) {
             case .restored: inFile += 1
+            case .copyKept:
+                inFile += 1
+                copiesKept += 1
+            case .copyNotDeleted: copiesNotDeleted += 1
             case let .fileGone(data), let .fileChanged(data), let .writeFailed(data): originals.append((data, run.originalType))
             case .backupMissing, nil: break
             }
         }
-        if inFile == runs.count { return .restoredInFile }
+        // The files of one drop all went one way: in place, or in the output folder (#109).
+        if copiesNotDeleted > 0, originals.isEmpty { return .copyNotDeleted }
+        if inFile == runs.count { return copiesKept > 0 ? .restoredCopyKept : .restoredInFile }
         if originals.isEmpty { return inFile == 0 ? .originalMissing : .restoredFiles(inFile: inFile, onClipboard: 0) }
         let written = await writeNewFiles(originals, to: pasteboard) != .clipboardChanged
         if !written && inFile == 0 { return .clipboardChanged }
@@ -411,6 +425,10 @@ public actor HistoryStore {
         switch backups?.restore(backup) {
         case .restored:
             return .restoredInFile
+        case .copyKept:
+            return .restoredCopyKept
+        case .copyNotDeleted:
+            return .copyNotDeleted
         case let .fileGone(data):
             return await writeNewFile(data, type: originalType, to: pasteboard)
         case let .fileChanged(data):
