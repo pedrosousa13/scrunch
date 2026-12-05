@@ -117,7 +117,7 @@ struct GeneralPane: View {
                     Text("A copied PNG or JPEG file is shrunk into a new copy. The original file stays as it is.")
                 }
                 Toggle(isOn: $model.shrinkWithScrunchService) {
-                    Text("Shrink with Scrunch in Finder")
+                    Text("\(ShrinkService.title()) in Finder")
                     Text("Right-click PNG or JPEG files, or press ⌘⇧J, to shrink them in place. Change the shortcut in System Settings > Keyboard > Keyboard Shortcuts > Services.")
                 }
                 Toggle(isOn: $model.showResultCapsule) {

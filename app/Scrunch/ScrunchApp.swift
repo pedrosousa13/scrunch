@@ -65,7 +65,11 @@ private struct MenuBarLabel: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
     private var quitRequestObserver: NSObjectProtocol?
-    private lazy var shrinkService = ShrinkService(model: model)
+    private lazy var shrinkService = ShrinkService(
+        title: ShrinkService.title(),
+        isOn: { [model] in model.shrinkWithScrunchService },
+        shrinkFiles: { [model] in model.shrinkFiles($0) }
+    )
 
     /// Only one Scrunch runs at a time (#91), settled before the menu bar item is set up: listen
     /// for quit requests first, so a newer Scrunch that misses this one's list still reaches it.
