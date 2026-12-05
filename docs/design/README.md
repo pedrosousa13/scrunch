@@ -307,12 +307,18 @@ A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped ro
     - Each image type that is not ready yet can make a reading app wait up to 300 ms. Scrunch starts the likely formats before it writes the clipboard, so most reads do not wait.
 - **Apps.** Per-app rules: Optimize, Skip, or another preset. Add and remove buttons. Note: "Password managers and content marked private are always skipped."
 - **Advanced.** Visual target (80), Maximum size (No limit), Remove location (on), Keep other
-  metadata (off), Shrink HDR images (on), Keep history, Maximum stored, Check for updates (off).
+  metadata (off), Shrink HDR images (on), Keep file dates and tags (on), Keep history, Maximum
+  stored, Check for updates (off).
   Technical names, such as SSIMULACRA2, appear only here.
   - Shrink HDR images, in its own HDR section after Metadata: it is not about metadata. An HDR
     image gets smaller and stays HDR (#171). Off, it behaves as before
     #171: its metadata is blanked in place, at the same size, and a copied or dropped HDR file is
     left as it is.
+  - Keep file dates and tags, in its own Files section after HDR: a **User file** Scrunch writes
+    keeps its Finder **Tags**, its created and modified dates and its Date Added (#110). These
+    are file system attributes, not **Metadata**: the **Metadata policy** does not decide them.
+    Off, the file gets the write's time as its modification date. Restore puts the original's
+    modification date back.
   - Keep history: 1 day, 7 days (default), 30 days, Until I clear it, Off. One control for History and Restore (#24).
   - Maximum stored: 100 MB, 500 MB (default), 1 GB, 5 GB. The oldest entries go first.
 - **About.** Icon, name with the Beta badge after it, version, the privacy promise in two rows,

@@ -86,7 +86,7 @@ public struct Settings: @unchecked Sendable {
         nonmutating set { defaults.set(newValue, forKey: Self.shrinkHDRImagesKey) }
     }
 
-    /// Settings > Advanced: a file Scrunch writes keeps its Finder tags, creation date,
+    /// Settings > Advanced: a file Scrunch writes keeps its Finder **Tags**, creation date,
     /// modification date and Date Added (#110). On unless the user turned it off.
     public var keepFileDatesAndTags: Bool {
         get { defaults.object(forKey: Self.keepFileDatesAndTagsKey) as? Bool ?? true }

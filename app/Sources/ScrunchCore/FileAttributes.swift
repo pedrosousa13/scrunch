@@ -1,6 +1,6 @@
 import Foundation
 
-/// A user file's Finder tags, creation date, modification date and Date Added (#110), captured
+/// A user file's Finder **Tags**, creation date, modification date and Date Added (#110), captured
 /// before Scrunch writes the file and applied after, so the written file keeps them. These are
 /// file system attributes, not image **Metadata**: the **Metadata policy** does not decide them,
 /// and applying them never brings back metadata it removed.
