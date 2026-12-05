@@ -84,8 +84,8 @@ private struct WindowReader: NSViewRepresentable {
 }
 
 /// Settings > General: launch at login (#68), automatic mode (#77), the hotkey, where shrunk
-/// files go (#109), the result capsule, the menu bar and Dock icons (#23), clipboard access (#22), the totals and Quit (#77),
-/// for now.
+/// files go (#109), the result capsule, the menu bar and Dock icons (#23), clipboard access (#22),
+/// the totals and Quit (#77), for now.
 struct GeneralPane: View {
     @Bindable var model: AppModel
 

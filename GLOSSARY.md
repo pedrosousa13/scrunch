@@ -51,8 +51,8 @@ _Avoid_: Wide-range image
 
 **User file**:
 A file of the user's that Scrunch writes a shrunk image over, in place: from a drop or a watched
-folder, with "Save shrunk files" in place. A file copied to the clipboard is not a user file: Scrunch never
-writes over it.
+folder, with "Save shrunk files" in place. A file copied to the clipboard is not a user file:
+Scrunch never writes over it.
 _Avoid_: Source file, input file
 
 **Backup**:
