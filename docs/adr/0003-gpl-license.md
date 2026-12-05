@@ -38,14 +38,16 @@ Maintainer decision (#185): **AGPL is allowed for now.** A later issue may revis
   pure-Rust WebP encoder (#185), and later zenjpeg. Their license expression is
   `AGPL-3.0-only OR LicenseRef-Imazen-Commercial`; Scrunch takes the AGPL option.
 - GPLv3 section 13 allows the combination: a GPLv3 work can be combined with AGPLv3 code into one
-  work. Each part keeps its own license.
-- The combined work as distributed must meet the AGPL-3.0 terms for those parts. Every copy
-  already comes with its complete source under the GPL, so this adds no new work for a
-  distribution.
-- The AGPL network-interaction clause (section 13 of AGPLv3) applies to users who interact with
-  the program over a network. Scrunch is a local Mac app with no server: nobody interacts with
-  it remotely, so the clause changes nothing today. It would matter if Scrunch code ran as a
-  network service.
+  work. Each part keeps its own license, but the AGPL's network-interaction requirement (section
+  13 of AGPLv3) applies to the combination as such, not only to the AGPL parts.
+- The source terms are the GPL's: each copy must come with its complete corresponding source, or
+  with access to it. Scrunch does this through GPLv3 section 6(d): the DMG is downloaded from a
+  GitHub release of the public repository, and the same release offers the source of its tag.
+  The AGPL parts add no new source duty for a distribution.
+- The network-interaction requirement applies to users who interact with a modified version of
+  the combined work over a network. Scrunch is a local Mac app with no server: nobody interacts
+  with it remotely, so the requirement changes nothing today. It would matter if Scrunch code ran
+  as a network service.
 - The AGPL parts are version 3 only. While they are in Scrunch, the combined work cannot move to
   a later GPL version. Scrunch's own code stays "or later".
 - The commercial license option of those crates is not needed for a GPL app, and Scrunch does
