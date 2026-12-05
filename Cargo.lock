@@ -1069,8 +1069,6 @@ dependencies = [
 [[package]]
 name = "oxipng"
 version = "10.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "52a88e3e5c2ad82e691b219e2b45a90eb5a51d26a434c7e191563e957a48e07a"
 dependencies = [
  "indexmap",
  "libdeflater",
