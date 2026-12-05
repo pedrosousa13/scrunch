@@ -86,6 +86,7 @@ fn fixture_set_benchmark() {
                     time_budget_ms: budget,
                     metadata: Default::default(),
                     shrink_hdr: true,
+                    own_png_quantizer: false,
                 },
             )
             .unwrap();
@@ -126,6 +127,7 @@ fn screenshot_calibration() {
                         time_budget_ms: None,
                         metadata: Default::default(),
                         shrink_hdr: true,
+                        own_png_quantizer: false,
                     },
                 )
                 .unwrap()
@@ -175,6 +177,7 @@ fn screenshot_calibration() {
                         time_budget_ms: None,
                         metadata: Default::default(),
                         shrink_hdr: true,
+                        own_png_quantizer: false,
                     },
                 )
                 .unwrap()
@@ -200,7 +203,8 @@ fn screenshot_calibration() {
 /// Balanced and Smallest targets, the size and score of what the search writes, and the median
 /// time of 3 runs. No time budget. Then the same for window screenshots with a transparent
 /// shadow (see `common::window_with_shadow`). Compares quantizers (#31): run it on each and
-/// compare sizes at the same target.
+/// compare sizes at the same target. Each row has the search with libimagequant, then with the
+/// own quantizer (#184), each with quantette on opaque images.
 ///
 ///     cargo test --release -p scrunch-engine --test benchmark lossy_png_search -- --ignored --nocapture --test-threads 1
 #[test]
@@ -218,40 +222,50 @@ fn lossy_png_search() {
     let transparent = screenshots
         .into_iter()
         .map(|file| (format!("{file} with shadow"), window_with_shadow(&file)));
-    println!("| Fixture | Target | Output | Score | Time |");
-    println!("|---|---:|---:|---:|---:|");
+    println!("| Fixture | Target | Output | Score | Time | Own quantizer: output | Score | Time |");
+    println!("|---|---:|---:|---:|---:|---:|---:|---:|");
     for (file, input) in opaque.chain(transparent) {
         for target in [BALANCED_SCORE, SMALLEST_SCORE] {
-            let run = || {
-                let start = Instant::now();
-                let result = optimize(
-                    input.clone(),
-                    OptimizeOptions {
-                        quality: Quality::Target { score: target },
-                        time_budget_ms: None,
-                        metadata: Default::default(),
-                        shrink_hdr: true,
-                    },
-                )
-                .unwrap();
-                (result, start.elapsed())
-            };
-            let mut runs: Vec<_> = (0..3).map(|_| run()).collect();
-            runs.sort_by_key(|(_, time)| *time);
-            let (result, time) = &runs[1];
-            let kind = if result.report.score < 100.0 {
-                ""
-            } else {
-                " (lossless)"
-            };
-            println!(
-                "| {file} | {target:.0} | {:.1} KB{kind} | {:.1} | {} ms |",
-                result.bytes.len() as f64 / 1000.0,
-                result.report.score,
-                time.as_millis()
-            );
+            let mut cells = Vec::new();
+            for own_png_quantizer in [false, true] {
+                cells.push(search(&input, target, own_png_quantizer));
+            }
+            println!("| {file} | {target:.0} | {} |", cells.join(" | "));
         }
     }
+}
+
+/// The median of 3 lossy searches of `input` at `target`: output size, score and time cells.
+fn search(input: &[u8], target: f64, own_png_quantizer: bool) -> String {
+    let run = || {
+        let start = Instant::now();
+        let result = optimize(
+            input.to_vec(),
+            OptimizeOptions {
+                quality: Quality::Target { score: target },
+                time_budget_ms: None,
+                metadata: Default::default(),
+                shrink_hdr: true,
+                own_png_quantizer,
+            },
+        )
+        .unwrap();
+        (result, start.elapsed())
+    };
+    let mut runs: Vec<_> = (0..3).map(|_| run()).collect();
+    runs.sort_by_key(|(_, time)| *time);
+    let (result, time) = &runs[1];
+    let kind = if result.report.score < 100.0 {
+        ""
+    } else {
+        " (lossless)"
+    };
+    format!(
+        "{:.1} KB{kind} | {:.1} | {} ms",
+        result.bytes.len() as f64 / 1000.0,
+        result.report.score,
+        time.as_millis()
+    )
 }
 
 /// WebP and AVIF against PNG and JPEG (#6). Per fixture and preset: the content the report
@@ -290,6 +304,7 @@ fn webp_avif_benchmark() {
                 time_budget_ms: budget,
                 metadata: Default::default(),
                 shrink_hdr: true,
+                own_png_quantizer: false,
             };
             let content = optimize(input.clone(), options.clone())
                 .unwrap()
@@ -344,6 +359,7 @@ fn hdr_photo_12mp() -> Vec<u8> {
         time_budget_ms: None,
         metadata: Default::default(),
         shrink_hdr: true,
+        own_png_quantizer: false,
     };
     let gain_map = convert(png, ImageFormat::Jpeg, options).unwrap();
     common::ultra_hdr(&photo, &common::camera_jpeg_segments(), &gain_map)
@@ -379,6 +395,7 @@ fn hdr_jpeg_final_tier_benchmark() {
             time_budget_ms: None,
             metadata: Default::default(),
             shrink_hdr: true,
+            own_png_quantizer: false,
         };
         let median = |name: &str, input: &[u8]| {
             let mut runs: Vec<_> = (0..3)
