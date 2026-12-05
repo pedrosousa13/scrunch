@@ -5,7 +5,8 @@ import Foundation
 /// "380 KB", "−84%".
 public enum ResultCapsule: Equatable, Sendable {
     /// A run still in progress after `ResultCapsuleModel.shrinkingDelay`: "Shrinking…", with a
-    /// system progress view, the size of Skipped (#64). It turns into the run's result.
+    /// system progress view (#64), then Cancel, which stops the run (#172). As tall as Shrunk,
+    /// so the button fits. It turns into the run's result.
     case shrinking
     /// "2.4 MB → **380 KB**", with the percent change, and Undo.
     case shrunk(before: String, after: String, change: String)
@@ -141,12 +142,12 @@ public enum ResultCapsule: Equatable, Sendable {
         }
     }
 
-    /// The capsule has buttons: Undo, and Compare for Shrunk. Undo puts the original back on the
-    /// clipboard: for HDR lost, the original with its HDR (#13).
+    /// The capsule has buttons: Undo, and Compare for Shrunk; Cancel for Shrinking (#172). Undo
+    /// puts the original back on the clipboard: for HDR lost, the original with its HDR (#13).
     public var hasButtons: Bool {
         switch self {
-        case .shrunk, .shrunkFiles, .hdrLost: return true
-        case .alreadyOptimal, .skipped, .shrinking, .restored, .restoredInFile, .restoredAsNewFile, .restoredFiles, .fileNotWritten, .fileChanged, .backupMissing,
+        case .shrunk, .shrunkFiles, .hdrLost, .shrinking: return true
+        case .alreadyOptimal, .skipped, .restored, .restoredInFile, .restoredAsNewFile, .restoredFiles, .fileNotWritten, .fileChanged, .backupMissing,
              .originalMissing:
             return false
         }
@@ -155,10 +156,10 @@ public enum ResultCapsule: Equatable, Sendable {
     /// The smaller, quieter capsule: a symbol and one line.
     public var isCompact: Bool {
         switch self {
-        case .skipped, .hdrLost, .shrinking, .restored, .restoredInFile, .restoredAsNewFile, .restoredFiles, .fileNotWritten, .fileChanged, .backupMissing,
+        case .skipped, .hdrLost, .restored, .restoredInFile, .restoredAsNewFile, .restoredFiles, .fileNotWritten, .fileChanged, .backupMissing,
              .originalMissing:
             return true
-        case .shrunk, .shrunkFiles, .alreadyOptimal: return false
+        case .shrunk, .shrunkFiles, .alreadyOptimal, .shrinking: return false
         }
     }
 

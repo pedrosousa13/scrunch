@@ -128,6 +128,9 @@ final class AppModel {
     private(set) var lastOutcome: ClipboardOutcome?
     /// True during any run, from the hotkey or automatic mode.
     var isOptimizing: Bool { gate.isRunning }
+    /// True during any run: the hotkey's, automatic mode's or a drop's. The menu shows Cancel
+    /// Shrinking while it is (#172).
+    var isShrinking: Bool { activeRuns > 0 }
     /// Dimmed while automatic mode is paused; filled from the bottom during any run (#72).
     var glyphAppearance: MenuBarGlyph.Appearance {
         MenuBarGlyph.Appearance(automaticMode: automaticMode, fill: glyphFillFraction)
@@ -258,8 +261,8 @@ final class AppModel {
     /// The drag destination on the menu bar icon.
     @ObservationIgnored private lazy var statusItemDrop = StatusItemDrop { [weak self] in self?.shrinkDroppedFiles($0) }
     /// Runs in progress: the gate's, and each drop queued or running. The glyph fills while any
-    /// is.
-    @ObservationIgnored private var activeRuns = 0
+    /// is, and the menu shows Cancel Shrinking.
+    private var activeRuns = 0
     /// While a shrunk copy is on disk, checks the change count, even with automatic mode paused,
     /// so the copy is deleted soon after the clipboard changes to something that does not refer
     /// to it. Reads only a clipboard that Scrunch wrote (`ShrunkCopyStore.prune(on:)`).
@@ -271,6 +274,7 @@ final class AppModel {
         isEnabled: { [weak self] in self?.showResultCapsule ?? false },
         underMenuBarIcon: { [weak self] in self?.icons.showsMenuBarIcon ?? true },
         undo: { [weak self] in self?.restoreOriginal() },
+        cancel: { [weak self] in self?.cancelShrinking() },
         compareEntry: { [history] in await ResultCapsule.compare($0, in: history) }
     )
     @ObservationIgnored private var watcher: ClipboardWatcher?
@@ -599,6 +603,14 @@ final class AppModel {
         capsule.runEnded()
     }
 
+    /// The Shrinking capsule's Cancel and the menu's Cancel Shrinking (#172): stops every run in
+    /// progress, and the drops queued. What a run already wrote stays; each run then ends as
+    /// usual, and the glyph and the capsule go back to idle.
+    func cancelShrinking() {
+        gate.cancel()
+        dropShrinker.cancel()
+    }
+
     /// A run from the hotkey, automatic mode or a drop ended: show it, count it, and offer
     /// Restore. `userFileRuns` are the user files the run wrote over (#103, #108, #109).
     private func finish(_ outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun] = []) {
@@ -800,6 +812,9 @@ struct MenuView: View {
             } else if let outcome = model.lastOutcome,
                       !(outcome == .accessDenied && model.pasteAccess.notice != nil) {
                 status(outcome.summary)
+            }
+            if model.isShrinking {
+                row("Cancel Shrinking", shortcut: "") { model.cancelShrinking() }
             }
             row("Restore Original", shortcut: "") { model.restoreOriginal() }
                 .disabled(!model.canRestore)

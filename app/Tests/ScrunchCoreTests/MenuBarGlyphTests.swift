@@ -39,8 +39,8 @@ import Testing
         #expect(Self.alpha(half, x: middle, y: top) == 0)
     }
 
-    /// Stopped one row short of full past the budget: the top row inside the stroke stays clear,
-    /// so the glyph never looks done while the run is in progress.
+    /// Stopped one row short of full past the fill scale: the top row inside the stroke stays
+    /// clear, so the glyph never looks done while the run is in progress.
     @Test func aFillOneRowShortOfFullLeavesTheTopRowClear() throws {
         let rows = MenuBarGlyph.fillRows(scale: 2)
         let capped = MenuBarGlyph.Appearance(isDimmed: false, fill: CGFloat(rows - 1) / CGFloat(rows))
@@ -61,9 +61,9 @@ import Testing
         #expect(Self.maxAlpha(filled, scale: 2) == Self.maxAlpha(MenuBarGlyph.image(.dimmed), scale: 2))
     }
 
-    /// #72: the fill follows the run's time against the 1 s budget (ADR-0002): empty at the
-    /// start, half full at half the budget.
-    @Test func theFillFollowsTheRunsTimeAgainstTheBudget() {
+    /// #72: the fill follows the run's time against the 1 s fill scale: empty at the start, half
+    /// full at half the scale.
+    @Test func theFillFollowsTheRunsTimeAgainstTheFillScale() {
         let clock = TestClock()
         let start = clock.now
 
@@ -72,8 +72,8 @@ import Testing
         #expect(MenuBarGlyph.fill(from: start, to: clock.now, rows: 20, reduceMotion: false).fraction == 0.5)
     }
 
-    /// Past the budget the run is still in progress, so the fill stops one row short of full.
-    @Test func theFillStopsOneRowShortOfFullPastTheBudget() {
+    /// Past the scale the run is still in progress, so the fill stops one row short of full.
+    @Test func theFillStopsOneRowShortOfFullPastTheFillScale() {
         let clock = TestClock()
         let start = clock.now
         clock.advance(by: .seconds(3))
@@ -85,7 +85,7 @@ import Testing
     }
 
     /// The fill is drawn in whole pixel rows, so it changes, and is drawn again, once per row:
-    /// with 20 rows, every 50 ms of the 1 s budget.
+    /// with 20 rows, every 50 ms of the 1 s scale.
     @Test func theFillIsDrawnAgainWhenTheNextRowIsDue() {
         let clock = TestClock()
         let start = clock.now

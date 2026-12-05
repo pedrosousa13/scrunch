@@ -4,8 +4,9 @@ Status: accepted (2026-11-28), amended (2026-11-29): a JPEG gets a fast tier to 
 amended (2026-11-30): HDR JPEG XMP keeps all but its location, and an Apple gain map JPEG keeps its
 maker note; amended (2026-12-01): opt-in Sparkle update checks are built; amended (2026-12-04): the
 decoder helper exits after 5 minutes idle; amended (2026-12-04): a backup keeps a bookmark to the
-user file it came from; amended (2026-12-05): an HDR JPEG's final result re-encodes its base image
-and gain map
+user file it came from; amended (2026-12-05): the final result has no time limit, and the user can
+cancel a run; amended (2026-12-05): an HDR JPEG's final result re-encodes its base image and gain
+map
 
 ## Context
 
@@ -17,11 +18,37 @@ Scrunch runs all day in the menu bar and changes what the user pastes. A slow re
 
 The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 (Retina 1440 × 900) screenshot, 2.4 MB, RGBA. The budgets are for a release build on Apple Silicon.
 
-- **150 ms to first result, 1 s to final result (#28).** A clipboard optimization of a PNG runs in two tiers. A JPEG has no fast lossless step, so it gets a fast tier only when the **Metadata policy** removes something: the fast tier then removes that metadata and changes nothing else, so a final search that fails or runs out of time never leaves the **Location** on the clipboard. Removing metadata edits the JPEG's segments and does not decode or encode the image, so it fits the 150 ms easily (about 2 ms on the 12 MP photo fixture, `engine/tests/benchmark.rs`). A fast lossless result is on the clipboard within 150 ms of the copy. The final result of the preset's search is on the clipboard within 1 s. If nothing fast is smaller, the original stays until the final result is ready. The final result replaces the first one only when it is smaller and the clipboard did not change after the first write.
+- **150 ms to first result; the final result has no time limit (#28, #172).** A clipboard
+  optimization of a PNG runs in two tiers. A JPEG has no fast lossless step, so it gets a fast tier
+  only when the **Metadata policy** removes something: the fast tier then removes that metadata and
+  changes nothing else, so a final search that fails or is cancelled never leaves the **Location**
+  on the clipboard. Removing metadata edits the JPEG's segments and does not decode or encode the
+  image, so it fits the 150 ms easily (about 2 ms on the 12 MP photo fixture,
+  `engine/tests/benchmark.rs`). A fast lossless result is on the clipboard within 150 ms of the
+  copy. The preset's full search then runs to its end, in the decoder helper, however long it takes.
+  If nothing fast is smaller, the original stays until the final result is ready. The final result
+  replaces the first one only when it is smaller and the clipboard did not change after the first
+  write. Copied files and dropped files use the same two tiers.
+- **The user can cancel a run (#172).** The Shrinking capsule and the menu have Cancel. The capsule
+  and the glyph go back to idle within one frame: the app abandons the request at once, and the
+  helper stops its search at its next check. What is on the clipboard stays: the original, or the
+  fast result. A new copy still cancels a run.
 - **Idle uses about 0% CPU.** The clipboard check compares only the pasteboard change count, every 300 ms. It reads nothing else unless the count changed.
 - **No engine work or pasteboard I/O on the main thread.** The one exception is a paste that asks for a promised format (#7). That paste waits at most 300 ms, then gets the best result already made, or the original.
 - **Each feature brief states its own budget.** A brief without a budget is not ready for an agent.
 - **The benchmark reports speed.** The #11 benchmark reports time, together with size and SSIMULACRA2 score.
+- Amendment (2026-12-05): the maintainer decided (#172): "We don't need a 1 second limit. Take as
+  long as you need and let people cancel." This replaces "1 s to final result (#28)". With 1 s in
+  all, a 3 MB PNG copied from a browser got little or no time for the full search after the fast
+  tier, and saved 13% instead of what the full search finds. Paste-time conversions for promised
+  formats (#7) keep their 1 s budget and the 300 ms paste wait.
+  A search with no budget keeps no `requestTimeout`; a hang guard fails it after
+  `DecoderHelper.searchTimeout` (10 minutes), and the helper exits after `searchWatchdogTimeout`
+  (10 minutes and 1 s). The hang guard is a guard against a stuck helper, not a user policy, so
+  the rule that agents never hard-code a time budget does not apply to it, and it has no setting.
+  The worst case, a 100 MP PNG of noise at Smallest (release engine, M3 Pro, load average 17),
+  took 189 s; Balanced 48 s, Lossless 14 s. The guard is about 3 times the worst case. Requests
+  with a budget keep `requestTimeout` (5 s) and `watchdogTimeout` (6 s).
 - Amendment (2026-12-04): the maintainer decided (#75) that the decoder helper exits after 5 minutes
   with no request (`DecoderHelper.idleTimeout`), to free the 250 to 990 MB it keeps after a run.
   malloc does not return that memory to the OS, and Activity Monitor shows it against Scrunch. The
@@ -35,9 +62,11 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   is rebuilt with the new sizes and offsets. Each image keeps its own metadata but what the
   **Metadata policy** removes, under the 2026-11-30 amendments below. A file that cannot be
   split and rebuilt, or that does not get smaller, falls back to the first result's blanking in
-  place. The first result does not change. Budget: the gain map's encode and the rebuild add at
-  most 15% to the final search of the same base image as a plain JPEG, and the split and
-  rebuild alone take under 5 ms on a 12 MP file (`engine/tests/benchmark.rs`).
+  place. The first result does not change. The HDR final search runs in the same final tier as
+  any other, with no time limit, and the user can cancel it (#172). Budget: the gain map's
+  encode and the rebuild add at most 15% to the final search of the same base image as a plain
+  JPEG, and the split and rebuild alone take under 5 ms on a 12 MP file
+  (`engine/tests/benchmark.rs`).
 
 ### Configurability
 
@@ -70,6 +99,8 @@ The maintainer rule (2026-11-28) is "no user info ever".
 
 ## Consequences
 
-- The 150 ms tier uses a fast lossless step only: for a JPEG, only the removal of metadata. The SSIMULACRA2 search runs in the 1 s tier, in the decoder helper.
+- The 150 ms tier uses a fast lossless step only: for a JPEG, only the removal of metadata. The
+  SSIMULACRA2 search runs in the final tier, in the decoder helper, with no time limit (#172). A
+  large image can take minutes; the user can cancel it.
 - The Advanced pane gets long. The presets must cover what most users need, so that most users never open Advanced.
 - No crash reports means that bugs come only from users who report them.

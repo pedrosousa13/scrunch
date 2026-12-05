@@ -9,7 +9,7 @@ import ScrunchEngine
 /// depend on how fast the test machine is.
 struct LocalEngine: Engine {
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy, budget: Duration
+        _ image: Data, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy, budget: Duration?
     ) async throws(EngineFailure) -> OptimizeOutcome {
         do {
             let options = OptimizeOptions(quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata))

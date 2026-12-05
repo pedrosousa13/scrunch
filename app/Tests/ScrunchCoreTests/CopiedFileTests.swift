@@ -389,7 +389,9 @@ import Testing
         }
     }
 
-    @Test func eachFileGetsItsOwnBudget() async throws {
+    /// Each file gets its own full search, with no time limit (#172), however long the files
+    /// before it took.
+    @Test func eachFileGetsItsOwnFullSearch() async throws {
         try await withTemporaryFolder { folder in
             let files = [
                 try write(Fixture.compressible, named: "a.png", in: folder),
@@ -398,7 +400,7 @@ import Testing
             let clock = TestClock()
             let engine = TwoTierEngine(
                 fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false),
-                duringFast: { clock.advance(by: .milliseconds(400)) }
+                duringFast: { clock.advance(by: .seconds(2)) }
             )
             let optimizer = ClipboardOptimizer(
                 pasteboard: FakePasteboard(files: files), engine: engine, clock: clock, metadata: MetadataPolicy(),
@@ -407,7 +409,7 @@ import Testing
 
             let outcome = await automatic(optimizer)
 
-            #expect(await engine.finalBudgets == [.milliseconds(600), .milliseconds(600)])
+            #expect(await engine.finalBudgets == [nil, nil])
             #expect(outcome == .filesReplaced(shrunk: 2, files: 2, before: 2 * Fixture.compressible.count, after: 60))
         }
     }
@@ -654,7 +656,7 @@ struct HDRFileEngine: Engine {
     var fast: OptimizeOutcome?
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?
     ) async throws(EngineFailure) -> OptimizeOutcome {
         image == hdr ? answer : try await LocalEngine().optimize(image, quality: quality, metadata: metadata, budget: budget)
     }

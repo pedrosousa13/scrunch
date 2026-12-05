@@ -54,13 +54,13 @@ enum CopiedFile {
 extension CopiedFile {
     /// One run over files, copied (#65, #73) or dropped (#103): each item gets the decision
     /// `ClipboardPolicy.decideCopiedFiles` makes, and each PNG or JPEG is read and handed to
-    /// `shrink`, one after another in order, with the time it started, for its own budget. Every
-    /// other item is skipped. Before each file after the first, `stop` may end the run with an
+    /// `shrink`, one after another in order, each with its own full search. Every other item is
+    /// skipped. Before each file after the first, `stop` may end the run with an
     /// outcome; a cancelled or changed-clipboard outcome, or a cancelled task, ends it too. One
     /// file reports as one copied image does: its sizes, HDR and Compare.
     static func shrinkEach(
-        _ urls: [URL], clock: RunClock, stop: () async -> ClipboardOutcome? = { nil },
-        shrink: (_ index: Int, _ data: Data, _ type: ImageType, _ start: Duration) async -> ClipboardOutcome
+        _ urls: [URL], stop: () async -> ClipboardOutcome? = { nil },
+        shrink: (_ index: Int, _ data: Data, _ type: ImageType) async -> ClipboardOutcome
     ) async -> ClipboardOutcome {
         var decisions: [ClipboardDecision]
         switch ClipboardPolicy.decideCopiedFiles(urls.map(check)) {
@@ -69,7 +69,6 @@ extension CopiedFile {
         }
         var outcomes: [ClipboardOutcome] = []
         files: for (index, url) in urls.enumerated() where decisions[index] == .optimize {
-            let start = clock.elapsed()
             if !outcomes.isEmpty, let stopped = await stop() {
                 outcomes.append(stopped)
                 break files
@@ -78,7 +77,7 @@ extension CopiedFile {
             case let .skipped(reason):
                 decisions[index] = .skip(reason)
             case let .image(data, type):
-                let outcome = await shrink(index, data, type, start)
+                let outcome = await shrink(index, data, type)
                 outcomes.append(outcome)
                 if outcome == .cancelled || outcome == .clipboardChanged || Task.isCancelled { break files }
             }

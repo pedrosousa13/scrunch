@@ -38,7 +38,7 @@ import UniformTypeIdentifiers
     @Test func aJPEGShrinksInTheHelperAndStaysAJPEG() async throws {
         let input = try Self.resource("Fixtures", "photo.jpg")
 
-        guard case let .changed(output, _) = try await engine.optimize(input, quality: .smallest, metadata: ScrunchDecoderProtocol.MetadataPolicy()) else {
+        guard case let .changed(output, _) = try await engine.optimize(input, quality: .smallest, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: DecoderHelper.optimizerBudget) else {
             Issue.record("expected a smaller JPEG")
             return
         }
@@ -54,7 +54,7 @@ import UniformTypeIdentifiers
         let input = try Self.resource("untrusted_input", name)
         await expectRejected("decode \(name)") { try await engine.decode(input) }
         await expectRejected("optimize \(name)") {
-            try await engine.optimize(input, quality: .balanced, metadata: ScrunchDecoderProtocol.MetadataPolicy())
+            try await engine.optimize(input, quality: .balanced, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: DecoderHelper.optimizerBudget)
         }
     }
 
@@ -154,15 +154,16 @@ import UniformTypeIdentifiers
         print("After a cancelled stall, the next request took \(ContinuousClock.now - next)")
     }
 
-    /// A new copy cancels the second tier; the next copy's first tier must not wait until the
-    /// cancelled search has used its budget (#28). Cancels a search of `png` at `quality` on
-    /// `engine` 200 ms in. Returns how long the next request took.
+    /// A new copy or the user's Cancel ends the second tier; the next copy's first tier must not
+    /// wait until the cancelled search ends (#28). The search has no budget, as in the app
+    /// (#172). Cancels a search of `png` at `quality` on `engine` 200 ms in. Returns how long the
+    /// next request took.
     func cancelASearchThenRequest(
         _ png: Data, quality: QualityPreset = .smallest, on engine: XPCEngine
     ) async throws -> Duration {
         let next = try Self.resource("Fixtures", "compressible.png")
         let helper = try await engine.helperProcessIDForTesting()
-        let task = Task { try await engine.optimize(png, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }
+        let task = Task { try await engine.optimize(png, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: nil) }
         try await Task.sleep(for: .milliseconds(200))
         task.cancel()
         #expect(await failure(of: { try await task.value }) == .cancelled)
@@ -188,15 +189,16 @@ import UniformTypeIdentifiers
 
     /// Starts a second-tier search that spends over a second in one oxipng compression, and
     /// returns once that compression runs: Lossless runs oxipng alone, and on a 12 MP PNG of
-    /// noise one compression takes about 1.2 s on an M3 Pro. Watched on a second connection to
-    /// the same helper process, since the search's own connection is busy.
+    /// noise one compression takes about 1.2 s on an M3 Pro. The search has no budget, as in the
+    /// app (#172). Watched on a second connection to the same helper process, since the search's
+    /// own connection is busy.
     func searchInOxipng(
         _ quality: QualityPreset = .lossless, waitingUpTo wait: Duration = .seconds(5)
     ) async throws -> Task<OptimizeOutcome, any Error> {
         let png = try Self.noisyPNG(width: 4000, height: 3000)
         let observer = XPCEngine()
         #expect(try await observer.helperCompressionsRunningForTesting() == 0)
-        let task = Task { try await engine.optimize(png, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }
+        let task = Task { try await engine.optimize(png, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: nil) }
         let giveUp = ContinuousClock.now + wait
         while try await observer.helperCompressionsRunningForTesting() == 0 {
             try #require(ContinuousClock.now < giveUp, "the search never reached oxipng")
@@ -258,7 +260,7 @@ import UniformTypeIdentifiers
             print("6016x3384 noisy PNG (\(png.count) bytes), \(name): \(elapsed)")
         }
         for quality in QualityPreset.allCases {
-            try await measure("optimize \(quality)") { _ = try await engine.optimize(png, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }
+            try await measure("optimize \(quality)") { _ = try await engine.optimize(png, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: DecoderHelper.optimizerBudget) }
             try await measure("convert to JPEG \(quality)") { _ = try await engine.convert(png, to: .jpeg, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }
         }
         try await measure("decode") { _ = try await engine.decode(png) }
@@ -273,8 +275,15 @@ import UniformTypeIdentifiers
         #expect(DecoderHelper.watchdogTimeout > Self.requestLimit)
     }
 
-    /// The longest a request may take: the budget plus the step the engine cannot interrupt.
+    /// The longest a budgeted request may take: the budget plus the step the engine cannot
+    /// interrupt. A search with no budget (#172) has hang guards instead.
     static let requestLimit = DecoderHelper.optimizerBudget + DecoderHelper.lastStepMargin
+
+    /// The helper's hang guard for a search with no budget outlasts the app's, so the app
+    /// reports a hang first (#172).
+    @Test func theSearchWatchdogOutlastsTheSearchTimeout() {
+        #expect(DecoderHelper.searchWatchdogTimeout > DecoderHelper.searchTimeout)
+    }
 
     /// At the engine's maximum (100 MP), one uninterruptible step alone takes longer than the
     /// budget plus the margin, so the engine does not start a step whose worst-case estimate
@@ -300,7 +309,7 @@ import UniformTypeIdentifiers
         let keepAll = ScrunchDecoderProtocol.MetadataPolicy(removeLocation: false, keepOther: true)
         var conversions: [Data] = []
         for quality in QualityPreset.allCases {
-            let outcome = try await measure("optimize \(quality)") { try await engine.optimize(png, quality: quality, metadata: keepAll) }
+            let outcome = try await measure("optimize \(quality)") { try await engine.optimize(png, quality: quality, metadata: keepAll, budget: DecoderHelper.optimizerBudget) }
             #expect(outcome == .unchanged(.outOfTime), "optimize \(quality)")
             conversions.append(try await measure("convert to JPEG \(quality)") { try await engine.convert(png, to: .jpeg, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy()) })
         }
@@ -391,7 +400,7 @@ private func failure<T>(of body: () async throws -> T) async -> EngineFailure? {
             if case .timedOut? = await failure(of: { try await engine.decode(input) }) {
                 Issue.record("\(url.lastPathComponent): decode timed out")
             }
-            if case .timedOut? = await failure(of: { try await engine.optimize(input, quality: .smallest, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }) {
+            if case .timedOut? = await failure(of: { try await engine.optimize(input, quality: .smallest, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: DecoderHelper.optimizerBudget) }) {
                 Issue.record("\(url.lastPathComponent): optimize timed out")
             }
         }
@@ -413,7 +422,7 @@ private func failure<T>(of body: () async throws -> T) async -> EngineFailure? {
         let tiny = try DecoderHelperTests.resource("Fixtures", "minimal.png")
         var tinyOverXPC: [Duration] = []
         for _ in 0..<runs {
-            tinyOverXPC.append(try await ContinuousClock().measure { _ = try await engine.optimize(tiny, quality: .lossless, metadata: ScrunchDecoderProtocol.MetadataPolicy()) })
+            tinyOverXPC.append(try await ContinuousClock().measure { _ = try await engine.optimize(tiny, quality: .lossless, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: DecoderHelper.optimizerBudget) })
         }
         let median = { (d: [Duration]) in d.sorted()[d.count / 2] }
         print("""
@@ -435,7 +444,7 @@ private func failure<T>(of body: () async throws -> T) async -> EngineFailure? {
     }
 
     @Test func aCancelledSearchEndsInTheHelperSoTheNextRequestStartsAtOnce() async throws {
-        // Measured: about 30 ms; 0.5 s when the search runs on to the end of its budget.
+        // Measured: about 30 ms; 0.5 s when the search ran on to the end of a 1 s budget.
         let png = try DecoderHelperTests.screenshotLikePNG(width: 2880, height: 1800)
         #expect(try await tests.cancelASearchThenRequest(png, on: engine) < .milliseconds(250))
     }
@@ -468,6 +477,26 @@ private func failure<T>(of body: () async throws -> T) async -> EngineFailure? {
         #expect(firstTier < DecoderHelperTests.firstResultBudget)
         print("While a cancelled compression ran, the first tier took \(firstTier)")
         try await tests.untilCompressionsEnd()
+    }
+
+    /// A search with no budget (#172) runs to its end, past the request timeout of a budgeted
+    /// request: it neither times out nor ends the helper. A 100 MP PNG of noise at Lossless
+    /// takes about 14 s (release engine, M3 Pro, load average 17); Smallest takes about 190 s,
+    /// the worst case the search hang guard allows for (ADR-0002).
+    @Test func aSearchWithNoBudgetRunsPastTheRequestTimeoutOfABudgetedRequest() async throws {
+        let png = try DecoderHelperTests.noisyPNG(width: 10_000, height: 10_000)
+        let helper = try await engine.helperProcessIDForTesting()
+        let keepAll = ScrunchDecoderProtocol.MetadataPolicy(removeLocation: false, keepOther: true)
+
+        let start = ContinuousClock.now
+        let outcome = try await engine.optimize(png, quality: .lossless, metadata: keepAll, budget: nil)
+        let took = ContinuousClock.now - start
+        print("10000x10000 noisy PNG, optimize lossless with no budget: \(took)")
+
+        // Else the search ended within the old limit, and this tests nothing.
+        #expect(took > XPCEngine.defaultTimeout)
+        #expect(outcome != .unchanged(.outOfTime))
+        #expect(try await engine.helperProcessIDForTesting() == helper)
     }
 
     /// Each request must end within the request limit, or the watchdog ends the helper.
