@@ -52,13 +52,8 @@ final class DropZonePresenter {
     /// The drag pasteboard's change count when the last drag started: a new count is a new drag.
     /// Nil until `start()` reads it; no drag is noticed before then.
     private var dragChangeCount: Int?
-    /// The mouse press being polled for a drag, from its first drag event until a drag starts in
-    /// it or the button goes up.
-    private var polledPress: Int?
-    /// The mouse press a drag started in: its other drag events start no poll.
-    private var dragPress: Int?
-    /// Changes at each poll's start and end, so a tick from an earlier poll is ignored.
-    private var pollGeneration = 0
+    /// Whether the current mouse press polls for a drag, and which poll is current.
+    private var press = DragPress()
     /// Ticks on the pasteboard's queue, so no tick reads the pasteboard on the main thread.
     private lazy var pasteboardCheck = DispatchPollTimer(
         interval: Self.pasteboardCheckInterval, leeway: .milliseconds(10), queue: dragPasteboard.queue
@@ -89,7 +84,9 @@ final class DropZonePresenter {
         drop.register(panel) { [weak self] isOver in
             self?.update { isOver ? $0.dragEnteredZone() : $0.dragExitedZone() }
         }
-        let events: NSEvent.EventTypeMask = [.leftMouseDragged, .leftMouseUp]
+        // The button going down ends any press whose end went unseen: another app's drag session
+        // can swallow the button going up.
+        let events: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
         // Global: drags in other apps. Local: drags that start in Scrunch's own windows, which a
         // global monitor does not see.
         monitors = [
@@ -113,14 +110,12 @@ final class DropZonePresenter {
     }
 
     private func mouseEvent(_ event: NSEvent) {
-        // For mouse events, the event number is the press's: each drag event repeats it.
-        let press = event.eventNumber
         switch event.type {
-        case .leftMouseDragged:
-            guard press != dragPress, press != polledPress, let known = dragChangeCount else { return }
-            startPolling(press: press, known: known)
-        case .leftMouseUp:
+        case .leftMouseDown, .leftMouseUp:
             dragEnded()
+        case .leftMouseDragged:
+            guard let known = dragChangeCount, let poll = press.dragged() else { return }
+            startPolling(poll, known: known)
         default:
             break
         }
@@ -129,10 +124,7 @@ final class DropZonePresenter {
     /// Polls the drag pasteboard's change count on its queue while the left button is down:
     /// once another app's drag session starts, a global monitor may get no more of its events.
     /// Only a new count, or the button going up, hops to the main actor.
-    private func startPolling(press: Int, known: Int) {
-        polledPress = press
-        pollGeneration += 1
-        let generation = pollGeneration
+    private func startPolling(_ poll: Int, known: Int) {
         let pasteboard = dragPasteboard
         pasteboardCheck.start { [weak self] in
             let count = pasteboard.changeCountOnQueue()
@@ -145,29 +137,22 @@ final class DropZonePresenter {
             }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    self?.pasteboardChanged(count, isEligible: isEligible, isButtonDown: isButtonDown, generation: generation)
+                    self?.pasteboardChanged(count, isEligible: isEligible, isButtonDown: isButtonDown, poll: poll)
                 }
             }
         }
     }
 
-    private func stopPolling() {
-        pasteboardCheck.stop()
-        polledPress = nil
-        pollGeneration += 1
-    }
-
     /// A poll saw a new change count, or the button go up.
-    private func pasteboardChanged(_ count: Int, isEligible: Bool, isButtonDown: Bool, generation: Int) {
-        // A tick from a poll that already ended: the press is over, or a drag started in it.
-        guard generation == pollGeneration, let press = polledPress else { return }
-        stopPolling()
-        guard count != dragChangeCount else { return }
-        dragChangeCount = count
+    private func pasteboardChanged(_ count: Int, isEligible: Bool, isButtonDown: Bool, poll: Int) {
+        let isNew = count != dragChangeCount
         // The button went up before the new count was seen: the drag is over.
-        guard isButtonDown else { return }
-        dragPress = press
-        dragStarted(isEligible: isEligible)
+        let isDrag = isNew && isButtonDown
+        // A tick from a poll that already ended: the press is over, or a drag started in it.
+        guard press.pollEnded(poll, dragStarted: isDrag) else { return }
+        pasteboardCheck.stop()
+        if isNew { dragChangeCount = count }
+        if isDrag { dragStarted(isEligible: isEligible) }
     }
 
     private func dragStarted(isEligible: Bool) {
@@ -202,10 +187,11 @@ final class DropZonePresenter {
         if zone.optionTapped() { place(zone.placement) }
     }
 
+    /// The press ended, or a new one started: any drag in it is over.
     private func dragEnded() {
         dragCheck.stop()
-        stopPolling()
-        dragPress = nil
+        pasteboardCheck.stop()
+        press.buttonChanged()
         update { $0.dragEnded() }
     }
 
