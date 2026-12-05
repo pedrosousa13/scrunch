@@ -7,7 +7,8 @@ import ScrunchCore
 /// are found by class, one per display's menu bar (#97), and each gets this as its delegate,
 /// which NSWindow sends the dragging messages to. While a drag is over an icon, `onIconDrag`
 /// gets its events, for the icon's highlight (#104). A window registered with a drag-over handler,
-/// the drop zone, gets whether a drag is over it, for its hover response.
+/// the drop zone, gets whether a drag is over it, for its hover response. With "Shrink files
+/// dropped on the menu bar icon" off, the icon's windows take no drag at all.
 @MainActor
 final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
     /// A drag over the menu bar icon.
@@ -24,6 +25,16 @@ final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
     /// Drag-over handlers of the windows registered with one, by window.
     private var onDragOver: [ObjectIdentifier: @MainActor (Bool) -> Void] = [:]
 
+    /// Settings > General: "Shrink files dropped on the menu bar icon". Applies at once.
+    var acceptsIconDrops = true {
+        didSet {
+            guard acceptsIconDrops != oldValue else { return }
+            for window in Self.iconWindows where window.delegate === self {
+                registerTypes(window, acceptsIconDrops)
+            }
+        }
+    }
+
     init(onDrop: @escaping @MainActor ([URL]) -> Void, onIconDrag: @escaping @MainActor (IconDrag) -> Void) {
         self.onDrop = onDrop
         self.onIconDrag = onIconDrag
@@ -35,24 +46,27 @@ final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
     }
 
     /// Registers every menu bar icon window not yet registered. A window with a delegate of its
-    /// own is left alone.
+    /// own is left alone. With icon drops off, a window gets this as its delegate but takes no
+    /// drag until they are turned on.
     func attach() {
         for window in Self.iconWindows {
             guard window.delegate == nil || window.delegate === self else { continue }
-            register(window)
+            window.delegate = self
+            registerTypes(window, acceptsIconDrops)
         }
     }
 
     /// Crossfades every menu bar icon from its current look to the one it is drawn in next
     /// (#104). The label is a bitmap that SwiftUI cannot animate, so the fade is a Core
-    /// Animation transition on the icon's window, at the system's default duration.
+    /// Animation transition on the icon's window, at the system's default duration. Only a view
+    /// with a layer already fades: turning on a layer for the menu bar's own view during a drag
+    /// can cost the icon its drop.
     func crossfadeIcons() {
         for window in Self.iconWindows {
-            guard let view = window.contentView else { continue }
-            if !view.wantsLayer { view.wantsLayer = true }
+            guard let layer = window.contentView?.layer else { continue }
             let fade = CATransition()
             fade.type = .fade
-            view.layer?.add(fade, forKey: "iconHighlight")
+            layer.add(fade, forKey: "iconHighlight")
         }
     }
 
@@ -60,8 +74,16 @@ final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
     /// true when a drag enters the window and false when it leaves.
     func register(_ window: NSWindow, onDragOver: (@MainActor (Bool) -> Void)? = nil) {
         window.delegate = self
-        window.registerForDraggedTypes([.fileURL])
+        registerTypes(window, true)
         self.onDragOver[ObjectIdentifier(window)] = onDragOver
+    }
+
+    private func registerTypes(_ window: NSWindow, _ takesDrops: Bool) {
+        if takesDrops {
+            window.registerForDraggedTypes([.fileURL])
+        } else {
+            window.unregisterDraggedTypes()
+        }
     }
 
     private func dragOver(_ sender: any NSDraggingInfo, _ isOver: Bool) {
