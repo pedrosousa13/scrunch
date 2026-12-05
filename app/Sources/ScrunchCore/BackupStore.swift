@@ -87,10 +87,11 @@ public final class BackupStore: Sendable {
     /// What `restore` did.
     public enum RestoreResult: Equatable, Sendable {
         /// The original bytes are back in the file; or, for a new file in the output folder
-        /// (#109), the original was never changed and the copy is deleted or gone (`recordCopy`).
+        /// (#109), the original was never changed and the copy is deleted (`recordCopy`).
         case restored
-        /// A new file in the output folder (#109) changed since Scrunch wrote it: it is the
-        /// user's now, and stays. The original was never changed.
+        /// A new file in the output folder (#109) changed since Scrunch wrote it, or its bookmark
+        /// no longer finds it, as when the user moved it: it is the user's now, and stays. The
+        /// original was never changed.
         case copyKept
         /// Deleting a new file in the output folder (#109) failed: it stays. The original was
         /// never changed.
@@ -233,13 +234,13 @@ public final class BackupStore: Sendable {
     }
 
     /// Restore of a new file in the output folder (#109): its original was never changed, so
-    /// the copy is deleted, when it is still as Scrunch left it (`.restored`). One that is gone
-    /// needs nothing (`.restored`); one that changed since is the user's now and stays
-    /// (`.copyKept`); one that cannot be deleted stays (`.copyNotDeleted`). The delete runs with
+    /// the copy is deleted, when it is still as Scrunch left it (`.restored`). One that changed
+    /// since, or that its bookmark no longer finds, is the user's now and stays (`.copyKept`);
+    /// one that cannot be deleted stays (`.copyNotDeleted`). The delete runs with
     /// access to the output folder, which the sandbox needs to remove a file from it, and the
     /// copy is checked just before it, under the same access.
     private func deleteCopy(_ id: ID) -> RestoreResult {
-        guard let bookmark = try? Data(contentsOf: bookmarkFile(id)), let copy = access.resolve(bookmark) else { return .restored }
+        guard let bookmark = try? Data(contentsOf: bookmarkFile(id)), let copy = access.resolve(bookmark) else { return .copyKept }
         func delete() -> RestoreResult {
             access.withAccess(to: copy) { () -> RestoreResult in
                 guard let written = try? Data(contentsOf: fingerprintFile(id)), Self.fingerprint(of: copy) == written else {

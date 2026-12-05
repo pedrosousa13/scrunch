@@ -292,13 +292,17 @@ func inode(of url: URL) -> UInt64? {
         }
     }
 
-    @Test func aCopyAlreadyGoneNeedsNothing() async throws {
+    /// A copy its bookmark no longer finds, as when the user renamed or moved it, is the user's
+    /// now: Restore keeps it, as an edited one.
+    @Test func aCopyTheUserMovedIsKept() async throws {
         try await withTemporaryFolder { folder in
             let store = BackupStore(directory: folder.appending(path: "Backups"))
-            let (_, copy, id) = try recordedCopy(in: folder, store: store)
-            try FileManager.default.removeItem(at: copy)
+            let (output, copy, id) = try recordedCopy(in: folder, store: store)
+            let moved = output.appending(path: "Renamed.png")
+            try FileManager.default.moveItem(at: copy, to: moved)
 
-            #expect(store.restore(id) == .restored)
+            #expect(store.restore(id) == .copyKept)
+            #expect(try Data(contentsOf: moved) == shrunk)
         }
     }
 }
