@@ -174,12 +174,27 @@ final class AppModel {
     var shrinkCopiedFiles: Bool {
         didSet { settings.shrinkCopiedFiles = shrinkCopiedFiles }
     }
-    /// Settings > General: shake while dragging to show the drop zone (#104). Applies from the
-    /// next drag.
+    /// Settings > General: shake while dragging to show the drop zone (#104). Applies at once.
     var shakeToShowDropZone: Bool {
         didSet {
             settings.shakeToShowDropZone = shakeToShowDropZone
             dropZone.shakeToShow = shakeToShowDropZone
+        }
+    }
+    /// Settings > General: Option while dragging shows the drop zone (#104). Applies at once.
+    var optionShowsDropZone: Bool {
+        didSet {
+            settings.optionShowsDropZone = optionShowsDropZone
+            dropZone.optionShows = optionShowsDropZone
+        }
+    }
+    /// Settings > General: files dropped on the menu bar icon shrink (#103, #104). Off, the icon
+    /// takes no drop and shows no highlight. Applies at once.
+    var shrinkFilesDroppedOnIcon: Bool {
+        didSet {
+            settings.shrinkFilesDroppedOnIcon = shrinkFilesDroppedOnIcon
+            statusItemDrop.acceptsIconDrops = shrinkFilesDroppedOnIcon
+            dropZone.iconTakesDrops = shrinkFilesDroppedOnIcon
         }
     }
     /// Onboarding's "Open Scrunch at login": checked unless the user unchecks it. Applies when the
@@ -264,13 +279,21 @@ final class AppModel {
     /// Shrinks files dropped on the menu bar icon in place, one drop after another (#103).
     @ObservationIgnored private lazy var dropShrinker = DroppedFileShrinker(engine: engine, backups: backups, history: history)
     /// The drag destination on the menu bar icon.
-    @ObservationIgnored private lazy var statusItemDrop: StatusItemDrop = StatusItemDrop(
-        onDrop: { [weak self] in self?.shrinkDroppedFiles($0) }, onIconDrag: { [weak self] in self?.dropZone.iconDrag($0) }
-    )
+    @ObservationIgnored private lazy var statusItemDrop: StatusItemDrop = {
+        let drop = StatusItemDrop(
+            onDrop: { [weak self] in self?.shrinkDroppedFiles($0) }, onIconDrag: { [weak self] in self?.dropZone.iconDrag($0) }
+        )
+        drop.acceptsIconDrops = shrinkFilesDroppedOnIcon
+        return drop
+    }()
     /// The drop zone that shows when the user shakes a drag of files Scrunch can shrink, or taps
     /// Option (#104). A drop on it takes the icon's path.
     @ObservationIgnored private lazy var dropZone: DropZonePresenter = DropZonePresenter(
-        drop: statusItemDrop, shakeToShow: shakeToShowDropZone, iconHighlight: { [weak self] in self?.highlightIcon($0) }
+        drop: statusItemDrop,
+        zone: DropZone(
+            shakeToShow: shakeToShowDropZone, optionShows: optionShowsDropZone, iconTakesDrops: shrinkFilesDroppedOnIcon
+        ),
+        iconHighlight: { [weak self] in self?.highlightIcon($0) }
     )
     /// Runs in progress: the gate's, and each drop queued or running. The glyph fills while any
     /// is.
@@ -306,6 +329,8 @@ final class AppModel {
         showResultCapsule = settings.showResultCapsule
         shrinkCopiedFiles = settings.shrinkCopiedFiles
         shakeToShowDropZone = settings.shakeToShowDropZone
+        optionShowsDropZone = settings.optionShowsDropZone
+        shrinkFilesDroppedOnIcon = settings.shrinkFilesDroppedOnIcon
         // Copies left from an earlier run.
         copies.removeAll()
         // One login item, for onboarding and Settings.

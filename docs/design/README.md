@@ -220,14 +220,20 @@ dropped on it or not.
   `glassEffectTransition(.identity)` and the content's plain fade, and the Option move is
   instant. The hover tint stays.
 - Option during such a drag shows the zone at the pointer, or moves it there, with "Shake while
-  dragging to show drop zone" on or off. With the setting off, a shake does nothing.
+  dragging to show drop zone" on or off. With that setting off, a shake does nothing. With "Option
+  shows the drop zone while dragging" off, Option does nothing.
+- With "Shrink files dropped on the menu bar icon" off, the icon takes no drop and does not
+  highlight. The drop zone still works. Each of the three settings applies at once, with no
+  relaunch.
 - It works with the menu bar icon hidden (#23).
 - No permission prompt: mouse-drag monitors (global, and local for Scrunch's own windows) and
   the drag pasteboard's change count find a drag, and Option is read from the current modifier
   flags. No key-event monitor. Nothing polls while no mouse button is down. A press's first drag
   event starts a poll of the change count every 50 ms on the pasteboard's queue, never the main
   thread, until a drag starts in the press or the button goes up: once another app's drag session
-  starts, the monitor may get no more of its events. The poll also decides there whether the drag
+  starts, the monitor may get no more of its events. That session can also swallow the button
+  going up, so the button going down ends the last press too; presses are not told apart by event
+  number. The poll also decides there whether the drag
   is eligible. During an eligible drag only, a timer samples the pointer about every 16 ms for a
   shake, and checks Option and the button.
 
@@ -269,9 +275,11 @@ A window that lists past results, newest first. Open it from the menu ("History�
 A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped rows. Six panes in this order: General, Quality, Formats, Apps, Advanced, About. Presets come first; every other behavior is a setting in Advanced ([ADR-0002](../adr/0002-performance-and-configurability.md), #17).
 
 - **General.** Launch at login (on). Automatic mode (on). Optimize Clipboard hotkey recorder (⌃⇧C)
-  with Restore Default. Shrink copied image files (on). Shake while dragging to show drop zone
-  (on, #104): "Drop images on it to shrink them. Press Option while dragging to show it at the
-  pointer." Show result capsule (on), for shrink
+  with Restore Default. Shrink copied image files (on). Shrink files dropped on the menu bar icon
+  (on, #103, #104): "Image files dropped on the icon shrink in place." Shake while dragging to
+  show drop zone (on, #104): "Drop images on it to shrink them, as on the menu bar icon." Option
+  shows the drop zone while dragging (on, #104): "Press Option while dragging images to show the
+  drop zone at the pointer." Show result capsule (on), for shrink
   results only: "Shows the result of each shrink. Restore Original always says what it did." Show
   in menu bar (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset. Quit
   Scrunch, last, so a user whose menu bar panel does not open can still quit (#77).

@@ -65,17 +65,30 @@ final class DropZonePresenter {
     private let look = DropZoneLook()
     private lazy var panel = makePanel()
 
-    /// - Parameter shakeToShow: the "Shake while dragging to show drop zone" setting.
-    init(drop: StatusItemDrop, shakeToShow: Bool, iconHighlight: @escaping @MainActor (Bool) -> Void) {
-        zone = DropZone(shakeToShow: shakeToShow)
+    /// - Parameter zone: the drop zone model, made with the settings that turn its parts on.
+    init(drop: StatusItemDrop, zone: DropZone, iconHighlight: @escaping @MainActor (Bool) -> Void) {
+        self.zone = zone
         self.drop = drop
         self.iconHighlight = iconHighlight
     }
 
-    /// The setting changed: applies from the next drag.
+    /// "Shake while dragging to show drop zone" changed: applies at once.
     var shakeToShow: Bool {
         get { zone.shakeToShow }
         set { zone.shakeToShow = newValue }
+    }
+
+    /// "Option shows the drop zone while dragging" changed: applies at once.
+    var optionShows: Bool {
+        get { zone.optionShows }
+        set { zone.optionShows = newValue }
+    }
+
+    /// "Shrink files dropped on the menu bar icon" changed: applies from the next time a drag
+    /// enters the icon.
+    var iconTakesDrops: Bool {
+        get { zone.iconTakesDrops }
+        set { zone.iconTakesDrops = newValue }
     }
 
     /// Starts watching for drags. The panel is made now, so the first drag shows it at once.
