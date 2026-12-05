@@ -623,10 +623,9 @@ final class AppModel {
     /// action. Returns at once; the engine and the file writes run off the main actor.
     private func shrinkDroppedFiles(_ urls: [URL]) {
         runStarted()
-        let run = dropShrinker.enqueue(
-            urls, quality: quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
-            destination: destination
-        )
+        let run = dropShrinker.enqueue(urls, options: DroppedFileShrinker.Options(
+            quality: quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages, destination: destination
+        ))
         Task { [weak self] in
             let result = await run.value
             guard let self else { return }

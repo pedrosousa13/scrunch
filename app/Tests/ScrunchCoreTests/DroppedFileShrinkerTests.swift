@@ -405,7 +405,8 @@ import Testing
     }
 
     private func drop(_ urls: [URL], on shrinker: DroppedFileShrinker, to destination: ShrunkFileDestination) async -> DroppedFileShrinker.Result {
-        await shrinker.enqueue(urls, quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, destination: destination).value
+        let options = DroppedFileShrinker.Options(quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, destination: destination)
+        return await shrinker.enqueue(urls, options: options).value
     }
 
     @Test func aFolderGetsTheShrunkFileUnderItsNameAndTheOriginalStays() async throws {

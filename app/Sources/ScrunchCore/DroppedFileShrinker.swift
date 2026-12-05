@@ -19,6 +19,23 @@ public final class DroppedFileShrinker: Sendable {
         public let userFileRuns: [HistoryStore.UserFileRun]
     }
 
+    /// The settings one drop runs with, read when it comes.
+    public struct Options: Sendable {
+        public var quality: QualityPreset
+        public var metadata: MetadataPolicy
+        /// "Shrink HDR images" (#171): when off, an HDR image is not written, as before #171.
+        public var shrinkHDR: Bool
+        /// Save shrunk files (#109): where each shrunk file goes.
+        public var destination: ShrunkFileDestination
+
+        public init(quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, destination: ShrunkFileDestination) {
+            self.quality = quality
+            self.metadata = metadata
+            self.shrinkHDR = shrinkHDR
+            self.destination = destination
+        }
+    }
+
     private let engine: any Engine
     private let backups: BackupStore
     private let access: any BackupFileAccess
@@ -93,15 +110,10 @@ public final class DroppedFileShrinker: Sendable {
     }
 
     /// Adds a drop to the end of the queue and returns at once. Its run starts once every earlier
-    /// drop's run has ended; it never cancels one. With `shrinkHDR` off ("Shrink HDR images",
-    /// #171), an HDR image is not written, as before #171. `destination` is where each shrunk
-    /// file goes (#109): when its folder cannot be found, every file is skipped, and nothing is
-    /// written in place instead.
+    /// drop's run has ended; it never cancels one. When the output folder of `options` cannot be
+    /// found (#109), every file is skipped, and nothing is written in place instead.
     @discardableResult
-    public func enqueue(
-        _ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool,
-        destination: ShrunkFileDestination
-    ) -> Task<Result, Never> {
+    public func enqueue(_ urls: [URL], options: Options) -> Task<Result, Never> {
         queue.withLock { queue in
             let (previous, number) = (queue.last, queue.next)
             queue.next += 1
@@ -109,9 +121,7 @@ public final class DroppedFileShrinker: Sendable {
                 await previous?.value
                 defer { _ = self.queue.withLock { $0.runs.removeValue(forKey: number) } }
                 guard !Task.isCancelled else { return Result(outcome: .cancelled, userFileRuns: []) }
-                return await self.run(
-                    urls, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, destination: destination
-                )
+                return await self.run(urls, options: options)
             }
             queue.runs[number] = run
             queue.last = Task { _ = await run.value }
@@ -127,12 +137,9 @@ public final class DroppedFileShrinker: Sendable {
         writing.withLock { _ in queue.withLock { $0.runs.values }.forEach { $0.cancel() } }
     }
 
-    private func run(
-        _ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool,
-        destination: ShrunkFileDestination
-    ) async -> Result {
+    private func run(_ urls: [URL], options: Options) async -> Result {
         var folder: URL?
-        if case let .folder(bookmark) = destination {
+        if case let .folder(bookmark) = options.destination {
             guard let resolved = access.resolve(bookmark), exists(folder: resolved) else {
                 return Result(outcome: .skipped(.outputFolderNotFound), userFileRuns: [])
             }
@@ -143,7 +150,7 @@ public final class DroppedFileShrinker: Sendable {
         var runs: [HistoryStore.UserFileRun] = []
         let outcome = await CopiedFile.shrinkEach(urls) { index, data, type in
             let (outcome, run) = await shrink(
-                urls[index], data, type, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, into: folder, run: runID
+                urls[index], data, type, options: options, into: folder, run: runID
             )
             if let run { runs.append(run) }
             return outcome
@@ -179,9 +186,10 @@ public final class DroppedFileShrinker: Sendable {
     /// metadata is not written, as over several copied files (#73); one that gets smaller and
     /// stays HDR is (#171).
     private func shrink(
-        _ file: URL, _ input: Data, _ type: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
-        shrinkHDR: Bool, into folder: URL?, run runID: HistoryStore.RunID
+        _ file: URL, _ input: Data, _ type: ImageType, options: Options, into folder: URL?,
+        run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
+        let (quality, metadata) = (options.quality, options.metadata)
         var best: Data?
         if ShrinkTiers.runsFast(type, metadata: metadata),
             case let .changed(fast, _) = await ShrinkTiers.outcome(of: { () async throws(EngineFailure) in
@@ -191,7 +199,7 @@ public final class DroppedFileShrinker: Sendable {
             best = fast
         }
         let final = await ShrinkTiers.outcome { () async throws(EngineFailure) in
-            try await engine.optimize(input, quality: quality, metadata: metadata, budget: nil, shrinkHDR: shrinkHDR)
+            try await engine.optimize(input, quality: quality, metadata: metadata, budget: nil, shrinkHDR: options.shrinkHDR)
         }
         var hdr: HistoryEntry.HDR?
         switch final {
