@@ -10,6 +10,11 @@
 use crate::jpeg::ICC_TAG;
 use crate::{EngineError, ImageFormat, MetadataPolicy};
 
+/// Splitting a gain map JPEG into its images and putting it back together (#171). A child
+/// module, so it reads JPEG structure with this module's walk.
+#[path = "gain_map_jpeg.rs"]
+pub(crate) mod gain_map_jpeg;
+
 /// APP1 segments with EXIF start with this.
 pub(crate) const EXIF_TAG: &[u8] = b"Exif\0\0";
 /// APP1 segments with an XMP packet start with this.
