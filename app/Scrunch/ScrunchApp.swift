@@ -268,8 +268,9 @@ final class AppModel {
     /// The last run's user files it wrote over (#105), every file of a drop (#103): the
     /// capsule's Undo restores them. Empty after a clipboard run.
     @ObservationIgnored private var lastUserFileRuns: [HistoryStore.UserFileRun] = []
-    /// Shrinks files dropped on the menu bar icon in place, one drop after another (#103).
-    @ObservationIgnored private lazy var dropShrinker = DroppedFileShrinker(engine: engine, backups: backups, history: history)
+    /// Shrinks the files the user sent, by a drop on the menu bar icon (#103) or Shrink with
+    /// Scrunch (#107), in place, one request after another.
+    @ObservationIgnored private lazy var sentFileShrinker = DroppedFileShrinker(engine: engine, backups: backups, history: history)
     /// The drag destination on the menu bar icon.
     @ObservationIgnored private lazy var statusItemDrop = StatusItemDrop { [weak self] in self?.shrinkFiles($0) }
     /// Runs in progress: the gate's, and each drop queued or running. The glyph fills while any
@@ -579,13 +580,13 @@ final class AppModel {
         statusItemDrop.attach()
     }
 
-    /// Files dropped on the menu bar icon, or sent by the "Shrink with Scrunch" Service (#107):
-    /// queued behind any earlier drop, at the current preset and metadata policy. Paused
-    /// automatic mode does not stop them: it is the user's own action. Returns at once; the
-    /// engine and the file writes run off the main actor.
+    /// Files the user sent Scrunch, by a drop on the menu bar icon (#103) or Shrink with Scrunch
+    /// (#107): queued behind any earlier such request, at the current preset and metadata
+    /// policy. Paused automatic mode does not stop them: it is the user's own action. Returns at
+    /// once; the engine and the file writes run off the main actor.
     func shrinkFiles(_ urls: [URL]) {
         runStarted()
-        let run = dropShrinker.enqueue(
+        let run = sentFileShrinker.enqueue(
             urls, quality: quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages
         )
         Task { [weak self] in
@@ -622,7 +623,7 @@ final class AppModel {
     /// usual, and the glyph and the capsule go back to idle.
     func cancelShrinking() {
         gate.cancel()
-        dropShrinker.cancel()
+        sentFileShrinker.cancel()
     }
 
     /// A run from the hotkey, automatic mode or a drop ended: show it, count it, and offer
