@@ -109,8 +109,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         model.icons.applyActivationPolicy()
-        // "Shrink with Scrunch" (#107). Set here, so a launch that macOS makes to run the
-        // Service gets its request.
+        // Shrink with Scrunch (#107). Set here, so a launch that macOS makes to run the
+        // Service gets its request. AppKit registers the provider under the bundle ID, the
+        // only name the App Sandbox lets it register, so Info.plist's NSPortName is the bundle
+        // ID too.
         NSApp.servicesProvider = shrinkService
         // The open-application event is the current one while launching finishes.
         let atLogin = AppPresence.launchedAtLogin(NSAppleEventManager.shared().currentAppleEvent)

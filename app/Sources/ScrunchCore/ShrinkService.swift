@@ -40,19 +40,9 @@ public final class ShrinkService: NSObject {
         shrinkFiles(urls)
     }
 
-    /// The Service's declaration in `bundle`'s Info.plist, if it has one.
-    private nonisolated static func declaration(in bundle: Bundle) -> [String: Any]? {
-        (bundle.object(forInfoDictionaryKey: "NSServices") as? [[String: Any]])?.first
-    }
-
     /// The Service's menu title, as Info.plist declares it for this build.
     public nonisolated static func title(in bundle: Bundle = .main) -> String {
-        (declaration(in: bundle)?["NSMenuItem"] as? [String: String])?["default"] ?? "Shrink with Scrunch"
-    }
-
-    /// The port the Service's requests come to, as Info.plist declares it: the bundle ID, so
-    /// the Debug build's Service reaches the Debug app, not the installed one (#7).
-    public nonisolated static func portName(in bundle: Bundle = .main) -> String? {
-        declaration(in: bundle)?["NSPortName"] as? String
+        let service = (bundle.object(forInfoDictionaryKey: "NSServices") as? [[String: Any]])?.first
+        return (service?["NSMenuItem"] as? [String: String])?["default"] ?? "Shrink with Scrunch"
     }
 }

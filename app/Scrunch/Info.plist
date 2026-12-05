@@ -38,7 +38,7 @@
 			<key>NSMessage</key>
 			<string>shrinkWithScrunch</string>
 			<key>NSPortName</key>
-			<string>Scrunch</string>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 			<key>NSRequiredContext</key>
 			<dict/>
 			<key>NSSendFileTypes</key>

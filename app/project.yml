@@ -61,12 +61,15 @@ targets:
         # them: no new entitlement. The key equivalent is ⌘⇧J (uppercase adds Shift); users
         # change it in System Settings > Keyboard > Keyboard Shortcuts > Services. An empty
         # NSRequiredContext turns the Service on by default. Debug says "Shrink with Scrunch
-        # Debug", so the two builds tell apart (#7).
+        # Debug", so the two builds tell apart (#7). The port is the bundle ID, so each build's
+        # Service reaches its own app: AppKit registers NSApp.servicesProvider under
+        # "<bundle ID>.ServiceProvider", whatever NSPortName says, and the App Sandbox allows no
+        # other name.
         NSServices:
           - NSMenuItem:
               default: Shrink with $(SCRUNCH_DISPLAY_NAME)
             NSMessage: shrinkWithScrunch
-            NSPortName: Scrunch
+            NSPortName: $(PRODUCT_BUNDLE_IDENTIFIER)
             NSSendFileTypes: [public.png, public.jpeg]
             NSKeyEquivalent:
               default: J
