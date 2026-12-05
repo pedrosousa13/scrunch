@@ -133,6 +133,14 @@ import Testing
         #expect(!zone.isIconHighlighted)
     }
 
+    // Watching presses for a drag at all.
+
+    @Test func withNeitherTriggerOnNoDragIsWatched() {
+        #expect(!DropZone(shakeToShow: false, optionShows: false).watchesDrags)
+        #expect(DropZone(shakeToShow: true, optionShows: false).watchesDrags)
+        #expect(DropZone(shakeToShow: false, optionShows: true).watchesDrags)
+    }
+
     @Test func theDragLeavingTheIconClearsTheHighlight() {
         var zone = DropZone(shakeToShow: true)
         zone.dragEnteredIcon(isEligible: true)

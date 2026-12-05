@@ -10,7 +10,8 @@ import SwiftUI
 /// change count, and a new count is a new drag; Option is read from the current modifier flags.
 /// No key-event monitor, which needs Input Monitoring. Idle costs nothing: the monitors get
 /// events only while a mouse button is down, and the poll runs only from a press's first drag
-/// event until a drag starts in it or the button goes up. The poll reads the pasteboard on the
+/// event until a drag starts in it or the button goes up, and never with both the shake and
+/// Option turned off. The poll reads the pasteboard on the
 /// pasteboard's queue, never on the main thread, and so is deciding from the dragged URLs whether
 /// the drag is eligible; only a new count or the button going up hops back. The short timer that
 /// samples the pointer for a shake and notices Option and the drag's end runs only during an
@@ -113,13 +114,14 @@ final class DropZonePresenter {
         }
     }
 
-    /// The left button went down or up, or the press dragged.
+    /// The left button went down or up, or the press dragged. With neither trigger on, a drag
+    /// polls nothing: the icon's highlight comes from `StatusItemDrop`.
     private func pressEvent(_ event: NSEvent) {
         switch event.type {
         case .leftMouseDown, .leftMouseUp:
             endPress()
         case .leftMouseDragged:
-            guard let known = dragChangeCount, let poll = press.dragged() else { return }
+            guard zone.watchesDrags, let known = dragChangeCount, let poll = press.dragged() else { return }
             startPolling(poll, known: known)
         default:
             break

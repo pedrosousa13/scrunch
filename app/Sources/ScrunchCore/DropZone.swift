@@ -32,6 +32,12 @@ public struct DropZone: Equatable {
         self.optionShows = optionShows
     }
 
+    /// Whether the app must watch presses for a drag at all: only a shake or Option shows the
+    /// zone, so with both off it does not. The icon's highlight does not need it.
+    public var watchesDrags: Bool {
+        shakeToShow || optionShows
+    }
+
     /// Whether the app must look for a shake now: during an eligible drag, with the setting on,
     /// until the zone shows.
     public var watchesForShake: Bool {

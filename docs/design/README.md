@@ -287,8 +287,10 @@ dropped on it or not.
   starts, the monitor may get no more of its events. That session can also swallow the button
   going up, so the button going down ends the last press too; presses are not told apart by event
   number. The poll also decides there whether the drag
-  is eligible. During an eligible drag only, a timer samples the pointer about every 16 ms for a
-  shake, and checks Option and the button.
+  is eligible, and reads the dragged URLs once per poll. With both "Shake while dragging to show
+  drop zone" and "Option shows the drop zone while dragging" off, no press polls. During an
+  eligible drag only, a timer samples the pointer about every 16 ms for a shake, and checks Option
+  and the button.
 
 ### Compare
 
