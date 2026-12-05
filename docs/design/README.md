@@ -330,7 +330,11 @@ A window that lists past results, newest first. Open it from the menu ("History�
 
 ### Settings
 
-A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped rows. Six panes in this order: General, Quality, Formats, Apps, Advanced, About. Presets come first; every other behavior is a setting in Advanced ([ADR-0002](../adr/0002-performance-and-configurability.md), #17).
+A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped rows. Six panes in
+this order: General, Quality, Formats, Apps, Advanced, About. Presets come first; every other
+behavior is a setting in Advanced ([ADR-0002](../adr/0002-performance-and-configurability.md),
+#17), except the everyday switches listed under General below, such as the three drop settings
+(#103, #104).
 
 - **General.** Launch at login (on). Automatic mode (on). Optimize Clipboard hotkey recorder (⌃⇧C)
   with Restore Default. Shrink copied image files (on). Shrink files dropped on the menu bar icon
