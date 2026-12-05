@@ -17,6 +17,7 @@ public struct Settings: @unchecked Sendable {
     private static let historyRetentionKey = "historyRetention"
     private static let historyMaximumSizeKey = "historyMaximumSize"
     private static let shrinkCopiedFilesKey = "shrinkCopiedFiles"
+    private static let outputFolderKey = "outputFolder"
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
@@ -63,6 +64,18 @@ public struct Settings: @unchecked Sendable {
     public var shrinkCopiedFiles: Bool {
         get { defaults.object(forKey: Self.shrinkCopiedFilesKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.shrinkCopiedFilesKey) }
+    }
+
+    /// Settings > General: Save shrunk files (#109). In place unless the user chose a folder; the
+    /// folder is kept as its bookmark.
+    public var destination: ShrunkFileDestination {
+        get { defaults.data(forKey: Self.outputFolderKey).map { .folder(bookmark: $0) } ?? .inPlace }
+        nonmutating set {
+            switch newValue {
+            case .inPlace: defaults.removeObject(forKey: Self.outputFolderKey)
+            case let .folder(bookmark): defaults.set(bookmark, forKey: Self.outputFolderKey)
+            }
+        }
     }
 
     /// Settings > Advanced: remove where a photo was taken (GPS data). On unless the user turned it off.
