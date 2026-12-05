@@ -1,0 +1,127 @@
+# Benchmark: the pure-Rust WebP encoder setting (2026-12-05)
+
+The parity bar of #185 for zenwebp 0.4.6 against libwebp 1.6.0, from the
+[encoder survey](2026-12-05-own-encoders-survey.md) (#179). Scrunch only; no other apps.
+
+- Machine: the rig, AMD Ryzen 5 7600 (6 cores, 12 threads), Linux x86-64, rustc 1.100.0.
+  Release profile (`cargo test --release`). Apple Silicon numbers come later, on the Mac.
+- Commands:
+
+  ```sh
+  cargo test --release -p scrunch-engine --test benchmark pure_rust_webp_lossy \
+    -- --ignored --nocapture
+  cargo test --release -p scrunch-engine --test benchmark pure_rust_webp_lossless \
+    -- --ignored --nocapture
+  ```
+
+- The survey harness (`bench/survey`) is not on `main`, so these benchmarks are in
+  `engine/tests/benchmark.rs`. The lossy one runs the engine's own `convert`, not the survey's
+  search, so its sizes differ a little from the survey's.
+- Size: KB = 1000 bytes. Time: wall clock, in memory.
+
+## Result
+
+| Mode | Bar | zenwebp | Verdict |
+|---|---|---|---|
+| Lossy, Balanced | size ≤ libwebp m2, time ≤ 1.5× | −3.0%, 1.32× (method 2) | meets |
+| Lossy, Smallest | size ≤ libwebp m2, time ≤ 1.5× | −2.4%, 1.33× (method 2) | meets |
+| Lossless | size ≤ libwebp level 6, each encode ≤ 2× | no setting meets both | misses |
+
+- **Lossy:** the setting uses zenwebp at method 2 (`ZENWEBP_LOSSY_METHOD` in
+  `engine/src/webp.rs`). It is the fastest method that meets the size bar: methods 0 and 1 give
+  the same output as each other, 0.9% larger at Balanced and 3.7% larger at Smallest. Methods 3
+  and 4 are about 1% smaller than method 2 but take 1.43 to 1.46 times libwebp's time.
+- **Lossless misses the bar, so it stays on libwebp even with the setting on.** The closest
+  settings: method 4 at effort 75 is 0.4% larger and its slowest encode takes 2.2 times
+  libwebp's time; method 4 at effort 100 is 3.0% smaller but up to 3.9 times slower. Method 6,
+  the survey's, is 12.8% smaller but up to 38 times slower.
+- Cancellation: zenwebp has a stop hook (`enough::Stop`, checked per macroblock row). A cancel
+  stops a lossy encode at its next check. A budget that runs out does not stop the encode; the
+  quality search stops between trials, as it does with libwebp.
+
+## Lossy
+
+`convert` to WebP, no time budget, one run per cell; libwebp (setting off) and zenwebp
+(setting on) one after the other per fixture. Cells: size, SSIMULACRA2 (rust-av, on the output
+decoded with image-webp), time of the whole conversion. Two runs gave the same sizes and times
+within 1%. `mixed/card-over-photo.png` is a graphic to the engine, so `convert` writes it as
+lossless WebP with libwebp either way; without it, zenwebp is 3.5% and 3.0% smaller at 1.32
+and 1.34 times the time.
+
+### Balanced (target 80)
+
+| Fixture | libwebp m2 (off) | zenwebp m2 (on) |
+|---|---:|---:|
+| `photo.png` | 551.4 KB, 81.5, 1571 ms | 490.2 KB, 80.4, 1997 ms |
+| `photo-12mp.jpg` | 2524.6 KB, 81.0, 7077 ms | 2502.8 KB, 82.0, 9393 ms |
+| `photos/sky.jpg` | 329.7 KB, 81.3, 818 ms | 290.5 KB, 80.8, 1122 ms |
+| `photos/beach.jpg` | 89.8 KB, 80.7, 417 ms | 88.9 KB, 82.0, 595 ms |
+| `mixed/card-over-photo.png` | 598.5 KB, 100.0, 138 ms | 598.5 KB, 100.0, 139 ms |
+| **All** | **4094.1 KB, 10023 ms** | **3970.9 KB (−3.0%), 13249 ms (1.32×)** |
+
+### Smallest (target 70)
+
+| Fixture | libwebp m2 (off) | zenwebp m2 (on) |
+|---|---:|---:|
+| `photo.png` | 288.7 KB, 70.7, 1404 ms | 277.8 KB, 70.1, 1917 ms |
+| `photo-12mp.jpg` | 1658.0 KB, 70.9, 6928 ms | 1616.8 KB, 71.2, 9136 ms |
+| `photos/sky.jpg` | 186.1 KB, 71.4, 794 ms | 172.0 KB, 70.9, 1079 ms |
+| `photos/beach.jpg` | 54.6 KB, 70.9, 413 ms | 54.9 KB, 72.0, 591 ms |
+| `mixed/card-over-photo.png` | 598.5 KB, 100.0, 137 ms | 598.5 KB, 100.0, 137 ms |
+| **All** | **2786.0 KB, 9678 ms** | **2720.1 KB (−2.4%), 12863 ms (1.33×)** |
+
+### zenwebp by method (totals)
+
+Each method was measured by changing `ZENWEBP_LOSSY_METHOD`. The machine was under load from
+other jobs during the method 0 and 1 runs, so compare their times within a row only.
+
+| Method | Balanced | Smallest |
+|---|---|---|
+| 0 | +0.9%, 1.13× | +3.7%, 1.04× |
+| 1 | +0.9%, 1.14× | +3.7%, 1.06× |
+| **2** | **−3.0%, 1.32×** | **−2.4%, 1.33×** |
+| 3 | −3.8%, 1.43× | −2.4%, 1.43× |
+| 4 | −3.8%, 1.43× | −2.6%, 1.46× |
+
+## Lossless
+
+One encode, median of 3, of the 12 lossless fixtures, decoded to RGBA first. libwebp at level 6
+with exact colors, as the engine encodes; zenwebp with exact colors at a method (`m`) and an
+effort (`q`, 0 to 100). Cells: size change against libwebp and time as a multiple of libwebp's.
+This benchmark does not check zenwebp's pixels; the survey found them exact at every method.
+
+| Fixture | libwebp level 6 | m0 q100 | m2 q75 | m4 q75 |
+|---|---:|---:|---:|---:|
+| `settings@2x` | 64.3 KB, 199 ms | +8%, 1.2× | +2%, 1.6× | +2%, 1.6× |
+| `code@2x` | 84.5 KB, 74 ms | +2%, 0.5× | +4%, 1.0× | +4%, 1.0× |
+| `chart@2x` | 76.9 KB, 230 ms | +13%, 1.5× | +2%, 1.6× | +0%, 1.8× |
+| `article@2x` | 88.7 KB, 260 ms | +8%, 1.3× | +0%, 1.6× | +0%, 1.6× |
+| `dark@2x` | 71.9 KB, 51 ms | +9%, 0.6× | +2%, 1.3× | +2%, 1.3× |
+| `settings@2x` + shadow | 68.5 KB, 224 ms | +13%, 1.4× | +1%, 1.7× | +1%, 1.7× |
+| `code@2x` + shadow | 91.6 KB, 75 ms | +4%, 0.7× | +2%, 1.3× | +2%, 1.3× |
+| `chart@2x` + shadow | 81.9 KB, 280 ms | +11%, 1.5× | +2%, 1.6× | +0%, 1.8× |
+| `article@2x` + shadow | 94.5 KB, 295 ms | +4%, 1.4× | −4%, 1.5× | +0%, 1.7× |
+| `dark@2x` + shadow | 79.3 KB, 58 ms | +22%, 6.5× | +14%, 6.9× | +0%, 1.4× |
+| `screenshot.png` | 930.1 KB, 1131 ms | +17%, 1.2× | −2%, 1.3× | −0%, 1.6× |
+| `card-over-photo.png` | 598.5 KB, 147 ms | +1%, 1.0× | −0%, 1.7× | −0%, 2.2× |
+| **All** | **2330.6 KB** | **+10.1%, 6.5×** | **+0.0%, 6.9×** | **+0.4%, 2.2×** |
+
+| Fixture | m4 q100 | m5 q90 | m6 q100 |
+|---|---:|---:|---:|
+| `settings@2x` | −0%, 1.8× | −8%, 0.4× | −9%, 7.6× |
+| `code@2x` | −14%, 3.9× | −11%, 1.6× | −14%, 37.9× |
+| `chart@2x` | −2%, 2.0× | −8%, 0.4× | −9%, 7.4× |
+| `article@2x` | −3%, 2.0× | +0%, 2.5× | −26%, 9.9× |
+| `dark@2x` | −7%, 2.8× | −4%, 1.6× | −7%, 36.1× |
+| `settings@2x` + shadow | −1%, 2.0× | −2%, 2.6× | −5%, 8.7× |
+| `code@2x` + shadow | −10%, 1.9× | −10%, 1.8× | −10%, 29.2× |
+| `chart@2x` + shadow | −3%, 2.0× | −2%, 2.8× | −4%, 7.5× |
+| `article@2x` + shadow | −3%, 2.0× | −1%, 2.5× | −22%, 7.6× |
+| `dark@2x` + shadow | −6%, 1.9× | −5%, 1.8× | −6%, 30.1× |
+| `screenshot.png` | −3%, 2.3× | −2%, 1.6× | −22%, 6.4× |
+| `card-over-photo.png` | −0%, 1.7× | −0%, 2.1× | −0%, 11.3× |
+| **All** | **−3.0%, 3.9×** | **−2.6%, 2.8×** | **−12.8%, 37.9×** |
+
+The "All" row gives the total size change and the slowest encode against libwebp. A run
+earlier the same day, with the machine under load from other jobs, gave the same sizes and the
+same verdicts.
