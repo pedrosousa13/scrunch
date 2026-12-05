@@ -59,6 +59,7 @@ public final class BackupStore: Sendable {
 
     public let directory: URL
     private let access: any BackupFileAccess
+    private let keepsFileAttributes: @Sendable () -> Bool
     private let pending = Mutex<Set<ID>>([])
 
     public enum Failure: Error, Equatable {
@@ -88,16 +89,22 @@ public final class BackupStore: Sendable {
         URL.applicationSupportDirectory.appending(path: "Backups", directoryHint: .isDirectory)
     }
 
-    public init(directory: URL, access: any BackupFileAccess = SecurityScopedFileAccess()) {
+    /// - Parameter keepsFileAttributes: "Keep file dates and tags" (#110), read at each write.
+    public init(
+        directory: URL, access: any BackupFileAccess = SecurityScopedFileAccess(),
+        keepsFileAttributes: @escaping @Sendable () -> Bool = { true }
+    ) {
         self.directory = directory
         self.access = access
+        self.keepsFileAttributes = keepsFileAttributes
     }
 
     /// Backs `file` up, then runs `write`, then records the file as Scrunch left it: what
     /// #103, #108 and #109 call to write over a user file. `write` gets `file` and runs only once
     /// the backup is on disk; it must write over the file in place, keeping the file (same
     /// inode). A file replaced by a new one, as an atomic write does, is a different file: its
-    /// bookmark goes stale, and Restore treats it as gone (`RestoreResult.fileGone`).
+    /// bookmark goes stale, and Restore treats it as gone (`RestoreResult.fileGone`). With "Keep
+    /// file dates and tags" on, the file keeps its Finder tags and dates (#110).
     ///
     /// Throws `Failure` when the backup cannot be saved, and `write` does not run. When `write`
     /// throws, puts the original back in the file in place, deletes the backup, and rethrows; when
@@ -107,6 +114,7 @@ public final class BackupStore: Sendable {
     public func backUp(_ file: URL, thenWrite write: (URL) throws -> Void) throws -> ID {
         let id = try save(file)
         try access.withAccess(to: file) {
+            let attributes = keepsFileAttributes() ? FileAttributes.capture(file) : nil
             do {
                 try write(file)
             } catch {
@@ -115,8 +123,11 @@ public final class BackupStore: Sendable {
                 if let original = try? Data(contentsOf: originalFile(id)), (try? access.write(original, into: file)) != nil {
                     delete(id)
                 }
+                attributes?.apply(to: file)
                 throw error
             }
+            // Before the fingerprint, so Restore finds the file as Scrunch left it.
+            attributes?.apply(to: file)
             if let fingerprint = Self.fingerprint(of: file) { try? fingerprint.write(to: fingerprintFile(id)) }
         }
         return id

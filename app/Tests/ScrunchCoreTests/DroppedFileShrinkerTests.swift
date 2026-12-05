@@ -12,9 +12,9 @@ import Testing
         let backups: BackupStore
         let history: HistoryStore
 
-        init(_ folder: URL, retention: HistoryRetention = .sevenDays) {
+        init(_ folder: URL, retention: HistoryRetention = .sevenDays, keepsFileAttributes: Bool = true) {
             self.folder = folder
-            backups = BackupStore(directory: folder.appending(path: "Store/Backups"))
+            backups = BackupStore(directory: folder.appending(path: "Store/Backups"), keepsFileAttributes: { keepsFileAttributes })
             history = HistoryStore(
                 directory: folder.appending(path: "Store/History"), limits: HistoryLimits(retention: retention, maximumSize: 500_000_000),
                 backups: backups, copies: ShrunkCopyStore(directory: folder.appending(path: "Store/Copies"))
@@ -69,6 +69,39 @@ import Testing
             #expect(afterSize == written.count)
             #expect(entry != nil)
             #expect(result.userFileRuns.count == 1)
+        }
+    }
+
+    /// A shrunk file keeps its Finder tags, creation date, modification date and Date Added (#110).
+    @Test func aShrunkFileKeepsItsTagsAndDates() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            try tagAndBackDate(file)
+            let before = try FinderAttributes(of: file)
+
+            let result = await drop([file], on: setup.shrinker())
+
+            guard case .replaced = result.outcome else {
+                Issue.record("expected replaced, got \(result.outcome)")
+                return
+            }
+            #expect(try FinderAttributes(of: file) == before)
+        }
+    }
+
+    /// With "Keep file dates and tags" off, the modification date is the time of the write (#110).
+    @Test func withKeepingDatesOffTheModificationDateIsTheWriteTime() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder, keepsFileAttributes: false)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            try tagAndBackDate(file)
+            let start = Date()
+
+            _ = await drop([file], on: setup.shrinker())
+
+            let modified = try #require(try FinderAttributes(of: file).modified)
+            #expect(modified >= start.addingTimeInterval(-1))
         }
     }
 
