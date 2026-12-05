@@ -3,7 +3,7 @@
 //!
 //!     cargo run --release -p scrunch-encoder-survey -- <table>
 //!
-//! <table> is png-quant, png-lossless, jpeg, webp-lossy, webp-lossless or all. Progress goes to
+//! <table> is png-quant, png-lossless, jpeg, webp-lossy, webp-lossless, probes or all. Progress goes to
 //! stderr.
 //!
 //! Every encoder starts from the same decoded pixels and is scored with the engine's metric
@@ -40,6 +40,7 @@ fn main() {
         "jpeg" => jpeg_tables(),
         "webp-lossy" => webp_lossy_tables(),
         "webp-lossless" => webp_lossless_table(),
+        "probes" => probes(),
         "all" => {
             png_quant_tables();
             png_lossless_table();
@@ -390,6 +391,89 @@ fn webp_lossy_tables() {
             print_row(&f.name, &outcomes, &mut totals);
         }
         print_totals(&totals);
+    }
+}
+
+/// Follow-up checks on the WebP results: zenwebp's speed against size at each method, and
+/// webp-rust's lossy output read by a second decoder.
+fn probes() {
+    println!("\n### zenwebp lossy at libwebp's method (2), Balanced (target 80)\n");
+    header(&[
+        "Fixture",
+        "libwebp m2 (current)",
+        "zenwebp m2",
+        "zenwebp m4",
+    ]);
+    for name in ["photo.png", "photo-12mp.jpg", "photos/sky.jpg"] {
+        let f = fixture(name);
+        let scorer = Scorer::new(&f.image);
+        let target = scrunch_engine::BALANCED_SCORE;
+        let cells: Vec<String> = [
+            &webp::LOSSY[0].run as &dyn Fn(&Image, u8) -> Option<Vec<u8>>,
+            &|image: &Image, q| zen::zenwebp_lossy(image, q, 2),
+            &|image: &Image, q| zen::zenwebp_lossy(image, q, 4),
+        ]
+        .iter()
+        .map(|run| {
+            let o = quality_search(&scorer, target, |q| run(&f.image, q)).expect("encodes");
+            let q: u8 = o.setting[1..].parse().expect("quality");
+            let t = median_time(3, || {
+                run(&f.image, q);
+            });
+            format!("{}, encode {} ms", o.cell(), t.as_millis())
+        })
+        .collect();
+        println!("| {} | {} |", f.name, cells.join(" | "));
+    }
+
+    println!("\n### zenwebp lossless by method (one encode, median of 3)\n");
+    header(&[
+        "Fixture",
+        "libwebp level 6 (current)",
+        "m0",
+        "m2",
+        "m4",
+        "m6",
+    ]);
+    let mut list: Vec<Fixture> = ["code", "article"]
+        .iter()
+        .map(|n| screenshot(n, 2))
+        .collect();
+    list.push(screenshot_with_shadow("settings", 2));
+    list.push(fixture("screenshot.png"));
+    for f in &list {
+        let current = (webp::LOSSLESS[0].run)(&f.image).expect("encodes").len();
+        let t = median_time(3, || {
+            (webp::LOSSLESS[0].run)(&f.image);
+        });
+        let mut cells = vec![format!("{}, {} ms", kb(current), t.as_millis())];
+        for method in [0, 2, 4, 6] {
+            let out = zen::zenwebp_lossless(&f.image, method).expect("encodes");
+            let t = median_time(3, || {
+                zen::zenwebp_lossless(&f.image, method);
+            });
+            cells.push(format!(
+                "{}, {} ms ({})",
+                kb(out.len()),
+                t.as_millis(),
+                change(out.len(), current)
+            ));
+        }
+        println!("| {} | {} |", f.name, cells.join(" | "));
+    }
+
+    println!("\n### webp-rust lossy, q95, read by two decoders\n");
+    header(&["Fixture", "image-webp", "webpkit"]);
+    for name in ["photo.png", "photos/beach.jpg", "mixed/card-over-photo.png"] {
+        let f = fixture(name);
+        let scorer = Scorer::new(&f.image);
+        let out = (webp::LOSSY[3].run)(&f.image, 95).expect("encodes");
+        let ours = decode(&out).map(|d| scorer.score(&d.rgba));
+        let theirs = webpkit::decode_rgba(&out)
+            .ok()
+            .map(|(_, rgba)| scorer.score(&rgba));
+        let show = |s: Option<f64>| s.map_or("does not decode".into(), |s| format!("{s:.1}"));
+        println!("| {} | {} | {} |", f.name, show(ours), show(theirs));
     }
 }
 
