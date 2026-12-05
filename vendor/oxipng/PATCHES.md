@@ -39,3 +39,9 @@ crates.io release:
   optional dependencies, each pinned exactly (`=`) with a comment that says why.
 
 `add_icc_profile` still uses `Libdeflater` at level 1: the engine does not call it.
+
+Inflate and CRC-32 (`src/deflate/deflater.rs`) still use libdeflate, with the setting on too,
+so the build still needs libdeflate. Moving them to zenflate is deferred to the issue that makes
+Pure-Rust PNG compression the default: the engine turns the `zenflate` feature on for every
+build, so the change would also replace the inflater that oxipng runs on input with the setting
+off.
