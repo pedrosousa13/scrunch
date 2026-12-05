@@ -128,6 +128,9 @@ final class AppModel {
     private(set) var lastOutcome: ClipboardOutcome?
     /// True during any run, from the hotkey or automatic mode.
     var isOptimizing: Bool { gate.isRunning }
+    /// True during any run: the hotkey's, automatic mode's or a drop's. The menu shows Cancel
+    /// Shrinking while it is (#172).
+    private(set) var isShrinking = false
     /// Dimmed while automatic mode is paused; filled from the bottom during any run (#72).
     var glyphAppearance: MenuBarGlyph.Appearance {
         MenuBarGlyph.Appearance(automaticMode: automaticMode, fill: glyphFillFraction)
@@ -267,6 +270,7 @@ final class AppModel {
         isEnabled: { [weak self] in self?.showResultCapsule ?? false },
         underMenuBarIcon: { [weak self] in self?.icons.showsMenuBarIcon ?? true },
         undo: { [weak self] in self?.restoreOriginal() },
+        cancel: { [weak self] in self?.cancelShrinking() },
         compareEntry: { [history] in await ResultCapsule.compare($0, in: history) }
     )
     @ObservationIgnored private var watcher: ClipboardWatcher?
@@ -575,6 +579,7 @@ final class AppModel {
     private func runStarted() {
         activeRuns += 1
         guard activeRuns == 1 else { return }
+        isShrinking = true
         if icons.showsMenuBarIcon {
             glyphFill.start { [weak self] in self?.glyphFillFraction = $0 }
         }
@@ -586,9 +591,18 @@ final class AppModel {
     private func runEnded() {
         activeRuns -= 1
         guard activeRuns == 0 else { return }
+        isShrinking = false
         glyphFill.stop()
         glyphFillFraction = 0
         capsule.runEnded()
+    }
+
+    /// The Shrinking capsule's Cancel and the menu's Cancel Shrinking (#172): stops every run in
+    /// progress, and the drops queued. What a run already wrote stays; each run then ends as
+    /// usual, and the glyph and the capsule go back to idle.
+    func cancelShrinking() {
+        gate.cancel()
+        dropShrinker.cancel()
     }
 
     /// A run from the hotkey, automatic mode or a drop ended: show it, count it, and offer
@@ -792,6 +806,9 @@ struct MenuView: View {
             } else if let outcome = model.lastOutcome,
                       !(outcome == .accessDenied && model.pasteAccess.notice != nil) {
                 status(outcome.summary)
+            }
+            if model.isShrinking {
+                row("Cancel Shrinking", shortcut: "") { model.cancelShrinking() }
             }
             row("Restore Original", shortcut: "") { model.restoreOriginal() }
                 .disabled(!model.canRestore)

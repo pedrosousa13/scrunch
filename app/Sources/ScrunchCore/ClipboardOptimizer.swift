@@ -24,7 +24,8 @@ public enum ClipboardOutcome: Equatable, Sendable {
     case noImage
     /// Automatic mode left the clipboard alone because of the clipboard policy.
     case skipped(SkipReason)
-    /// The run was cancelled (automatic mode was paused); the pasteboard is untouched.
+    /// The run was cancelled: automatic mode was paused, or the user chose Cancel (#172). The
+    /// pasteboard is untouched.
     case cancelled
     /// The clipboard changed while the engine was running; the new contents are kept.
     case clipboardChanged
