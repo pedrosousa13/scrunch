@@ -1,9 +1,9 @@
 //! Shrinking HDR JPEGs (#171): the final tier re-encodes the primary image and the gain map and
 //! rebuilds the container, so the output is smaller and still HDR. Checked through the public
-//! entry points, with the container read here, not with the engine's reader.
-mod common;
+//! entry points, with the container read here, not with the engine's reader. `hdr.rs` runs
+//! these with the "Pure-Rust JPEG encoder" setting off, `hdr_zenjpeg.rs` with it on (#186).
 
-use common::contains;
+use crate::common::{self, contains};
 use scrunch_engine::{
     Cancellation, ImageFormat, MetadataPolicy, OptimizeOptions, OptimizeResult, Quality,
     UnchangedReason, convert, optimize, optimize_cancellable, optimize_fast,
@@ -19,7 +19,7 @@ fn options(quality: Quality, metadata: MetadataPolicy) -> OptimizeOptions {
         shrink_hdr: true,
         pure_rust_png: false,
         pure_rust_webp: false,
-        pure_rust_jpeg: false,
+        pure_rust_jpeg: crate::PURE_RUST_JPEG,
     }
 }
 
@@ -322,7 +322,7 @@ fn with_hdr_shrinking_off_the_final_tier_blanks_in_place() {
         shrink_hdr: false,
         pure_rust_png: false,
         pure_rust_webp: false,
-        pure_rust_jpeg: false,
+        pure_rust_jpeg: crate::PURE_RUST_JPEG,
         ..options(Quality::Balanced, MetadataPolicy::default())
     };
 
@@ -375,7 +375,7 @@ fn with_hdr_shrinking_off_a_cancelled_search_blanks_in_place() {
         shrink_hdr: false,
         pure_rust_png: false,
         pure_rust_webp: false,
-        pure_rust_jpeg: false,
+        pure_rust_jpeg: crate::PURE_RUST_JPEG,
         ..options(Quality::Balanced, MetadataPolicy::default())
     };
 
