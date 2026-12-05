@@ -41,8 +41,6 @@ final class DropZonePresenter {
     private static let dragCheckInterval = DispatchTimeInterval.milliseconds(16)
     /// How often a press polls the drag pasteboard's change count until a drag starts in it.
     private static let pasteboardCheckInterval = DispatchTimeInterval.milliseconds(50)
-    /// `NSEvent.pressedMouseButtons` bit for the left mouse button.
-    private static let leftMouseButtonMask = 1 << 0
 
     private var zone: DropZone
     private let drop: StatusItemDrop
@@ -142,7 +140,7 @@ final class DropZonePresenter {
         let pasteboard = dragPasteboard
         pasteboardCheck.start { [weak self] in
             let count = pasteboard.changeCountOnQueue()
-            let isButtonDown = CGEventSource.buttonState(.combinedSessionState, button: .left)
+            let isButtonDown = Self.isLeftButtonDown
             guard count != known || !isButtonDown else { return }
             // The types first, which run no data provider: a drag of text or a window reads no
             // item.
@@ -176,7 +174,7 @@ final class DropZonePresenter {
         guard isEligible else { return }
         dragCheck.startOnMainActor { [weak self] in
             guard let self else { return }
-            if NSEvent.pressedMouseButtons & Self.leftMouseButtonMask == 0 {
+            if !Self.isLeftButtonDown {
                 endPress()
             } else {
                 checkShake()
@@ -199,6 +197,11 @@ final class DropZonePresenter {
         defer { wasOptionDown = isOptionDown }
         guard isOptionDown, !wasOptionDown else { return }
         if zone.optionTapped() { place(zone.placement) }
+    }
+
+    /// Whether the left mouse button is down now. Safe on any thread.
+    private nonisolated static var isLeftButtonDown: Bool {
+        CGEventSource.buttonState(.combinedSessionState, button: .left)
     }
 
     /// The press ended, or a new one started: any drag in it is over.
