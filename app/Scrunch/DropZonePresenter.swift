@@ -121,7 +121,8 @@ final class DropZonePresenter {
             let count = pasteboard.changeCountOnQueue()
             let isButtonDown = CGEventSource.buttonState(.combinedSessionState, button: .left)
             guard count != known || !isButtonDown else { return }
-            // The types first, which run no data provider: a drag of text or a window reads no item.
+            // The types first, which run no data provider: a drag of text or a window reads no
+            // item.
             let isEligible = count != known && pasteboard.assumeIsolated {
                 $0.hasFileURLs() && DropZone.isEligible(fileURLs: $0.fileURLs().urls)
             }

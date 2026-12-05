@@ -348,10 +348,10 @@ The approved mockups came before these changes. Build from this note, not from t
 - **Menu bar glyph.** The pinched-rectangle outline from `icon/menubar-glyph.svg`. It is a template image (`isTemplate = true`, or "Render As: Template Image" in the asset catalog). macOS colors it. Do not add color.
 - An 18 pt canvas. The SVG draws the pane on a 36-unit grid with a 2.8-unit stroke (1.4 pt at 18 pt). The app scales the pane to 14 pt across, stroke included, the optical size of the system menu bar symbols. It redraws the glyph for each backing scale and snaps the stroke and the straight edges to whole pixels: 1 px at 1x, 3 px at 2x. A 1.4 pt stroke falls between pixels and blurs at 1x; 2 px at 1x is too heavy and closes the pinch.
 - States: normal; highlighted while the menu is open (system draws this); dimmed when automatic mode
-  is paused; working, which fills from the bottom, during a run (#64, #72); full while a drag of files
-  Scrunch can shrink is over the icon (#104). The drag-over highlight crossfades in and out with system
-  motion: a Core Animation fade on the icon's window at the default duration. With Reduce
-  Motion it changes at once. While such a drag is over the icon, the highlight replaces a
+  is paused; working, which fills from the bottom, during a run (#64, #72); full while a drag of
+  files Scrunch can shrink is over the icon (#104). The drag-over highlight crossfades in and out
+  with system motion: a Core Animation fade on the icon's window at the default duration. With
+  Reduce Motion it changes at once. While such a drag is over the icon, the highlight replaces a
   running run's fill progress; the progress shows again when the drag leaves. A drag with no
   file Scrunch can shrink (text, a PDF, a folder) leaves the glyph as it is. `MenuBarExtra` gives
   no status bar button, so `appearsDisabled` is not available: the glyph is drawn at 50% opacity,
