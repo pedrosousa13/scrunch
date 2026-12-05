@@ -12,6 +12,7 @@ public struct Settings: @unchecked Sendable {
     private static let keepOtherMetadataKey = "keepOtherMetadata"
     private static let shrinkHDRImagesKey = "shrinkHDRImages"
     private static let pureRustPNGCompressionKey = "pureRustPNGCompression"
+    private static let keepFileDatesAndTagsKey = "keepFileDatesAndTags"
     private static let hotkeyKey = "hotkey"
     private static let showInMenuBarKey = "showInMenuBar"
     private static let showInDockKey = "showInDock"
@@ -129,6 +130,12 @@ public struct Settings: @unchecked Sendable {
     public var pureRustPNGCompression: Bool {
         get { defaults.object(forKey: Self.pureRustPNGCompressionKey) as? Bool ?? false }
         nonmutating set { defaults.set(newValue, forKey: Self.pureRustPNGCompressionKey) }
+    }
+    /// Settings > Advanced: a file Scrunch writes keeps its Finder **Tags**, creation date,
+    /// modification date and Date Added (#110). On unless the user turned it off.
+    public var keepFileDatesAndTags: Bool {
+        get { defaults.object(forKey: Self.keepFileDatesAndTagsKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.keepFileDatesAndTagsKey) }
     }
 
     /// The two metadata settings, as every engine request takes them.

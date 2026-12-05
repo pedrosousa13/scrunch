@@ -73,6 +73,42 @@ import Testing
         }
     }
 
+    /// A shrunk file keeps its Finder tags, creation date, modification date and Date Added (#110).
+    @Test func aShrunkFileKeepsItsTagsAndDates() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            try tagAndBackDate(file)
+            let before = try FinderAttributes(of: file)
+
+            let result = await drop([file], on: setup.shrinker())
+
+            guard case .replaced = result.outcome else {
+                Issue.record("expected replaced, got \(result.outcome)")
+                return
+            }
+            #expect(try FinderAttributes(of: file) == before)
+        }
+    }
+
+    /// With "Keep file dates and tags" off, the modification date is the time of the write (#110).
+    @Test func withKeepingDatesOffTheModificationDateIsTheWriteTime() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            try tagAndBackDate(file)
+            let start = Date()
+
+            _ = await setup.shrinker().enqueue(
+                [file], quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false,
+                keepFileAttributes: false
+            ).value
+
+            let modified = try #require(try FinderAttributes(of: file).modified)
+            #expect(modified >= start.addingTimeInterval(-1))
+        }
+    }
+
     /// An HDR image that gets smaller and stays HDR (#171) is written over its file like any
     /// other image, and recorded with its real sizes, HDR kept.
     @Test func aSmallerHDRImageOverwritesTheFile() async throws {
@@ -423,8 +459,13 @@ import Testing
         return (output, .folder(bookmark: try SecurityScopedFileAccess().bookmark(for: output)))
     }
 
-    private func drop(_ urls: [URL], on shrinker: DroppedFileShrinker, to destination: ShrunkFileDestination) async -> DroppedFileShrinker.Result {
-        let options = DroppedFileShrinker.Options(quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, destination: destination)
+    private func drop(
+        _ urls: [URL], on shrinker: DroppedFileShrinker, to destination: ShrunkFileDestination, keepFileAttributes: Bool = true
+    ) async -> DroppedFileShrinker.Result {
+        let options = DroppedFileShrinker.Options(
+            quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false,
+            keepFileAttributes: keepFileAttributes, destination: destination
+        )
         return await shrinker.enqueue(urls, options: options).value
     }
 

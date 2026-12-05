@@ -27,17 +27,21 @@ public final class DroppedFileShrinker: Sendable {
         public var shrinkHDR: Bool
         /// "Pure-Rust PNG compression" (#183), for every engine request of the drop.
         public var pureRustPNG: Bool
+        /// "Keep file dates and tags" (#110): a file written over keeps its Finder **Tags** and
+        /// dates.
+        public var keepFileAttributes: Bool
         /// Save shrunk files (#109): where each shrunk file goes.
         public var destination: ShrunkFileDestination
 
         public init(
             quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, pureRustPNG: Bool,
-            destination: ShrunkFileDestination
+            keepFileAttributes: Bool, destination: ShrunkFileDestination
         ) {
             self.quality = quality
             self.metadata = metadata
             self.shrinkHDR = shrinkHDR
             self.pureRustPNG = pureRustPNG
+            self.keepFileAttributes = keepFileAttributes
             self.destination = destination
         }
     }
@@ -192,8 +196,12 @@ public final class DroppedFileShrinker: Sendable {
 
     /// Writes `best` for `file`: over it after a backup, or, with a `folder`, as a new file there,
     /// recorded so Restore deletes it. Returns the backup.
-    private func place(_ best: Data, for file: URL, into folder: OutputTarget?) throws -> BackupStore.ID {
-        guard let folder else { return try backups.backUp(file) { try write(best, $0) } }
+    private func place(
+        _ best: Data, for file: URL, into folder: OutputTarget?, keepFileAttributes: Bool
+    ) throws -> BackupStore.ID {
+        guard let folder else {
+            return try backups.backUp(file, keepFileAttributes: keepFileAttributes) { try write(best, $0) }
+        }
         return try access.withAccess(to: folder.url) {
             let copy = try Self.writeNew(best, named: file.lastPathComponent, in: folder.url)
             do {
@@ -249,7 +257,7 @@ public final class DroppedFileShrinker: Sendable {
         }
         let written = writing.withLock { _ -> Swift.Result<BackupStore.ID, any Error>? in
             guard !Task.isCancelled else { return nil }
-            return Swift.Result { try place(best, for: file, into: folder) }
+            return Swift.Result { try place(best, for: file, into: folder, keepFileAttributes: options.keepFileAttributes) }
         }
         let backup: BackupStore.ID
         switch written {

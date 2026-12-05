@@ -134,6 +134,20 @@ import Testing
         }
     }
 
+    @Test func keepingFileDatesAndTagsIsOnByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).keepFileDatesAndTags)
+        }
+    }
+
+    @Test func turningKeepingFileDatesAndTagsOffIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).keepFileDatesAndTags = false
+
+            #expect(!Settings(defaults: defaults).keepFileDatesAndTags)
+        }
+    }
+
     @Test func shakingToShowTheDropZoneIsOnByDefault() {
         withPrivateDefaults { defaults in
             #expect(Settings(defaults: defaults).shakeToShowDropZone)

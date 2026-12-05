@@ -104,8 +104,10 @@ The maintainer rule (2026-11-28) is "no user info ever".
   bookmark are deleted when their History entry is pruned, deleted or cleared; with Keep history
   Off, at the next shrink or when Scrunch quits. A backup's original counts toward Maximum stored.
   The backup also keeps the size and modification date of the file as Scrunch left it, so Restore
-  never writes over a file the user changed since. Budget: saving a backup of a 10 MB file takes
-  under 30 ms, off the main thread; a restore takes under 50 ms.
+  never writes over a file the user changed since. Since #110 it also keeps a SHA-256 hash of the
+  file's bytes as Scrunch left it: with "Keep file dates and tags" on, that modification date is
+  the user's own, so an edit that keeps the size and the date is found by the hash. Budget: saving
+  a backup of a 10 MB file takes under 30 ms, off the main thread; a restore takes under 50 ms.
 - Amendment (2026-12-05): the maintainer decided (#109) that Settings > General > Save shrunk
   files can send shrunk files to a folder the user chooses. That folder is a stored path: an
   app-scoped security-scoped bookmark in the settings, never shown except as the folder's name in

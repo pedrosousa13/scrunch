@@ -253,6 +253,11 @@ final class AppModel {
     var pureRustPNGCompression: Bool {
         didSet { settings.pureRustPNGCompression = pureRustPNGCompression }
     }
+    /// Settings > Advanced: a file Scrunch writes keeps its Finder tags and dates (#110). Applies
+    /// from the next write.
+    var keepFileDatesAndTags: Bool {
+        didSet { settings.keepFileDatesAndTags = keepFileDatesAndTags }
+    }
     /// Whether Restore Original can put the last original back: only until the next copy.
     /// Checked after each run and when the menu opens.
     private(set) var canRestore = false
@@ -381,6 +386,7 @@ final class AppModel {
         keepOtherMetadata = settings.keepOtherMetadata
         shrinkHDRImages = settings.shrinkHDRImages
         pureRustPNGCompression = settings.pureRustPNGCompression
+        keepFileDatesAndTags = settings.keepFileDatesAndTags
         historyRetention = settings.historyRetention
         historyMaximumSize = settings.historyMaximumSize
         history = HistoryStore(
@@ -691,7 +697,8 @@ final class AppModel {
         runStarted()
         let run = dropShrinker.enqueue(urls, options: DroppedFileShrinker.Options(
             quality: quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
-            pureRustPNG: settings.pureRustPNGCompression, destination: destination
+            pureRustPNG: settings.pureRustPNGCompression, keepFileAttributes: settings.keepFileDatesAndTags,
+            destination: destination
         ))
         Task { [weak self] in
             let result = await run.value
@@ -793,8 +800,11 @@ final class AppModel {
         capsule.hide()
         let runs = lastUserFileRuns
         lastUserFileRuns = []
+        let keepFileAttributes = settings.keepFileDatesAndTags
         Task { [original] in
-            let result = await history.undo(runs, to: pasteboard) { await original.restore() }
+            let result = await history.undo(runs, keepFileAttributes: keepFileAttributes, to: pasteboard) {
+                await original.restore()
+            }
             canRestore = false
             if result == .restored || result.putsNewFile { lastOutcome = nil }
             if result.putsNewFile { pruneCopies() }
@@ -832,8 +842,9 @@ final class AppModel {
     /// original goes on the clipboard, and a capsule says so, or says the original is gone (#79).
     func restoreFromHistory(_ entry: HistoryEntry) {
         capsule.hide()
+        let keepFileAttributes = settings.keepFileDatesAndTags
         Task {
-            let result = await history.copyOriginal(of: entry, to: pasteboard)
+            let result = await history.copyOriginal(of: entry, keepFileAttributes: keepFileAttributes, to: pasteboard)
             if result == .restored || result.putsNewFile { lastOutcome = nil }
             // A user file's original put on the clipboard as a new file is a shrunk copy (#105).
             if result.putsNewFile { pruneCopies() }
