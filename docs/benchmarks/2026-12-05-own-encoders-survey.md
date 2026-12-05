@@ -425,7 +425,26 @@ only non-Rust code is rav1e's assembly, which the engine turns on only on Apple 
 - **Metadata.** The engine writes EXIF and ICC into WebP itself and into JPEG through the shim.
   Not checked for the candidates.
 - **Apple Silicon.** Every time here is x86-64. The candidates use their own SIMD (several imazen
-  crates through `archmage`); their speed on Apple Silicon is not measured yet.
+  crates through `archmage`); their speed on Apple Silicon is not measured yet, except for the
+  two tables in "Apple Silicon" below.
+
+## Apple Silicon
+
+A first look, not a parity measurement: the PNG lossless and JPEG tables only, on an Apple M3
+Pro (12 cores, 36 GB RAM, macOS, release build) on 2026-12-05. Another `scripts/test.sh` run
+started on the machine during these runs, so the absolute times are high and noisy; compare
+columns within a row, not with the rig. The quantizer and WebP tables were not run.
+
+- **PNG lossless.** Every size is the same as on the rig, and zenflate's libdeflate mode is
+  byte-identical on all 13 fixtures here too. Its deflate takes -11% to +20% against C
+  libdeflate (median about 13%), close to the rig's 3% to 26%.
+- **JPEG sizes.** jpegli and jpeg-encoder match the rig. zenjpeg differs a little (its SIMD
+  paths are not bit-identical across CPUs): 3045.9 KB at Balanced (-3%) and 1993.4 KB at
+  Smallest (-0%, against +1% on the rig). mozjpeg-rs is 2079.7 KB at Smallest (+4%, as on the
+  rig).
+- **JPEG speed.** One quality-95 encode: mozjpeg-rs takes about 7 times jpegli's time (489 ms
+  against 73 ms on `photo.png`, 1.8 s against 0.26 s on the 12 MP photo), against about 10
+  times on the rig. zenjpeg is faster than jpegli here (46 ms against 73 ms on `photo.png`).
 
 ## Recommendation
 
