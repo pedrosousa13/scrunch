@@ -26,7 +26,7 @@ struct MenuRowButtonStyle: ButtonStyle {
 
         private var textColor: Color {
             if !isEnabled { return Color(nsColor: .disabledControlTextColor) }
-            return isHighlighted ? Color(nsColor: .selectedMenuItemTextColor) : .primary
+            return isHighlighted ? .labelOnTint : .primary
         }
 
         var body: some View {
@@ -35,14 +35,14 @@ struct MenuRowButtonStyle: ButtonStyle {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 2)
                 .frame(minHeight: 24)
-                // The system menu selection colors: an opaque accent fill with matching text. They
-                // follow the user's accent and Increase Contrast, and stay visible with Reduce
-                // Transparency because the fill is not translucent.
+                // An opaque tint fill with the label color for it, in place of the system menu
+                // selection colors (#173). Both follow Increase Contrast, and stay visible with
+                // Reduce Transparency because the fill is not translucent.
                 .foregroundStyle(textColor)
                 .background {
                     if isHighlighted {
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(Color(nsColor: .selectedContentBackgroundColor))
+                            .fill(.tint)
                     }
                 }
                 .contentShape(.rect)
@@ -62,14 +62,14 @@ extension EnvironmentValues {
     @Entry var menuRowIsHighlighted = false
 }
 
-/// A menu row's shortcut, such as "⌘Q". Secondary at rest; on the selection it uses the selected
-/// menu item text color, as native menus do.
+/// A menu row's shortcut, such as "⌘Q". Secondary at rest; on the selection it uses the label
+/// color for the tint, as the row's title does.
 struct MenuShortcut: View {
     let text: String
     @Environment(\.menuRowIsHighlighted) private var isHighlighted
 
     var body: some View {
         Text(text)
-            .foregroundStyle(isHighlighted ? Color(nsColor: .selectedMenuItemTextColor) : Color.secondary)
+            .foregroundStyle(isHighlighted ? Color.labelOnTint : Color.secondary)
     }
 }
