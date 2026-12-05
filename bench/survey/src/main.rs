@@ -3,7 +3,7 @@
 //!
 //!     cargo run --release -p scrunch-encoder-survey -- <table>
 //!
-//! <table> is png-quant, png-lossless, jpeg, webp-lossy, webp-lossless, probes or all.
+//! `<table>` is png-quant, png-lossless, jpeg, webp-lossy, webp-lossless, probes or all.
 //! Progress goes to stderr.
 //!
 //! Every encoder starts from the same decoded pixels and is scored with the engine's metric
