@@ -10,9 +10,10 @@ import Foundation
     /// `quality` is a `QualityPreset` raw value. The search stops after `budgetMilliseconds`, at
     /// most `DecoderHelper.optimizerBudget`, from when the request reaches the helper: a wait for
     /// a cancelled search to end comes off it (#42). With `DecoderHelper.noBudget` (any negative
-    /// value) it has no time limit and runs to its end (#172). `removeLocation` and `keepOtherMetadata` are the
-    /// two halves of a `MetadataPolicy`, here and in `optimizeFast` and `convert`. `id` names
-    /// the request for `cancelOptimize`; send a new one with each request.
+    /// value) it has no time limit and runs to its end (#172). `removeLocation` and
+    /// `keepOtherMetadata` are the two halves of a `MetadataPolicy`, here and in `optimizeFast`
+    /// and `convert`. `id` names the request for `cancelOptimize`; send a new one with each
+    /// request.
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void

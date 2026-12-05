@@ -62,7 +62,8 @@ import Testing
 
     @Test func cancelWithNoRunInProgressDoesNothing() async throws {
         let (gate, events) = makeGate()
-        try await #require(gate.start {})?.value
+        let task = try #require(gate.start {})
+        await task.value
 
         gate.cancel()
 
