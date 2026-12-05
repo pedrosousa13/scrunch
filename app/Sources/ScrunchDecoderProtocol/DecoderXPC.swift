@@ -68,15 +68,14 @@ public enum DecoderHelper {
     public static func serviceName(appBundleID: String?) -> String {
         "\(appBundleID ?? "me.pedrosousa.scrunch").decoder"
     }
-    /// The engine's time budget for one optimization or conversion, and the most an optimization
-    /// may ask for: ADR-0002's 1 s to the final result. An optimization after a fast first result
-    /// gets only what is left of it since the run started (#28). The budget starts when the
-    /// helper passes the request to the engine, and covers validating the input as well as the
-    /// search. When the budget runs out, the engine returns the best result so far, or the input
-    /// unchanged. On an M3 Pro, in
-    /// release builds, a 2880 × 1800 screenshot takes 0.2 s (Lossless) to 0.9 s (Smallest), and
-    /// a 12 MP JPEG 0.65 s (#5). The 150 ms to the first result is `optimizeFast`, which has no
-    /// budget: it is one fast step.
+    /// The engine's time budget for one conversion (#7), and the most an optimization with a budget
+    /// may ask for. The app's own optimizations have no budget since #172: the full search runs to
+    /// its end (`noBudget`, ADR-0002's amendment of 2026-12-05). The budget starts when the helper
+    /// passes the request to the engine, and covers validating the input as well as the search.
+    /// When the budget runs out, the engine returns the best result so far, or the input unchanged.
+    /// On an M3 Pro, in release builds, a 2880 × 1800 screenshot takes 0.2 s (Lossless) to 0.9 s
+    /// (Smallest), and a 12 MP JPEG 0.65 s (#5). The 150 ms to the first result is `optimizeFast`,
+    /// which has no budget: it is one fast step.
     public static let optimizerBudget: Duration = .seconds(1)
     /// How far past `optimizerBudget` a request may run: the step the engine cannot interrupt
     /// once started (one oxipng compression, quantization or JPEG encode), and for a conversion

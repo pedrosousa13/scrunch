@@ -39,8 +39,8 @@ import Testing
         #expect(Self.alpha(half, x: middle, y: top) == 0)
     }
 
-    /// Stopped one row short of full past the fill scale: the top row inside the stroke stays clear,
-    /// so the glyph never looks done while the run is in progress.
+    /// Stopped one row short of full past the fill scale: the top row inside the stroke stays
+    /// clear, so the glyph never looks done while the run is in progress.
     @Test func aFillOneRowShortOfFullLeavesTheTopRowClear() throws {
         let rows = MenuBarGlyph.fillRows(scale: 2)
         let capped = MenuBarGlyph.Appearance(isDimmed: false, fill: CGFloat(rows - 1) / CGFloat(rows))
