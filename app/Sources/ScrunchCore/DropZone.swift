@@ -1,3 +1,6 @@
+import Foundation
+import UniformTypeIdentifiers
+
 /// The drop zone that shows while the user drags files (#104). No AppKit: the app feeds it the
 /// drag's events and shows the panel where `placement` says.
 public struct DropZone: Equatable {
@@ -20,6 +23,17 @@ public struct DropZone: Equatable {
 
     public init(showsWhileDragging: Bool) {
         self.showsWhileDragging = showsWhileDragging
+    }
+
+    /// Whether a drag of `fileURLs` may show the drop zone and highlight the icon: at least one
+    /// file is an image Scrunch can shrink, as `ClipboardPolicy.decideFile` decides. Decided from
+    /// the URLs alone, never by reading a file: the type comes from the name's extension, and a
+    /// URL that ends in a slash is a folder.
+    public static func isEligible(fileURLs: [URL]) -> Bool {
+        fileURLs.contains { url in
+            let type = url.hasDirectoryPath ? UTType.folder : UTType(filenameExtension: url.pathExtension)
+            return ClipboardPolicy.decideFile(contentType: type?.identifier) == .optimize
+        }
     }
 
     /// A drag started anywhere on screen.
