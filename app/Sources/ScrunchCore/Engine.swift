@@ -71,7 +71,7 @@ public enum EngineFailure: Error, Equatable, Sendable {
 /// bytes are only ever parsed in the sandboxed decoder helper, never in the app process.
 public protocol Engine: Sendable {
     /// Shrinks a PNG or JPEG as far as `quality` allows within `budget`, keeping its format and
-    /// the metadata `metadata` keeps.
+    /// the metadata `metadata` keeps. With no budget the full search runs to its end (#172).
     func optimize(
         _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?
     ) async throws(EngineFailure) -> OptimizeOutcome
