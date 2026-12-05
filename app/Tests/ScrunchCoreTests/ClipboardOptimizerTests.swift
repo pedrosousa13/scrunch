@@ -598,43 +598,21 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         #expect(promise.data(for: .png) == pngBytes(30))
     }
 
-    @Test func theFinalSearchGetsOnlyTheTimeLeftSinceTheCopy() async {
-        let clock = TestClock()
-        let engine = TwoTierEngine(fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false), duringFast: {
-            clock.advance(by: .milliseconds(400))
-        })
-
-        _ = await ClipboardOptimizer(pasteboard: FakePasteboard(png: pngBytes(100)), engine: engine, clock: clock, metadata: MetadataPolicy())
-            .run(quality: .balanced)
-
-        #expect(await engine.finalBudgets == [.milliseconds(600)])
-    }
-
-    @Test func withNoTimeLeftTheFastResultStands() async {
+    /// The full search has no time limit (#172): one that runs long past 1 s still writes its
+    /// smaller result, after the fast one.
+    @Test func aFinalSearchLongerThanOneSecondStillWritesItsSmallerResult() async {
         let clock = TestClock()
         let pasteboard = FakePasteboard(png: pngBytes(100))
-        let engine = TwoTierEngine(fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false), duringFast: {
-            clock.advance(by: .seconds(1))
-        })
+        let engine = TwoTierEngine(
+            fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false),
+            duringFast: { clock.advance(by: .seconds(2)) }, beforeFinal: { clock.advance(by: .seconds(30)) }
+        )
 
         let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, clock: clock, metadata: MetadataPolicy()).run(quality: .balanced)
 
-        #expect(await engine.finalInputs.isEmpty)
-        #expect(await pasteboard.writes == [pngBytes(60)])
-        #expect(outcome == .replaced(before: 100, after: 60))
-    }
-
-    @Test func lessThanAMillisecondLeftIsNoTimeLeft() async {
-        let clock = TestClock()
-        let engine = TwoTierEngine(fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false), duringFast: {
-            clock.advance(by: .seconds(1) - .microseconds(500))
-        })
-
-        let outcome = await ClipboardOptimizer(pasteboard: FakePasteboard(png: pngBytes(100)), engine: engine, clock: clock, metadata: MetadataPolicy())
-            .run(quality: .balanced)
-
-        #expect(await engine.finalInputs.isEmpty)
-        #expect(outcome == .replaced(before: 100, after: 60))
+        #expect(await engine.finalBudgets == [nil])
+        #expect(await pasteboard.writes == [pngBytes(60), pngBytes(30)])
+        #expect(outcome == .replaced(before: 100, after: 30))
     }
 
         @Test func aNewCopyCancelsTheFinalSearch() async {
@@ -795,7 +773,7 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
     }
 
     /// The fast tier removes a JPEG's metadata, so the copy never keeps its location while the
-    /// final search runs, or when the search finds nothing or has no time.
+    /// final search runs, or when the search finds nothing or is cancelled.
     @Test func aJPEGGetsItsMetadataRemovedInTheFastTier() async {
         var stripped = Fixture.photoJPEG
         stripped.removeLast(10)
@@ -812,19 +790,25 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         }
     }
 
-    @Test func anHDRJPEGGetsItsLocationRemovedInTheFastTierWhenNoTimeIsLeft() async {
-        let clock = TestClock()
+    /// The run is cancelled during the final search (#172): the fast tier's removal stands.
+    @Test func anHDRJPEGKeepsItsLocationRemovedInTheFastTierWhenTheRunIsCancelled() async {
         let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
         var blanked = Fixture.photoJPEG
         blanked[blanked.count - 3] ^= 0xFF
-        let engine = TwoTierEngine(fast: .hdrMetadataRemoved(blanked), final: .hdrMetadataRemoved(blanked), duringFast: {
-            clock.advance(by: .seconds(1))
+        let (searching, started) = AsyncStream.makeStream(of: Void.self)
+        let engine = TwoTierEngine(fast: .hdrMetadataRemoved(blanked), final: .hdrMetadataRemoved(blanked), beforeFinal: {
+            started.yield()
+            try? await Task.sleep(for: .seconds(60))
         })
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, clock: clock, metadata: MetadataPolicy())
-            .run(quality: .balanced)
+        let task = Task {
+            await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy())
+                .run(quality: .balanced)
+        }
+        for await _ in searching { break }
+        task.cancel()
+        let outcome = await task.value
 
-        #expect(await engine.finalInputs.isEmpty)
         #expect(await pasteboard.writes == [blanked])
         #expect(outcome == .hdrMetadataRemoved(size: Fixture.photoJPEG.count))
     }

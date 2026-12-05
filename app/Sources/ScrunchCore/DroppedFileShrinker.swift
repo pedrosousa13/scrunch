@@ -7,7 +7,7 @@ import Synchronization
 /// PNG or JPEG shrinks, every other item is skipped. A shrunk file is written over in the same
 /// file (same inode), only when it got smaller, after its original is saved in the backup
 /// store. Drops run one after another, in the order they came, each file in drop order with its
-/// own budget; there is no cap on the number of files.
+/// own full search; there is no cap on the number of files.
 ///
 /// A drop has no source app, so no app rule applies, and paused automatic mode does not stop
 /// it: a drop is the user's own action.
@@ -22,7 +22,6 @@ public final class DroppedFileShrinker: Sendable {
     private let engine: any Engine
     private let backups: BackupStore
     private let history: HistoryStore?
-    private let clock: RunClock
     private let write: @Sendable (Data, URL) throws -> Void
     /// The last drop's run; each drop waits for the one before.
     private let queue = Mutex<Task<Void, Never>?>(nil)
@@ -31,16 +30,14 @@ public final class DroppedFileShrinker: Sendable {
     ///   - engine: in the app, an `XPCEngine`, so the dropped bytes are parsed only in the
     ///     sandboxed decoder helper.
     ///   - history: when set, records each file that shrank, with its backup.
-    ///   - clock: times each file's budget.
     ///   - write: writes the shrunk bytes over the file, in place; `writeInPlace` in the app.
     public init(
-        engine: any Engine, backups: BackupStore, history: HistoryStore? = nil, clock: some Clock<Duration> = ContinuousClock(),
+        engine: any Engine, backups: BackupStore, history: HistoryStore? = nil,
         write: @escaping @Sendable (Data, URL) throws -> Void = DroppedFileShrinker.writeInPlace
     ) {
         self.engine = engine
         self.backups = backups
         self.history = history
-        self.clock = RunClock(clock)
         self.write = write
     }
 
@@ -72,8 +69,8 @@ public final class DroppedFileShrinker: Sendable {
         let runID = HistoryStore.RunID()
         defer { history?.endRunLater(runID) }
         var runs: [HistoryStore.UserFileRun] = []
-        let outcome = await CopiedFile.shrinkEach(urls, clock: clock) { index, data, type, start in
-            let (outcome, run) = await shrink(urls[index], data, type, start: start, quality: quality, metadata: metadata, run: runID)
+        let outcome = await CopiedFile.shrinkEach(urls) { index, data, type in
+            let (outcome, run) = await shrink(urls[index], data, type, quality: quality, metadata: metadata, run: runID)
             if let run { runs.append(run) }
             return outcome
         }
@@ -84,7 +81,7 @@ public final class DroppedFileShrinker: Sendable {
     /// smaller than the original is written, once. An HDR image whose only change is blanked
     /// metadata is not written, as over several copied files (#73).
     private func shrink(
-        _ file: URL, _ input: Data, _ type: ImageType, start: Duration, quality: QualityPreset, metadata: MetadataPolicy,
+        _ file: URL, _ input: Data, _ type: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
         run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
         var best: Data?
@@ -95,11 +92,8 @@ public final class DroppedFileShrinker: Sendable {
             fast.count < input.count {
             best = fast
         }
-        var final = RequestOutcome.unchanged(.outOfTime)
-        if let left = ShrinkTiers.budgetLeft(since: start, clock: clock) {
-            final = await ShrinkTiers.outcome { () async throws(EngineFailure) in
-                try await engine.optimize(input, quality: quality, metadata: metadata, budget: left)
-            }
+        let final = await ShrinkTiers.outcome { () async throws(EngineFailure) in
+            try await engine.optimize(input, quality: quality, metadata: metadata, budget: nil)
         }
         if case let .changed(optimized, _) = final, optimized.count < (best?.count ?? input.count) { best = optimized }
         guard let best else {

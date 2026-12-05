@@ -24,7 +24,7 @@ import Testing
         func shrinker(
             engine: any Engine = LocalEngine(), write: @escaping @Sendable (Data, URL) throws -> Void = DroppedFileShrinker.writeInPlace
         ) -> DroppedFileShrinker {
-            DroppedFileShrinker(engine: engine, backups: backups, history: history, clock: TestClock(), write: write)
+            DroppedFileShrinker(engine: engine, backups: backups, history: history, write: write)
         }
 
         /// A file named `name` in the folder, holding `data`.
