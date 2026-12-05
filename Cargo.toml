@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["bench", "engine", "tools/uniffi-bindgen"]
+members = ["bench", "bench/survey", "engine", "tools/uniffi-bindgen"]
 
 [workspace.package]
 edition = "2024"
