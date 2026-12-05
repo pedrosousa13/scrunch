@@ -232,6 +232,11 @@ final class AppModel {
     var shrinkHDRImages: Bool {
         didSet { settings.shrinkHDRImages = shrinkHDRImages }
     }
+    /// Settings > Advanced: compress PNGs with zenflate, in Rust, in place of libdeflate (#183).
+    /// Applies from the next copy or drop.
+    var pureRustPNGCompression: Bool {
+        didSet { settings.pureRustPNGCompression = pureRustPNGCompression }
+    }
     /// Whether Restore Original can put the last original back: only until the next copy.
     /// Checked after each run and when the menu opens.
     private(set) var canRestore = false
@@ -357,6 +362,7 @@ final class AppModel {
         removeLocation = settings.removeLocation
         keepOtherMetadata = settings.keepOtherMetadata
         shrinkHDRImages = settings.shrinkHDRImages
+        pureRustPNGCompression = settings.pureRustPNGCompression
         historyRetention = settings.historyRetention
         historyMaximumSize = settings.historyMaximumSize
         history = HistoryStore(
@@ -585,7 +591,7 @@ final class AppModel {
         return ClipboardOptimizer(
             pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil, original: original,
             metadata: settings.metadata, history: history, copies: settings.shrinkCopiedFiles ? copies : nil,
-            shrinkHDR: settings.shrinkHDRImages
+            shrinkHDR: settings.shrinkHDRImages, pureRustPNG: settings.pureRustPNGCompression
         )
     }
 
@@ -631,7 +637,8 @@ final class AppModel {
     private func shrinkDroppedFiles(_ urls: [URL]) {
         runStarted()
         let run = dropShrinker.enqueue(
-            urls, quality: quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages
+            urls, quality: quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
+            pureRustPNG: settings.pureRustPNGCompression
         )
         Task { [weak self] in
             let result = await run.value

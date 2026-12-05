@@ -190,17 +190,17 @@ struct Unchanged: Engine {
     let reason: UnchangedReason
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool, pureRustPNG: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
         .unchanged(reason)
     }
 
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
         .unchanged(reason)
     }
 
     func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool
     ) async throws(EngineFailure) -> Data {
         fatalError("not used")
     }
@@ -215,18 +215,20 @@ actor QualitySpy: Engine {
     private(set) var qualities: [QualityPreset] = []
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool, pureRustPNG: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
         qualities.append(quality)
-        return try await LocalEngine().optimize(image, quality: quality, metadata: metadata, budget: budget)
+        return try await LocalEngine().optimize(
+            image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG
+        )
     }
 
-    nonisolated func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
-        try await LocalEngine().optimizeFast(image, metadata: metadata)
+    nonisolated func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
+        try await LocalEngine().optimizeFast(image, metadata: metadata, pureRustPNG: pureRustPNG)
     }
 
     nonisolated func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool
     ) async throws(EngineFailure) -> Data {
         fatalError("not used")
     }
@@ -258,6 +260,8 @@ actor TwoTierEngine: Engine {
     private let conversionsWaitForCancellation: Bool
     /// The metadata policy of every request: fast, final and conversions, in order.
     private(set) var metadata: [MetadataPolicy] = []
+    /// The "Pure-Rust PNG compression" flag of every request (#183), in the same order.
+    private(set) var pureRustPNG: [Bool] = []
 
     init(
         fast: OptimizeOutcome, fastFails: EngineFailure? = nil, final: OptimizeOutcome,
@@ -273,30 +277,33 @@ actor TwoTierEngine: Engine {
         self.beforeFinal = beforeFinal
     }
 
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
         fastCalls += 1
         self.metadata.append(metadata)
+        self.pureRustPNG.append(pureRustPNG)
         await duringFast()
         if let fastFails { throw fastFails }
         return fast
     }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool, pureRustPNG: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
         finalInputs.append(image)
         finalBudgets.append(budget)
         finalShrinkHDR.append(shrinkHDR)
         self.metadata.append(metadata)
+        self.pureRustPNG.append(pureRustPNG)
         await beforeFinal()
         if Task.isCancelled { finalSawCancellation = true }
         return final
     }
 
     func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool
     ) async throws(EngineFailure) -> Data {
         self.metadata.append(metadata)
+        self.pureRustPNG.append(pureRustPNG)
         conversions += 1
         if conversionsWaitForCancellation {
             for _ in 0..<500 where !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
@@ -674,6 +681,26 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         #expect(requests.allSatisfy { $0 == policy })
     }
 
+    /// "Pure-Rust PNG compression" (#183) reaches every engine request too, on or off.
+    @Test(arguments: [true, false])
+    func everyRequestTakesPureRustPNGCompression(pureRustPNG: Bool) async throws {
+        let pasteboard = FakePasteboard(png: pngBytes(100))
+        let engine = TwoTierEngine(fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false))
+
+        _ = await ClipboardOptimizer(
+            pasteboard: pasteboard, engine: engine, pasteContext: PasteContext { nil }, clock: TestClock(), metadata: MetadataPolicy(),
+            shrinkHDR: true, pureRustPNG: pureRustPNG
+        )
+            .run(quality: .balanced)
+        let promise = try #require(await pasteboard.promise)
+        _ = promise.data(for: .jpeg)
+
+        // The fast tier, the final search, then the warmed formats and the JPEG.
+        let requests = await engine.pureRustPNG
+        #expect(requests.count > 3)
+        #expect(requests.allSatisfy { $0 == pureRustPNG })
+    }
+
     /// With other metadata kept, the engine blanks the GPS data where it is: a changed image of
     /// the same size, which must still reach the clipboard.
     @Test func aSameSizeResultIsWritten() async {
@@ -974,14 +1001,14 @@ final class HeldConversions: Engine, Sendable {
         waiting.forEach { $0.resume() }
     }
 
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome { fast }
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome { fast }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool, pureRustPNG: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome { final }
 
     func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool
     ) async throws(EngineFailure) -> Data {
         state.withLock { $0.requests.append("\(format.rawValue) \(quality.rawValue)") }
         let id = UUID()

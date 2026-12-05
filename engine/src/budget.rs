@@ -101,6 +101,17 @@ impl Deadline {
         Arc::clone(&self.cancellation)
     }
 
+    /// What stops a running zenflate compression (#183): a cancel, or, under a budget, the
+    /// budget's end plus [`LAST_STEP_SLACK`]. Not the budget's end itself: a compression may end
+    /// up to the slack past it ([`Deadline::allows_first`]), and one stopped at the end would
+    /// leave the search with no result. With no budget, only a cancel.
+    pub fn compression_stop(&self) -> CompressionStop {
+        CompressionStop {
+            cancellation: self.cancellation(),
+            end: self.end.map(|end| end + LAST_STEP_SLACK),
+        }
+    }
+
     /// Whether a step expected to take `estimate` still fits. When it does not, records that
     /// the search was cut short.
     pub fn allows(&self, estimate: Duration) -> bool {
@@ -163,6 +174,26 @@ impl enough::Stop for Deadline {
             Ok(())
         } else {
             Err(enough::StopReason::TimedOut)
+        }
+    }
+}
+
+/// A stop token for zenflate, which outlives the borrow of the [`Deadline`] that made it
+/// ([`Deadline::compression_stop`]).
+pub(crate) struct CompressionStop {
+    cancellation: Arc<Cancellation>,
+    /// None with no budget.
+    end: Option<Instant>,
+}
+
+impl enough::Stop for CompressionStop {
+    fn check(&self) -> Result<(), enough::StopReason> {
+        if self.cancellation.is_cancelled() {
+            Err(enough::StopReason::Cancelled)
+        } else if self.end.is_some_and(|end| Instant::now() >= end) {
+            Err(enough::StopReason::TimedOut)
+        } else {
+            Ok(())
         }
     }
 }
@@ -466,6 +497,24 @@ mod tests {
         let overrun = Deadline::overrun_by(Duration::from_millis(200));
         assert!(!overrun.would_end_within_slack(LAST_STEP_SLACK - Duration::from_millis(100)));
         assert!(overrun.would_end_within_slack(LAST_STEP_SLACK - Duration::from_millis(300)));
+    }
+
+    /// With no budget, only a cancel stops a zenflate compression (#183); under a budget, also
+    /// the budget's end plus the slack.
+    #[test]
+    fn a_compression_stops_on_a_cancel_or_past_the_budget_and_the_slack() {
+        use enough::Stop;
+
+        let cancellation = super::Cancellation::new();
+        let no_budget = Deadline::cancellable(None, cancellation.clone());
+        assert!(!no_budget.compression_stop().should_stop());
+        cancellation.cancel();
+        assert!(no_budget.compression_stop().should_stop());
+
+        let within_the_slack = Deadline::overrun_by(LAST_STEP_SLACK - Duration::from_secs(1));
+        assert!(!within_the_slack.compression_stop().should_stop());
+        let past_the_slack = Deadline::overrun_by(LAST_STEP_SLACK + Duration::from_millis(1));
+        assert!(past_the_slack.compression_stop().should_stop());
     }
 
     #[test]
