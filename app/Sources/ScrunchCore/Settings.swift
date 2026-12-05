@@ -17,6 +17,8 @@ public struct Settings: @unchecked Sendable {
     private static let historyMaximumSizeKey = "historyMaximumSize"
     private static let shrinkCopiedFilesKey = "shrinkCopiedFiles"
     private static let shakeToShowDropZoneKey = "shakeToShowDropZone"
+    private static let optionShowsDropZoneKey = "optionShowsDropZone"
+    private static let shrinkFilesDroppedOnIconKey = "shrinkFilesDroppedOnIcon"
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
@@ -66,10 +68,24 @@ public struct Settings: @unchecked Sendable {
     }
 
     /// Settings > General: "Shake while dragging to show drop zone" (#104). On unless the user
-    /// turned it off; off, Option during a drag of files Scrunch can shrink still shows it.
+    /// turned it off; off, a shake does nothing.
     public var shakeToShowDropZone: Bool {
         get { defaults.object(forKey: Self.shakeToShowDropZoneKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.shakeToShowDropZoneKey) }
+    }
+
+    /// Settings > General: "Option shows the drop zone while dragging" (#104). On unless the user
+    /// turned it off; off, Option does nothing during a drag.
+    public var optionShowsDropZone: Bool {
+        get { defaults.object(forKey: Self.optionShowsDropZoneKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.optionShowsDropZoneKey) }
+    }
+
+    /// Settings > General: "Shrink files dropped on the menu bar icon" (#103, #104). On unless the
+    /// user turned it off; off, the icon takes no drop and shows no highlight.
+    public var shrinkFilesDroppedOnIcon: Bool {
+        get { defaults.object(forKey: Self.shrinkFilesDroppedOnIconKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.shrinkFilesDroppedOnIconKey) }
     }
 
     /// Settings > Advanced: remove where a photo was taken (GPS data). On unless the user turned it off.

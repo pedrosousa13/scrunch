@@ -148,6 +148,34 @@ import Testing
         }
     }
 
+    @Test func shrinkingFilesDroppedOnTheIconIsOnByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).shrinkFilesDroppedOnIcon)
+        }
+    }
+
+    @Test func turningShrinkingFilesDroppedOnTheIconOffIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).shrinkFilesDroppedOnIcon = false
+
+            #expect(!Settings(defaults: defaults).shrinkFilesDroppedOnIcon)
+        }
+    }
+
+    @Test func optionShowingTheDropZoneIsOnByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).optionShowsDropZone)
+        }
+    }
+
+    @Test func turningOptionShowingTheDropZoneOffIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).optionShowsDropZone = false
+
+            #expect(!Settings(defaults: defaults).optionShowsDropZone)
+        }
+    }
+
     @Test func theHotkeyIsControlShiftCByDefault() {
         withPrivateDefaults { defaults in
             // ⌃⇧C as Carbon stores it: key code 8 is C; 0x1000 is ⌃ and 0x200 is ⇧.

@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 /// The drop zone that shows while the user drags files Scrunch can shrink (#104). No AppKit: the
 /// app feeds it the drag's events and shows the panel where `placement` says. A drag shows
 /// nothing by itself: a shake shows the zone near the pointer, and Option shows it at the
-/// pointer.
+/// pointer. Settings > General turns each of these, and the menu bar icon's drops, on and off.
 public struct DropZone: Equatable {
     /// Where the drop zone shows.
     public enum Placement: Equatable, Sendable {
@@ -20,13 +20,20 @@ public struct DropZone: Equatable {
     public private(set) var isIconHighlighted = false
     /// A drag is over the shown drop zone: the zone shows its hover response.
     public private(set) var isHovered = false
-    /// Settings > General: "Shake while dragging to show drop zone". Off, only Option shows it.
+    /// Settings > General: "Shake while dragging to show drop zone". Off, a shake does nothing.
     public var shakeToShow: Bool
+    /// Settings > General: "Option shows the drop zone while dragging". Off, Option does nothing.
+    public var optionShows: Bool
+    /// Settings > General: "Shrink files dropped on the menu bar icon". Off, the icon takes no
+    /// drop and shows no highlight.
+    public var iconTakesDrops: Bool
     /// The drag in progress carries a file Scrunch can shrink (`isEligible(fileURLs:)`).
     private var isEligibleDrag = false
 
-    public init(shakeToShow: Bool) {
+    public init(shakeToShow: Bool, optionShows: Bool = true, iconTakesDrops: Bool = true) {
         self.shakeToShow = shakeToShow
+        self.optionShows = optionShows
+        self.iconTakesDrops = iconTakesDrops
     }
 
     /// Whether the app must look for a shake now: during an eligible drag, with the setting on,
@@ -59,12 +66,13 @@ public struct DropZone: Equatable {
         placement = .nearPointer
     }
 
-    /// The user tapped Option during the drag: an eligible drag's drop zone shows at the pointer.
+    /// The user tapped Option during the drag: an eligible drag's drop zone shows at the pointer,
+    /// with the setting on.
     /// Returns true when the zone must move to the pointer: each tap brings it there, also when
     /// it shows at the pointer already, so `placement` alone does not change.
     @discardableResult
     public mutating func optionTapped() -> Bool {
-        guard isEligibleDrag else { return false }
+        guard isEligibleDrag, optionShows else { return false }
         placement = .atPointer
         return true
     }
@@ -77,9 +85,10 @@ public struct DropZone: Equatable {
         isHovered = false
     }
 
-    /// A drag entered the menu bar icon: only an eligible drag highlights it.
+    /// A drag entered the menu bar icon: only an eligible drag highlights it, and only while the
+    /// icon takes drops.
     public mutating func dragEnteredIcon(isEligible: Bool) {
-        isIconHighlighted = isEligible
+        isIconHighlighted = isEligible && iconTakesDrops
     }
 
     /// The drag left the menu bar icon.

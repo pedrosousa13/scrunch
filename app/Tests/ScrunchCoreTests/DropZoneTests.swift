@@ -92,6 +92,23 @@ import Testing
         #expect(zone.placement == .hidden)
     }
 
+    @Test func withOptionOffOptionShowsNothing() {
+        var zone = DropZone(shakeToShow: true, optionShows: false)
+        zone.dragStarted(isEligible: true)
+        let moves = zone.optionTapped()
+        #expect(!moves)
+        #expect(zone.placement == .hidden)
+    }
+
+    @Test func withOptionOffOptionLeavesAShakenDropZoneWhereItIs() {
+        var zone = DropZone(shakeToShow: true, optionShows: false)
+        zone.dragStarted(isEligible: true)
+        zone.shaken()
+        let moves = zone.optionTapped()
+        #expect(!moves)
+        #expect(zone.placement == .nearPointer)
+    }
+
     @Test func theDragEndingHidesTheDropZone() {
         var zone = DropZone(shakeToShow: true)
         zone.dragStarted(isEligible: true)
@@ -113,6 +130,12 @@ import Testing
     @Test func anIneligibleDragOverTheIconDoesNotHighlightIt() {
         var zone = DropZone(shakeToShow: true)
         zone.dragEnteredIcon(isEligible: false)
+        #expect(!zone.isIconHighlighted)
+    }
+
+    @Test func withIconDropsOffAnEligibleDragOverTheIconDoesNotHighlightIt() {
+        var zone = DropZone(shakeToShow: true, iconTakesDrops: false)
+        zone.dragEnteredIcon(isEligible: true)
         #expect(!zone.isIconHighlighted)
     }
 
