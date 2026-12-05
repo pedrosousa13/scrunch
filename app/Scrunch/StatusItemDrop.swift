@@ -6,7 +6,8 @@ import ScrunchCore
 /// `DroppedFileShrinker` does the rest. MenuBarExtra gives no status item, so the icon's windows
 /// are found by class, one per display's menu bar (#97), and each gets this as its delegate,
 /// which NSWindow sends the dragging messages to. While a drag is over an icon, `onIconDrag`
-/// gets its events, for the icon's highlight (#104).
+/// gets its events, for the icon's highlight (#104). A window registered with a drag-over handler,
+/// the drop zone, gets whether a drag is over it, for its hover response.
 @MainActor
 final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
     /// A drag over the menu bar icon.
@@ -20,6 +21,8 @@ final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
     private static let statusBarWindowClass = "NSStatusBarWindow"
     private let onDrop: @MainActor ([URL]) -> Void
     private let onIconDrag: @MainActor (IconDrag) -> Void
+    /// Drag-over handlers of the windows registered with one, by window.
+    private var onDragOver: [ObjectIdentifier: @MainActor (Bool) -> Void] = [:]
 
     init(onDrop: @escaping @MainActor ([URL]) -> Void, onIconDrag: @escaping @MainActor (IconDrag) -> Void) {
         self.onDrop = onDrop
@@ -53,10 +56,17 @@ final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
         }
     }
 
-    /// Makes `window` take file drops the way the menu bar icon does.
-    func register(_ window: NSWindow) {
+    /// Makes `window` take file drops the way the menu bar icon does. `onDragOver`, if given, gets
+    /// true when a drag enters the window and false when it leaves.
+    func register(_ window: NSWindow, onDragOver: (@MainActor (Bool) -> Void)? = nil) {
         window.delegate = self
         window.registerForDraggedTypes([.fileURL])
+        self.onDragOver[ObjectIdentifier(window)] = onDragOver
+    }
+
+    private func dragOver(_ sender: any NSDraggingInfo, _ isOver: Bool) {
+        guard let window = sender.draggingDestinationWindow else { return }
+        onDragOver[ObjectIdentifier(window)]?(isOver)
     }
 
     private static func fileURLs(_ sender: any NSDraggingInfo) -> [URL] {
@@ -71,12 +81,14 @@ final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
     func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         let urls = Self.fileURLs(sender)
         if Self.isIcon(sender) { onIconDrag(.entered(isEligible: DropZone.isEligible(fileURLs: urls))) }
+        dragOver(sender, true)
         return urls.isEmpty ? [] : .generic
     }
 
     func draggingExited(_ sender: (any NSDraggingInfo)?) {
-        guard let sender, Self.isIcon(sender) else { return }
-        onIconDrag(.exited)
+        guard let sender else { return }
+        dragOver(sender, false)
+        if Self.isIcon(sender) { onIconDrag(.exited) }
     }
 
     func draggingEnded(_ sender: any NSDraggingInfo) {
