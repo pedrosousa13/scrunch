@@ -11,10 +11,15 @@ use scrunch_engine::{
 fuzz_target!(|data: &[u8]| {
     let _ = decode(data.to_vec());
     // Smallest runs every path: validation, lossless, and the lossy search with its decoders.
+    // The PNG quantizer follows the input's length, so both run: a byte added after a PNG's
+    // end changes nothing else.
     let options = OptimizeOptions {
         quality: Quality::Smallest,
         time_budget_ms: Some(1000),
-        metadata: MetadataPolicy::default(), shrink_hdr: true, pure_rust_png: false, own_png_quantizer: false,
+        metadata: MetadataPolicy::default(),
+        shrink_hdr: true,
+        pure_rust_png: false,
+        own_png_quantizer: data.len() % 2 == 1,
     };
     let _ = optimize(data.to_vec(), options.clone());
     // Each metadata setting reads the EXIF differently: rebuilt, or with the GPS data blanked.

@@ -20,7 +20,8 @@ fn every_fuzz_corpus_input_returns_without_panicking() {
                 metadata: Default::default(),
                 shrink_hdr: true,
                 pure_rust_png: false,
-                own_png_quantizer: false,
+                // As the fuzz target chooses it.
+                own_png_quantizer: input.len() % 2 == 1,
             };
             let _ = decode(input.clone());
             let _ = optimize(input.clone(), options.clone());
