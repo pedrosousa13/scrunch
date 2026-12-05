@@ -206,6 +206,11 @@ final class AppModel {
     var shrinkHDRImages: Bool {
         didSet { settings.shrinkHDRImages = shrinkHDRImages }
     }
+    /// Settings > Advanced: a file Scrunch writes keeps its Finder tags and dates (#110). Applies
+    /// from the next write.
+    var keepFileDatesAndTags: Bool {
+        didSet { settings.keepFileDatesAndTags = keepFileDatesAndTags }
+    }
     /// Whether Restore Original can put the last original back: only until the next copy.
     /// Checked after each run and when the menu opens.
     private(set) var canRestore = false
@@ -256,7 +261,9 @@ final class AppModel {
     /// The shrunk copies of copied files (#65), in the app's caches folder.
     @ObservationIgnored private let copies = ShrunkCopyStore(directory: ShrunkCopyStore.defaultDirectory)
     /// The backups of user files Scrunch writes over (#105), pruned with History.
-    @ObservationIgnored private let backups = BackupStore(directory: BackupStore.defaultDirectory)
+    @ObservationIgnored private let backups = BackupStore(directory: BackupStore.defaultDirectory) {
+        ScrunchCore.Settings().keepFileDatesAndTags
+    }
     /// The last run's user files it wrote over (#105), every file of a drop (#103): the
     /// capsule's Undo restores them. Empty after a clipboard run.
     @ObservationIgnored private var lastUserFileRuns: [HistoryStore.UserFileRun] = []
@@ -315,6 +322,7 @@ final class AppModel {
         removeLocation = settings.removeLocation
         keepOtherMetadata = settings.keepOtherMetadata
         shrinkHDRImages = settings.shrinkHDRImages
+        keepFileDatesAndTags = settings.keepFileDatesAndTags
         historyRetention = settings.historyRetention
         historyMaximumSize = settings.historyMaximumSize
         history = HistoryStore(

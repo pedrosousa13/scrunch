@@ -422,8 +422,8 @@ struct AboutPane: View {
     }
 }
 
-/// Settings > Advanced: the metadata switches (#10), Shrink HDR images (#171) and History limits
-/// (#24); the other rows come in later issues.
+/// Settings > Advanced: the metadata switches (#10), Shrink HDR images (#171), Keep file dates and
+/// tags (#110) and History limits (#24); the other rows come in later issues.
 struct AdvancedPane: View {
     @Bindable var model: AppModel
     @Environment(\.openWindow) private var openWindow
@@ -443,6 +443,14 @@ struct AdvancedPane: View {
                 }
             } header: {
                 Text("HDR")
+            }
+            Section {
+                Toggle(isOn: $model.keepFileDatesAndTags) {
+                    Text("Keep file dates and tags")
+                    Text("A shrunk file keeps its Finder tags and its created, modified and added dates.")
+                }
+            } header: {
+                Text("Files")
             }
             Section {
                 Picker(selection: $model.historyRetention) {
