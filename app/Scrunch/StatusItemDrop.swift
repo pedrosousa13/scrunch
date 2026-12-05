@@ -32,6 +32,19 @@ final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
         }
     }
 
+    /// Crossfades every menu bar icon from its current look to the one it is drawn in next
+    /// (#104). The label is a bitmap that SwiftUI cannot animate, so the fade is a Core
+    /// Animation transition on the icon's window, at the system's default duration.
+    func crossfadeIcons() {
+        for window in NSApp.windows where window.className == Self.statusBarWindowClass {
+            guard let view = window.contentView else { continue }
+            view.wantsLayer = true
+            let fade = CATransition()
+            fade.type = .fade
+            view.layer?.add(fade, forKey: "iconHighlight")
+        }
+    }
+
     /// Makes `window` take file drops the way the menu bar icon does.
     func register(_ window: NSWindow) {
         window.delegate = self

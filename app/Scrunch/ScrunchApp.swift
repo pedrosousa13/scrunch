@@ -574,19 +574,17 @@ final class AppModel {
         statusItemDrop.attach()
     }
 
-    /// Shows the drop zone while the user drags files (#104), with the menu bar icon hidden too.
+    /// Starts watching mouse drags for the drop zone (#104).
     func watchDrags() {
         dropZone.start()
     }
 
-    /// The icon's highlight while a file drag is over it (#104): the glyph fills, with the
-    /// system's default animation; with Reduce Motion, at once.
+    /// The icon's highlight while a file drag is over it (#104): the glyph fills, crossfading at
+    /// the system's default duration; with Reduce Motion, at once. The new image is drawn in the
+    /// same run loop pass, so the fade added now animates it.
     private func highlightIcon(_ isOn: Bool) {
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            isIconDragHighlighted = isOn
-        } else {
-            withAnimation { isIconDragHighlighted = isOn }
-        }
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { statusItemDrop.crossfadeIcons() }
+        isIconDragHighlighted = isOn
     }
 
     /// Files dropped on the menu bar icon: queued behind any earlier drop, at the current preset

@@ -17,6 +17,7 @@ The mockups are HTML approximations. When the mockups and this note differ, this
 4. **System motion only.** Use the default SwiftUI and AppKit animations. Do not write custom
    curves, springs or durations, except the capsule times below. The working glyph's fill (#72) is
    not an animation: it is a state, redrawn when the run's elapsed time reaches the next pixel row.
+   The drag-over highlight (#104) crossfades at the system's default duration.
 5. **Quiet by default.** Show a result, then go away. Errors say what happened and how to fix it, in one row.
 
 ## Privacy rule
@@ -202,7 +203,8 @@ ends, dropped on it or not. A drag with no files (text, a window, a selection) s
 - It works with the menu bar icon hidden (#23).
 - No permission prompt: a global mouse-drag monitor and the drag pasteboard's change count find a
   drag, and Option is read from the current modifier flags. No key-event monitor. Nothing polls
-  while no mouse button is down.
+  while no mouse button is down. The change count is read at most every 50 ms during a press,
+  and not again in a press once a drag started in it.
 
 ### Compare
 
@@ -337,13 +339,17 @@ The approved mockups came before these changes. Build from this note, not from t
 - An 18 pt canvas. The SVG draws the pane on a 36-unit grid with a 2.8-unit stroke (1.4 pt at 18 pt). The app scales the pane to 14 pt across, stroke included, the optical size of the system menu bar symbols. It redraws the glyph for each backing scale and snaps the stroke and the straight edges to whole pixels: 1 px at 1x, 3 px at 2x. A 1.4 pt stroke falls between pixels and blurs at 1x; 2 px at 1x is too heavy and closes the pinch.
 - States: normal; highlighted while the menu is open (system draws this); dimmed when automatic mode
   is paused; working, which fills from the bottom, during a run (#64, #72); full while a file
-  drag is over the icon (#104), with the default animation, or at once with Reduce Motion. A drag
-  with no files leaves it as it is. `MenuBarExtra` gives
+  drag is over the icon (#104). The drag-over highlight crossfades in and out with system
+  motion: a Core Animation fade on the icon's window at the default duration. With Reduce
+  Motion it changes at once. While a file drag is over the icon, the highlight replaces a
+  running run's fill progress; the progress shows again when the drag leaves. A drag with no
+  files leaves the glyph as it is. `MenuBarExtra` gives
   no status bar button, so `appearsDisabled` is not available: the glyph is drawn at 50% opacity,
   or 70% with Increase Contrast, and redrawn when that setting changes. The fill is drawn into the
-  image, clipped to the pane's outline, in whole pixel rows inside the stroke. It is a state the
-  glyph is drawn in, not an animation: the label's image is drawn again only when the next row is
-  due, about every 45 ms at 2x. The glyph stays normal when the hotkey is unavailable.
+  image, clipped to the pane's outline, in whole pixel rows inside the stroke. The run's fill
+  is a state the glyph is drawn in, not an animation: the label's image is drawn again only
+  when the next row is due, about every 45 ms at 2x. The glyph stays normal when the hotkey is
+  unavailable.
 
 ## Accessibility
 
