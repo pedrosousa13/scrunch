@@ -41,12 +41,13 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   all, a 3 MB PNG copied from a browser got little or no time for the full search after the fast
   tier, and saved 13% instead of what the full search finds. Paste-time conversions for promised
   formats (#7) keep their 1 s budget and the 300 ms paste wait.
-  The full search has no request timeout. A hang guard stays: the app fails a search with no
-  budget after `DecoderHelper.searchTimeout` (10 minutes), and the helper exits after
-  `searchWatchdogTimeout` (10 minutes and 1 s). The worst case, a 100 MP PNG of noise at
-  Smallest (release engine, M3 Pro, load average 17), took 189 s; Balanced 48 s, Lossless 14 s.
-  The guard is about 3 times the worst case. Requests with a budget keep `requestTimeout`
-  (5 s) and `watchdogTimeout` (6 s).
+  A search with no budget keeps no `requestTimeout`; a hang guard fails it after
+  `DecoderHelper.searchTimeout` (10 minutes), and the helper exits after `searchWatchdogTimeout`
+  (10 minutes and 1 s). The hang guard is a guard against a stuck helper, not a user policy, so
+  the rule that agents never hard-code a time budget does not apply to it, and it has no setting.
+  The worst case, a 100 MP PNG of noise at Smallest (release engine, M3 Pro, load average 17),
+  took 189 s; Balanced 48 s, Lossless 14 s. The guard is about 3 times the worst case. Requests
+  with a budget keep `requestTimeout` (5 s) and `watchdogTimeout` (6 s).
 - Amendment (2026-12-04): the maintainer decided (#75) that the decoder helper exits after 5 minutes
   with no request (`DecoderHelper.idleTimeout`), to free the 250 to 990 MB it keeps after a run.
   malloc does not return that memory to the OS, and Activity Monitor shows it against Scrunch. The
