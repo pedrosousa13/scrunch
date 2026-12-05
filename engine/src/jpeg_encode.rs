@@ -603,4 +603,51 @@ mod tests {
         assert_eq!(hooks::encodes(Encoder::Mozjpeg), 0);
         assert_eq!(hooks::encodes(Encoder::Zenjpeg), 1);
     }
+
+    /// 512 × 512 of smooth color: enough rows for zenjpeg to check its stop hook.
+    fn gradient() -> Vec<u8> {
+        (0..512u32 * 512)
+            .flat_map(|i| [(i % 512 / 2) as u8, (i / 512 / 2) as u8, 128])
+            .collect()
+    }
+
+    fn encode_gradient(deadline: &Deadline) -> Result<Vec<u8>, EncodeFailed> {
+        let pixels = gradient();
+        let image = Image {
+            pixels: &pixels,
+            width: 512,
+            height: 512,
+            gray: false,
+        };
+        encode(&image, 80, &[], JpegEncoder::Zenjpeg, deadline)
+    }
+
+    /// A cancel stops a zenjpeg encode at its next check, through zenjpeg's stop hook (#186);
+    /// no other encoder starts in its place.
+    #[test]
+    fn a_cancel_stops_a_zenjpeg_encode() {
+        let _hooks = no_hooks();
+        let cancellation = crate::Cancellation::new();
+        let deadline = Deadline::cancellable(None, cancellation.clone());
+        cancellation.cancel();
+
+        let output = encode_gradient(&deadline);
+
+        assert!(matches!(output, Err(EncodeFailed)));
+        for encoder in ALL {
+            assert_eq!(hooks::encodes(encoder), 0, "{encoder:?}");
+        }
+    }
+
+    /// A budget that runs out does not stop the encode: the quality search stops between
+    /// trials, as with jpegli, so its last trial still has an output.
+    #[test]
+    fn a_budget_that_runs_out_lets_a_zenjpeg_encode_finish() {
+        let _hooks = no_hooks();
+        let deadline = Deadline::standing_still(std::time::Duration::ZERO);
+
+        let output = encode_gradient(&deadline).unwrap();
+
+        assert!(crate::jpeg::decode_jpeg(&output).is_ok());
+    }
 }
