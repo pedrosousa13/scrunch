@@ -21,6 +21,7 @@ mod jpeg_encode;
 mod metadata;
 mod png_search;
 mod quality_search;
+mod quantize;
 mod score;
 /// The integration tests' fixtures and helpers, for unit tests that need them.
 #[cfg(test)]
@@ -35,6 +36,8 @@ use budget::Deadline;
 pub use convert::convert;
 #[doc(hidden)]
 pub use png_search::{compressions_running, palette_trial};
+#[doc(hidden)]
+pub use quantize::{Quantized, quantize};
 
 /// The SSIMULACRA2 score [`Quality::Balanced`] must reach: the middle of the competitors' default
 /// scores (78.2 to 82.0, #92), below the #29 calibration's 85.
