@@ -864,6 +864,9 @@ struct MenuView: View {
                 .contextMenu {
                     Button("Restore Original") { model.restoreFromHistory(entry) }
                 }
+                // One container element carries the action; its children stay separate, so Copy
+                // keeps its own label and is still activatable on its own.
+                .accessibilityElement(children: .contain)
                 .accessibilityAction(named: "Restore Original") { model.restoreFromHistory(entry) }
             }
         }

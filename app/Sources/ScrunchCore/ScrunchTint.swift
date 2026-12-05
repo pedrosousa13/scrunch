@@ -1,7 +1,7 @@
 import AppKit
 
 /// Scrunch's marigold tint (#173), from the app icon's gradient. It replaces the system accent in
-/// all of Scrunch's UI: the views set it once with `.tint` at each window's root, and the app's
+/// all of Scrunch's UI: each window's root view sets it once with `.scrunchTint()`, and the app's
 /// accent color asset holds the same values for the native controls `.tint` does not reach.
 ///
 /// #FFC531 is too light for text or thin strokes on a light surface, so light mode uses darker
