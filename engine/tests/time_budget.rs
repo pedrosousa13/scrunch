@@ -118,8 +118,15 @@ fn timing_webp_and_avif_conversions_return_within_the_budget_up_to_6k() {
         ("6K screenshot", screenshot_6k()),
     ];
     let mut slow = Vec::new();
+    // WebP twice: with the "Pure-Rust WebP encoder" setting off and on (#185). Paste-time
+    // conversions keep their 1 s budget with zenwebp too.
+    let encoders = [
+        (ImageFormat::WebP, false),
+        (ImageFormat::WebP, true),
+        (ImageFormat::Avif, false),
+    ];
     for (name, input) in &inputs {
-        for format in [ImageFormat::WebP, ImageFormat::Avif] {
+        for (format, pure_rust_webp) in encoders {
             for quality in [Quality::Lossless, Quality::Balanced, Quality::Smallest] {
                 let start = Instant::now();
                 let output = convert(
@@ -130,14 +137,17 @@ fn timing_webp_and_avif_conversions_return_within_the_budget_up_to_6k() {
                         time_budget_ms: Some(BUDGET.as_millis() as u64),
                         metadata: Default::default(),
                         shrink_hdr: true,
-                        pure_rust_webp: false,
+                        pure_rust_webp,
                     },
                 )
                 .unwrap();
                 let elapsed = start.elapsed();
 
                 if elapsed > BUDGET + OVERRUN {
-                    slow.push(format!("{name} {format:?} {quality:?}: {elapsed:?}"));
+                    let encoder = if pure_rust_webp { " (zenwebp)" } else { "" };
+                    slow.push(format!(
+                        "{name} {format:?}{encoder} {quality:?}: {elapsed:?}"
+                    ));
                 }
                 decode_rgb(&output);
             }
