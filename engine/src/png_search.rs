@@ -573,6 +573,7 @@ pub fn palette_trial(input: &[u8], size: u16, dither: bool) -> Option<Candidate>
         trials.width,
         trials.height,
         quantized,
+        // The C back end: a benchmark helper, with no setting to follow.
         false,
         &deadline,
     )
