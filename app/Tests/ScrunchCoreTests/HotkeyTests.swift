@@ -22,7 +22,7 @@ import Testing
     func theUnavailableNoticeNamesTheShortcutAndWhoUsesIt(problem: HotkeyProblem, detail: String) {
         let shortcut = Shortcut(keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(cmdKey | optionKey))
 
-        #expect(HotkeyRefusal(shortcut: shortcut, problem: problem).notice == PasteAccessNotice(
+        #expect(HotkeyRefusal(shortcut: shortcut, problem: problem).notice == WarningNotice(
             title: "Hotkey ⌥⌘K unavailable", detail: detail
         ))
     }
