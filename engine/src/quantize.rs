@@ -632,6 +632,11 @@ fn plain(
 /// Rows of a pass over the pixels between two checks of `stop`.
 const STOP_ROWS: usize = 32;
 
+/// The most error a pixel takes from its neighbors, per axis of the metric's space (Oklab
+/// lightness runs 0 to 1). A color no entry comes near, such as one outside the palette's
+/// range, otherwise builds up an error that grows row by row and streaks into the next area.
+const DITHER_LIMIT: f32 = 0.1;
+
 /// Floyd–Steinberg error diffusion in the metric's space, in serpentine order. Fully
 /// transparent pixels keep the transparent entry, and pass no error on or take any.
 fn dithered(
@@ -662,7 +667,7 @@ fn dithered(
             let carried = this_row[x + 1];
             let mut target = histogram.colors[slot as usize].point;
             for (t, e) in target.iter_mut().zip(carried) {
-                *t += e;
+                *t += e.clamp(-DITHER_LIMIT, DITHER_LIMIT);
             }
             let (index, _) = nearest.find(&target, guess);
             guess = index;
@@ -878,6 +883,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A color the palette cannot reach (a white band, lighter than both entries) must not
+    /// build up an error that the dithering then carries far into the next area: the dark
+    /// pixels right of the band soon show the dark entry again.
+    #[test]
+    fn dithering_an_unreachable_color_does_not_streak_into_the_next_area() {
+        const WHITE: [u8; 4] = [255, 255, 255, 255];
+        const DARK: [u8; 4] = [100, 100, 100, 255];
+        let (width, height) = (96, 48);
+        let pixels: Vec<[u8; 4]> = (0..width * height)
+            .map(|i| if i % width < 16 { WHITE } else { DARK })
+            .collect();
+        let histogram = Histogram::new(&pixels, width, &enough::Unstoppable).unwrap();
+        let nearest = Nearest::new(&[Entry::new(DARK), Entry::new([140, 140, 140, 255])]);
+
+        let indices = dithered(&pixels, width, &histogram, &nearest, &enough::Unstoppable).unwrap();
+
+        let streaked = (0..height)
+            .flat_map(|y| (20..width).map(move |x| y * width + x))
+            .filter(|&i| indices[i] != 0)
+            .count();
+        assert_eq!(streaked, 0, "dark pixels shown light");
     }
 
     #[test]
