@@ -23,8 +23,9 @@ public final class DroppedFileShrinker: Sendable {
     private let backups: BackupStore
     private let history: HistoryStore?
     private let write: @Sendable (Data, URL) throws -> Void
-    /// The last drop's run; each drop waits for the one before.
-    private let queue = Mutex<Task<Void, Never>?>(nil)
+    /// The last drop's run, which each new drop waits for; and every drop queued or running,
+    /// by number, for `cancel()`.
+    private let queue = Mutex<(last: Task<Void, Never>?, runs: [Int: Task<Result, Never>], next: Int)>((nil, [:], 0))
 
     /// - Parameters:
     ///   - engine: in the app, an `XPCEngine`, so the dropped bytes are parsed only in the
@@ -54,15 +55,26 @@ public final class DroppedFileShrinker: Sendable {
     /// drop's run has ended; it never cancels one.
     @discardableResult
     public func enqueue(_ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy) -> Task<Result, Never> {
-        queue.withLock { last in
-            let previous = last
+        queue.withLock { queue in
+            let (previous, number) = (queue.last, queue.next)
+            queue.next += 1
             let run = Task {
                 await previous?.value
+                defer { _ = self.queue.withLock { $0.runs.removeValue(forKey: number) } }
+                guard !Task.isCancelled else { return Result(outcome: .cancelled, userFileRuns: []) }
                 return await self.run(urls, quality: quality, metadata: metadata)
             }
-            last = Task { _ = await run.value }
+            queue.runs[number] = run
+            queue.last = Task { _ = await run.value }
             return run
         }
+    }
+
+    /// The user's Cancel (#172): the file in progress is not written, and no later file of its
+    /// drop or of a queued drop is shrunk. Files already written stay written, with their
+    /// backups. A drop after this runs as usual.
+    public func cancel() {
+        queue.withLock { $0.runs.values }.forEach { $0.cancel() }
     }
 
     private func run(_ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy) async -> Result {
@@ -96,6 +108,8 @@ public final class DroppedFileShrinker: Sendable {
             try await engine.optimize(input, quality: quality, metadata: metadata, budget: nil)
         }
         if case let .changed(optimized, _) = final, optimized.count < (best?.count ?? input.count) { best = optimized }
+        // Cancelled: nothing is written, not even a smaller fast result (#172).
+        if Task.isCancelled { return (.cancelled, nil) }
         guard let best else {
             switch final {
             case .cancelled: return (.cancelled, nil)

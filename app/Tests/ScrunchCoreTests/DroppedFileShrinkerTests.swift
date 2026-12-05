@@ -172,6 +172,48 @@ import Testing
         }
     }
 
+    /// The user's Cancel (#172) during a drop: the file in progress is not written, even with a
+    /// smaller fast result, and no file after it, in its drop or a queued one, is shrunk.
+    @Test func cancelLeavesTheFileInProgressAndSkipsTheQueue() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let inProgress = try setup.file("First.png", Fixture.compressible)
+            let next = try setup.file("Next.jpg", Fixture.photoJPEG)
+            let queued = try setup.file("Queued.png", Fixture.compressible)
+            let engine = RecordingEngine(holdFirstCall: true)
+            let shrinker = setup.shrinker(engine: engine)
+
+            let firstRun = shrinker.enqueue([inProgress, next], quality: .balanced, metadata: MetadataPolicy())
+            let queuedRun = shrinker.enqueue([queued], quality: .balanced, metadata: MetadataPolicy())
+            await engine.firstCallStarted()
+            shrinker.cancel()
+            engine.release()
+            let results = await (firstRun.value, queuedRun.value)
+
+            #expect(engine.optimized == [Fixture.compressible])
+            #expect(try Data(contentsOf: inProgress) == Fixture.compressible)
+            #expect(try Data(contentsOf: next) == Fixture.photoJPEG)
+            #expect(try Data(contentsOf: queued) == Fixture.compressible)
+            #expect(results.0.outcome == .cancelled && results.0.userFileRuns.isEmpty)
+            #expect(results.1.outcome == .cancelled && results.1.userFileRuns.isEmpty)
+            #expect(folders(in: setup.backups.directory).isEmpty)
+        }
+    }
+
+    @Test func aDropAfterCancelRuns() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Later.png", Fixture.compressible)
+            let shrinker = setup.shrinker()
+            shrinker.cancel()
+
+            let result = await drop([file], on: shrinker)
+
+            #expect(result.userFileRuns.count == 1)
+            #expect(try Data(contentsOf: file).count < Fixture.compressible.count)
+        }
+    }
+
     @Test func aFailedWriteLeavesTheOriginalBytes() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)
