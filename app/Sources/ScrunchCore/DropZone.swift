@@ -11,6 +11,8 @@ public struct DropZone: Equatable {
     }
 
     public private(set) var placement = Placement.hidden
+    /// A file drag is over the menu bar icon: the icon shows a highlight.
+    public private(set) var isIconHighlighted = false
     /// Settings > General: "Show drop zone while dragging files". Off, only Option shows it.
     public var showsWhileDragging: Bool
     /// The drag in progress carries at least one file URL.
@@ -36,5 +38,16 @@ public struct DropZone: Equatable {
     public mutating func dragEnded() {
         isFileDrag = false
         placement = .hidden
+        isIconHighlighted = false
+    }
+
+    /// A drag entered the menu bar icon.
+    public mutating func dragEnteredIcon(carriesFiles: Bool) {
+        isIconHighlighted = carriesFiles
+    }
+
+    /// The drag left the menu bar icon.
+    public mutating func dragExitedIcon() {
+        isIconHighlighted = false
     }
 }

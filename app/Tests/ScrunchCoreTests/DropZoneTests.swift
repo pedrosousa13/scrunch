@@ -45,4 +45,34 @@ import Testing
         zone.dragEnded()
         #expect(zone.placement == .hidden)
     }
+
+    // The menu bar icon's highlight while a file drag is over it.
+
+    @Test func aFileDragOverTheIconHighlightsIt() {
+        var zone = DropZone(showsWhileDragging: true)
+        #expect(!zone.isIconHighlighted)
+        zone.dragEnteredIcon(carriesFiles: true)
+        #expect(zone.isIconHighlighted)
+    }
+
+    @Test func aDragWithNoFilesOverTheIconDoesNotHighlightIt() {
+        var zone = DropZone(showsWhileDragging: true)
+        zone.dragEnteredIcon(carriesFiles: false)
+        #expect(!zone.isIconHighlighted)
+    }
+
+    @Test func theDragLeavingTheIconClearsTheHighlight() {
+        var zone = DropZone(showsWhileDragging: true)
+        zone.dragEnteredIcon(carriesFiles: true)
+        zone.dragExitedIcon()
+        #expect(!zone.isIconHighlighted)
+    }
+
+    @Test func theDragEndingOnTheIconClearsTheHighlight() {
+        var zone = DropZone(showsWhileDragging: true)
+        zone.dragStarted(carriesFiles: true)
+        zone.dragEnteredIcon(carriesFiles: true)
+        zone.dragEnded()
+        #expect(!zone.isIconHighlighted)
+    }
 }
