@@ -65,6 +65,7 @@ public struct ClipboardOptimizer: Sendable {
     private let metadata: MetadataPolicy
     private let shrinkHDR: Bool
     private let pureRustPNG: Bool
+    private let ownPNGQuantizer: Bool
     private let history: HistoryStore?
     private let copies: ShrunkCopyStore?
 
@@ -90,11 +91,13 @@ public struct ClipboardOptimizer: Sendable {
     ///     blanked in place, as before #171.
     ///   - pureRustPNG: "Pure-Rust PNG compression" (#183), for every engine request this run
     ///     makes, the promised formats' conversions included.
+    ///   - ownPNGQuantizer: "Own PNG quantizer" (#184), for the final search and the promised
+    ///     formats' conversions: the requests that can quantize a PNG.
     public init(
         pasteboard: any Pasteboard, engine: any Engine, pasteContext: PasteContext? = nil,
         clock: some Clock<Duration> = ContinuousClock(), original: OriginalKeeper? = nil,
         metadata: MetadataPolicy, history: HistoryStore? = nil, copies: ShrunkCopyStore? = nil, shrinkHDR: Bool,
-        pureRustPNG: Bool
+        pureRustPNG: Bool, ownPNGQuantizer: Bool
     ) {
         self.pasteboard = pasteboard
         self.engine = engine
@@ -106,6 +109,7 @@ public struct ClipboardOptimizer: Sendable {
         self.copies = copies
         self.shrinkHDR = shrinkHDR
         self.pureRustPNG = pureRustPNG
+        self.ownPNGQuantizer = ownPNGQuantizer
     }
 
     /// Automatic mode: optimizes only when `ClipboardPolicy` allows it, with the source app's
@@ -222,7 +226,10 @@ public struct ClipboardOptimizer: Sendable {
         let pasteContext = if case .clipboardImage = target { self.pasteContext } else { PasteContext?.none }
         // Shared by both writes' promised formats, so a conversion started for the fast tier
         // serves the final result too (#5). Made for this copy only.
-        let conversions = pasteContext.map { _ in CopyConversions(original: input, metadata: metadata, pureRustPNG: pureRustPNG, engine: engine)
+        let conversions = pasteContext.map { _ in
+            CopyConversions(
+                original: input, metadata: metadata, pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer, engine: engine
+            )
         }
         // The copied file the run shrinks, so History's Restore puts it back (#79).
         let originalFile = if case let .copy(index, run) = target { run.files[index] } else { URL?.none }
@@ -350,7 +357,8 @@ public struct ClipboardOptimizer: Sendable {
         // cancelled run cancels the search; what tier 1 wrote stays.
         let final = await cancellingOnNewCopy(since: current.changeCount) { () async throws(EngineFailure) in
             try await engine.optimize(
-                input, quality: quality, metadata: metadata, budget: nil, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG
+                input, quality: quality, metadata: metadata, budget: nil, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG,
+                ownPNGQuantizer: ownPNGQuantizer
             )
         }
         switch final {

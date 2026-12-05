@@ -51,7 +51,8 @@ private final class RecordsPureRustPNG: NSObject, DecoderXPC, @unchecked Sendabl
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, pureRustPNG: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         record(pureRustPNG)
         reply(nil, false, ScrunchDecoderProtocol.UnchangedReason.alreadyOptimal.rawValue, nil)
@@ -66,7 +67,7 @@ private final class RecordsPureRustPNG: NSObject, DecoderXPC, @unchecked Sendabl
     }
     func convert(
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        ownPNGQuantizer: Bool, reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         record(pureRustPNG)
         reply(Data([0x89, 0x50, 0x4E, 0x47]), nil)

@@ -267,6 +267,11 @@ final class AppModel {
     var pureRustPNGCompression: Bool {
         didSet { settings.pureRustPNGCompression = pureRustPNGCompression }
     }
+    /// Settings > Advanced: lossy PNG palettes from Scrunch's own quantizer instead of
+    /// libimagequant (#184). Applies from the next copy or drop.
+    var ownPNGQuantizer: Bool {
+        didSet { settings.ownPNGQuantizer = ownPNGQuantizer }
+    }
     /// Settings > Advanced: a file Scrunch writes keeps its Finder tags and dates (#110). Applies
     /// from the next write.
     var keepFileDatesAndTags: Bool {
@@ -402,6 +407,7 @@ final class AppModel {
         keepOtherMetadata = settings.keepOtherMetadata
         shrinkHDRImages = settings.shrinkHDRImages
         pureRustPNGCompression = settings.pureRustPNGCompression
+        ownPNGQuantizer = settings.ownPNGQuantizer
         keepFileDatesAndTags = settings.keepFileDatesAndTags
         historyRetention = settings.historyRetention
         historyMaximumSize = settings.historyMaximumSize
@@ -633,7 +639,8 @@ final class AppModel {
         return ClipboardOptimizer(
             pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil, original: original,
             metadata: settings.metadata, history: history, copies: settings.shrinkCopiedFiles ? copies : nil,
-            shrinkHDR: settings.shrinkHDRImages, pureRustPNG: settings.pureRustPNGCompression
+            shrinkHDR: settings.shrinkHDRImages, pureRustPNG: settings.pureRustPNGCompression,
+            ownPNGQuantizer: settings.ownPNGQuantizer
         )
     }
 

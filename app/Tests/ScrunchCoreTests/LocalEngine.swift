@@ -9,12 +9,13 @@ import ScrunchEngine
 /// depend on how fast the test machine is.
 struct LocalEngine: Engine {
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy, budget: Duration?, shrinkHDR: Bool, pureRustPNG: Bool
+        _ image: Data, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
         do {
             let options = OptimizeOptions(
                 quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata), shrinkHdr: shrinkHDR,
-                pureRustPng: pureRustPNG
+                pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer
             )
             let result = try ScrunchEngine.optimize(input: image, options: options)
             guard result.report.changed else {
@@ -39,12 +40,14 @@ struct LocalEngine: Engine {
     }
 
     func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy, pureRustPNG: Bool
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool
     ) async throws(EngineFailure) -> Data {
         let target: ImageFormat = format == .png ? .png : .jpeg
         do {
             let options = OptimizeOptions(
-                quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata), pureRustPng: pureRustPNG
+                quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata), pureRustPng: pureRustPNG,
+                ownPngQuantizer: ownPNGQuantizer
             )
             return try ScrunchEngine.convert(input: image, format: target, options: options)
         } catch {

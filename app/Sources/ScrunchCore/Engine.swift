@@ -78,10 +78,12 @@ public protocol Engine: Sendable {
     /// With `shrinkHDR` off ("Shrink HDR images", #171), an HDR JPEG only has its metadata
     /// blanked in place, as before #171: never `hdrShrunk`. With `pureRustPNG` on ("Pure-Rust PNG
     /// compression", #183), oxipng deflates with zenflate in place of libdeflate, here and in
-    /// `optimizeFast` and `convert`: the same bytes, by another back end.
+    /// `optimizeFast` and `convert`: the same bytes, by another back end. With `ownPNGQuantizer`
+    /// on ("Own PNG quantizer", #184), lossy PNG palettes come from the engine's own quantizer
+    /// instead of libimagequant, here and in `convert`.
     func optimize(
         _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
-        pureRustPNG: Bool
+        pureRustPNG: Bool, ownPNGQuantizer: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome
     /// The first tier (#28): a fast, lossless result, whatever the preset, with no quality search.
     /// A JPEG only loses the metadata `metadata` removes.
@@ -90,7 +92,8 @@ public protocol Engine: Sendable {
     /// needed, with the metadata `metadata` keeps. Unlike `optimize`, the result may be larger
     /// than the input.
     func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
+        ownPNGQuantizer: Bool
     ) async throws(EngineFailure) -> Data
     /// Decodes the first frame of an image to RGBA8.
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage

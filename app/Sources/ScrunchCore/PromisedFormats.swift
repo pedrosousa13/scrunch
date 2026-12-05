@@ -74,14 +74,17 @@ final class CopyConversions: @unchecked Sendable {
     let metadata: MetadataPolicy
     /// "Pure-Rust PNG compression" (#183), for every conversion to PNG.
     let pureRustPNG: Bool
+    /// "Own PNG quantizer" (#184), for every conversion to PNG.
+    let ownPNGQuantizer: Bool
     private let engine: any Engine
     private let lock = NSLock()
     private var held: [ConversionRequest: (job: ConversionJob, holders: Int)] = [:]
 
-    init(original: Data, metadata: MetadataPolicy, pureRustPNG: Bool, engine: any Engine) {
+    init(original: Data, metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, engine: any Engine) {
         self.original = original
         self.metadata = metadata
         self.pureRustPNG = pureRustPNG
+        self.ownPNGQuantizer = ownPNGQuantizer
         self.engine = engine
     }
 
@@ -94,12 +97,14 @@ final class CopyConversions: @unchecked Sendable {
                 return entry.job
             }
             let job = ConversionJob()
-            let (engine, original, metadata, pureRustPNG) = (engine, original, metadata, pureRustPNG)
+            let (engine, original, metadata) = (engine, original, metadata)
+            let (pureRustPNG, ownPNGQuantizer) = (pureRustPNG, ownPNGQuantizer)
             // Detached, so it never runs on the main actor that a paste may be blocking.
             job.task = Task.detached(priority: .userInitiated) {
                 job.finish(
                     try? await engine.convert(
-                        original, to: request.type, quality: request.quality, metadata: metadata, pureRustPNG: pureRustPNG
+                        original, to: request.type, quality: request.quality, metadata: metadata, pureRustPNG: pureRustPNG,
+                        ownPNGQuantizer: ownPNGQuantizer
                     )
                 )
             }
@@ -179,12 +184,17 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     ///   - quality: the user's preset, for formats the target takes at the preset.
     ///   - metadata: what every format keeps of the original's metadata.
     ///   - pureRustPNG: "Pure-Rust PNG compression" (#183), for every format converted to PNG.
+    ///   - ownPNGQuantizer: "Own PNG quantizer" (#184), for every format converted to PNG.
     public convenience init(
         original: Data, copied: ImageType, optimized: Data, opaque: Bool,
-        quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool, engine: any Engine, context: PasteContext
+        quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, engine: any Engine,
+        context: PasteContext
     ) {
         self.init(
-            conversions: CopyConversions(original: original, metadata: metadata, pureRustPNG: pureRustPNG, engine: engine),
+            conversions: CopyConversions(
+                original: original, metadata: metadata, pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer,
+                engine: engine
+            ),
             copied: copied, optimized: optimized, opaque: opaque, quality: quality, context: context
         )
     }

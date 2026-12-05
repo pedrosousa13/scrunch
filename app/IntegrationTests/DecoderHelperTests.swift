@@ -514,13 +514,16 @@ private func failure<T>(of body: () async throws -> T) async -> EngineFailure? {
 }
 
 // The app always passes the user's settings; these leave "Shrink HDR images" (#171) on and
-// "Pure-Rust PNG compression" (#183) off, their defaults.
+// "Pure-Rust PNG compression" (#183) and "Own PNG quantizer" (#184) off, their defaults.
 extension XPCEngine {
     func optimize(
         _ image: Data, quality: QualityPreset, metadata: ScrunchDecoderProtocol.MetadataPolicy, budget: Duration?,
         shrinkHDR: Bool = true
     ) async throws(EngineFailure) -> OptimizeOutcome {
-        try await optimize(image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: false)
+        try await optimize(
+            image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: false,
+            ownPNGQuantizer: false
+        )
     }
 
     func optimizeFast(_ image: Data, metadata: ScrunchDecoderProtocol.MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
@@ -530,6 +533,6 @@ extension XPCEngine {
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: ScrunchDecoderProtocol.MetadataPolicy
     ) async throws(EngineFailure) -> Data {
-        try await convert(image, to: format, quality: quality, metadata: metadata, pureRustPNG: false)
+        try await convert(image, to: format, quality: quality, metadata: metadata, pureRustPNG: false, ownPNGQuantizer: false)
     }
 }

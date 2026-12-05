@@ -152,8 +152,9 @@ import Testing
     }
 
     /// A drop and Shrink with Scrunch (#107) both enqueue with `Settings`: each request gets
-    /// its preset, metadata policy, "Shrink HDR images" and "Pure-Rust PNG compression", and the
-    /// file goes where Save shrunk files says, with "Keep file dates and tags".
+    /// its preset, metadata policy, "Shrink HDR images", "Pure-Rust PNG compression" and "Own PNG
+    /// quantizer", and the file goes where Save shrunk files says, with "Keep file dates and
+    /// tags".
     @Test func settingsReachEveryEngineRequest() async throws {
         let name = "scrunch-test-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -164,6 +165,7 @@ import Testing
         settings.removeLocation = false
         settings.shrinkHDRImages = false
         settings.pureRustPNGCompression = true
+        settings.ownPNGQuantizer = true
         settings.keepFileDatesAndTags = true
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)
@@ -182,6 +184,7 @@ import Testing
             #expect(await engine.finalShrinkHDR == [false])
             #expect(await engine.metadata == [metadata, metadata])
             #expect(await engine.pureRustPNG == [true, true])
+            #expect(await engine.ownPNGQuantizer == [true])
             // Save shrunk files and "Keep file dates and tags" (#109, #110): the new file is in
             // the output folder, with its original's modification date.
             let written = output.appending(path: "Screenshot.png")
@@ -189,6 +192,25 @@ import Testing
             #expect(try Data(contentsOf: file) == Fixture.compressible)
             let writtenDate = try written.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
             #expect(writtenDate == modified)
+        }
+    }
+
+    /// "Own PNG quantizer" (#184) reaches the final search, on or off.
+    @Test(arguments: [true, false])
+    func ownPNGQuantizerReachesTheFinalSearch(ownPNGQuantizer: Bool) async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Screenshot.png", Fixture.compressible)
+            let smaller = Fixture.compressible.prefix(Fixture.compressible.count / 2)
+            let engine = TwoTierEngine(fast: .changed(smaller, transparent: false), final: .changed(smaller, transparent: false))
+
+            _ = await setup.shrinker(engine: engine)
+                .enqueue([file], options: DroppedFileShrinker.Options(
+                    quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false,
+                    ownPNGQuantizer: ownPNGQuantizer, keepFileAttributes: true, destination: .inPlace
+                )).value
+
+            #expect(await engine.ownPNGQuantizer == [ownPNGQuantizer])
         }
     }
 
@@ -965,7 +987,8 @@ private final class RecordingEngine: Engine, Sendable {
     }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool, pureRustPNG: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
         calls.withLock { $0.append(image) }
         await waitIfHeld()
@@ -979,7 +1002,8 @@ private final class RecordingEngine: Engine, Sendable {
     }
 
     func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool
     ) async throws(EngineFailure) -> Data {
         try await engine.convert(image, to: format, quality: quality, metadata: metadata, pureRustPNG: pureRustPNG)
     }

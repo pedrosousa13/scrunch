@@ -232,6 +232,20 @@ import Testing
         }
     }
 
+    @Test func ownPNGQuantizerIsOffByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(!Settings(defaults: defaults).ownPNGQuantizer)
+        }
+    }
+
+    @Test func turningOwnPNGQuantizerOnIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).ownPNGQuantizer = true
+
+            #expect(Settings(defaults: defaults).ownPNGQuantizer)
+        }
+    }
+
     @Test func theHotkeyIsControlShiftCByDefault() {
         withPrivateDefaults { defaults in
             // ⌃⇧C as Carbon stores it: key code 8 is C; 0x1000 is ⌃ and 0x200 is ⇧.
