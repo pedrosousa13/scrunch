@@ -18,6 +18,10 @@ The mockups are HTML approximations. When the mockups and this note differ, this
 4. **System motion only.** Use the default SwiftUI and AppKit animations. Do not write custom
    curves, springs or durations, except the capsule times below. The working glyph's fill (#72) is
    not an animation: it is a state, redrawn when the run's elapsed time reaches the next pixel row.
+   The drag-over highlight (#104) crossfades at the system's default duration. The drop zone (#104)
+   uses the system Liquid Glass transition (`glassEffectTransition(.materialize)` in a
+   `GlassEffectContainer`) driven by the system spring (`Animation.smooth`), with no duration of
+   our own.
 5. **Quiet by default.** Show a result, then go away. Errors say what happened and how to fix it, in one row.
 
 ## Privacy rule
@@ -240,6 +244,57 @@ When the menu bar icon is hidden (#23), the capsule shows at the top-right of th
 menu bar, just below the menu bar, where the icon would be. The "Show result capsule" setting still
 turns off the capsules for shrink results.
 
+### Drop zone (#104)
+
+While the user drags files Scrunch can shrink, shaking the pointer shows a small glass target near
+it, a short distance below and to the right, so it does not cover the drop point. A drag alone shows
+nothing. A shake is three quick left-right turns of the pointer, each at least 30 pt, within half a
+second; a normal drag, a slow wiggle and small jitter do not count. The zone stays where it showed.
+A drop on it does what a drop on the menu bar icon does (#103). It goes away when the drag ends,
+dropped on it or not.
+
+- Only a drag whose files include an image Scrunch can shrink counts: today a PNG or a JPEG, as
+  `ClipboardPolicy.decideFile` decides, so the list grows with the formats. The type comes from each
+  dragged URL's extension, and a URL that ends in a slash is a folder; no file is read. A drag of
+  PDFs, documents, folders, videos, other images, text or a window shows nothing on a shake or on
+  Option, and the menu bar icon does not highlight for it.
+- Native interactive glass (`.glassEffect(.regular.interactive())`), corner radius 20, 132 × 96:
+  the Scrunch glyph in the Scrunch tint and one label, "Drop to shrink". No buttons.
+- Motion is Apple's Liquid Glass, with no curve or duration of our own. The glass sits in a
+  `GlassEffectContainer` and appears and goes with `glassEffectTransition(.materialize)`, animated
+  with the system spring (`Animation.smooth`). The panel shows first and the glass then
+  materializes in it; on hide the glass goes first, and the panel is ordered out when the
+  removal is over. Moving the zone to the pointer on Option uses the same spring
+  (`NSAnimationContext.animate(_:changes:completion:)` with `Animation.smooth`).
+- Hover: while the dragged files are over the zone, the glass takes the Scrunch tint
+  (`Glass.tint(_:)`), grows by 6%, and the glyph turns the primary label color so it stands out
+  on the tint. It springs back when the drag leaves.
+- Reduce Motion: no materialize, no growth and no move. The glass appears and goes with
+  `glassEffectTransition(.identity)` and the content's plain fade, and the Option move is
+  instant. The hover tint stays.
+- Option during such a drag shows the zone at the pointer, or moves it there, with "Shake while
+  dragging to show drop zone" on or off. With that setting off, a shake does nothing. With "Option
+  shows the drop zone while dragging" off, Option does nothing.
+- With "Shrink files dropped on the menu bar icon" off, the icon takes no drop and does not
+  highlight. The drop zone still works. Each of the three settings applies at once, with no
+  relaunch.
+- It works with the menu bar icon hidden (#23).
+- No permission prompt: mouse-drag monitors (global, and local for Scrunch's own windows) and
+  the drag pasteboard's change count find a drag, and Option is read from the current modifier
+  flags. No key-event monitor. Nothing polls while no mouse button is down. A press's first drag
+  event starts a poll of the change count every 50 ms on the pasteboard's queue, never the main
+  thread, until a drag starts in the press or the button goes up: once another app's drag session
+  starts, the monitor may get no more of its events. That session can also swallow the button
+  going up, so the button going down ends the last press too; presses are not told apart by event
+  number. The poll also decides there whether the drag
+  is eligible, and reads the dragged URLs once per poll. With both "Shake while dragging to show
+  drop zone" and "Option shows the drop zone while dragging" off, no press polls. During an
+  eligible drag only, a timer samples the pointer about every 16 ms for a shake, and checks Option
+  and the button.
+- The menu bar icon's highlight uses the eligibility the poll decided. Only for a drag no poll
+  saw start does it read the dragged URLs when the drag enters the icon, on the main thread
+  (ADR-0002, the exception for drag-destination callbacks).
+
 ### Compare
 
 A window with the original and the optimized image in one frame and a divider at 50%. Tags in the
@@ -280,10 +335,18 @@ A window that lists past results, newest first. Open it from the menu ("History�
 
 ### Settings
 
-A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped rows. Six panes in this order: General, Quality, Formats, Apps, Advanced, About. Presets come first; every other behavior is a setting in Advanced ([ADR-0002](../adr/0002-performance-and-configurability.md), #17).
+A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped rows. Six panes in
+this order: General, Quality, Formats, Apps, Advanced, About. Presets come first; every other
+behavior is a setting in Advanced ([ADR-0002](../adr/0002-performance-and-configurability.md),
+#17), except the everyday switches listed under General below, such as the three drop settings
+(#103, #104).
 
 - **General.** Launch at login (on). Automatic mode (on). Optimize Clipboard hotkey recorder (⌃⇧C)
-  with Restore Default. Shrink copied image files (on). Show result capsule (on), for shrink
+  with Restore Default. Shrink copied image files (on). Shrink files dropped on the menu bar icon
+  (on, #103, #104): "Image files dropped on the icon shrink in place." Shake while dragging to
+  show drop zone (on, #104): "Drop images on it to shrink them, as on the menu bar icon." Option
+  shows the drop zone while dragging (on, #104): "Press Option while dragging images to show the
+  drop zone at the pointer." Show result capsule (on), for shrink
   results only: "Shows the result of each shrink. Restore Original always says what it did." Show
   in menu bar (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset. Quit
   Scrunch, last, so a user whose menu bar panel does not open can still quit (#77).
@@ -384,18 +447,25 @@ The approved mockups came before these changes. Build from this note, not from t
 - **Menu bar glyph.** The pinched-rectangle outline from `icon/menubar-glyph.svg`. It is a template image (`isTemplate = true`, or "Render As: Template Image" in the asset catalog). macOS colors it. Do not add color.
 - An 18 pt canvas. The SVG draws the pane on a 36-unit grid with a 2.8-unit stroke (1.4 pt at 18 pt). The app scales the pane to 14 pt across, stroke included, the optical size of the system menu bar symbols. It redraws the glyph for each backing scale and snaps the stroke and the straight edges to whole pixels: 1 px at 1x, 3 px at 2x. A 1.4 pt stroke falls between pixels and blurs at 1x; 2 px at 1x is too heavy and closes the pinch.
 - States: normal; highlighted while the menu is open (system draws this); dimmed when automatic mode
-  is paused; working, which fills from the bottom, during a run (#64, #72). `MenuBarExtra` gives
+  is paused; working, which fills from the bottom, during a run (#64, #72); full while a drag of
+  files Scrunch can shrink is over the icon (#104). The drag-over highlight crossfades in and out
+  with system motion: a Core Animation fade on the icon's window at the default duration. With
+  Reduce Motion it changes at once. While such a drag is over the icon, the highlight replaces a
+  running run's fill progress; the progress shows again when the drag leaves. A drag with no
+  file Scrunch can shrink (text, a PDF, a folder) leaves the glyph as it is. `MenuBarExtra` gives
   no status bar button, so `appearsDisabled` is not available: the glyph is drawn at 50% opacity,
   or 70% with Increase Contrast, and redrawn when that setting changes. The fill is drawn into the
-  image, clipped to the pane's outline, in whole pixel rows inside the stroke. It is a state the
-  glyph is drawn in, not an animation: the label's image is drawn again only when the next row is
-  due, about every 45 ms at 2x. The glyph stays normal when the hotkey is unavailable.
+  image, clipped to the pane's outline, in whole pixel rows inside the stroke. The run's fill
+  is a state the glyph is drawn in, not an animation: the label's image is drawn again only
+  when the next row is due, about every 45 ms at 2x. The glyph stays normal when the hotkey is
+  unavailable.
 
 ## Accessibility
 
-- **Reduce Motion.** The capsule fades in place. It does not drop. System animations follow the
-  setting by themselves; do not override them. The working glyph is half filled for the whole run
-  and does not fill as time passes (#72).
+- **Reduce Motion.** The capsule fades in place. It does not drop. The drop zone appears and goes
+  without the materialize effect, does not grow on hover, and moves at once (#104). System
+  animations follow the setting by themselves; do not override them. The working glyph is half
+  filled for the whole run and does not fill as time passes (#72).
 - **Reduce Transparency and Increase Contrast.** Native glass adapts. Do not hard-code opacity or borders that break this. Check both settings on every screen.
 - **VoiceOver.** Give each size number a full label. Read "2.4 MB → 380 KB (−84%)" as "Shrunk from 2.4 megabytes to 380 kilobytes, 84 percent smaller". Do not let VoiceOver read the arrow or the minus sign.
 - When the capsule shows, post an announcement with the same label. While VoiceOver focus is on the capsule, keep it open, as with hover.
