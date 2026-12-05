@@ -72,13 +72,16 @@ final class ConversionJob: @unchecked Sendable {
 final class CopyConversions: @unchecked Sendable {
     let original: Data
     let metadata: MetadataPolicy
+    /// "Pure-Rust PNG compression" (#183), for every conversion to PNG.
+    let pureRustPNG: Bool
     private let engine: any Engine
     private let lock = NSLock()
     private var held: [ConversionRequest: (job: ConversionJob, holders: Int)] = [:]
 
-    init(original: Data, metadata: MetadataPolicy, engine: any Engine) {
+    init(original: Data, metadata: MetadataPolicy, pureRustPNG: Bool, engine: any Engine) {
         self.original = original
         self.metadata = metadata
+        self.pureRustPNG = pureRustPNG
         self.engine = engine
     }
 
@@ -91,10 +94,14 @@ final class CopyConversions: @unchecked Sendable {
                 return entry.job
             }
             let job = ConversionJob()
-            let (engine, original, metadata) = (engine, original, metadata)
+            let (engine, original, metadata, pureRustPNG) = (engine, original, metadata, pureRustPNG)
             // Detached, so it never runs on the main actor that a paste may be blocking.
             job.task = Task.detached(priority: .userInitiated) {
-                job.finish(try? await engine.convert(original, to: request.type, quality: request.quality, metadata: metadata))
+                job.finish(
+                    try? await engine.convert(
+                        original, to: request.type, quality: request.quality, metadata: metadata, pureRustPNG: pureRustPNG
+                    )
+                )
             }
             held[request] = (job, 1)
             return job
@@ -171,12 +178,13 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     ///   - opaque: false when the image has transparency, so it is not promised as a JPEG.
     ///   - quality: the user's preset, for formats the target takes at the preset.
     ///   - metadata: what every format keeps of the original's metadata.
+    ///   - pureRustPNG: "Pure-Rust PNG compression" (#183), for every format converted to PNG.
     public convenience init(
         original: Data, copied: ImageType, optimized: Data, opaque: Bool,
-        quality: QualityPreset, metadata: MetadataPolicy, engine: any Engine, context: PasteContext
+        quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool, engine: any Engine, context: PasteContext
     ) {
         self.init(
-            conversions: CopyConversions(original: original, metadata: metadata, engine: engine),
+            conversions: CopyConversions(original: original, metadata: metadata, pureRustPNG: pureRustPNG, engine: engine),
             copied: copied, optimized: optimized, opaque: opaque, quality: quality, context: context
         )
     }
