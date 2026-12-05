@@ -235,6 +235,44 @@ final class WatcherHarness {
         #expect(h.outcomes == [.replaced(before: 100, after: 60)])
     }
 
+    /// The user's Cancel (#172) ends the run, and automatic mode goes on watching.
+    @Test func cancellingTheRunKeepsWatching() async {
+        let h = WatcherHarness()
+        await h.start()
+        h.changeCount += 1
+        h.timer.fire()
+        await h.settle()
+
+        h.gate.cancel()
+        h.run.finish()
+        await h.settle()
+
+        #expect(h.run.sawCancellation)
+        #expect(h.outcomes.isEmpty)
+        #expect(!h.gate.isRunning)
+        #expect(h.watcher.isRunning && h.timer.isStarted)
+    }
+
+    /// A cancelled run that already wrote, the fast result or an HDR image with its metadata
+    /// removed, ends with that write (#172).
+    @Test(arguments: [
+        ClipboardOutcome.replaced(before: 100, after: 60), .hdrMetadataRemoved(size: 100), .hdrFlattened(size: 100),
+    ])
+    func aWriteMadeBeforeCancelIsReported(_ written: ClipboardOutcome) async {
+        let h = WatcherHarness()
+        h.run.outcomeWhenCancelled = written
+        await h.start()
+        h.changeCount += 1
+        h.timer.fire()
+        await h.settle()
+
+        h.gate.cancel()
+        h.run.finish()
+        await h.settle()
+
+        #expect(h.outcomes == [written])
+    }
+
     @Test func anAutomaticRunHoldsTheSharedGate() async {
         let h = WatcherHarness()
         await h.start()

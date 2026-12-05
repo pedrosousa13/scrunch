@@ -1,5 +1,4 @@
 import AppKit
-import ScrunchDecoderProtocol
 
 /// Scrunch's menu bar glyph: the pinched pane from docs/design/icon/menubar-glyph.svg.
 public enum MenuBarGlyph {
@@ -65,18 +64,22 @@ public enum MenuBarGlyph {
         public var next: Instant?
     }
 
-    /// The fill of a run that started at `start`, at `now`: the time since the start over the
-    /// budget (ADR-0002), in whole rows of `rows`. Past the budget the run is still in progress,
-    /// so the fill stops one row short of full. With Reduce Motion it is half full for the whole
-    /// run and does not change.
+    /// How long the fill takes to reach one row short of full: 1 s, the time most runs take. It
+    /// is not a time limit; a search may run longer (#172).
+    public static let fillScale: Duration = .seconds(1)
+
+    /// The fill of a run that started at `start`, at `now`: the time since the start over
+    /// `scale`, in whole rows of `rows`. Past `scale` the run is still in progress, so the fill
+    /// stops one row short of full until the run ends. With Reduce Motion it is half full for the
+    /// whole run and does not change.
     public static func fill<Instant: InstantProtocol>(
-        from start: Instant, to now: Instant, budget: Duration = DecoderHelper.optimizerBudget, rows: Int,
+        from start: Instant, to now: Instant, scale: Duration = fillScale, rows: Int,
         reduceMotion: Bool
     ) -> Fill<Instant> where Instant.Duration == Duration {
         if reduceMotion { return Fill(fraction: 0.5, next: nil) }
-        let due = Int(start.duration(to: now) * rows / budget)
+        let due = Int(start.duration(to: now) * rows / scale)
         let filled = min(max(due, 0), rows - 1)
-        let next = filled < rows - 1 ? start.advanced(by: budget * (filled + 1) / rows) : nil
+        let next = filled < rows - 1 ? start.advanced(by: scale * (filled + 1) / rows) : nil
         return Fill(fraction: CGFloat(filled) / CGFloat(rows), next: next)
     }
 

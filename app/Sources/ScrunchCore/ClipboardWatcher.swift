@@ -98,7 +98,7 @@ public final class ClipboardWatcher {
     ///   - frontmostApp: bundle ID of the frontmost app, taken as the app that copied.
     ///   - run: optimizes the clipboard; it must write nothing more once its task is cancelled.
     ///   - onOutcome: gets the outcome of each run that was not cancelled, and of a cancelled
-    ///     run that had already replaced the image (#28).
+    ///     run that had already written the clipboard (#28, #172).
     public init(
         timer: PollTimer,
         gate: RunGate,
@@ -178,7 +178,7 @@ public final class ClipboardWatcher {
         inFlight = gate.start { [weak self] in
             let outcome = await run(sourceApp)
             let wrote = switch outcome {
-            case .replaced, .filesReplaced: true
+            case .replaced, .filesReplaced, .hdrMetadataRemoved, .hdrFlattened: true
             default: false
             }
             guard let self, wrote || !Task.isCancelled else { return }

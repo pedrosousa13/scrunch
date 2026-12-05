@@ -164,8 +164,12 @@ import Testing
 
     @Test func voiceOverReadsShrinking() {
         #expect(ResultCapsule.shrinking.accessibilityLabel == "Shrinking…")
-        #expect(ResultCapsule.shrinking.isCompact)
-        #expect(!ResultCapsule.shrinking.hasButtons)
+    }
+
+    /// Shrinking has a Cancel button (#172), so it is as tall as Shrunk, with its padding.
+    @Test func shrinkingHasCancelAndShrunksForm() {
+        #expect(ResultCapsule.shrinking.hasButtons)
+        #expect(!ResultCapsule.shrinking.isCompact)
     }
 
     // MARK: - Helpers

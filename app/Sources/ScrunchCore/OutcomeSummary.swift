@@ -18,7 +18,7 @@ extension ClipboardOutcome {
         case .hdrFlattened: return "HDR image; metadata removed, HDR lost"
         case .noImage: return "No PNG or JPEG on the clipboard"
         case let .skipped(reason): return "Skipped: \(reason.summary)"
-        case .cancelled: return "Paused; clipboard left as is"
+        case .cancelled: return "Cancelled; clipboard left as is"
         case .clipboardChanged: return "Clipboard changed while optimizing; left as is"
         case let .failed(reason): return "Could not optimize: \(reason)"
         case .accessDenied: return "Scrunch can't read the clipboard"

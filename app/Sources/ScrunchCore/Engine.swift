@@ -71,9 +71,9 @@ public enum EngineFailure: Error, Equatable, Sendable {
 /// bytes are only ever parsed in the sandboxed decoder helper, never in the app process.
 public protocol Engine: Sendable {
     /// Shrinks a PNG or JPEG as far as `quality` allows within `budget`, keeping its format and
-    /// the metadata `metadata` keeps.
+    /// the metadata `metadata` keeps. With no budget the full search runs to its end (#172).
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?
     ) async throws(EngineFailure) -> OptimizeOutcome
     /// The first tier (#28): a fast, lossless result, whatever the preset, with no quality search.
     /// A JPEG only loses the metadata `metadata` removes.
@@ -86,13 +86,4 @@ public protocol Engine: Sendable {
     ) async throws(EngineFailure) -> Data
     /// Decodes the first frame of an image to RGBA8.
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage
-}
-
-extension Engine {
-    /// With the whole budget, `DecoderHelper.optimizerBudget`.
-    public func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy
-    ) async throws(EngineFailure) -> OptimizeOutcome {
-        try await optimize(image, quality: quality, metadata: metadata, budget: DecoderHelper.optimizerBudget)
-    }
 }
