@@ -190,15 +190,32 @@ fn zenjpeg_encode(
     if speed == EncodeSpeed::Fast {
         config = config.progressive(false).huffman(HuffmanStrategy::Fixed);
     }
-    for (marker, data) in markers {
-        config = config.add_segment(*marker, data.clone());
-    }
     let stop = UntilCancelled(deadline);
-    config
+    let encoded = config
         .request()
         .stop(&stop)
         .encode_bytes(image.pixels, image.width, image.height, layout)
-        .map_err(|_| EncodeFailed)
+        .map_err(|_| EncodeFailed)?;
+    with_segments(&encoded, markers)
+}
+
+/// `jpeg` with `markers` right after its SOI, in their order, where jpegli and mozjpeg write
+/// them. zenjpeg is given none: it sorts the segments it is given by type and leaves out a
+/// Multi-Picture Format index, which an HDR JPEG's primary image keeps in its place (#171).
+fn with_segments(jpeg: &[u8], markers: &[(u8, Vec<u8>)]) -> Result<Vec<u8>, EncodeFailed> {
+    let rest = jpeg.strip_prefix(&[0xFF, 0xD8]).ok_or(EncodeFailed)?;
+    let size: usize = markers.iter().map(|(_, data)| 4 + data.len()).sum();
+    let mut out = Vec::with_capacity(jpeg.len() + size);
+    out.extend_from_slice(&[0xFF, 0xD8]);
+    for (marker, data) in markers {
+        // Fits: zenjpeg_encode refused longer segments.
+        let length = u16::try_from(data.len() + 2).map_err(|_| EncodeFailed)?;
+        out.extend_from_slice(&[0xFF, *marker]);
+        out.extend_from_slice(&length.to_be_bytes());
+        out.extend_from_slice(data);
+    }
+    out.extend_from_slice(rest);
+    Ok(out)
 }
 
 fn encode_with(
@@ -561,6 +578,23 @@ mod tests {
         assert!(transcode(&photo(), &[]).is_ok());
     }
 
+    /// Every APPn and COM segment before the first scan, in order.
+    fn app_segments(jpeg: &[u8]) -> Vec<(u8, Vec<u8>)> {
+        let mut segments = Vec::new();
+        let mut at = 2;
+        while let [0xFF, marker, high, low, ..] = jpeg[at..] {
+            let end = at + 2 + usize::from(u16::from_be_bytes([high, low]));
+            if marker == 0xDA {
+                break;
+            }
+            if matches!(marker, 0xE0..=0xEF | 0xFE) {
+                segments.push((marker, jpeg[at + 4..end].to_vec()));
+            }
+            at = end;
+        }
+        segments
+    }
+
     fn colors(width: u32, height: u32) -> Vec<u8> {
         (0..width * height * 3)
             .map(|i| (i * 7 % 251) as u8)
@@ -568,8 +602,7 @@ mod tests {
     }
 
     /// With the "Pure-Rust JPEG encoder" setting (#186), zenjpeg writes the JPEG: progressive,
-    /// with the given segments in their order, right after SOI, and nothing else before the
-    /// frame. The other encoders are not called.
+    /// with the same segments as jpegli writes: the given ones in their order, after JFIF.
     #[test]
     fn zenjpeg_writes_a_progressive_jpeg_with_the_given_markers() {
         let _hooks = no_hooks();
@@ -580,10 +613,15 @@ mod tests {
             height: 48,
             gray: false,
         };
+        // Out of the order zenjpeg sorts segments into, with a Multi-Picture Format index,
+        // which it leaves out of its own segments: an HDR JPEG's primary keeps its own, in its
+        // place (#171).
         let markers = vec![
-            (0xE1, b"Exif\0\0MM\0*\0\0\0\x08\0\0".to_vec()),
-            (0xE2, b"ICC_PROFILE\0\x01\x01fake profile".to_vec()),
             (0xFE, b"a comment".to_vec()),
+            (0xE2, b"MPF\0II*\0\x08\0\0\0".to_vec()),
+            (0xE2, b"ICC_PROFILE\0\x01\x01fake profile".to_vec()),
+            (0xE1, b"Exif\0\0MM\0*\0\0\0\x08\0\0".to_vec()),
+            (0xEB, b"JP an unknown segment".to_vec()),
         ];
 
         let bytes = encode(
@@ -596,10 +634,12 @@ mod tests {
         .unwrap();
 
         assert_eq!(frame_marker(&bytes), Some(0xC2));
-        assert_eq!(crate::metadata::jpeg_metadata_segments(&bytes), markers);
+        let jpegli = encode(&image, 80, &markers, JpegEncoder::Jpegli, &Deadline::new(None));
+        assert_eq!(app_segments(&bytes), app_segments(&jpegli.unwrap()));
+        assert!(app_segments(&bytes).ends_with(&markers));
         let decoded = crate::jpeg::decode_jpeg(&bytes).unwrap();
         assert_eq!((decoded.width, decoded.height), (64, 48));
-        assert_eq!(hooks::encodes(Encoder::Jpegli), 0);
+        assert_eq!(hooks::encodes(Encoder::Jpegli), 1);
         assert_eq!(hooks::encodes(Encoder::Mozjpeg), 0);
         assert_eq!(hooks::encodes(Encoder::Zenjpeg), 1);
     }
