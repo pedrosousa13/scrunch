@@ -26,6 +26,9 @@ public final class DroppedFileShrinker: Sendable {
     /// The last drop's run, which each new drop waits for; and every drop queued or running,
     /// by number, for `cancel()`.
     private let queue = Mutex<(last: Task<Void, Never>?, runs: [Int: Task<Result, Never>], next: Int)>((nil, [:], 0))
+    /// Held by `cancel()` and around each file's last check for a Cancel and its write, so a
+    /// Cancel lands before that check or after the write, never between (#172).
+    private let writing = Mutex(())
 
     /// - Parameters:
     ///   - engine: in the app, an `XPCEngine`, so the dropped bytes are parsed only in the
@@ -72,9 +75,10 @@ public final class DroppedFileShrinker: Sendable {
 
     /// The user's Cancel (#172): the file in progress is not written, and no later file of its
     /// drop or of a queued drop is shrunk. Files already written stay written, with their
-    /// backups. A drop after this runs as usual.
+    /// backups. A file being written when it comes is written whole first; once this returns,
+    /// nothing more is written. A drop after this runs as usual.
     public func cancel() {
-        queue.withLock { $0.runs.values }.forEach { $0.cancel() }
+        writing.withLock { _ in queue.withLock { $0.runs.values }.forEach { $0.cancel() } }
     }
 
     private func run(_ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy) async -> Result {
@@ -119,11 +123,15 @@ public final class DroppedFileShrinker: Sendable {
             case .changed: return (.unchanged(size: input.count, reason: .alreadyOptimal), nil)
             }
         }
+        let written = writing.withLock { _ -> Swift.Result<BackupStore.ID, any Error>? in
+            guard !Task.isCancelled else { return nil }
+            return Swift.Result { try backups.backUp(file) { try write(best, $0) } }
+        }
         let backup: BackupStore.ID
-        do {
-            backup = try backups.backUp(file) { try write(best, $0) }
-        } catch {
-            return (.failed(reason: "could not write the file"), nil)
+        switch written {
+        case nil: return (.cancelled, nil)
+        case let .success(id)?: backup = id
+        case .failure?: return (.failed(reason: "could not write the file"), nil)
         }
         let entry = history?.recordLater(
             original: input, originalType: type, optimized: best, optimizedType: type, preset: quality, backup: backup, run: runID

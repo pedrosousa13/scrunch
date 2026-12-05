@@ -146,8 +146,9 @@ capsule"). That setting does not cover Restored (#87).
   result is on the clipboard, the run ends with it, as when the full search finds nothing
   smaller: the capsule, Recent, History and the totals show it, and Undo works. For dropped
   files, the file in progress is not written, and the files after it, queued drops included,
-  are not shrunk. Files already written stay written, with their backups, and the capsule shows
-  them. A new copy still cancels a run too.
+  are not shrunk. A file whose write already started is written whole first. Files already
+  written stay written, with their backups, and the capsule shows them. A new copy still cancels
+  a run too.
 - **Shrunk.** "2.4 MB → **380 KB** −84%", then Undo and Compare. Undo puts the original back on the clipboard.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".

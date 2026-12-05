@@ -200,6 +200,43 @@ import Testing
         }
     }
 
+    /// A Cancel never lands between the check for it and the write (#172): one that comes while a
+    /// file is written waits for that write, and once it returns nothing more is written.
+    @Test func cancelDuringAWriteWaitsForItThenNothingMoreIsWritten() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let first = try setup.file("First.png", Fixture.compressible)
+            let second = try setup.file("Second.png", Fixture.compressible)
+            let (writing, release) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0))
+            let cancelled = Mutex(false)
+            let writes = Mutex(0)
+            let shrinker = setup.shrinker { data, url in
+                if writes.withLock({ $0 += 1; return $0 }) == 1 {
+                    writing.signal()
+                    release.wait()
+                }
+                try DroppedFileShrinker.writeInPlace(data, into: url)
+            }
+
+            let run = shrinker.enqueue([first, second], quality: .balanced, metadata: MetadataPolicy())
+            await withCheckedContinuation { done in DispatchQueue.global().async { writing.wait(); done.resume() } }
+            DispatchQueue.global().async {
+                shrinker.cancel()
+                cancelled.withLock { $0 = true }
+            }
+            try await Task.sleep(for: .milliseconds(200))
+            let returnedDuringTheWrite = cancelled.withLock { $0 }
+            release.signal()
+            let result = await run.value
+
+            #expect(!returnedDuringTheWrite)
+            #expect(try Data(contentsOf: first).count < Fixture.compressible.count)
+            #expect(try Data(contentsOf: second) == Fixture.compressible)
+            #expect(result.userFileRuns.count == 1)
+            #expect(writes.withLock { $0 } == 1)
+        }
+    }
+
     @Test func aDropAfterCancelRuns() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)
