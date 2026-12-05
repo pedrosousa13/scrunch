@@ -9,8 +9,9 @@
 use std::ops::Range;
 
 use super::{
-    APPLE_GAIN_MAP_NAMESPACE, EXIF_TAG, HDRGM_NAMESPACE, Jpeg, MPF_TAG, MpfEntry, PHOTOSHOP_TAG,
-    Piece, Segment, Tiff, contains, mpf_entries, walk_jpeg,
+    APPLE_GAIN_MAP_NAMESPACE, EXIF_TAG, HDRGM_NAMESPACE, Jpeg, MP_ENTRY, MP_ENTRY_OFFSET_AT,
+    MP_ENTRY_SIZE, MP_ENTRY_SIZE_AT, MPF_TAG, MpfEntry, PHOTOSHOP_TAG, Piece, Segment, Tiff,
+    contains, mpf_entries, walk_jpeg,
 };
 
 /// Which gain map metadata a file carries, as [`crate::metadata`] detects it.
@@ -279,8 +280,6 @@ fn with_item_length(base: &[u8], length: usize) -> Option<Vec<u8>> {
 /// offset. None when the primary has no index, it cannot be read, it does not list exactly two
 /// images, or a value does not fit.
 fn set_index(base: &mut [u8], gain_map_length: usize) -> Option<()> {
-    /// The MP Entry tag: 16 bytes per image, its size at 4 and its offset at 8.
-    const MP_ENTRY: u16 = 0xB002;
     let (header_at, entry, big_endian) = {
         let jpeg = walk_jpeg(base)?;
         let mut indexes = jpeg
@@ -295,13 +294,17 @@ fn set_index(base: &mut [u8], gain_map_length: usize) -> Option<()> {
         let header_at = index.as_ptr() as usize - base.as_ptr() as usize;
         (header_at, entry, tiff.big_endian)
     };
-    if entry.size != 32 {
+    if entry.size != 2 * MP_ENTRY_SIZE {
         return None;
     }
+    let gain_map_entry = entry.value_at + MP_ENTRY_SIZE;
     let fields = [
-        (entry.value_at + 4, base.len()),
-        (entry.value_at + 16 + 4, gain_map_length),
-        (entry.value_at + 16 + 8, base.len().checked_sub(header_at)?),
+        (entry.value_at + MP_ENTRY_SIZE_AT, base.len()),
+        (gain_map_entry + MP_ENTRY_SIZE_AT, gain_map_length),
+        (
+            gain_map_entry + MP_ENTRY_OFFSET_AT,
+            base.len().checked_sub(header_at)?,
+        ),
     ];
     for (at, value) in fields {
         let value = u32::try_from(value).ok()?;

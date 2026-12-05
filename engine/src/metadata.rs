@@ -920,14 +920,18 @@ struct MpfEntry {
     mpf_type: u32,
 }
 
+/// The MP Entry tag of a Multi-Picture Format index: [`MP_ENTRY_SIZE`] bytes for each image,
+/// its attributes at 0, its size at [`MP_ENTRY_SIZE_AT`] and its offset at
+/// [`MP_ENTRY_OFFSET_AT`].
+const MP_ENTRY: u16 = 0xB002;
+const MP_ENTRY_SIZE: usize = 16;
+const MP_ENTRY_SIZE_AT: usize = 4;
+const MP_ENTRY_OFFSET_AT: usize = 8;
+
 /// Each image after the primary that the primary's Multi-Picture Format index lists
 /// ([`MpfEntry`]). The index counts offsets from its own TIFF header; the primary is the entry
 /// at offset 0. Empty when there is no index or it cannot be read.
 fn mpf_entries(input: &[u8], primary: &Jpeg<'_>) -> Vec<MpfEntry> {
-    /// The MP Entry tag: 16 bytes for each image, its attributes at 0, its size at 4 and its
-    /// offset at 8.
-    const MP_ENTRY: u16 = 0xB002;
-    const MP_ENTRY_SIZE: usize = 16;
     let Some(index) = primary
         .segments()
         .find(|&(marker, data)| matches!(Segment::of(marker, data), Segment::Index))
@@ -945,8 +949,8 @@ fn mpf_entries(input: &[u8], primary: &Jpeg<'_>) -> Vec<MpfEntry> {
     (0..entry.size / MP_ENTRY_SIZE)
         .filter_map(|i| {
             let at = entry.value_at + i * MP_ENTRY_SIZE;
-            let size = usize::try_from(tiff.u32(at + 4)?).ok()?;
-            let offset = usize::try_from(tiff.u32(at + 8)?).ok()?;
+            let size = usize::try_from(tiff.u32(at + MP_ENTRY_SIZE_AT)?).ok()?;
+            let offset = usize::try_from(tiff.u32(at + MP_ENTRY_OFFSET_AT)?).ok()?;
             if offset == 0 {
                 return None;
             }
