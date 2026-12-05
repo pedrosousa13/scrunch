@@ -3,8 +3,8 @@
 //!
 //!     cargo run --release -p scrunch-encoder-survey -- <table>
 //!
-//! <table> is png-quant, png-lossless, jpeg, webp-lossy, webp-lossless, probes or all. Progress goes to
-//! stderr.
+//! <table> is png-quant, png-lossless, jpeg, webp-lossy, webp-lossless, probes or all.
+//! Progress goes to stderr.
 //!
 //! Every encoder starts from the same decoded pixels and is scored with the engine's metric
 //! (fast-ssim2) against them. See the report for the method.
@@ -102,6 +102,9 @@ impl Total {
     }
 
     fn cell(&self, current: usize) -> String {
+        if self.bytes == 0 && self.missing > 0 {
+            return format!("not run ({})", self.missing);
+        }
         let mut cell = format!("**{}** ({})", kb(self.bytes), change(self.bytes, current));
         if self.misses > 0 {
             cell += &format!(", {} lossless or missed", self.misses);
