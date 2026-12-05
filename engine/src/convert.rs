@@ -65,7 +65,7 @@ pub fn convert(
     let target = options.quality.min_score();
     match format {
         ImageFormat::Jpeg => png_to_jpeg(&input, target, &deadline),
-        ImageFormat::Png => jpeg_to_png(&input, target, &deadline),
+        ImageFormat::Png => jpeg_to_png(&input, target, options.pure_rust_png, &deadline),
         ImageFormat::WebP => {
             let (image, icc, exif) = upright_rgba(&input, source)?;
             if image.width.max(image.height) > webp::MAX_DIMENSION {
@@ -422,6 +422,7 @@ fn jpeg_markers(facts: &PngFacts, gray: bool) -> Vec<(u8, Vec<u8>)> {
 fn jpeg_to_png(
     input: &[u8],
     target: Option<f64>,
+    pure_rust_png: bool,
     deadline: &Deadline,
 ) -> Result<Vec<u8>, EngineError> {
     let decoded = jpeg::decode_jpeg(input)?;
@@ -473,7 +474,7 @@ fn jpeg_to_png(
             .map_err(|_| cannot("the PNG encoder failed"))?;
     }
     drop(decoded);
-    let best = png_search::optimize(&plain, target, deadline)?
+    let best = png_search::optimize(&plain, target, pure_rust_png, deadline)?
         .candidates
         .into_iter()
         .map(|c| c.bytes)

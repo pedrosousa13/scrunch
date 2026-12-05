@@ -11,6 +11,7 @@ public struct Settings: @unchecked Sendable {
     private static let removeLocationKey = "removeLocation"
     private static let keepOtherMetadataKey = "keepOtherMetadata"
     private static let shrinkHDRImagesKey = "shrinkHDRImages"
+    private static let pureRustPNGCompressionKey = "pureRustPNGCompression"
     private static let hotkeyKey = "hotkey"
     private static let showInMenuBarKey = "showInMenuBar"
     private static let showInDockKey = "showInDock"
@@ -107,6 +108,14 @@ public struct Settings: @unchecked Sendable {
     public var shrinkHDRImages: Bool {
         get { defaults.object(forKey: Self.shrinkHDRImagesKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.shrinkHDRImagesKey) }
+    }
+
+    /// Settings > Advanced: compress PNGs with zenflate, in Rust, in place of C libdeflate
+    /// (#183). The PNG is byte-identical; the final search takes a little longer. Off unless the
+    /// user turned it on.
+    public var pureRustPNGCompression: Bool {
+        get { defaults.object(forKey: Self.pureRustPNGCompressionKey) as? Bool ?? false }
+        nonmutating set { defaults.set(newValue, forKey: Self.pureRustPNGCompressionKey) }
     }
 
     /// The two metadata settings, as every engine request takes them.

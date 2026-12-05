@@ -15,8 +15,11 @@ crate-type = ["lib", "staticlib", "cdylib"]
 # deliberate change.
 # AVIF container parsing, to decode the engine's own AVIF output for scoring (never input).
 avif-parse = "=2.1.0"
-# Cooperative cancellation for the quality metric, so the time budget can stop it.
-enough = "0.4.5"
+# Cooperative cancellation for the quality metric, so the time budget can stop it, and for
+# zenflate, so a cancel or the end of the budget stops an oxipng compression (#183).
+# Pinned exactly, like zenflate: its stop token is part of the zenflate back end, and a new
+# release is a deliberate update.
+enough = "=0.4.5"
 fast-ssim2 = { version = "0.9.1", features = ["rayon"] }
 # Pure-Rust WebP decoder, to score the engine's own WebP output (never input).
 image-webp = "=0.2.4"
@@ -26,7 +29,11 @@ libwebp-sys = "=0.14.4"
 # never calls it: csrc/mozjpeg_shim.c does. No unwinding: the shim handles errors with
 # setjmp/longjmp.
 mozjpeg-sys = { version = "2.2.3", default-features = false, features = ["with_simd"] }
-oxipng = { version = "10.2.1", default-features = false, features = ["parallel"] }
+# Patched (vendor/oxipng, #183) with zenflate, a pure-Rust deflate back end that writes the same
+# bytes as C libdeflate; Pure-Rust PNG compression (OptimizeOptions::pure_rust_png) selects it.
+# vendor/oxipng/Cargo.toml pins zenflate exactly (=), like the codecs here: a new release could
+# change the bytes it writes, which tests/pure_rust_png.rs checks.
+oxipng = { version = "10.2.1", default-features = false, features = ["parallel", "zenflate"] }
 png = "0.18.1"
 # A thread pool of the fast tier's own, so the work of a final tier never delays it (#42).
 # oxipng and the other dependencies already use it.

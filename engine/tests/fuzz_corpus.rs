@@ -19,6 +19,7 @@ fn every_fuzz_corpus_input_returns_without_panicking() {
                 time_budget_ms: Some(1000),
                 metadata: Default::default(),
                 shrink_hdr: true,
+                pure_rust_png: false,
             };
             let _ = decode(input.clone());
             let _ = optimize(input.clone(), options.clone());
@@ -27,7 +28,7 @@ fn every_fuzz_corpus_input_returns_without_panicking() {
                     remove_location,
                     keep_other,
                 };
-                let _ = optimize_fast(input.clone(), policy);
+                let _ = optimize_fast(input.clone(), policy, false);
             }
             for format in [ImageFormat::Png, ImageFormat::Jpeg] {
                 let _ = convert(input.clone(), format, options.clone());

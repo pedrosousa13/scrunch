@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["bench", "engine", "tools/uniffi-bindgen"]
+# A third-party crate with a patch of ours (see [patch.crates-io]), not one of our own crates.
+exclude = ["vendor/oxipng"]
 
 [workspace.package]
 edition = "2024"
@@ -21,3 +23,8 @@ overflow-checks = false
 
 [profile.dev.package.scrunch-engine]
 opt-level = 3
+
+# oxipng 10.2.1 with a zenflate deflate back end (#183): vendor/oxipng/PATCHES.md says what
+# changed and why. Remove this entry when an oxipng release has the back end.
+[patch.crates-io]
+oxipng = { path = "vendor/oxipng" }
