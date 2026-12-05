@@ -69,7 +69,8 @@ public final class BackupStore: Sendable {
 
     /// What `restore` did.
     public enum RestoreResult: Equatable, Sendable {
-        /// The original bytes are back in the file.
+        /// The original bytes are back in the file; or, for a new file in the output folder
+        /// (#109), the original was never changed (`recordCopy`).
         case restored
         /// The file is moved, deleted or out of reach: here are its original bytes, for a new file.
         case fileGone(original: Data)
@@ -184,6 +185,7 @@ public final class BackupStore: Sendable {
     /// Writes the backup's original bytes back into its file, keeping the file (same inode), when
     /// the file is still as Scrunch left it (`backUp`).
     public func restore(_ id: ID) -> RestoreResult {
+        if FileManager.default.fileExists(atPath: copyMarkerFile(id).path(percentEncoded: false)) { return deleteCopy(id) }
         guard let original = try? Data(contentsOf: originalFile(id)) else { return .backupMissing }
         guard let bookmark = try? Data(contentsOf: bookmarkFile(id)), let file = access.resolve(bookmark) else {
             return .fileGone(original: original)
@@ -203,6 +205,19 @@ public final class BackupStore: Sendable {
                 return .writeFailed(original: original)
             }
         }
+    }
+
+    /// Restore of a new file in the output folder (#109): its original was never changed, so
+    /// the copy is deleted, when it is still as Scrunch left it. A copy that changed since is the
+    /// user's now and stays; one that is gone needs nothing. Each is `.restored`: the original is
+    /// as it was before the run.
+    private func deleteCopy(_ id: ID) -> RestoreResult {
+        guard let bookmark = try? Data(contentsOf: bookmarkFile(id)), let copy = access.resolve(bookmark) else { return .restored }
+        access.withAccess(to: copy) {
+            guard let written = try? Data(contentsOf: fingerprintFile(id)), Self.fingerprint(of: copy) == written else { return }
+            try? FileManager.default.removeItem(at: copy)
+        }
+        return .restored
     }
 
     /// The size of the backup's original bytes, for Maximum stored; 0 when there is no such backup.

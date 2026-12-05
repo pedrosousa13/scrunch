@@ -431,6 +431,110 @@ import Testing
         }
     }
 
+    @Test func aNameAlreadyInTheFolderGetsANumberAndNothingIsOverwritten() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let (output, destination) = try outputFolder("Out", in: folder)
+            try Data("mine".utf8).write(to: output.appending(path: "Photo.png"))
+
+            _ = await drop([file], on: setup.shrinker(), to: destination)
+            _ = await drop([file], on: setup.shrinker(), to: destination)
+
+            #expect(try Data(contentsOf: output.appending(path: "Photo.png")) == Data("mine".utf8))
+            #expect(Set(folders(in: output)) == ["Photo.png", "Photo 2.png", "Photo 3.png"])
+            #expect(try Data(contentsOf: output.appending(path: "Photo 3.png")).count < Fixture.compressible.count)
+        }
+    }
+
+    @Test func aMissingFolderSkipsEveryFileAndWritesNothingInPlace() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let (output, destination) = try outputFolder("Out", in: folder)
+            try FileManager.default.removeItem(at: output)
+            let engine = RecordingEngine()
+
+            let result = await drop([file], on: setup.shrinker(engine: engine), to: destination)
+
+            #expect(result.outcome == .skipped(.outputFolderNotFound))
+            #expect(result.userFileRuns.isEmpty)
+            #expect(engine.optimized.isEmpty)
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+            #expect(folders(in: setup.backups.directory).isEmpty)
+        }
+    }
+
+    @Test func aFileThatIsNotSmallerIsNotWrittenInTheFolder() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Tiny.png", Fixture.minimal)
+            let (output, destination) = try outputFolder("Out", in: folder)
+
+            let result = await drop([file], on: setup.shrinker(), to: destination)
+
+            #expect(result.outcome == .unchanged(size: Fixture.minimal.count, reason: .alreadyOptimal))
+            #expect(folders(in: output).isEmpty)
+        }
+    }
+
+    /// Also with Keep history Off, when only Undo keeps the record of the copy.
+    @Test(arguments: [HistoryRetention.sevenDays, .off])
+    func undoDeletesTheCopiesInTheFolder(_ retention: HistoryRetention) async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder, retention: retention)
+            let inputs = [Fixture.compressible, Fixture.photoJPEG]
+            let files = try inputs.enumerated().map { try setup.file("File \($0.offset).\($0.element.first == 0xFF ? "jpg" : "png")", $0.element) }
+            let (output, destination) = try outputFolder("Out", in: folder)
+            let result = await drop(files, on: setup.shrinker(), to: destination)
+            #expect(result.userFileRuns.count == 2)
+            #expect(folders(in: output).count == 2)
+            await setup.history.finishWrites()
+
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+
+            #expect(undo == .restoredInFile)
+            #expect(folders(in: output).isEmpty)
+            #expect(try files.map { try Data(contentsOf: $0) } == inputs)
+        }
+    }
+
+    /// History > Restore of a copy in the folder deletes it; the original was never changed.
+    @Test func historyRestoreDeletesTheCopyInTheFolder() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let (output, destination) = try outputFolder("Out", in: folder)
+            _ = await drop([file], on: setup.shrinker(), to: destination)
+            await setup.history.finishWrites()
+            let entry = try #require(await setup.history.pruneAndList().first)
+
+            let restore = await setup.history.copyOriginal(of: entry, to: FakePasteboard(png: Fixture.minimal))
+
+            #expect(restore == .restoredInFile)
+            #expect(folders(in: output).isEmpty)
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+        }
+    }
+
+    /// A copy the user changed since Scrunch wrote it is theirs now: Restore leaves it.
+    @Test func restoreLeavesACopyThatChangedSince() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let (output, destination) = try outputFolder("Out", in: folder)
+            let result = await drop([file], on: setup.shrinker(), to: destination)
+            await setup.history.finishWrites()
+            let copy = output.appending(path: "Photo.png")
+            try Data("edited".utf8).write(to: copy)
+
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+
+            #expect(undo == .restoredInFile)
+            #expect(try Data(contentsOf: copy) == Data("edited".utf8))
+        }
+    }
+
     @Test func fiftyFilesAllRunWithNoCap() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)
