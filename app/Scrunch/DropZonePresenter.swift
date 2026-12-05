@@ -17,9 +17,23 @@ import SwiftUI
 /// eligible drag (ADR-0002).
 ///
 /// A drop on the zone takes the menu bar icon's path (#103): `StatusItemDrop`.
+///
+/// Motion is the system's Liquid Glass (#104, docs/design/README.md, "Drop zone"): the panel
+/// shows first and the glass then materializes in it; on hide the glass goes, and the panel is
+/// ordered out once it has. The SwiftUI view stays mounted in the panel, so both transitions
+/// play.
 @MainActor
 final class DropZonePresenter {
-    private static let panelSize = CGSize(width: 132, height: 96)
+    /// The glass's size. The panel is larger by `hoverRoom` on each side, so the glass can grow
+    /// on hover without being clipped.
+    fileprivate static let zoneSize = CGSize(width: 132, height: 96)
+    fileprivate static let hoverRoom: CGFloat = 8
+    private static let panelSize = CGSize(
+        width: zoneSize.width + 2 * hoverRoom, height: zoneSize.height + 2 * hoverRoom
+    )
+    /// The system spring every drop zone change animates with: appear, disappear, the Option move
+    /// and the hover response.
+    fileprivate static let motion = Animation.smooth
     /// How far the zone sits from the pointer, so it does not cover the drop point.
     private static let pointerGap: CGFloat = 28
     /// How often an eligible drag samples the pointer for a shake, and checks Option and whether
@@ -53,6 +67,7 @@ final class DropZonePresenter {
     private var shake = ShakeDetector()
     private let dragCheck = DispatchPollTimer(interval: dragCheckInterval, leeway: .milliseconds(4))
     private var monitors: [Any] = []
+    private let look = DropZoneLook()
     private lazy var panel = makePanel()
 
     /// - Parameter shakeToShow: the "Shake while dragging to show drop zone" setting.
@@ -71,7 +86,9 @@ final class DropZonePresenter {
     /// Starts watching for drags. The panel is made now, so the first drag shows it at once.
     func start() {
         guard monitors.isEmpty else { return }
-        drop.register(panel)
+        drop.register(panel) { [weak self] isOver in
+            self?.update { isOver ? $0.dragEnteredZone() : $0.dragExitedZone() }
+        }
         let events: NSEvent.EventTypeMask = [.leftMouseDragged, .leftMouseUp]
         // Global: drags in other apps. Local: drags that start in Scrunch's own windows, which a
         // global monitor does not see.
@@ -206,6 +223,7 @@ final class DropZonePresenter {
         let old = zone
         change(&zone)
         if zone.isIconHighlighted != old.isIconHighlighted { iconHighlight(zone.isIconHighlighted) }
+        if zone.isHovered != old.isHovered { look.isHovered = zone.isHovered }
         if zone.placement != old.placement { place(zone.placement) }
     }
 
@@ -215,11 +233,15 @@ final class DropZonePresenter {
         var origin: CGPoint
         switch placement {
         case .hidden:
-            panel.orderOut(nil)
+            hide()
             return
         case .nearPointer:
-            // Below and to the right of the pointer, clear of the drop point.
-            origin = CGPoint(x: pointer.x + Self.pointerGap, y: pointer.y - Self.pointerGap - size.height)
+            // Below and to the right of the pointer, clear of the drop point. The glass, not the
+            // panel, keeps the gap.
+            origin = CGPoint(
+                x: pointer.x + Self.pointerGap - Self.hoverRoom,
+                y: pointer.y - Self.pointerGap - size.height + Self.hoverRoom
+            )
         case .atPointer:
             origin = CGPoint(x: pointer.x - size.width / 2, y: pointer.y - size.height / 2)
         }
@@ -229,8 +251,35 @@ final class DropZonePresenter {
             origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
             origin.y = min(max(origin.y, visible.minY), visible.maxY - size.height)
         }
+        show(at: origin)
+    }
+
+    /// Shows the panel at `origin`, then materializes the glass in it. A zone already showing
+    /// moves there with the same spring; with Reduce Motion it moves at once.
+    private func show(at origin: CGPoint) {
+        guard !look.isShown || !panel.isVisible else {
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                panel.setFrameOrigin(origin)
+            } else {
+                NSAnimationContext.animate(Self.motion) { panel.animator().setFrameOrigin(origin) }
+            }
+            return
+        }
         panel.setFrameOrigin(origin)
         panel.orderFrontRegardless()
+        withAnimation(Self.motion) { look.isShown = true }
+    }
+
+    /// Removes the glass, then orders the panel out once the removal is over, unless the zone
+    /// showed again in the meantime.
+    private func hide() {
+        guard look.isShown else { return }
+        withAnimation(Self.motion, completionCriteria: .removed) {
+            look.isShown = false
+        } completion: { [weak self] in
+            guard let self, !look.isShown else { return }
+            panel.orderOut(nil)
+        }
     }
 
     private func makePanel() -> NSPanel {
@@ -245,25 +294,50 @@ final class DropZonePresenter {
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        panel.contentView = NSHostingView(rootView: DropZoneView())
+        panel.contentView = NSHostingView(rootView: DropZoneView(look: look))
         return panel
     }
 }
 
-/// The drop zone's look: the Scrunch glyph and one short label on native glass
-/// (docs/design/README.md, "Drop zone").
+/// What the drop zone view shows, set by `DropZonePresenter` inside its animations.
+@MainActor @Observable
+private final class DropZoneLook {
+    var isShown = false
+    var isHovered = false
+}
+
+/// The drop zone's look: the Scrunch glyph and one short label on interactive Liquid Glass
+/// (docs/design/README.md, "Drop zone"). The glass materializes in and out
+/// (`glassEffectTransition(.materialize)`) in a `GlassEffectContainer`. While a drag is over it,
+/// the glass takes the accent tint and grows a little. With Reduce Motion the glass appears and
+/// goes without the materialize effect, and does not grow.
 private struct DropZoneView: View {
+    let look: DropZoneLook
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        VStack(spacing: 8) {
-            Image(nsImage: MenuBarGlyph.image(.normal))
-                .resizable()
-                .frame(width: 32, height: 32)
-                .foregroundStyle(.tint)
-            Text("Drop to shrink")
-                .font(.callout.weight(.medium))
+        GlassEffectContainer {
+            if look.isShown {
+                VStack(spacing: 8) {
+                    Image(nsImage: MenuBarGlyph.image(.normal))
+                        .resizable()
+                        .frame(width: 32, height: 32)
+                        // On the accent-tinted glass, the accent glyph would not stand out.
+                        .foregroundStyle(look.isHovered ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
+                    Text("Drop to shrink")
+                        .font(.callout.weight(.medium))
+                }
+                .frame(width: DropZonePresenter.zoneSize.width, height: DropZonePresenter.zoneSize.height)
+                .glassEffect(
+                    .regular.tint(look.isHovered ? .accentColor : nil).interactive(),
+                    in: .rect(cornerRadius: 20)
+                )
+                .glassEffectTransition(reduceMotion ? .identity : .materialize)
+                .scaleEffect(look.isHovered && !reduceMotion ? 1.06 : 1)
+                .accessibilityElement(children: .combine)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
-        .accessibilityElement(children: .combine)
+        .animation(DropZonePresenter.motion, value: look.isHovered)
     }
 }
