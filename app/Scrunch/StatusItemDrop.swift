@@ -17,16 +17,22 @@ final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
 
     private static let statusBarWindowClass = "NSStatusBarWindow"
     private let onDrop: @MainActor ([URL]) -> Void
-    var onIconDrag: @MainActor (IconDrag) -> Void = { _ in }
+    private let onIconDrag: @MainActor (IconDrag) -> Void
 
-    init(onDrop: @escaping @MainActor ([URL]) -> Void) {
+    init(onDrop: @escaping @MainActor ([URL]) -> Void, onIconDrag: @escaping @MainActor (IconDrag) -> Void) {
         self.onDrop = onDrop
+        self.onIconDrag = onIconDrag
+    }
+
+    /// The menu bar icon's windows, one per display's menu bar.
+    private static var iconWindows: [NSWindow] {
+        NSApp.windows.filter { $0.className == statusBarWindowClass }
     }
 
     /// Registers every menu bar icon window not yet registered. A window with a delegate of its
     /// own is left alone.
     func attach() {
-        for window in NSApp.windows where window.className == Self.statusBarWindowClass {
+        for window in Self.iconWindows {
             guard window.delegate == nil || window.delegate === self else { continue }
             register(window)
         }
@@ -36,9 +42,9 @@ final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
     /// (#104). The label is a bitmap that SwiftUI cannot animate, so the fade is a Core
     /// Animation transition on the icon's window, at the system's default duration.
     func crossfadeIcons() {
-        for window in NSApp.windows where window.className == Self.statusBarWindowClass {
+        for window in Self.iconWindows {
             guard let view = window.contentView else { continue }
-            view.wantsLayer = true
+            if !view.wantsLayer { view.wantsLayer = true }
             let fade = CATransition()
             fade.type = .fade
             view.layer?.add(fade, forKey: "iconHighlight")

@@ -264,10 +264,12 @@ final class AppModel {
     /// Shrinks files dropped on the menu bar icon in place, one drop after another (#103).
     @ObservationIgnored private lazy var dropShrinker = DroppedFileShrinker(engine: engine, backups: backups, history: history)
     /// The drag destination on the menu bar icon.
-    @ObservationIgnored private lazy var statusItemDrop = StatusItemDrop { [weak self] in self?.shrinkDroppedFiles($0) }
+    @ObservationIgnored private lazy var statusItemDrop: StatusItemDrop = StatusItemDrop(
+        onDrop: { [weak self] in self?.shrinkDroppedFiles($0) }, onIconDrag: { [weak self] in self?.dropZone.iconDrag($0) }
+    )
     /// The drop zone that shows while the user drags files (#104). A drop on it takes the
     /// icon's path.
-    @ObservationIgnored private lazy var dropZone = DropZonePresenter(
+    @ObservationIgnored private lazy var dropZone: DropZonePresenter = DropZonePresenter(
         drop: statusItemDrop, showsWhileDragging: showDropZone, iconHighlight: { [weak self] in self?.highlightIcon($0) }
     )
     /// Runs in progress: the gate's, and each drop queued or running. The glyph fills while any
