@@ -469,6 +469,28 @@ import Testing
         }
     }
 
+    /// While its bytes are written, the new file has only a hidden temporary name, so a crash
+    /// part way leaves nothing under a name the user sees; once whole, it gets the first free
+    /// name, and the temporary name is gone.
+    @Test func aNewFileGetsItsNameOnlyOnceWhole() async throws {
+        try await withTemporaryFolder { folder in
+            try Data("mine".utf8).write(to: folder.appending(path: "Photo.png"))
+            let namesWhileWriting = Mutex<[String]>([])
+
+            let file = try DroppedFileShrinker.writeNew(Fixture.compressible, named: "Photo.png", in: folder) { handle, data in
+                try handle.write(contentsOf: data.prefix(data.count / 2))
+                namesWhileWriting.withLock { $0 = folders(in: folder).filter { !$0.hasPrefix(".") } }
+                try handle.write(contentsOf: data.dropFirst(data.count / 2))
+            }
+
+            #expect(namesWhileWriting.withLock { $0 } == ["Photo.png"])
+            #expect(file.lastPathComponent == "Photo 2.png")
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+            #expect(try Data(contentsOf: folder.appending(path: "Photo.png")) == Data("mine".utf8))
+            #expect(Set(folders(in: folder)) == ["Photo.png", "Photo 2.png"])
+        }
+    }
+
     @Test func aMissingFolderSkipsEveryFileAndWritesNothingInPlace() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)

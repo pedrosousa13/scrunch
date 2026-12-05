@@ -75,36 +75,55 @@ public final class DroppedFileShrinker: Sendable {
         try handle.write(contentsOf: data)
     }
 
-    /// Writes `data` as a new file named `name` in `folder` (#109), and returns it. When the name
-    /// is taken, " 2", " 3" and so on go before the extension; nothing is overwritten. Only a
-    /// taken name moves on to the next one: any other failure deletes the file this call created,
-    /// maybe part written, and throws. `writeBytes` writes into the new file; tests inject it.
+    /// Writes `data` as a new file named `name` in `folder` (#109), and returns it. The bytes go
+    /// into a hidden temporary file in `folder` first, which then gets the final name with a
+    /// rename that never replaces a file, so a crash part way leaves no part-written file under a
+    /// name the user sees. When the name is taken, " 2", " 3" and so on go before the extension;
+    /// nothing is overwritten. Any failure deletes the temporary file and throws. `writeBytes`
+    /// writes into the temporary file; tests inject it.
     public static func writeNew(
         _ data: Data, named name: String, in folder: URL,
         writeBytes: (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
     ) throws -> URL {
-        let stem = (name as NSString).deletingPathExtension
-        let suffix = (name as NSString).pathExtension
-        for number in 1...10_000 {
-            let base = number == 1 ? stem : "\(stem) \(number)"
-            let file = folder.appending(path: suffix.isEmpty ? base : "\(base).\(suffix)", directoryHint: .notDirectory)
-            let path = file.path(percentEncoded: false)
-            // Creates the file only when nothing is at the path, a symbolic link included.
-            let descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o666)
-            guard descriptor >= 0 else {
-                if errno == EEXIST { continue }
-                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            }
+        let temporary = folder.appending(path: ".\(name).scrunch-\(UUID().uuidString)", directoryHint: .notDirectory)
+        let temporaryPath = temporary.path(percentEncoded: false)
+        let descriptor = open(temporaryPath, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o666)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        do {
             let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
             do {
                 try writeBytes(handle, data)
                 try handle.close()
             } catch {
                 try? handle.close()
-                unlink(path)
                 throw error
             }
-            return file
+            return try publish(temporaryPath, as: name, in: folder)
+        } catch {
+            unlink(temporaryPath)
+            throw error
+        }
+    }
+
+    /// Gives the file at `temporaryPath` the first free name from `name` in `folder`: a rename
+    /// that fails when the name is taken, a symbolic link included. Where the volume has no such
+    /// rename, a hard link to the name, which fails the same way, then the temporary name goes.
+    private static func publish(_ temporaryPath: String, as name: String, in folder: URL) throws -> URL {
+        let stem = (name as NSString).deletingPathExtension
+        let suffix = (name as NSString).pathExtension
+        for number in 1...10_000 {
+            let base = number == 1 ? stem : "\(stem) \(number)"
+            let file = folder.appending(path: suffix.isEmpty ? base : "\(base).\(suffix)", directoryHint: .notDirectory)
+            let path = file.path(percentEncoded: false)
+            if renamex_np(temporaryPath, path, UInt32(RENAME_EXCL)) == 0 { return file }
+            if errno == EEXIST { continue }
+            guard errno == ENOTSUP || errno == EINVAL else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            if link(temporaryPath, path) == 0 {
+                unlink(temporaryPath)
+                return file
+            }
+            if errno == EEXIST { continue }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
         throw CocoaError(.fileWriteFileExists)
     }
