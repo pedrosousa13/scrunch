@@ -433,12 +433,16 @@ struct AdvancedPane: View {
             Section {
                 Toggle("Remove location", isOn: $model.removeLocation)
                 Toggle("Keep other metadata", isOn: $model.keepOtherMetadata)
+            } header: {
+                Text("Metadata")
+            }
+            Section {
                 Toggle(isOn: $model.shrinkHDRImages) {
                     Text("Shrink HDR images")
                     Text("Keeps them HDR. Off, only their metadata is removed.")
                 }
             } header: {
-                Text("Metadata")
+                Text("HDR")
             }
             Section {
                 Picker(selection: $model.historyRetention) {

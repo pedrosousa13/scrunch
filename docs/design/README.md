@@ -279,7 +279,8 @@ A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped ro
 - **Advanced.** Visual target (80), Maximum size (No limit), Remove location (on), Keep other
   metadata (off), Shrink HDR images (on), Keep history, Maximum stored, Check for updates (off).
   Technical names, such as SSIMULACRA2, appear only here.
-  - Shrink HDR images: an HDR image gets smaller and stays HDR (#171). Off, it behaves as before
+  - Shrink HDR images, in its own HDR section after Metadata: it is not about metadata. An HDR
+    image gets smaller and stays HDR (#171). Off, it behaves as before
     #171: its metadata is blanked in place, at the same size, and a copied or dropped HDR file is
     left as it is.
   - Keep history: 1 day, 7 days (default), 30 days, Until I clear it, Off. One control for History and Restore (#24).
