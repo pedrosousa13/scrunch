@@ -259,14 +259,14 @@ dropped on it or not.
   PDFs, documents, folders, videos, other images, text or a window shows nothing on a shake or on
   Option, and the menu bar icon does not highlight for it.
 - Native interactive glass (`.glassEffect(.regular.interactive())`), corner radius 20, 132 × 96:
-  the Scrunch glyph in the accent color and one label, "Drop to shrink". No buttons.
+  the Scrunch glyph in the Scrunch tint and one label, "Drop to shrink". No buttons.
 - Motion is Apple's Liquid Glass, with no curve or duration of our own. The glass sits in a
   `GlassEffectContainer` and appears and goes with `glassEffectTransition(.materialize)`, animated
   with the system spring (`Animation.smooth`). The panel shows first and the glass then
   materializes in it; on hide the glass goes first, and the panel is ordered out when the
   removal is over. Moving the zone to the pointer on Option uses the same spring
   (`NSAnimationContext.animate(_:changes:completion:)` with `Animation.smooth`).
-- Hover: while the dragged files are over the zone, the glass takes the accent tint
+- Hover: while the dragged files are over the zone, the glass takes the Scrunch tint
   (`Glass.tint(_:)`), grows by 6%, and the glyph turns the primary label color so it stands out
   on the tint. It springs back when the drag leaves.
 - Reduce Motion: no materialize, no growth and no move. The glass appears and goes with

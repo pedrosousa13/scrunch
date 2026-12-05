@@ -293,7 +293,7 @@ final class DropZonePresenter {
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        panel.contentView = NSHostingView(rootView: DropZoneView(look: look))
+        panel.contentView = NSHostingView(rootView: DropZoneView(look: look).scrunchTint())
         return panel
     }
 }
@@ -308,8 +308,8 @@ private final class DropZoneLook {
 /// The drop zone's look: the Scrunch glyph and one short label on interactive Liquid Glass
 /// (docs/design/README.md, "Drop zone"). The glass materializes in and out
 /// (`glassEffectTransition(.materialize)`) in a `GlassEffectContainer`. While a drag is over it,
-/// the glass takes the accent tint and grows a little. With Reduce Motion the glass appears and
-/// goes without the materialize effect, and does not grow.
+/// the glass takes the Scrunch tint (#173) and grows a little. With Reduce Motion the glass
+/// appears and goes without the materialize effect, and does not grow.
 private struct DropZoneView: View {
     let look: DropZoneLook
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -321,14 +321,14 @@ private struct DropZoneView: View {
                     Image(nsImage: MenuBarGlyph.image(.normal))
                         .resizable()
                         .frame(width: 32, height: 32)
-                        // On the accent-tinted glass, the accent glyph would not stand out.
+                        // On the tinted glass, the tinted glyph would not stand out.
                         .foregroundStyle(look.isHovered ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
                     Text("Drop to shrink")
                         .font(.callout.weight(.medium))
                 }
                 .frame(width: DropZonePresenter.zoneSize.width, height: DropZonePresenter.zoneSize.height)
                 .glassEffect(
-                    .regular.tint(look.isHovered ? .accentColor : nil).interactive(),
+                    .regular.tint(look.isHovered ? Color(nsColor: ScrunchTint.color) : nil).interactive(),
                     in: .rect(cornerRadius: 20)
                 )
                 .glassEffectTransition(reduceMotion ? .identity : .materialize)
