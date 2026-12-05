@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["bench", "engine", "tools/uniffi-bindgen"]
+members = ["bench", "bench/survey", "engine", "tools/uniffi-bindgen"]
 # A third-party crate with a patch of ours (see [patch.crates-io]), not one of our own crates.
 exclude = ["vendor/oxipng"]
 
