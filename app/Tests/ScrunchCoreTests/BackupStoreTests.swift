@@ -132,6 +132,47 @@ func inode(of url: URL) -> UInt64? {
         }
     }
 
+    /// An edit that keeps the file's size and modification date, as an app that keeps dates can
+    /// make, is still a change (#110): the restore does not write over it.
+    @Test func anEditThatKeepsTheSizeAndDateIsStillAChange() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            let backup = try store.backUp(file) { try FileHandle(forWritingTo: $0).truncateAndWrite(shrunk) }
+            var left = stat()
+            #expect(stat(file.path(percentEncoded: false), &left) == 0)
+            let edited = Data(repeating: 9, count: shrunk.count)
+            try FileHandle(forWritingTo: file).truncateAndWrite(edited)
+            var times = [left.st_atimespec, left.st_mtimespec]
+            #expect(utimensat(AT_FDCWD, file.path(percentEncoded: false), &times, 0) == 0)
+            var now = stat()
+            #expect(stat(file.path(percentEncoded: false), &now) == 0)
+            #expect(now.st_size == left.st_size)
+            #expect(now.st_mtimespec.tv_sec == left.st_mtimespec.tv_sec && now.st_mtimespec.tv_nsec == left.st_mtimespec.tv_nsec)
+
+            #expect(store.restore(backup) == .fileChanged(original: original))
+            #expect(try Data(contentsOf: file) == edited)
+        }
+    }
+
+    /// A backup made before #110 recorded only the size and modification date: an unchanged file
+    /// still restores.
+    @Test func aBackupWithTheOldFingerprintStillRestores() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            let backups = folder.appending(path: "Backups")
+            let store = BackupStore(directory: backups)
+            let backup = try store.backUp(file) { try FileHandle(forWritingTo: $0).truncateAndWrite(shrunk) }
+            var info = stat()
+            #expect(stat(file.path(percentEncoded: false), &info) == 0)
+            let old = "\(info.st_size) \(info.st_mtimespec.tv_sec) \(info.st_mtimespec.tv_nsec)"
+            try Data(old.utf8).write(to: backups.appending(path: backup.uuidString).appending(path: "fingerprint"))
+
+            #expect(store.restore(backup) == .restored)
+            #expect(try Data(contentsOf: file) == original)
+        }
+    }
+
     /// A write that fails part way is not a file that is gone: the restore says so, and the
     /// original comes back for a new file.
     @Test func aWriteThatFailsPartWayIsReportedAsAWriteFailure() async throws {

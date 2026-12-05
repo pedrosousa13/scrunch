@@ -93,8 +93,10 @@ The maintainer rule (2026-11-28) is "no user info ever".
   bookmark are deleted when their History entry is pruned, deleted or cleared; with Keep history
   Off, at the next shrink or when Scrunch quits. A backup's original counts toward Maximum stored.
   The backup also keeps the size and modification date of the file as Scrunch left it, so Restore
-  never writes over a file the user changed since. Budget: saving a backup of a 10 MB file takes
-  under 30 ms, off the main thread; a restore takes under 50 ms.
+  never writes over a file the user changed since. Since #110 it also keeps a SHA-256 hash of the
+  file's bytes as Scrunch left it: with "Keep file dates and tags" on, that modification date is
+  the user's own, so an edit that keeps the size and the date is found by the hash. Budget: saving
+  a backup of a 10 MB file takes under 30 ms, off the main thread; a restore takes under 50 ms.
 - Amendment (2026-12-01): Sparkle update checks are built (#4). They are off until the user turns them on (asked once at first launch, changeable in Settings > Advanced) or picks "Check for Updates…". The app has no network entitlement: Sparkle's sandboxed downloader service makes the request, with system profiling off. This replaces "Today the app makes no network traffic at all" and "not built yet" above: the update check is the only network traffic.
 
 ## Consequences

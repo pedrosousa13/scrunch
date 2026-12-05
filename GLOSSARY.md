@@ -57,9 +57,10 @@ _Avoid_: Source file, input file
 
 **Backup**:
 The original bytes of a **User file**, saved in the app's container before Scrunch writes over the
-file, with a bookmark to the file and its size and modification date as Scrunch left it. Restore
-writes the original back into the file only while the file is unchanged; otherwise it puts the
-original on the clipboard as a new file. A backup goes with its History entry.
+file, with a bookmark to the file and its size, modification date and a hash of its bytes as
+Scrunch left it (#110). Restore writes the original back into the file only while the file is
+unchanged; otherwise it puts the original on the clipboard as a new file. A backup goes with its
+History entry.
 _Avoid_: Undo copy, snapshot
 
 **Tags**:
