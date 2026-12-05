@@ -25,20 +25,12 @@ struct FinderAttributes: Equatable {
 /// Gives `file` two Finder tags and dates far in the past: created in 2001, modified in 2004,
 /// added to its folder in 1998.
 func tagAndBackDate(_ file: URL) throws {
-    var file = file
-    var values = URLResourceValues()
-    values.tagNames = ["Red", "Work"]
-    values.creationDate = Date(timeIntervalSince1970: 1_000_000_000)
-    values.contentModificationDate = Date(timeIntervalSince1970: 1_100_000_000)
-    try file.setResourceValues(values)
-    var list = attrlist(
-        bitmapcount: u_short(ATTR_BIT_MAP_COUNT), reserved: 0, commonattr: attrgroup_t(bitPattern: ATTR_CMN_ADDEDTIME),
-        volattr: 0, dirattr: 0, fileattr: 0, forkattr: 0
+    let attributes = FileAttributes(
+        tags: ["Red", "Work"], creationDate: Date(timeIntervalSince1970: 1_000_000_000),
+        modificationDate: Date(timeIntervalSince1970: 1_100_000_000), dateAdded: Date(timeIntervalSince1970: 900_000_000)
     )
-    var added = timespec(tv_sec: 900_000_000, tv_nsec: 0)
-    guard setattrlist(file.path(percentEncoded: false), &list, &added, MemoryLayout<timespec>.size, 0) == 0 else {
-        throw CocoaError(.fileWriteUnknown)
-    }
+    attributes.apply(to: file)
+    guard FileAttributes.capture(file) == attributes else { throw CocoaError(.fileWriteUnknown) }
 }
 
 /// Finder tags and dates kept across a write (#110).

@@ -96,6 +96,25 @@ func inode(of url: URL) -> UInt64? {
         }
     }
 
+    /// Through a symbolic link, the file it points to keeps its Finder Tags and dates (#110), as
+    /// `save` backs up that file.
+    @Test func aSymbolicLinksTargetKeepsItsTagsAndDates() async throws {
+        try await withTemporaryFolder { folder in
+            let target = try userFile(in: folder)
+            try tagAndBackDate(target)
+            let link = folder.appending(path: "Link.png")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+            let before = try FinderAttributes(of: target)
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+
+            let backup = try store.backUp(link) { try FileHandle(forWritingTo: $0).truncateAndWrite(shrunk) }
+            #expect(try FinderAttributes(of: target) == before)
+
+            #expect(store.restore(backup) == .restored)
+            #expect(try FinderAttributes(of: target) == before)
+        }
+    }
+
     /// A write that fails part way is not a file that is gone: the restore says so, and the
     /// original comes back for a new file.
     @Test func aWriteThatFailsPartWayIsReportedAsAWriteFailure() async throws {
