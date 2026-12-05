@@ -24,7 +24,7 @@ import Testing
         func shrinker(
             engine: any Engine = LocalEngine(), write: @escaping @Sendable (Data, URL) throws -> Void = DroppedFileShrinker.writeInPlace
         ) -> DroppedFileShrinker {
-            DroppedFileShrinker(engine: engine, backups: backups, history: history, clock: TestClock(), write: write)
+            DroppedFileShrinker(engine: engine, backups: backups, history: history, write: write)
         }
 
         /// A file named `name` in the folder, holding `data`.
@@ -61,7 +61,7 @@ import Testing
             #expect(written.starts(with: [0x89, 0x50, 0x4E, 0x47]))
             #expect(inode(of: file) == before)
             #expect(backedUpAtWrite.withLock { $0 } == Fixture.compressible)
-            guard case let .replaced(beforeSize, afterSize, entry) = result.outcome else {
+            guard case let .replaced(beforeSize, afterSize, entry, _) = result.outcome else {
                 Issue.record("expected replaced, got \(result.outcome)")
                 return
             }
@@ -69,6 +69,48 @@ import Testing
             #expect(afterSize == written.count)
             #expect(entry != nil)
             #expect(result.userFileRuns.count == 1)
+        }
+    }
+
+    /// An HDR image that gets smaller and stays HDR (#171) is written over its file like any
+    /// other image, and recorded with its real sizes, HDR kept.
+    @Test func aSmallerHDRImageOverwritesTheFile() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("HDR.jpg", Fixture.photoJPEG)
+            let blanked = Data(repeating: 7, count: Fixture.photoJPEG.count)
+            let shrunk = Fixture.photoJPEG.prefix(Fixture.photoJPEG.count / 2)
+            let engine = HDRFileEngine(hdr: Fixture.photoJPEG, answer: .hdrShrunk(shrunk), fast: .hdrMetadataRemoved(blanked))
+
+            let result = await drop([file], on: setup.shrinker(engine: engine))
+            await setup.history.finishWrites()
+
+            #expect(try Data(contentsOf: file) == shrunk)
+            let entry = try #require(result.outcome.historyEntry, "expected an entry, got \(result.outcome)")
+            #expect(result.outcome == .replaced(before: Fixture.photoJPEG.count, after: shrunk.count, historyEntry: entry, hdr: .kept))
+            #expect(result.userFileRuns.count == 1)
+            let recorded = try #require(await setup.history.entry(entry))
+            #expect(recorded.hdr == .kept)
+            #expect(recorded.optimizedSize == shrunk.count)
+        }
+    }
+
+    /// With "Shrink HDR images" off (#171), an HDR image that would get smaller is not written,
+    /// as before #171.
+    @Test func withShrinkHDRImagesOffASmallerHDRImageLeavesTheFileAsItIs() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("HDR.jpg", Fixture.photoJPEG)
+            let blanked = Data(repeating: 7, count: Fixture.photoJPEG.count)
+            let shrunk = Fixture.photoJPEG.prefix(Fixture.photoJPEG.count / 2)
+            let engine = HDRFileEngine(hdr: Fixture.photoJPEG, answer: .hdrShrunk(shrunk), fast: .hdrMetadataRemoved(blanked))
+
+            let result = await setup.shrinker(engine: engine)
+                .enqueue([file], quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: false).value
+
+            #expect(try Data(contentsOf: file) == Fixture.photoJPEG)
+            #expect(result.outcome == .unchanged(size: Fixture.photoJPEG.count, reason: .hdr))
+            #expect(result.userFileRuns.isEmpty)
         }
     }
 
@@ -169,6 +211,85 @@ import Testing
             #expect(results.1.userFileRuns.count == 1)
             #expect(try Data(contentsOf: first).count < Fixture.compressible.count)
             #expect(try Data(contentsOf: second).count < Fixture.photoJPEG.count)
+        }
+    }
+
+    /// The user's Cancel (#172) during a drop: the file in progress is not written, even with a
+    /// smaller fast result, and no file after it, in its drop or a queued one, is shrunk.
+    @Test func cancelLeavesTheFileInProgressAndSkipsTheQueue() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let inProgress = try setup.file("First.png", Fixture.compressible)
+            let next = try setup.file("Next.jpg", Fixture.photoJPEG)
+            let queued = try setup.file("Queued.png", Fixture.compressible)
+            let engine = RecordingEngine(holdFirstCall: true)
+            let shrinker = setup.shrinker(engine: engine)
+
+            let firstRun = shrinker.enqueue([inProgress, next], quality: .balanced, metadata: MetadataPolicy())
+            let queuedRun = shrinker.enqueue([queued], quality: .balanced, metadata: MetadataPolicy())
+            await engine.firstCallStarted()
+            shrinker.cancel()
+            engine.release()
+            let results = await (firstRun.value, queuedRun.value)
+
+            #expect(engine.optimized == [Fixture.compressible])
+            #expect(try Data(contentsOf: inProgress) == Fixture.compressible)
+            #expect(try Data(contentsOf: next) == Fixture.photoJPEG)
+            #expect(try Data(contentsOf: queued) == Fixture.compressible)
+            #expect(results.0.outcome == .cancelled && results.0.userFileRuns.isEmpty)
+            #expect(results.1.outcome == .cancelled && results.1.userFileRuns.isEmpty)
+            #expect(folders(in: setup.backups.directory).isEmpty)
+        }
+    }
+
+    /// A Cancel never lands between the check for it and the write (#172): one that comes while a
+    /// file is written waits for that write, and once it returns nothing more is written.
+    @Test func cancelDuringAWriteWaitsForItThenNothingMoreIsWritten() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let first = try setup.file("First.png", Fixture.compressible)
+            let second = try setup.file("Second.png", Fixture.compressible)
+            let (writing, release) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0))
+            let cancelled = Mutex(false)
+            let writes = Mutex(0)
+            let shrinker = setup.shrinker { data, url in
+                if writes.withLock({ $0 += 1; return $0 }) == 1 {
+                    writing.signal()
+                    release.wait()
+                }
+                try DroppedFileShrinker.writeInPlace(data, into: url)
+            }
+
+            let run = shrinker.enqueue([first, second], quality: .balanced, metadata: MetadataPolicy())
+            await withCheckedContinuation { done in DispatchQueue.global().async { writing.wait(); done.resume() } }
+            DispatchQueue.global().async {
+                shrinker.cancel()
+                cancelled.withLock { $0 = true }
+            }
+            try await Task.sleep(for: .milliseconds(200))
+            let returnedDuringTheWrite = cancelled.withLock { $0 }
+            release.signal()
+            let result = await run.value
+
+            #expect(!returnedDuringTheWrite)
+            #expect(try Data(contentsOf: first).count < Fixture.compressible.count)
+            #expect(try Data(contentsOf: second) == Fixture.compressible)
+            #expect(result.userFileRuns.count == 1)
+            #expect(writes.withLock { $0 } == 1)
+        }
+    }
+
+    @Test func aDropAfterCancelRuns() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Later.png", Fixture.compressible)
+            let shrinker = setup.shrinker()
+            shrinker.cancel()
+
+            let result = await drop([file], on: shrinker)
+
+            #expect(result.userFileRuns.count == 1)
+            #expect(try Data(contentsOf: file).count < Fixture.compressible.count)
         }
     }
 
@@ -335,7 +456,7 @@ private final class RecordingEngine: Engine, Sendable {
     }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
         calls.withLock { $0.append(image) }
         await waitIfHeld()

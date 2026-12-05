@@ -40,4 +40,17 @@ import Testing
         #expect(!text.hasCompare)
         #expect(text.copyAgainHelp == "Put the image with its metadata removed on the clipboard again")
     }
+
+    /// An HDR image that got smaller and stayed HDR (#171): the percent change, as any shrink,
+    /// and "HDR kept". No Compare, which cannot show HDR.
+    @Test func aSmallerHDREntryShowsThePercentChangeAndHDRKept() {
+        let text = HistoryRowText(entry(2_400_000, 380_000, type: .jpeg, hdr: .kept))
+
+        #expect(text.detail(showsFormat: true, now: now) == "−84%, HDR kept, JPEG, just now")
+        #expect(text.detail(showsFormat: false, now: now) == "−84%, HDR kept, just now")
+        #expect(text.spokenDetail(showsFormat: true, now: now) == "84 percent smaller, HDR kept, JPEG, just now")
+        #expect(text.sizesLabel == "Shrunk from 2.4 megabytes to 380 kilobytes, 84 percent smaller")
+        #expect(!text.hasCompare)
+        #expect(text.copyAgainHelp == "Put the smaller image on the clipboard again")
+    }
 }

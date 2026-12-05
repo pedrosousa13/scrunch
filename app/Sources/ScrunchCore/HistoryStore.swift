@@ -16,8 +16,9 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     public let originalSize: Int
     public let optimizedType: ImageType
     public let optimizedSize: Int
-    /// Set when the run was an HDR image with its metadata blanked: the same size on both sides.
-    /// Nil for a shrink, and in an index written before this field existed (#13).
+    /// Set when the run was an HDR image: with its metadata blanked, the same size on both
+    /// sides (#13), or smaller and still HDR (#171). Nil for any other shrink, and in an index
+    /// written before this field existed.
     public let hdr: HDR?
     /// The `BackupStore` backup of the user file the run wrote over, so Restore puts the original
     /// back in that file (#105). Nil for a clipboard run, and in an index written before this
@@ -454,7 +455,8 @@ public actor HistoryStore {
         return .restoredAsNewFile
     }
 
-    /// History > Copy Again: the entry's optimized image goes on the clipboard, with Scrunch's marker type.
+    /// History > Copy Again and Recent > Copy: the entry's optimized image goes on the clipboard,
+    /// with Scrunch's marker type, so Scrunch does not shrink it again.
     public func copyOptimized(of entry: HistoryEntry, to pasteboard: any Pasteboard) async -> Bool {
         guard let data = optimizedData(of: entry) else { return false }
         return await write(data, type: entry.optimizedType, to: pasteboard)

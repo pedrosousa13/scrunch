@@ -602,3 +602,51 @@ pub fn exif_with_shared_gps_values(entries: u16, size: u32) -> Vec<u8> {
     tiff.extend(std::iter::repeat_n(7, size as usize));
     tiff
 }
+
+/// Ultra HDR's primary XMP (APP1 data): hdrgm settings and the container directory, which gives
+/// the gain map's length.
+pub fn ultra_hdr_container_xmp(gain_map_length: usize) -> Vec<u8> {
+    let xmp = format!(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" xmlns:Container="http://ns.google.com/photos/1.0/container/" xmlns:Item="http://ns.google.com/photos/1.0/container/item/" hdrgm:Version="1.0"><Container:Directory><rdf:Seq><rdf:li rdf:parseType="Resource"><Container:Item Item:Semantic="Primary" Item:Mime="image/jpeg"/></rdf:li><rdf:li rdf:parseType="Resource"><Container:Item Item:Semantic="GainMap" Item:Mime="image/jpeg" Item:Length="{gain_map_length}"/></rdf:li></rdf:Seq></Container:Directory></rdf:Description></rdf:RDF></x:xmpmeta>"#
+    );
+    [b"http://ns.adobe.com/xap/1.0/\0".as_slice(), xmp.as_bytes()].concat()
+}
+
+/// The gain map image's XMP (APP1 data) as Ultra HDR writes it: the gain map's settings.
+pub fn ultra_hdr_gain_map_xmp() -> Vec<u8> {
+    let xmp = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0" hdrgm:GainMapMax="2.0" hdrgm:HDRCapacityMax="2.0"/></rdf:RDF></x:xmpmeta>"#;
+    [b"http://ns.adobe.com/xap/1.0/\0".as_slice(), xmp.as_slice()].concat()
+}
+
+/// An Ultra HDR file: `primary` with `segments`, the container XMP and an index, then
+/// `gain_map` with its hdrgm XMP added.
+pub fn ultra_hdr(primary: &[u8], segments: &[Vec<u8>], gain_map: &[u8]) -> Vec<u8> {
+    let gain_map = jpeg_with_segments(gain_map, &[jpeg_segment(0xE1, &ultra_hdr_gain_map_xmp())]);
+    let mut segments = segments.to_vec();
+    segments.push(jpeg_segment(0xE1, &ultra_hdr_container_xmp(gain_map.len())));
+    with_mpf(primary, &segments, &[&gain_map])
+}
+
+/// A gain map for `photo`, as phones make one (#171): a quarter of its width and height, one
+/// channel, smooth, with a floor everywhere and higher where the photo's highlights are, which
+/// an HDR display brightens. (width, height, one byte per pixel).
+pub fn gain_map_pixels(photo: &Rgb) -> (usize, usize, Vec<u8>) {
+    let (width, height) = (photo.width / 4, photo.height / 4);
+    let mut gain = Vec::with_capacity(width * height);
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = 0.0;
+            for dy in 0..4 {
+                for dx in 0..4 {
+                    let i = ((y * 4 + dy) * photo.width + x * 4 + dx) * 3;
+                    let [r, g, b] = [0, 1, 2].map(|c| f64::from(photo.pixels[i + c]));
+                    let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+                    let t = ((luma - 0.4) / 0.6).clamp(0.0, 1.0);
+                    sum += t * t * (3.0 - 2.0 * t);
+                }
+            }
+            gain.push((64.0 + 191.0 * sum / 16.0).round() as u8);
+        }
+    }
+    (width, height, gain)
+}

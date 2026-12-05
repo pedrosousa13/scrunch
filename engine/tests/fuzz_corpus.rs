@@ -18,6 +18,7 @@ fn every_fuzz_corpus_input_returns_without_panicking() {
                 quality: Quality::Smallest,
                 time_budget_ms: Some(1000),
                 metadata: Default::default(),
+                shrink_hdr: true,
             };
             let _ = decode(input.clone());
             let _ = optimize(input.clone(), options.clone());

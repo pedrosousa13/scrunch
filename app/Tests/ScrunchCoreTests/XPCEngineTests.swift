@@ -20,7 +20,7 @@ final class InProcessHelper: NSObject, NSXPCListenerDelegate, @unchecked Sendabl
     /// An in-process helper never exits, so by default do not wait for it after a timeout.
     func engine(timeout: Duration = XPCEngine.defaultTimeout, helperWatchdog: Duration = .zero) -> XPCEngine {
         // The engine keeps the helper alive: the listener holds its delegate weakly.
-        XPCEngine(timeout: timeout, helperWatchdog: helperWatchdog) {
+        XPCEngine(timeout: timeout, helperWatchdog: helperWatchdog, searchWatchdog: helperWatchdog) {
             NSXPCConnection(listenerEndpoint: self.listener.endpoint)
         }
     }
@@ -110,12 +110,12 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         answer {
             self.real.optimize(
                 image, id: id, quality: quality, budgetMilliseconds: budgetMilliseconds, removeLocation: removeLocation,
-                keepOtherMetadata: keepOtherMetadata, reply: reply
+                keepOtherMetadata: keepOtherMetadata, shrinkHDR: shrinkHDR, reply: reply
             )
         }
     }
@@ -180,7 +180,18 @@ extension XPCEngineTests {
         await #expect(throws: EngineFailure.rejected("not an image format Scrunch decodes")) {
             try await engine.decode(Data("not an image".utf8))
         }
-        await #expect(throws: EngineFailure.self) { try await engine.optimize(Data("x".utf8), quality: .balanced, metadata: MetadataPolicy()) }
+        await #expect(throws: EngineFailure.self) { try await engine.optimize(Data("x".utf8), quality: .balanced, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget) }
+    }
+
+    /// The final tier's search has no budget (#172): it reaches the engine with no time limit.
+    @Test func aSearchWithNoBudgetReachesTheEngineWithNoTimeLimit() async throws {
+        let held = DecoderServiceTests.HeldEngine()
+        let engine = InProcessHelper(DecoderServiceTests.service(over: held)).engine()
+        let image = DecoderServiceTests.image("no budget")
+
+        _ = try await engine.optimize(image, quality: .smallest, metadata: MetadataPolicy(), budget: nil)
+
+        #expect(held.budget(of: image) == .some(nil))
     }
 
     @Test func theBudgetReachesTheEngine() async throws {
@@ -209,7 +220,7 @@ extension XPCEngineTests {
         let engine = InProcessHelper().engine()
 
         guard case let .changed(fast, _) = try await engine.optimizeFast(Fixture.photoJPEG, metadata: MetadataPolicy()),
-              case let .changed(final, _) = try await engine.optimize(Fixture.photoJPEG, quality: .lossless, metadata: MetadataPolicy())
+              case let .changed(final, _) = try await engine.optimize(Fixture.photoJPEG, quality: .lossless, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget)
         else {
             Issue.record("expected the EXIF to go")
             return
@@ -247,16 +258,43 @@ extension XPCEngineTests {
         let engine = InProcessHelper().engine()
         let input = Self.hdrPhoto
 
-        guard case let .hdrMetadataRemoved(blanked) = try await engine.optimize(input, quality: .smallest, metadata: MetadataPolicy())
+        guard case let .hdrMetadataRemoved(blanked) = try await engine.optimize(input, quality: .smallest, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget)
         else {
             Issue.record("expected the metadata to go, blanked where it is")
             return
         }
-        let kept = try await engine.optimize(input, quality: .smallest, metadata: Self.keepAll)
+        let kept = try await engine.optimize(input, quality: .smallest, metadata: Self.keepAll, budget: DecoderHelper.optimizerBudget)
 
         #expect(blanked.count == input.count)
         #expect(blanked.range(of: Data("38,43.2057N".utf8)) == nil)
         #expect(kept == .unchanged(.hdr))
+    }
+
+    /// A gain map JPEG the final tier can split and rebuild comes back smaller and still HDR
+    /// (#171), told apart from an image whose metadata was only blanked at the same size.
+    @Test(arguments: [Fixture.isoGainMapJPEG, Fixture.appleGainMapJPEG])
+    func anHDRPhotoThatShrinksComesBackSmallerAndStillHDR(input: Data) async throws {
+        let outcome = try await InProcessHelper().engine().optimize(input, quality: .balanced, metadata: MetadataPolicy(), budget: nil)
+
+        guard case let .hdrShrunk(shrunk) = outcome else {
+            Issue.record("expected a smaller HDR image, got \(outcome)")
+            return
+        }
+        #expect(shrunk.count < input.count)
+    }
+
+    /// With "Shrink HDR images" off (#171), the request tells the engine so, and a gain map JPEG
+    /// that would shrink comes back with its metadata blanked in place, at the same size.
+    @Test(arguments: [Fixture.isoGainMapJPEG, Fixture.appleGainMapJPEG])
+    func withShrinkHDROffAnHDRPhotoComesBackBlankedInPlace(input: Data) async throws {
+        let outcome = try await InProcessHelper().engine()
+            .optimize(input, quality: .balanced, metadata: MetadataPolicy(), budget: nil, shrinkHDR: false)
+
+        guard case let .hdrMetadataRemoved(blanked) = outcome else {
+            Issue.record("expected the metadata blanked in place, got \(outcome)")
+            return
+        }
+        #expect(blanked.count == input.count)
     }
 
     /// A GPS position inside the gain map's settings, in a layout that is not blanked on its
@@ -272,7 +310,7 @@ extension XPCEngineTests {
         let segment = Data([0xFF, 0xE1, UInt8(length >> 8), UInt8(length & 0xFF)]) + xmp
         let input = Fixture.photoJPEG.prefix(2) + segment + Fixture.photoJPEG.dropFirst(2)
 
-        let outcome = try await InProcessHelper().engine().optimize(input, quality: .smallest, metadata: MetadataPolicy())
+        let outcome = try await InProcessHelper().engine().optimize(input, quality: .smallest, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget)
 
         guard case let .hdrFlattened(blanked) = outcome else {
             Issue.record("expected the HDR loss to be reported, got \(outcome)")
@@ -299,7 +337,7 @@ extension XPCEngineTests {
         let engine = InProcessHelper(helper).engine(timeout: .seconds(30))
 
         let start = ContinuousClock.now
-        let task = Task { try await engine.optimize(Fixture.compressible, quality: .balanced, metadata: MetadataPolicy()) }
+        let task = Task { try await engine.optimize(Fixture.compressible, quality: .balanced, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget) }
         try await eventually { helper.holdsTheFirst }
         task.cancel()
 
@@ -384,6 +422,20 @@ extension XPCEngineTests {
 /// them only in its Timing step.
 @Suite struct XPCEngineTimingTests {
     /// The next request must finish within the same 200 ms timeout.
+    /// A search with no budget (#172) outlasts the request timeout: only its hang guard ends it.
+    @Test func aSearchWithNoBudgetIsNotEndedByTheRequestTimeout() async throws {
+        let held = DecoderServiceTests.HeldEngine()
+        let engine = InProcessHelper(DecoderServiceTests.service(over: held)).engine(timeout: .milliseconds(100))
+        let image = DecoderServiceTests.image("long search")
+        held.hold(image)
+        let search = Task { try await engine.optimize(image, quality: .smallest, metadata: MetadataPolicy(), budget: nil) }
+        try #require(try await held.untilEntered(image))
+        try await Task.sleep(for: .milliseconds(400))
+
+        held.release(image)
+        #expect(try await search.value == .unchanged(.alreadyOptimal))
+    }
+
     @Test func aRequestTheHelperDoesNotAnswerTimesOutWithinTwoSecondsAndTheNextOneWorks() async throws {
         #expect(try await XPCEngineTests.timeOutARequest() < .seconds(2))
     }
@@ -392,17 +444,17 @@ extension XPCEngineTests {
     @Test func optimizeReturnsTheSmallerImageOrNilWhenItDoesNotShrink() async throws {
         let engine = InProcessHelper().engine()
 
-        guard case let .changed(smaller, _) = try await engine.optimize(Fixture.compressible, quality: .lossless, metadata: MetadataPolicy()) else {
+        guard case let .changed(smaller, _) = try await engine.optimize(Fixture.compressible, quality: .lossless, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget) else {
             Issue.record("expected a smaller PNG")
             return
         }
         #expect(smaller.count < Fixture.compressible.count)
-        #expect(try await engine.optimize(Fixture.minimal, quality: .balanced, metadata: MetadataPolicy()) == .unchanged(.alreadyOptimal))
+        #expect(try await engine.optimize(Fixture.minimal, quality: .balanced, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget) == .unchanged(.alreadyOptimal))
     }
 
     @Test func theFinalTierReportsWhetherAnImageHasTransparentPixels() async throws {
         try await XPCEngineTests.expectTransparencyReported { engine, png in
-            try await engine.optimize(png, quality: .lossless, metadata: MetadataPolicy())
+            try await engine.optimize(png, quality: .lossless, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget)
         }
     }
 
@@ -410,8 +462,8 @@ extension XPCEngineTests {
     @Test func theQualityPresetReachesTheEngine() async throws {
         let engine = InProcessHelper().engine()
 
-        guard case let .changed(lossless, _) = try await engine.optimize(Fixture.photoJPEG, quality: .lossless, metadata: XPCEngineTests.keepAll),
-              case let .changed(smallest, _) = try await engine.optimize(Fixture.photoJPEG, quality: .smallest, metadata: MetadataPolicy())
+        guard case let .changed(lossless, _) = try await engine.optimize(Fixture.photoJPEG, quality: .lossless, metadata: XPCEngineTests.keepAll, budget: DecoderHelper.optimizerBudget),
+              case let .changed(smallest, _) = try await engine.optimize(Fixture.photoJPEG, quality: .smallest, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget)
         else {
             Issue.record("expected smaller JPEGs")
             return
@@ -453,7 +505,7 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         lock.withLock {
             searched.append(id)
@@ -513,9 +565,9 @@ extension XPCEngineTests {
     @Test func cancellingASearchAsksTheHelperToEndThatSearchAlone() async throws {
         let helper = AnswersWhenCancelled()
         let engine = InProcessHelper(helper).engine(helperWatchdog: .seconds(30))
-        let first = Task { try await engine.optimize(Fixture.minimal, quality: .smallest, metadata: MetadataPolicy()) }
+        let first = Task { try await engine.optimize(Fixture.minimal, quality: .smallest, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget) }
         try await Self.eventually { helper.searches.count == 1 }
-        let second = Task { try await engine.optimize(Fixture.minimal, quality: .smallest, metadata: MetadataPolicy()) }
+        let second = Task { try await engine.optimize(Fixture.minimal, quality: .smallest, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget) }
         try await Self.eventually { helper.searches.count == 2 }
         let ids = helper.searches
         #expect(ids[0] != ids[1])
@@ -570,7 +622,7 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         _ = arrive()
         reply(nil, false, UnchangedReason.alreadyOptimal.rawValue, nil)
@@ -619,7 +671,7 @@ extension XPCEngineTests {
                         if (worker + round) % 3 == 0 {
                             _ = try? await engine.convert(Fixture.minimal, to: .png, quality: .balanced, metadata: MetadataPolicy())
                         } else {
-                            _ = try? await engine.optimize(Fixture.minimal, quality: .balanced, metadata: MetadataPolicy())
+                            _ = try? await engine.optimize(Fixture.minimal, quality: .balanced, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget)
                         }
                     }
                 }
@@ -711,7 +763,7 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {}
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) { reply() }
     func optimizeFast(

@@ -14,6 +14,7 @@ struct ScrunchApp: App {
             isInserted: Binding(get: { model.icons.showsMenuBarIcon }, set: { model.setIcon(\.showInMenuBar, to: $0, draggedOut: true) })
         ) {
             MenuView(model: model)
+                .scrunchTint()
         } label: {
             MenuBarLabel(model: model)
         }
@@ -21,15 +22,18 @@ struct ScrunchApp: App {
 
         Settings {
             SettingsView(model: model)
+                .scrunchTint()
         }
 
         Window("History", id: HistoryView.windowID) {
             HistoryView(model: model)
+                .scrunchTint()
         }
         .defaultSize(width: 560, height: 520)
 
         WindowGroup("Compare", id: CompareView.windowID, for: HistoryEntry.ID.self) { $id in
             CompareView(model: model, entryID: id)
+                .scrunchTint()
         }
         .windowResizability(.contentSize)
     }
@@ -129,6 +133,9 @@ final class AppModel {
     private(set) var lastOutcome: ClipboardOutcome?
     /// True during any run, from the hotkey or automatic mode.
     var isOptimizing: Bool { gate.isRunning }
+    /// True during any run: the hotkey's, automatic mode's or a drop's. The menu shows Cancel
+    /// Shrinking while it is (#172).
+    var isShrinking: Bool { activeRuns > 0 }
     /// Dimmed while automatic mode is paused; filled from the bottom during any run (#72), and
     /// full while a file drag is over the icon (#104).
     var glyphAppearance: MenuBarGlyph.Appearance {
@@ -222,6 +229,10 @@ final class AppModel {
     var keepOtherMetadata: Bool {
         didSet { settings.keepOtherMetadata = keepOtherMetadata }
     }
+    /// Settings > Advanced: shrink an HDR image and keep it HDR (#171). Applies from the next copy.
+    var shrinkHDRImages: Bool {
+        didSet { settings.shrinkHDRImages = shrinkHDRImages }
+    }
     /// Whether Restore Original can put the last original back: only until the next copy.
     /// Checked after each run and when the menu opens.
     private(set) var canRestore = false
@@ -296,8 +307,8 @@ final class AppModel {
         iconHighlight: { [weak self] in self?.highlightIcon($0) }
     )
     /// Runs in progress: the gate's, and each drop queued or running. The glyph fills while any
-    /// is.
-    @ObservationIgnored private var activeRuns = 0
+    /// is, and the menu shows Cancel Shrinking.
+    private var activeRuns = 0
     /// While a shrunk copy is on disk, checks the change count, even with automatic mode paused,
     /// so the copy is deleted soon after the clipboard changes to something that does not refer
     /// to it. Reads only a clipboard that Scrunch wrote (`ShrunkCopyStore.prune(on:)`).
@@ -309,6 +320,7 @@ final class AppModel {
         isEnabled: { [weak self] in self?.showResultCapsule ?? false },
         underMenuBarIcon: { [weak self] in self?.icons.showsMenuBarIcon ?? true },
         undo: { [weak self] in self?.restoreOriginal() },
+        cancel: { [weak self] in self?.cancelShrinking() },
         compareEntry: { [history] in await ResultCapsule.compare($0, in: history) }
     )
     @ObservationIgnored private var watcher: ClipboardWatcher?
@@ -347,6 +359,7 @@ final class AppModel {
         }
         removeLocation = settings.removeLocation
         keepOtherMetadata = settings.keepOtherMetadata
+        shrinkHDRImages = settings.shrinkHDRImages
         historyRetention = settings.historyRetention
         historyMaximumSize = settings.historyMaximumSize
         history = HistoryStore(
@@ -574,7 +587,8 @@ final class AppModel {
         let context = PasteContext { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
         return ClipboardOptimizer(
             pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil, original: original,
-            metadata: settings.metadata, history: history, copies: settings.shrinkCopiedFiles ? copies : nil
+            metadata: settings.metadata, history: history, copies: settings.shrinkCopiedFiles ? copies : nil,
+            shrinkHDR: settings.shrinkHDRImages
         )
     }
 
@@ -619,7 +633,9 @@ final class AppModel {
     /// action. Returns at once; the engine and the file writes run off the main actor.
     private func shrinkDroppedFiles(_ urls: [URL]) {
         runStarted()
-        let run = dropShrinker.enqueue(urls, quality: quality, metadata: settings.metadata)
+        let run = dropShrinker.enqueue(
+            urls, quality: quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages
+        )
         Task { [weak self] in
             let result = await run.value
             guard let self else { return }
@@ -647,6 +663,14 @@ final class AppModel {
         glyphFill.stop()
         glyphFillFraction = 0
         capsule.runEnded()
+    }
+
+    /// The Shrinking capsule's Cancel and the menu's Cancel Shrinking (#172): stops every run in
+    /// progress, and the drops queued. What a run already wrote stays; each run then ends as
+    /// usual, and the glyph and the capsule go back to idle.
+    func cancelShrinking() {
+        gate.cancel()
+        dropShrinker.cancel()
     }
 
     /// A run from the hotkey, automatic mode or a drop ended: show it, count it, and offer
@@ -746,8 +770,8 @@ final class AppModel {
         updateHistory { await $0.apply(limits) }
     }
 
-    /// History > Restore, Recent > Restore and Compare > Restore Original: the entry's original
-    /// goes on the clipboard, and a capsule says so, or says the original is gone (#79).
+    /// History > Restore, Recent's Restore Original and Compare > Restore Original: the entry's
+    /// original goes on the clipboard, and a capsule says so, or says the original is gone (#79).
     func restoreFromHistory(_ entry: HistoryEntry) {
         capsule.hide()
         Task {
@@ -760,7 +784,7 @@ final class AppModel {
         }
     }
 
-    /// History > Copy Again: the entry's optimized image goes on the clipboard.
+    /// History > Copy Again and Recent > Copy: the entry's optimized image goes on the clipboard.
     func copyAgain(_ entry: HistoryEntry) {
         Task {
             _ = await history.copyOptimized(of: entry, to: pasteboard)
@@ -851,6 +875,9 @@ struct MenuView: View {
                       !(outcome == .accessDenied && model.pasteAccess.notice != nil) {
                 status(outcome.summary)
             }
+            if model.isShrinking {
+                row("Cancel Shrinking", shortcut: "") { model.cancelShrinking() }
+            }
             row("Restore Original", shortcut: "") { model.restoreOriginal() }
                 .disabled(!model.canRestore)
             status(model.totals)
@@ -895,7 +922,8 @@ struct MenuView: View {
             .padding(.horizontal, 10)
     }
 
-    /// The last three results, each with Restore.
+    /// The last three results, each with Copy, which puts the shrunk image on the clipboard
+    /// again, and Restore Original in its right-click menu (#173).
     private var recent: some View {
         VStack(alignment: .leading, spacing: 2) {
             sectionHeader(Text("Recent"))
@@ -903,16 +931,24 @@ struct MenuView: View {
                 HStack(spacing: 10) {
                     EntryRowLabel(entry: entry, model: model, showsFormat: false)
                     Spacer(minLength: 4)
-                    // Plain accent text: the menu panel is the only glass (docs/design/README.md).
-                    Button("Restore") { model.restoreFromHistory(entry) }
+                    // Plain tint text: the menu panel is the only glass (docs/design/README.md).
+                    Button("Copy") { model.copyAgain(entry) }
                         .font(.callout.weight(.medium))
                         .buttonStyle(.borderless)
                         .foregroundStyle(.tint)
                         .controlSize(.small)
-                        .accessibilityLabel("Restore original, \(entry.accessibilityLabel)")
+                        .accessibilityLabel("Copy shrunk image, \(entry.accessibilityLabel)")
                 }
                 .padding(4)
                 .padding(.horizontal, 6)
+                .contentShape(.rect)
+                .contextMenu {
+                    Button("Restore Original") { model.restoreFromHistory(entry) }
+                }
+                // One container element carries the action; its children stay separate, so Copy
+                // keeps its own label and is still activatable on its own.
+                .accessibilityElement(children: .contain)
+                .accessibilityAction(named: "Restore Original") { model.restoreFromHistory(entry) }
             }
         }
     }

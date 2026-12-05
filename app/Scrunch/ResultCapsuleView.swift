@@ -17,6 +17,8 @@ final class ResultCapsulePresenter {
     private let state = CapsuleState()
     private let model: ResultCapsuleModel
     private let undo: () -> Void
+    /// Shrinking's Cancel (#172): stops the run in progress.
+    private let cancel: () -> Void
     /// The History entry Compare opens for a run, once its write is on disk; nil when it is not
     /// in History: `ResultCapsule.compare`.
     private let compareEntry: (ClipboardOutcome) async -> HistoryEntry.ID?
@@ -30,11 +32,12 @@ final class ResultCapsulePresenter {
     /// - Parameter isEnabled: the "Show result capsule" setting.
     init(
         isEnabled: @escaping () -> Bool, underMenuBarIcon: @escaping () -> Bool, undo: @escaping () -> Void,
-        compareEntry: @escaping (ClipboardOutcome) async -> HistoryEntry.ID?
+        cancel: @escaping () -> Void, compareEntry: @escaping (ClipboardOutcome) async -> HistoryEntry.ID?
     ) {
         model = ResultCapsuleModel(isEnabled: isEnabled)
         self.underMenuBarIcon = underMenuBarIcon
         self.undo = undo
+        self.cancel = cancel
         self.compareEntry = compareEntry
         model.onChange = { [weak self] in self?.update($0) }
     }
@@ -105,7 +108,7 @@ final class ResultCapsulePresenter {
     /// Shows Compare once the run's entry is in History, and hides it when the entry goes. Called
     /// on show and after each History change while the capsule shows.
     func checkCompare() {
-        guard state.isShown, let outcome = state.outcome, outcome.historyEntry != nil else { return }
+        guard state.isShown, let outcome = state.outcome, outcome.offersCompare else { return }
         Task { [weak self, compareEntry] in
             let id = await compareEntry(outcome)
             guard let self, state.outcome == outcome, state.compareEntryID != id else { return }
@@ -152,9 +155,10 @@ final class ResultCapsulePresenter {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.contentView = NSHostingView(
             rootView: ResultCapsuleView(
-                state: state, undo: undo, dismiss: { [weak self] in self?.hide() },
+                state: state, undo: undo, cancel: cancel, dismiss: { [weak self] in self?.hide() },
                 hover: { [weak self] in self?.hover($0) }, focus: { [weak self] in self?.focus($0) }
             )
+            .scrunchTint()
         )
         return panel
     }
@@ -202,6 +206,7 @@ private final class CapsuleState {
 private struct ResultCapsuleView: View {
     let state: CapsuleState
     let undo: () -> Void
+    let cancel: () -> Void
     /// Hides the capsule.
     let dismiss: () -> Void
     let hover: (Bool) -> Void
@@ -211,7 +216,7 @@ private struct ResultCapsuleView: View {
     @AccessibilityFocusState private var focused: Part?
 
     /// The parts of the capsule VoiceOver can focus.
-    private enum Part { case result, undo, compare }
+    private enum Part { case result, undo, compare, cancel }
 
     var body: some View {
         VStack {
@@ -240,7 +245,7 @@ private struct ResultCapsuleView: View {
                         .accessibilityFocused($focused, equals: .undo)
                     // For a run History records, Compare's room is kept from the start and the
                     // button shows there once its entry is found, so Undo never moves.
-                    if state.outcome?.historyEntry != nil {
+                    if state.outcome?.offersCompare == true {
                         let id = state.compareEntryID
                         CapsuleButton(title: "Compare") {
                             guard let id else { return }
@@ -286,6 +291,9 @@ private struct ResultCapsuleView: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(content.accessibilityLabel)
                     .accessibilityFocused($focused, equals: .result)
+                    // Stops the run; what is on the clipboard stays (#172).
+                    CapsuleButton(title: "Cancel", action: cancel)
+                        .accessibilityFocused($focused, equals: .cancel)
                 case .hdrLost:
                     // A warning: the system orange with a filled warning symbol.
                     quiet(
@@ -369,7 +377,7 @@ struct ShrunkSizes: View {
     }
 }
 
-/// A button in the capsule: Undo or Compare.
+/// A button in the capsule: Undo, Compare or Cancel.
 struct CapsuleButton: View {
     let title: String
     let action: () -> Void
@@ -384,7 +392,8 @@ struct CapsuleButton: View {
 
 extension View {
     /// The capsule's padding, height and glass for `content` (docs/design/README.md). A compact
-    /// capsule with a button (HDR lost) is as tall as Shrunk, so the button fits inside it.
+    /// capsule with a button (HDR lost) is as tall as Shrunk, so the button fits inside it;
+    /// Shrinking, with Cancel, has Shrunk's form (#172).
     func resultCapsuleShape(_ content: ResultCapsule) -> some View {
         padding(.leading, content.isCompact ? 10 : 14)
             .padding(.trailing, content.hasButtons ? 5 : content.isCompact ? 12 : 14)

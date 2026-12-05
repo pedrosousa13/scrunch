@@ -434,7 +434,8 @@ struct AboutPane: View {
     }
 }
 
-/// Settings > Advanced: the metadata switches (#10) and History limits (#24); the other rows come in later issues.
+/// Settings > Advanced: the metadata switches (#10), Shrink HDR images (#171) and History limits
+/// (#24); the other rows come in later issues.
 struct AdvancedPane: View {
     @Bindable var model: AppModel
     @Environment(\.openWindow) private var openWindow
@@ -446,6 +447,14 @@ struct AdvancedPane: View {
                 Toggle("Keep other metadata", isOn: $model.keepOtherMetadata)
             } header: {
                 Text("Metadata")
+            }
+            Section {
+                Toggle(isOn: $model.shrinkHDRImages) {
+                    Text("Shrink HDR images")
+                    Text("Keeps them HDR. Off, only their metadata is removed.")
+                }
+            } header: {
+                Text("HDR")
             }
             Section {
                 Picker(selection: $model.historyRetention) {
@@ -504,12 +513,12 @@ struct PresetCard: View {
             .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
             .padding(11)
             .background(
-                isSelected ? Color.accentColor.opacity(0.12) : Color.clear,
+                isSelected ? AnyShapeStyle(.tint.opacity(0.12)) : AnyShapeStyle(.clear),
                 in: .rect(cornerRadius: 12)
             )
             .overlay {
                 RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(isSelected ? Color.accentColor : Color(nsColor: .separatorColor),
+                    .strokeBorder(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(Color(nsColor: .separatorColor)),
                                   lineWidth: isSelected ? 2 : 1)
             }
             .contentShape(.rect(cornerRadius: 12))

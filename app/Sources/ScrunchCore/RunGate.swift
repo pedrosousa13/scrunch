@@ -9,6 +9,8 @@ public final class RunGate {
     /// cancelled. The glyph's working state and the Shrinking capsule follow them (#64).
     @ObservationIgnored private let onStart: @MainActor () -> Void
     @ObservationIgnored private let onEnd: @MainActor () -> Void
+    /// The run in progress, for `cancel()`.
+    @ObservationIgnored private var task: Task<Void, Never>?
 
     public init(onStart: @escaping @MainActor () -> Void = {}, onEnd: @escaping @MainActor () -> Void = {}) {
         self.onStart = onStart
@@ -22,10 +24,19 @@ public final class RunGate {
         guard !isRunning else { return nil }
         isRunning = true
         onStart()
-        return Task {
+        let task = Task {
             await work()
             isRunning = false
+            self.task = nil
             onEnd()
         }
+        self.task = task
+        return task
+    }
+
+    /// The user's Cancel (#172): cancels the run in progress, if any. The run writes nothing
+    /// more; what it already wrote stays. The gate opens once `work` returns, as for any run.
+    public func cancel() {
+        task?.cancel()
     }
 }

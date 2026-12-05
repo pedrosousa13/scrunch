@@ -190,7 +190,7 @@ struct Unchanged: Engine {
     let reason: UnchangedReason
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
         .unchanged(reason)
     }
@@ -215,10 +215,10 @@ actor QualitySpy: Engine {
     private(set) var qualities: [QualityPreset] = []
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
         qualities.append(quality)
-        return try await LocalEngine().optimize(image, quality: quality, metadata: metadata)
+        return try await LocalEngine().optimize(image, quality: quality, metadata: metadata, budget: budget)
     }
 
     nonisolated func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
@@ -248,7 +248,9 @@ actor TwoTierEngine: Engine {
     private let beforeFinal: @Sendable () async -> Void
     private(set) var fastCalls = 0
     private(set) var finalInputs: [Data] = []
-    private(set) var finalBudgets: [Duration] = []
+    private(set) var finalBudgets: [Duration?] = []
+    /// The "Shrink HDR images" flag of every final request (#171).
+    private(set) var finalShrinkHDR: [Bool] = []
     private(set) var finalSawCancellation = false
     /// Conversions started, and those that ended cancelled.
     private(set) var conversions = 0
@@ -280,10 +282,11 @@ actor TwoTierEngine: Engine {
     }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
         finalInputs.append(image)
         finalBudgets.append(budget)
+        finalShrinkHDR.append(shrinkHDR)
         self.metadata.append(metadata)
         await beforeFinal()
         if Task.isCancelled { finalSawCancellation = true }
@@ -462,6 +465,12 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         #expect(ClipboardOutcome.replaced(before: 1_000, after: 1_000).summary == "Metadata removed; same size")
     }
 
+    /// Only the user's Cancel shows this (#172): a run that pausing automatic mode stops is not
+    /// reported at all (`ClipboardWatcherTests.stoppingCancelsTheRunAndStopsPolling`).
+    @Test func theStatusLineSaysACancelledRunLeftTheClipboard() {
+        #expect(ClipboardOutcome.cancelled.summary == "Cancelled; clipboard left as is")
+    }
+
     @Test func aJPEGIsReplacedWithASmallerJPEG() async throws {
         let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
 
@@ -598,43 +607,21 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         #expect(promise.data(for: .png) == pngBytes(30))
     }
 
-    @Test func theFinalSearchGetsOnlyTheTimeLeftSinceTheCopy() async {
-        let clock = TestClock()
-        let engine = TwoTierEngine(fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false), duringFast: {
-            clock.advance(by: .milliseconds(400))
-        })
-
-        _ = await ClipboardOptimizer(pasteboard: FakePasteboard(png: pngBytes(100)), engine: engine, clock: clock, metadata: MetadataPolicy())
-            .run(quality: .balanced)
-
-        #expect(await engine.finalBudgets == [.milliseconds(600)])
-    }
-
-    @Test func withNoTimeLeftTheFastResultStands() async {
+    /// The full search has no time limit (#172): one that runs long past 1 s still writes its
+    /// smaller result, after the fast one.
+    @Test func aFinalSearchLongerThanOneSecondStillWritesItsSmallerResult() async {
         let clock = TestClock()
         let pasteboard = FakePasteboard(png: pngBytes(100))
-        let engine = TwoTierEngine(fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false), duringFast: {
-            clock.advance(by: .seconds(1))
-        })
+        let engine = TwoTierEngine(
+            fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false),
+            duringFast: { clock.advance(by: .seconds(2)) }, beforeFinal: { clock.advance(by: .seconds(30)) }
+        )
 
         let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, clock: clock, metadata: MetadataPolicy()).run(quality: .balanced)
 
-        #expect(await engine.finalInputs.isEmpty)
-        #expect(await pasteboard.writes == [pngBytes(60)])
-        #expect(outcome == .replaced(before: 100, after: 60))
-    }
-
-    @Test func lessThanAMillisecondLeftIsNoTimeLeft() async {
-        let clock = TestClock()
-        let engine = TwoTierEngine(fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false), duringFast: {
-            clock.advance(by: .seconds(1) - .microseconds(500))
-        })
-
-        let outcome = await ClipboardOptimizer(pasteboard: FakePasteboard(png: pngBytes(100)), engine: engine, clock: clock, metadata: MetadataPolicy())
-            .run(quality: .balanced)
-
-        #expect(await engine.finalInputs.isEmpty)
-        #expect(outcome == .replaced(before: 100, after: 60))
+        #expect(await engine.finalBudgets == [nil])
+        #expect(await pasteboard.writes == [pngBytes(60), pngBytes(30)])
+        #expect(outcome == .replaced(before: 100, after: 30))
     }
 
         @Test func aNewCopyCancelsTheFinalSearch() async {
@@ -760,6 +747,52 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         #expect(await history.optimizedData(of: entry) == blanked)
     }
 
+    /// A smaller HDR image from the final search (#171) replaces tier 1's blanked one, or the
+    /// original when every metadata is kept and tier 1 does not run. It is a shrink that stays
+    /// HDR: one History entry with the real sizes, marked HDR kept.
+    @Test(arguments: [MetadataPolicy(), MetadataPolicy(removeLocation: false, keepOther: true)])
+    func aSmallerHDRImageIsWrittenAndRecordedAsAShrinkThatKeptItsHDR(metadata: MetadataPolicy) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "scrunch-history-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let history = HistoryStore(directory: directory, limits: HistoryLimits(retention: .sevenDays, maximumSize: 500_000_000))
+        let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
+        var blanked = Fixture.photoJPEG
+        blanked[blanked.count - 3] ^= 0xFF
+        let shrunk = Fixture.photoJPEG.prefix(Fixture.photoJPEG.count / 2)
+        let engine = TwoTierEngine(fast: .hdrMetadataRemoved(blanked), final: .hdrShrunk(shrunk))
+
+        let outcome = await ClipboardOptimizer(
+            pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: metadata, history: history
+        ).run(quality: .balanced)
+
+        let id = try #require(outcome.historyEntry, "expected an entry, got \(outcome)")
+        #expect(outcome == .replaced(before: Fixture.photoJPEG.count, after: shrunk.count, historyEntry: id, hdr: .kept))
+        #expect(await pasteboard.writes.last == shrunk)
+        let entry = try #require(await history.entry(id))
+        #expect(entry.originalSize == Fixture.photoJPEG.count)
+        #expect(entry.optimizedSize == shrunk.count)
+        #expect(entry.hdr == .kept)
+        #expect(await history.optimizedData(of: entry) == shrunk)
+    }
+
+    /// "Shrink HDR images" reaches the engine's final search (#171): off, the engine only blanks
+    /// an HDR image's metadata in place, and the run ends as before #171.
+    @Test(arguments: [true, false])
+    func shrinkHDRImagesReachesTheFinalSearch(shrinkHDR: Bool) async {
+        let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
+        var blanked = Fixture.photoJPEG
+        blanked[blanked.count - 3] ^= 0xFF
+        let engine = TwoTierEngine(fast: .hdrMetadataRemoved(blanked), final: .hdrMetadataRemoved(blanked))
+
+        let outcome = await ClipboardOptimizer(
+            pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy(), shrinkHDR: shrinkHDR
+        ).run(quality: .balanced)
+
+        #expect(await engine.finalShrinkHDR == [shrinkHDR])
+        #expect(outcome == .hdrMetadataRemoved(size: Fixture.photoJPEG.count))
+        #expect(await pasteboard.writes == [blanked])
+    }
+
     @Test(arguments: [true, false], [true, false])
     func anHDRRunRecordsNothingWithHistoryOff(lost: Bool, inFastTier: Bool) async {
         let directory = FileManager.default.temporaryDirectory.appending(path: "scrunch-history-\(UUID().uuidString)")
@@ -795,7 +828,7 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
     }
 
     /// The fast tier removes a JPEG's metadata, so the copy never keeps its location while the
-    /// final search runs, or when the search finds nothing or has no time.
+    /// final search runs, or when the search finds nothing or is cancelled.
     @Test func aJPEGGetsItsMetadataRemovedInTheFastTier() async {
         var stripped = Fixture.photoJPEG
         stripped.removeLast(10)
@@ -812,19 +845,25 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         }
     }
 
-    @Test func anHDRJPEGGetsItsLocationRemovedInTheFastTierWhenNoTimeIsLeft() async {
-        let clock = TestClock()
+    /// The run is cancelled during the final search (#172): the fast tier's removal stands.
+    @Test func anHDRJPEGKeepsItsLocationRemovedInTheFastTierWhenTheRunIsCancelled() async {
         let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
         var blanked = Fixture.photoJPEG
         blanked[blanked.count - 3] ^= 0xFF
-        let engine = TwoTierEngine(fast: .hdrMetadataRemoved(blanked), final: .hdrMetadataRemoved(blanked), duringFast: {
-            clock.advance(by: .seconds(1))
+        let (searching, started) = AsyncStream.makeStream(of: Void.self)
+        let engine = TwoTierEngine(fast: .hdrMetadataRemoved(blanked), final: .hdrMetadataRemoved(blanked), beforeFinal: {
+            started.yield()
+            try? await Task.sleep(for: .seconds(60))
         })
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, clock: clock, metadata: MetadataPolicy())
-            .run(quality: .balanced)
+        let task = Task {
+            await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy())
+                .run(quality: .balanced)
+        }
+        for await _ in searching { break }
+        task.cancel()
+        let outcome = await task.value
 
-        #expect(await engine.finalInputs.isEmpty)
         #expect(await pasteboard.writes == [blanked])
         #expect(outcome == .hdrMetadataRemoved(size: Fixture.photoJPEG.count))
     }
@@ -938,7 +977,7 @@ final class HeldConversions: Engine, Sendable {
     func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome { fast }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome { final }
 
     func convert(

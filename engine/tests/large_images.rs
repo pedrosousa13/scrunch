@@ -102,6 +102,7 @@ fn under_budget(quality: Quality) -> OptimizeOptions {
         quality,
         time_budget_ms: Some(BUDGET_MS),
         metadata: Default::default(),
+        shrink_hdr: true,
     }
 }
 

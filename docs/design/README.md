@@ -13,7 +13,8 @@ The mockups are HTML approximations. When the mockups and this note differ, this
 1. **The size numbers are the hero.** The new size is the boldest thing on screen. Everything else is quieter.
 2. **Clear glass, minimal chrome.** Use native Liquid Glass and native controls. Add no borders,
    badges or decoration of our own. The one exception is the Beta badge (#80).
-3. **The user's accent color, nothing else.** Scrunch has no brand color in the UI.
+3. **One marigold tint, nothing else (#173).** Scrunch's marigold, from the app icon, takes the
+   place of the system accent. All other color is semantic.
 4. **System motion only.** Use the default SwiftUI and AppKit animations. Do not write custom
    curves, springs or durations, except the capsule times below. The working glyph's fill (#72) is
    not an animation: it is a state, redrawn when the run's elapsed time reaches the next pixel row.
@@ -48,10 +49,32 @@ Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-
 
 ## Color
 
-- Use only the system accent color and semantic colors: `Color.accentColor`, `.primary`, `.secondary`, `.tertiary`, `Color(nsColor: .separatorColor)`, `.controlBackgroundColor` and so on.
-- The mock accent is #007AFF light and #0A84FF dark. That is the macOS default blue. In the app, read the user's accent. Do not hard-code these values.
+- Use only Scrunch's tint and semantic colors: `.tint`, `.primary`, `.secondary`, `.tertiary`,
+  `Color(nsColor: .separatorColor)`, `.controlBackgroundColor` and so on. Do not use
+  `Color.accentColor` or the system selection colors: they follow the user's accent.
+- The tint is marigold, #FFC531, from the app icon's gradient (#173). It is defined once, in
+  `ScrunchTint` (ScrunchCore), and set with `.scrunchTint()` at the root of each window's content:
+  the menu panel, Settings, History, Compare, onboarding and the capsule. Views below use `.tint`.
+  Do not set it per view or hard-code its values in a view.
+- The app's accent color asset (`AccentColor`) holds the same values, for the native controls
+  `.tint` does not reach, such as checkboxes. `ScrunchTintTests` checks that the two match.
+- #FFC531 is too light for text or thin strokes on a light surface (1.6:1 on white), so each mode
+  has its own shade. Every shade meets WCAG AA for text, 4.5:1, on the window, menu glass and
+  grouped row surfaces of its mode, and on a light wash of the tint (`ScrunchTintTests`):
+
+  | Mode | Tint | Label on a tint fill |
+  |---|---|---|
+  | Light | #754C00 | white |
+  | Light, Increase Contrast | #5A3B00 | white |
+  | Dark | #FFC531 | black |
+  | Dark, Increase Contrast | #FFD466 | black |
+
+- Text on a control filled with the tint (the onboarding buttons, the menu selection) uses
+  `.labelOnTint`: white on the light shades, black on marigold. White on #FFC531 fails AA.
+- The menu bar glyph has no color: it stays a template image.
 - Warnings use the system orange (`Color.orange`) with a filled warning symbol, as in "Hotkey unavailable".
-- No brand color in the UI. The marigold-to-tangerine gradient (#FFC531 to #FF7A1A) lives only in the app icon.
+- The tint is the only brand color in the UI. The full marigold-to-tangerine gradient (#FFC531 to
+  #FF7A1A) lives only in the app icon.
 - Light and dark mode must both work. Check every screen in both.
 
 ## Type
@@ -67,7 +90,7 @@ Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-
 | Menu section header ("Recent") | 11.5 | semibold, `.secondary` |
 | Menu status line: new size | 14.5 | bold |
 | Capsule: old size / new size | 12.5 / 15 | regular / bold |
-| Capsule buttons, Recent Restore | 12.5 / 12 | medium |
+| Capsule buttons, Recent Copy | 12.5 / 12 | medium |
 | Settings pane title (toolbar) | 15 | bold |
 | Settings group header | 12 | semibold, `.secondary` |
 | Settings totals, preset size | 20 / 19 | bold |
@@ -88,6 +111,7 @@ Values come from the mock CSS. 1 CSS px = 1 pt. Use native control sizes; do not
 | Capsule button | height 28, padding 11, capsule shape |
 | Skipped capsule | height 28, padding 10 leading / 12 trailing, icon 14 |
 | HDR lost capsule | as Skipped, with Undo: height 38, padding 10 leading / 5 trailing |
+| Shrinking capsule | as Capsule, with Cancel: height 38, padding 14 leading / 5 trailing |
 | Windows | corner radius 16 (system default on macOS 26) |
 | Settings window | width 640, sidebar 178, sidebar item height 28 |
 | Settings toolbar | height 50, pane padding 22 |
@@ -105,23 +129,37 @@ Settings uses `Form` with `.formStyle(.grouped)`. That gives these groups, radii
 
 ### Menu bar menu
 
-Opens from the menu bar glyph. Items, top to bottom: Optimize Clipboard (⌃⇧C), status line, Pause Automatic Mode (switch), Restore Original (disabled when there is nothing to restore), totals status line ("12 images optimized, 48 MB saved"), Recent, History… (⌘Y), Settings… (⌘,), Quit Scrunch (⌘Q).
+Opens from the menu bar glyph. Items, top to bottom: Optimize Clipboard (⌃⇧C), status line,
+Cancel Shrinking (only during a run), Pause Automatic Mode (switch), Restore Original (disabled
+when there is nothing to restore), totals status line ("12 images optimized, 48 MB saved"),
+Recent, History… (⌘Y), Settings… (⌘,), Quit Scrunch (⌘Q).
 
 - **Open.** The status line shows the last result: "Shrunk 2.4 MB → **380 KB** (−84%)".
 - **Working (#64, #72).** While a run is in progress, automatic, from the hotkey or from files
   dropped on the icon (#103), the glyph fills from the bottom up, like a progress bar. The fill
-  follows the time since the run started against the 1 s budget (ADR-0002), not the engine's
-  progress. It stops one pixel row short of full while the run lasts past the budget. When the
-  run ends, is cancelled or skips, the glyph goes back to its idle look. It always shows, even
+  follows the time since the run started over a 1 s scale, not the engine's progress. The
+  scale is not a time limit: the full search has none (#172, ADR-0002). The fill stops one pixel
+  row short of full while the run lasts past 1 s. When the run ends, is cancelled or skips, the
+  glyph goes back to its idle look. It always shows, even
   with the result capsule off, because it is the quiet signal.
   With Reduce Motion, the glyph is half filled for the whole run. The dimmed look stays as it is.
   When the menu bar icon is hidden (#23), there is nothing to fill.
+- **Cancel Shrinking (#172).** During a run, an item right after the status line stops it. It
+  is the same action as Cancel in the Shrinking capsule. It shows only while a run is in
+  progress.
 - **Paused.** The glyph is dimmed. The status line becomes "Automatic mode paused" with "Copied images stay as they are. Press ⌃⇧C to shrink one." The switch is on. The hotkey still works.
 - **Hotkey unavailable.** Optimize Clipboard loses its shortcut. A warning row says "Hotkey ⌃⇧C unavailable" and who uses the shortcut: "Another app uses this shortcut.", "macOS uses this shortcut." or "Every app uses this shortcut." The next item is "Choose Another Hotkey…". The glyph stays normal.
 - **Clipboard access (#22).** When automatic mode needs "Always Allow", or macOS denies access, use the same warning row form, with a button to the Paste from Other Apps pane.
 - **Beta (#80).** While the version is below 1.0, a header row above Optimize Clipboard shows
   "Scrunch" in the section header style with the Beta badge after it. From 1.0 the row goes away.
-- **Recent.** The last three results. Each row: thumbnail, "2.4 MB → **380 KB**", "−84%, just now", and a Restore button. History… opens the full list.
+- **Recent.** The last three results. Each row: thumbnail, "2.4 MB → **380 KB**", "−84%, just now",
+  and a Copy button in tint text (#173). Copy puts that result's shrunk image on the clipboard
+  again, with Scrunch's marker so it is not shrunk twice: the same action as History's Copy Again.
+  VoiceOver reads it as "Copy shrunk image, <entry>". The row's right-click menu has Restore
+  Original, which puts the original back as History's Restore does; VoiceOver lists it in the
+  row's actions. History… opens the full list.
+- **Selection.** The highlighted row has an opaque tint fill with `.labelOnTint` text, in place of
+  the system menu selection colors (#173).
 
 ### Result capsule
 
@@ -132,11 +170,21 @@ capsule"). That setting does not cover Restored (#87).
 
 - **Shrinking (#64).** When a run is still going after 150 ms (the first-result budget,
   [ADR-0002](../adr/0002-performance-and-configurability.md)), a capsule drops with a system
-  `ProgressView` and "Shrinking…", the same size as Skipped. When the run ends, the same capsule
-  turns into the result, with no second drop. A run that ends within 150 ms shows only its result. A
-  cancelled run or a quiet skip takes the Shrinking capsule away. "Show result capsule" off turns it
-  off too.
-- **Shrunk.** "2.4 MB → **380 KB** −84%", then Undo and Compare. Undo puts the original back on the clipboard.
+  `ProgressView` and "Shrinking…", then Cancel (#172). It is as tall as Shrunk, so the button
+  fits. When the run ends, the same capsule turns into the result, with no second drop. A run that
+  ends within 150 ms shows only its result. A cancelled run or a quiet skip takes the Shrinking
+  capsule away. "Show result capsule" off turns it off too.
+- **Cancel (#172).** The full search has no time limit, so a large image can take minutes.
+  Cancel, in the Shrinking capsule or the menu, stops the run, and the capsule and the glyph go
+  back to idle. What is on the clipboard stays: the original, or the fast result. When the fast
+  result is on the clipboard, the run ends with it, as when the full search finds nothing
+  smaller: the capsule, Recent, History and the totals show it, and Undo works. For dropped
+  files, the file in progress is not written, and the files after it, queued drops included,
+  are not shrunk. A file whose write already started is written whole first. Files already
+  written stay written, with their backups, and the capsule shows them. A new copy still cancels
+  a run too.
+- **Shrunk.** "2.4 MB → **380 KB** −84%", then Undo and Compare. Undo puts the original back on the
+  clipboard. An HDR image that gets smaller and stays HDR (#171) shows Shrunk too, without Compare.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
 - **Copied file (#65).** A PNG or JPEG file copied in Finder is shrunk into a new copy, in a
@@ -153,13 +201,14 @@ capsule"). That setting does not cover Restored (#87).
   too large to be an image Scrunch takes). With "Shrink copied image files" off, a copied file
   shows "Skipped: copied file", as before.
 - **Several copied files (#73).** Each PNG or JPEG file is shrunk into a new copy, one after
-  another, each with its own budget. The clipboard keeps one item per file, in the same order: a
-  shrunk file's item holds its copy as above, and every other file (a PDF, a folder, an
+  another, each with its own full search. The clipboard keeps one item per file, in the same
+  order: a shrunk file's item holds its copy as above, and every other file (a PDF, a folder, an
   unsupported image, a file Scrunch cannot read) keeps its item as it was. The capsule shows the
   total: "Shrunk 3 of 5", "**3.7 MB** saved", then Undo. No Compare; each shrunk file is its own
   entry in Recent and History, and each counts in the totals. Undo puts every original file URL
   back. A file that does not get smaller, an HDR image whose metadata would be removed
-  included, keeps its item as it was and counts nowhere. When no file gets smaller, the capsule
+  included, keeps its item as it was and counts nowhere. An HDR image that gets smaller (#171)
+  is shrunk as any other file. When no file gets smaller, the capsule
   shows "Already optimal" with the files' total size (or "Skipped: HDR image" when they are HDR
   images) and the clipboard stays as it is. When no file is a PNG or a JPEG, the copy is skipped
   with the reason the files share, or "Skipped: no PNG or JPEG files" when their reasons differ.
@@ -185,7 +234,11 @@ capsule"). That setting does not cover Restored (#87).
   since Scrunch wrote it, "File changed since: original on the clipboard", or, when the backup is
   gone, "Backup is gone: original on the clipboard". When writing the file fails, a warning
   symbol and "Could not restore the file: original on the clipboard".
-- **HDR lost.** The same form as Skipped, with a warning symbol: "HDR image: metadata removed, HDR lost", then Undo. Removing the metadata also removed what makes the image HDR (#10). Undo is the same action as in Shrunk: the original, with its HDR, goes back on the clipboard (#13). The capsule is as tall as Shrunk, so the button fits. No Compare. An HDR image that keeps its HDR shows no capsule.
+- **HDR lost.** The same form as Skipped, with a warning symbol: "HDR image: metadata removed, HDR
+  lost", then Undo. Removing the metadata also removed what makes the image HDR (#10). Undo is the
+  same action as in Shrunk: the original, with its HDR, goes back on the clipboard (#13). The
+  capsule is as tall as Shrunk, so the button fits. No Compare. An HDR image that keeps its HDR at
+  the same size shows no capsule; one that gets smaller shows Shrunk (#171).
 
 When the menu bar icon is hidden (#23), the capsule shows at the top-right of the screen with the
 menu bar, just below the menu bar, where the icon would be. The "Show result capsule" setting still
@@ -250,8 +303,13 @@ focus it and use the arrow keys.
 A window that lists past results, newest first. Open it from the menu ("History…", ⌘Y) and from Settings. It extends Recent.
 
 - Each row: thumbnail, "2.4 MB → **380 KB**", "−84%", format (for example "PNG"), time. No app name, file name or path.
-- An HDR image with its metadata removed is also an entry, the same size on both sides (#13). Its row shows the sizes and, in place of the percent change, "HDR kept, metadata removed" or "HDR lost". VoiceOver reads the sizes as "2.4 megabytes, same size". Recent rows follow the same rule.
-- Row actions: Restore (original to the clipboard), Compare, Copy Again (optimized to the clipboard), Delete. An HDR entry has no Compare: both images have the same pixels, and Compare cannot show HDR.
+- An HDR image with its metadata removed is also an entry, the same size on both sides (#13). Its
+  row shows the sizes and, in place of the percent change, "HDR kept, metadata removed" or "HDR
+  lost". VoiceOver reads the sizes as "2.4 megabytes, same size". An HDR image that got smaller
+  (#171) shows the sizes and the percent change, as any entry, and "HDR kept". Recent rows follow
+  the same rules.
+- Row actions: Restore (original to the clipboard), Compare, Copy Again (optimized to the
+  clipboard), Delete. An HDR entry has no Compare: Compare cannot show HDR.
 - Restore of an entry from a copied image file puts the original file's URL back while Scrunch
   runs, so pasting into Finder makes the file; after a relaunch, or when the file is gone, its
   image (#79). The path is kept in memory only, never in History on disk.
@@ -293,8 +351,8 @@ A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped ro
   for the same screenshot, measured on the `dark@2x.png` fixture (291 KB as drawn): Lossless 181 KB,
   Balanced 71 KB, Smallest 66 KB (#29, with libimagequant since #31; Balanced at its current
   threshold of 80 since #92, see [the calibration
-  benchmark](../benchmarks/2026-11-29-balanced-calibration.md)). The selected card has an accent
-  ring and a light accent fill. Below: "How Scrunch picks the size" in plain words, the "Text in
+  benchmark](../benchmarks/2026-11-29-balanced-calibration.md)). The selected card has a tint
+  ring and a light tint fill. Below: "How Scrunch picks the size" in plain words, the "Text in
   screenshots stays sharp" switch, and Open Advanced.
 - **Formats.** "When you copy": a format popup per kind of image. "When you paste": "Give each app the best format it accepts" and the format per app.
   - Scrunch puts a promise on the clipboard for every image type, the copied type too. It makes the image when an app pastes. This has limits that the UI must not hide (#33):
@@ -303,8 +361,12 @@ A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped ro
     - Each image type that is not ready yet can make a reading app wait up to 300 ms. Scrunch starts the likely formats before it writes the clipboard, so most reads do not wait.
 - **Apps.** Per-app rules: Optimize, Skip, or another preset. Add and remove buttons. Note: "Password managers and content marked private are always skipped."
 - **Advanced.** Visual target (80), Maximum size (No limit), Remove location (on), Keep other
-  metadata (off), Keep history, Maximum stored, Check for updates (off). Technical names, such as
-  SSIMULACRA2, appear only here.
+  metadata (off), Shrink HDR images (on), Keep history, Maximum stored, Check for updates (off).
+  Technical names, such as SSIMULACRA2, appear only here.
+  - Shrink HDR images, in its own HDR section after Metadata: it is not about metadata. An HDR
+    image gets smaller and stays HDR (#171). Off, it behaves as before
+    #171: its metadata is blanked in place, at the same size, and a copied or dropped HDR file is
+    left as it is.
   - Keep history: 1 day, 7 days (default), 30 days, Until I clear it, Off. One control for History and Restore (#24).
   - Maximum stored: 100 MB, 500 MB (default), 1 GB, 5 GB. The oldest entries go first.
 - **About.** Icon, name with the Beta badge after it, version, the privacy promise in two rows,
@@ -331,9 +393,9 @@ panel, Settings > About and the onboarding welcome step. All three use one view,
 - It shows while the app version (`CFBundleShortVersionString`) is below 1.0, and goes away by
   itself from 1.0 (`Beta.isBeta(version:)` in ScrunchCore). A version that it cannot read shows no
   badge. There is no setting and no release-script step.
-- It is quiet: "Beta" in caption 2 semibold, accent text on a light accent capsule
+- It is quiet: "Beta" in caption 2 semibold, tint text on a light tint capsule
   (`.tint.quinary`), padding 6 × 1. It is not glass and not a button. It links nowhere.
-- With Increase Contrast it gets a 1 pt accent outline. It uses the user's accent color, so light
+- With Increase Contrast it gets a 1 pt tint outline. The tint has a shade for each mode, so light
   and dark mode both work.
 - In the menu and About, VoiceOver reads it with the name: "Scrunch, Beta".
 
@@ -348,7 +410,9 @@ The approved mockups came before these changes. Build from this note, not from t
 - **Settings > General.** Add "Show in menu bar" (on) and "Show in Dock" (off), with the line about how to get back (#23).
 - **Settings > Advanced.** "Keep originals for: 7 days" is replaced by "Keep history" and "Maximum stored" (#24).
 - **Onboarding finish.** Tell the user to choose "Always Allow", not "Allow" (#22).
-- **History rows** show the format; the mock's Recent rows do not. Recent stays as in the mock.
+- **History rows** show the format; the mock's Recent rows do not.
+- **Color.** The mockups use the system blue. The app uses the marigold tint instead (#173): see
+  Color. Recent rows have Copy, not Restore; Restore Original is in the row's right-click menu.
 - **Settings > Quality cards.** The mock's cards still show the old synthetic sizes. The measured sizes in the Quality section of this note win.
 
 ## Copy rules

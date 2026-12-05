@@ -6,8 +6,10 @@ public enum ClipboardOutcome: Equatable, Sendable {
     /// The clipboard holds a changed image: smaller, or the same size with metadata blanked.
     /// `before` is the size of the original copy and `after` the size at the end of the run:
     /// with two tiers (#28), the final result, never both. `historyEntry` is the id of the
-    /// History entry the run records; nil without History or with History Off.
-    case replaced(before: Int, after: Int, historyEntry: HistoryEntry.ID? = nil)
+    /// History entry the run records; nil without History or with History Off. `hdr` is `kept`
+    /// when the image is a smaller HDR image that is still HDR (#171): no Compare, which cannot
+    /// show HDR.
+    case replaced(before: Int, after: Int, historyEntry: HistoryEntry.ID? = nil, hdr: HistoryEntry.HDR? = nil)
     /// Several copied files (#73): `shrunk` of the `files` copied got smaller and went on the
     /// clipboard as new copies, each recorded in History on its own. `before` and `after` add
     /// up the sizes of those files only.
@@ -24,7 +26,9 @@ public enum ClipboardOutcome: Equatable, Sendable {
     case noImage
     /// Automatic mode left the clipboard alone because of the clipboard policy.
     case skipped(SkipReason)
-    /// The run was cancelled (automatic mode was paused); the pasteboard is untouched.
+    /// The run was cancelled: automatic mode was paused, or the user chose Cancel (#172). The
+    /// pasteboard is untouched. Only the user's Cancel is reported: a run that pausing stops
+    /// writes nothing more and reports nothing.
     case cancelled
     /// The clipboard changed while the engine was running; the new contents are kept.
     case clipboardChanged
@@ -38,9 +42,15 @@ extension ClipboardOutcome {
     /// The History entry the run records; nil when it records none.
     public var historyEntry: HistoryEntry.ID? {
         switch self {
-        case let .replaced(_, _, entry), let .hdrMetadataRemoved(_, entry), let .hdrFlattened(_, entry): entry
+        case let .replaced(_, _, entry, _), let .hdrMetadataRemoved(_, entry), let .hdrFlattened(_, entry): entry
         default: nil
         }
+    }
+
+    /// Whether the run's capsule offers Compare (#51): a shrink History records. Not a smaller HDR
+    /// image (#171): Compare shows decoded pixels, which do not show the HDR.
+    public var offersCompare: Bool {
+        if case .replaced(_, _, _?, hdr: nil) = self { true } else { false }
     }
 }
 
@@ -53,6 +63,7 @@ public struct ClipboardOptimizer: Sendable {
     private let clock: RunClock
     private let original: OriginalKeeper?
     private let metadata: MetadataPolicy
+    private let shrinkHDR: Bool
     private let history: HistoryStore?
     private let copies: ShrunkCopyStore?
 
@@ -64,7 +75,7 @@ public struct ClipboardOptimizer: Sendable {
     ///     sandboxed decoder helper.
     ///   - pasteContext: when set, every format is promised instead of written, made for
     ///     the app that pastes them (`PromisedFormats`).
-    ///   - clock: times the run's budget and the checks for a new copy.
+    ///   - clock: times the checks for a new copy.
     ///   - original: when set, keeps the original of each image this run shrinks, for Restore Original.
     ///   - metadata: what every image this run writes keeps of the original's metadata, the
     ///     promised formats included.
@@ -74,10 +85,12 @@ public struct ClipboardOptimizer: Sendable {
     ///   - copies: when set, "Shrink copied image files" is on (#65): a copied PNG or JPEG file
     ///     is shrunk into a new copy here, and the clipboard gets that copy. The original file is
     ///     only read.
+    ///   - shrinkHDR: "Shrink HDR images" (#171). Off, an HDR image only has its metadata
+    ///     blanked in place, as before #171.
     public init(
         pasteboard: any Pasteboard, engine: any Engine, pasteContext: PasteContext? = nil,
         clock: some Clock<Duration> = ContinuousClock(), original: OriginalKeeper? = nil,
-        metadata: MetadataPolicy, history: HistoryStore? = nil, copies: ShrunkCopyStore? = nil
+        metadata: MetadataPolicy, history: HistoryStore? = nil, copies: ShrunkCopyStore? = nil, shrinkHDR: Bool
     ) {
         self.pasteboard = pasteboard
         self.engine = engine
@@ -87,6 +100,7 @@ public struct ClipboardOptimizer: Sendable {
         self.metadata = metadata
         self.history = history
         self.copies = copies
+        self.shrinkHDR = shrinkHDR
     }
 
     /// Automatic mode: optimizes only when `ClipboardPolicy` allows it, with the source app's
@@ -103,8 +117,8 @@ public struct ClipboardOptimizer: Sendable {
 
     /// Optimizes the image on the pasteboard in two tiers (#28). First a fast lossless result
     /// goes on the clipboard, when one is smaller or has metadata removed. Then the full search for `quality` runs on the
-    /// original with what is left of `DecoderHelper.optimizerBudget` since the run started, and
-    /// its result replaces the fast one only when it is smaller. A new copy cancels the search.
+    /// original to its end, with no time limit (#172), and its result replaces the fast one only
+    /// when it is smaller. A new copy cancels the search.
     /// The outcome counts the run once, from the original to what the clipboard holds at the
     /// end. When the calling task is cancelled, nothing more is written.
     /// With "Shrink copied image files" on, copied files take the same path as in automatic
@@ -147,14 +161,13 @@ public struct ClipboardOptimizer: Sendable {
 
     /// - Parameter expected: the change count the policy checked; a newer copy is left alone.
     private func run(quality: QualityPreset, ifChangeCountIs expected: Int?) async -> ClipboardOutcome {
-        let start = clock.elapsed()
         guard let image = await pasteboard.readImage() else { return .noImage }
         if let expected, image.changeCount != expected { return .clipboardChanged }
-        return await optimize(image, into: .clipboardImage, quality: quality, start: start)
+        return await optimize(image, into: .clipboardImage, quality: quality)
     }
 
     /// The copied files, one item each: shrinks each PNG or JPEG into a new copy, one after
-    /// another, each as `run` shrinks an image, with its own budget (#65, #73). Every other file
+    /// another, each as `run` shrinks an image (#65, #73). Every other file
     /// stays on the clipboard as it is, in its place. A new copy stops the run.
     private func runFiles(quality: QualityPreset, items: Int, ifChangeCountIs expected: Int) async -> ClipboardOutcome {
         guard let copies else { return .skipped(.fileURL) }
@@ -162,11 +175,11 @@ public struct ClipboardOptimizer: Sendable {
         guard changeCount == expected else { return .clipboardChanged }
         guard !urls.isEmpty, urls.count == items else { return .skipped(.fileNotAvailable) }
         let run = FileRun(files: urls, store: copies, changeCount: changeCount)
-        return await CopiedFile.shrinkEach(urls, clock: clock) {
+        return await CopiedFile.shrinkEach(urls) {
             await pasteboard.changeCount != run.changeCount ? .clipboardChanged : nil
-        } shrink: { index, data, type, start in
+        } shrink: { index, data, type in
             let image = ClipboardImage(data: data, type: type, changeCount: run.changeCount)
-            return await optimize(image, into: .copy(at: index, of: run), quality: quality, start: start)
+            return await optimize(image, into: .copy(at: index, of: run), quality: quality)
         }
     }
 
@@ -174,7 +187,7 @@ public struct ClipboardOptimizer: Sendable {
     static func total(_ outcomes: [ClipboardOutcome], of files: Int) -> ClipboardOutcome {
         // Only a smaller copy is written over several files (`optimize`'s `onlySmaller`).
         let written = outcomes.compactMap { outcome -> (before: Int, after: Int)? in
-            if case let .replaced(before, after, _) = outcome { return (before, after) }
+            if case let .replaced(before, after, _, _) = outcome { return (before, after) }
             return nil
         }
         if !written.isEmpty {
@@ -195,9 +208,7 @@ public struct ClipboardOptimizer: Sendable {
         return .unchanged(size: unchanged.map(\.size).reduce(0, +), reason: reason)
     }
 
-    private func optimize(
-        _ image: ClipboardImage, into target: Target, quality: QualityPreset, start: Duration
-    ) async -> ClipboardOutcome {
+    private func optimize(_ image: ClipboardImage, into target: Target, quality: QualityPreset) async -> ClipboardOutcome {
         let input = image.data
         // Over several copied files, a file that does not get smaller is not shrunk: it keeps
         // its original item, so an HDR result or a same-size result is not written (#73).
@@ -218,13 +229,13 @@ public struct ClipboardOptimizer: Sendable {
             )
         }
         /// The run ends with `written` on the clipboard: records it in History, without waiting
-        /// for the disk.
-        func replaced(by written: Data) -> ClipboardOutcome {
+        /// for the disk. `hdr` is `kept` for a smaller HDR image that is still HDR (#171).
+        func replaced(by written: Data, hdr: HistoryEntry.HDR? = nil) -> ClipboardOutcome {
             let entry = history?.recordLater(
                 original: input, originalType: image.type, optimized: written, optimizedType: image.type, preset: quality,
-                originalFile: originalFile
+                hdr: hdr, originalFile: originalFile
             )
-            return .replaced(before: input.count, after: written.count, historyEntry: entry)
+            return .replaced(before: input.count, after: written.count, historyEntry: entry, hdr: hdr)
         }
         /// The run ends with the HDR image `blanked` on the clipboard, the same size as the
         /// original: records it in History with what happened to its HDR.
@@ -297,7 +308,7 @@ public struct ClipboardOptimizer: Sendable {
 
         // Tier 1: what the clipboard holds after it, and the change count to write over. A JPEG
         // has no fast lossless step, but when the policy removes metadata the fast step removes
-        // it, so the copy does not keep it if the final search fails or has no time. A failed
+        // it, so the copy does not keep it if the final search fails or is cancelled. A failed
         // fast step leaves the final search to try.
         var current = (size: input.count, changeCount: image.changeCount)
         // What the run ends with when tier 1's write is the last; evaluated only then, so History
@@ -306,7 +317,8 @@ public struct ClipboardOptimizer: Sendable {
         if ShrinkTiers.runsFast(image.type, metadata: metadata) {
             switch await ShrinkTiers.outcome(of: { () async throws(EngineFailure) in try await engine.optimizeFast(input, metadata: metadata) }) {
             case .cancelled: return .cancelled
-            case .failed, .unchanged: break
+            // `optimizeFast` only blanks an HDR image's metadata: it never shrinks one.
+            case .failed, .unchanged, .hdrShrunk: break
             case .hdrMetadataRemoved where onlySmaller, .hdrFlattened where onlySmaller: break
             case let .changed(fast, _) where onlySmaller && fast.count >= input.count: break
             case let .changed(fast, transparent):
@@ -326,15 +338,12 @@ public struct ClipboardOptimizer: Sendable {
             }
         }
 
-        // Tier 2: the full search, on the original, with the time left since the run started.
-        // Its result replaces tier 1's only when it is smaller; when tier 1 wrote nothing, any
-        // changed image goes on the clipboard, even at the same size (metadata blanked
-        // where it is). A new copy cancels the search.
-        guard let left = ShrinkTiers.budgetLeft(since: start, clock: clock) else {
-            return firstWrite?() ?? .unchanged(size: input.count, reason: .outOfTime)
-        }
+        // Tier 2: the full search, on the original, to its end (#172). Its result replaces tier
+        // 1's only when it is smaller; when tier 1 wrote nothing, any changed image goes on the
+        // clipboard, even at the same size (metadata blanked where it is). A new copy or a
+        // cancelled run cancels the search; what tier 1 wrote stays.
         let final = await cancellingOnNewCopy(since: current.changeCount) { () async throws(EngineFailure) in
-            try await engine.optimize(input, quality: quality, metadata: metadata, budget: left)
+            try await engine.optimize(input, quality: quality, metadata: metadata, budget: nil, shrinkHDR: shrinkHDR)
         }
         switch final {
         case let .changed(optimized, transparent)? where (firstWrite == nil || optimized.count < current.size)
@@ -343,6 +352,10 @@ public struct ClipboardOptimizer: Sendable {
                 return firstWrite?() ?? notWritten()
             }
             return replaced(by: optimized)
+        // Smaller than the original, so written over several files too (#171).
+        case let .hdrShrunk(optimized)? where firstWrite == nil || optimized.count < current.size:
+            guard await write(optimized, over: current.changeCount) != nil else { return firstWrite?() ?? notWritten() }
+            return replaced(by: optimized, hdr: .kept)
         case let .hdrMetadataRemoved(blanked)? where firstWrite == nil && !onlySmaller:
             guard await write(blanked, over: current.changeCount) != nil else { return notWritten() }
             return hdr(blanked, .kept)
@@ -363,7 +376,7 @@ public struct ClipboardOptimizer: Sendable {
         case .hdrMetadataRemoved where onlySmaller, .hdrFlattened where onlySmaller:
             return .unchanged(size: input.count, reason: .hdr)
         // Written above: with no tier 1 write, every changed image goes on the clipboard.
-        case .changed, .hdrMetadataRemoved, .hdrFlattened: return .clipboardChanged
+        case .changed, .hdrMetadataRemoved, .hdrShrunk, .hdrFlattened: return .clipboardChanged
         }
     }
 
@@ -390,13 +403,9 @@ public struct ClipboardOptimizer: Sendable {
 
 /// The parts of a `Clock` a run uses, so any clock can be injected.
 struct RunClock: Sendable {
-    /// Time since the clock was injected.
-    let elapsed: @Sendable () -> Duration
     let sleep: @Sendable (Duration) async throws -> Void
 
     init<C: Clock<Duration>>(_ clock: C) {
-        let origin = clock.now
-        elapsed = { origin.duration(to: clock.now) }
         sleep = { try await clock.sleep(for: $0) }
     }
 }
@@ -405,6 +414,7 @@ struct RunClock: Sendable {
 enum RequestOutcome {
     case changed(Data, transparent: Bool)
     case hdrMetadataRemoved(Data)
+    case hdrShrunk(Data)
     case hdrFlattened(Data)
     case unchanged(UnchangedReason)
     case failed(String)
@@ -412,21 +422,13 @@ enum RequestOutcome {
 }
 
 /// The two tiers of a shrink (#28), for the clipboard, copied files and dropped files (#103):
-/// a fast lossless result first, then the full search with what is left of
-/// `DecoderHelper.optimizerBudget`. Each caller decides what it writes, and when.
+/// a fast lossless result first, then the full search, with no time limit (#172). Each caller
+/// decides what it writes, and when.
 enum ShrinkTiers {
     /// Whether the fast tier runs. A JPEG has no fast lossless step, but when the policy removes
     /// metadata the fast step removes it.
     static func runsFast(_ type: ImageType, metadata: MetadataPolicy) -> Bool {
         type == .png || !metadata.keepsEverything
-    }
-
-    /// The full search's budget: what is left of `DecoderHelper.optimizerBudget` since `start`.
-    /// Nil when no time is left: the helper takes whole milliseconds, so less than 1 ms left is
-    /// no time left.
-    static func budgetLeft(since start: Duration, clock: RunClock) -> Duration? {
-        let left = DecoderHelper.optimizerBudget - (clock.elapsed() - start)
-        return left >= .milliseconds(1) ? left : nil
     }
 
     static func outcome(of request: () async throws(EngineFailure) -> OptimizeOutcome) async -> RequestOutcome {
@@ -442,6 +444,7 @@ enum ShrinkTiers {
         case let .success(.unchanged(reason)): return .unchanged(reason)
         case let .success(.changed(data, transparent)): return .changed(data, transparent: transparent)
         case let .success(.hdrMetadataRemoved(data)): return .hdrMetadataRemoved(data)
+        case let .success(.hdrShrunk(data)): return .hdrShrunk(data)
         case let .success(.hdrFlattened(data)): return .hdrFlattened(data)
         }
     }

@@ -162,6 +162,67 @@ import Testing
         }
     }
 
+    /// An HDR image that gets smaller and stays HDR (#171) is shrunk as any other file among
+    /// several: a copy on the clipboard, in the total, and its own History entry, HDR kept.
+    @Test func anHDRFileThatGetsSmallerAmongSeveralIsShrunk() async throws {
+        try await withTemporaryFolder { folder in
+            let files = [
+                try write(Fixture.compressible, named: "a.png", in: folder),
+                try write(Fixture.photoJPEG, named: "hdr.jpg", in: folder),
+            ]
+            let pasteboard = FakePasteboard(files: files)
+            let blanked = Data(repeating: 7, count: Fixture.photoJPEG.count)
+            let shrunk = Fixture.photoJPEG.prefix(Fixture.photoJPEG.count / 2)
+            let engine = HDRFileEngine(hdr: Fixture.photoJPEG, answer: .hdrShrunk(shrunk), fast: .hdrMetadataRemoved(blanked))
+            let directory = FileManager.default.temporaryDirectory.appending(path: "scrunch-history-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let history = HistoryStore(directory: directory, limits: HistoryLimits(retention: .sevenDays, maximumSize: 500_000_000))
+            let optimizer = ClipboardOptimizer(
+                pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy(), history: history,
+                copies: ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            )
+
+            let outcome = await automatic(optimizer)
+            await history.finishWrites()
+
+            let onClipboard = await pasteboard.files
+            let shrunkA = try Data(contentsOf: onClipboard[0])
+            #expect(try Data(contentsOf: onClipboard[1]) == shrunk)
+            #expect(outcome == .filesReplaced(
+                shrunk: 2, files: 2, before: Fixture.compressible.count + Fixture.photoJPEG.count, after: shrunkA.count + shrunk.count
+            ))
+            let entries = await history.pruneAndList()
+            #expect(Set(entries.map(\.originalSize)) == [Fixture.compressible.count, Fixture.photoJPEG.count])
+            #expect(entries.first { $0.originalSize == Fixture.photoJPEG.count }?.hdr == .kept)
+            #expect(entries.first { $0.originalSize == Fixture.photoJPEG.count }?.optimizedSize == shrunk.count)
+        }
+    }
+
+    /// With "Shrink HDR images" off (#171), an HDR file that would get smaller keeps its item,
+    /// as every HDR file did before #171.
+    @Test func withShrinkHDRImagesOffAnHDRFileThatWouldGetSmallerIsLeftAsItIs() async throws {
+        try await withTemporaryFolder { folder in
+            let files = [
+                try write(Fixture.photoJPEG, named: "a.jpg", in: folder),
+                try write(Fixture.photoJPEG, named: "b.jpg", in: folder),
+            ]
+            let pasteboard = FakePasteboard(files: files)
+            let blanked = Data(repeating: 7, count: Fixture.photoJPEG.count)
+            let shrunk = Fixture.photoJPEG.prefix(Fixture.photoJPEG.count / 2)
+            let engine = HDRFileEngine(hdr: Fixture.photoJPEG, answer: .hdrShrunk(shrunk), fast: .hdrMetadataRemoved(blanked))
+            let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+
+            let outcome = await automatic(ClipboardOptimizer(
+                pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy(), copies: copies,
+                shrinkHDR: false
+            ))
+
+            #expect(outcome == .unchanged(size: 2 * Fixture.photoJPEG.count, reason: .hdr))
+            #expect(await pasteboard.writeCount == 0)
+            #expect(!copies.hasCopies)
+        }
+    }
+
     @Test func whenEveryFileIsHDRTheClipboardIsLeftAsItIs() async throws {
         try await withTemporaryFolder { folder in
             let files = [
@@ -328,7 +389,9 @@ import Testing
         }
     }
 
-    @Test func eachFileGetsItsOwnBudget() async throws {
+    /// Each file gets its own full search, with no time limit (#172), however long the files
+    /// before it took.
+    @Test func eachFileGetsItsOwnFullSearch() async throws {
         try await withTemporaryFolder { folder in
             let files = [
                 try write(Fixture.compressible, named: "a.png", in: folder),
@@ -337,7 +400,7 @@ import Testing
             let clock = TestClock()
             let engine = TwoTierEngine(
                 fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false),
-                duringFast: { clock.advance(by: .milliseconds(400)) }
+                duringFast: { clock.advance(by: .seconds(2)) }
             )
             let optimizer = ClipboardOptimizer(
                 pasteboard: FakePasteboard(files: files), engine: engine, clock: clock, metadata: MetadataPolicy(),
@@ -346,7 +409,7 @@ import Testing
 
             let outcome = await automatic(optimizer)
 
-            #expect(await engine.finalBudgets == [.milliseconds(600), .milliseconds(600)])
+            #expect(await engine.finalBudgets == [nil, nil])
             #expect(outcome == .filesReplaced(shrunk: 2, files: 2, before: 2 * Fixture.compressible.count, after: 60))
         }
     }
@@ -585,20 +648,25 @@ import Testing
     }
 }
 
-/// Answers the fast tier and the full search for `hdr` with `answer`, the same size as the
-/// original; shrinks every other image as the real engine does.
+/// Answers the fast tier and the full search for `hdr` with `answer`, or the fast tier with
+/// `fast` when set; shrinks every other image as the real engine does.
 struct HDRFileEngine: Engine {
     let hdr: Data
     let answer: OptimizeOutcome
+    var fast: OptimizeOutcome?
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
-        image == hdr ? answer : try await LocalEngine().optimize(image, quality: quality, metadata: metadata, budget: budget)
+        // Off, the engine blanks an HDR image in place, as its fast tier does (#171).
+        guard image == hdr else {
+            return try await LocalEngine().optimize(image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR)
+        }
+        return shrinkHDR ? answer : fast ?? answer
     }
 
     func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
-        image == hdr ? answer : try await LocalEngine().optimizeFast(image, metadata: metadata)
+        image == hdr ? fast ?? answer : try await LocalEngine().optimizeFast(image, metadata: metadata)
     }
 
     func convert(

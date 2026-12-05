@@ -15,6 +15,7 @@ import Synchronization
 /// menu bar (#75). The app's next request relaunches it.
 public final class DecoderService: NSObject, DecoderXPC, Sendable {
     private let watchdog: Duration
+    private let searchWatchdog: Duration
     private let budgetLimit: Duration
     private let onOverrun: @Sendable () -> Void
     private let search: Search
@@ -28,20 +29,25 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     /// - Parameters:
     ///   - watchdog: how long a request may run before the helper exits.
-    ///   - budgetLimit: the most budget an `optimize` request gets, whatever it asks for; the
-    ///     watchdog allows for no more. Tests raise both so a search outlasts any delay.
+    ///   - searchWatchdog: the same for an `optimize` request with no budget (#172): a hang
+    ///     guard, far past the longest valid search.
+    ///   - budgetLimit: the most budget an `optimize` request with a budget gets, whatever it
+    ///     asks for; the watchdog allows for no more. Tests raise both so a search outlasts any
+    ///     delay.
     ///   - onOverrun: called when a request runs past `watchdog`; exits the helper.
     ///   - search: the engine's search. Tests replace it to hold a search in the engine.
     ///   - onIdle: called on `exitIfIdle` when no request is in flight; the helper's exits.
     ///     The default does nothing, so a service in a test never exits the test process.
     public init(
         watchdog: Duration = DecoderHelper.watchdogTimeout,
+        searchWatchdog: Duration = DecoderHelper.searchWatchdogTimeout,
         budgetLimit: Duration = DecoderHelper.optimizerBudget,
         onOverrun: @escaping @Sendable () -> Void = { _exit(EXIT_FAILURE) },
         search: @escaping Search = { try optimizeCancellable(input: $0, options: $1, cancellation: $2) },
         onIdle: @escaping @Sendable () -> Void = {}
     ) {
         self.watchdog = watchdog
+        self.searchWatchdog = searchWatchdog
         self.budgetLimit = budgetLimit
         self.onOverrun = onOverrun
         self.search = search
@@ -57,7 +63,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     public func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         guard let preset = QualityPreset(rawValue: quality) else {
             return reply(nil, false, nil, "unknown quality preset \(quality)")
@@ -67,18 +73,20 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         // watchdog starts: their own watchdogs bound the wait (#11, #42).
         guard let (cancellation, waited) = searches.start(id, reply) else { return reply.outOfTime() }
         defer { searches.end(id) }
-        // The app's timeout runs from when it sent the request, so any wait comes off the
+        // The app's timeout runs from when it sent the request, so any wait comes off a
         // budget, and the request still ends within the budget plus the last step. With nothing
         // left the engine searches nothing, but still removes the metadata the policy removes.
         let waitedMilliseconds = Int(waited / .milliseconds(1))
-        watched {
+        // With no budget the full search runs to its end (#172), under the search's hang guard.
+        let unlimited = budgetMilliseconds == DecoderHelper.noBudget
+        watched(for: unlimited ? searchWatchdog : watchdog) {
             do {
                 // Never more than the watchdog allows for.
                 let most = Int(budgetLimit / .milliseconds(1))
-                let budget = UInt64(max(min(budgetMilliseconds, most) - waitedMilliseconds, 0))
+                let budget = unlimited ? nil : UInt64(max(min(budgetMilliseconds, most) - waitedMilliseconds, 0))
                 let options = OptimizeOptions(
                     quality: preset.engineQuality, timeBudgetMs: budget,
-                    metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
+                    metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata), shrinkHdr: shrinkHDR
                 )
                 Self.reply(try search(image, options, cancellation), reply.send)
             } catch {
@@ -113,12 +121,12 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     /// Replies with the changed image and whether it has transparent pixels, or with why the
-    /// image stays as it is (and `false`, as on errors: no image goes out). An HDR JPEG whose
-    /// metadata was blanked comes with both: the image and the `hdr` or `hdrFlattened` reason.
+    /// image stays as it is (and `false`, as on errors: no image goes out). A changed HDR JPEG
+    /// comes with both: the image and the `hdr`, `hdrShrunk` or `hdrFlattened` reason.
     private static func reply(_ result: OptimizeResult, _ reply: @Sendable (Data?, Bool, String?, String?) -> Void) {
         let reason = ScrunchDecoderProtocol.UnchangedReason(result.report.unchangedReason)
         if result.report.changed {
-            reply(result.bytes, result.transparent, [.hdr, .hdrFlattened].contains(reason) ? reason.rawValue : nil, nil)
+            reply(result.bytes, result.transparent, [.hdr, .hdrShrunk, .hdrFlattened].contains(reason) ? reason.rawValue : nil, nil)
         } else {
             reply(nil, false, reason.rawValue, nil)
         }
@@ -200,11 +208,12 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     #endif
 
     /// Runs `work` on the calling thread, calling `onOverrun` if it is still running after
-    /// `watchdog`. Every request runs here, so this also counts the requests in flight.
-    private func watched(_ work: () -> Void) {
+    /// `limit`, `watchdog` unless given. Every request runs here, so this also counts the
+    /// requests in flight.
+    private func watched(for limit: Duration? = nil, _ work: () -> Void) {
         requests.run {
             let overrun = DispatchWorkItem(block: onOverrun)
-            let deadline = DispatchTime.now() + .nanoseconds(Int(watchdog / .nanoseconds(1)))
+            let deadline = DispatchTime.now() + .nanoseconds(Int((limit ?? watchdog) / .nanoseconds(1)))
             DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: deadline, execute: overrun)
             work()
             overrun.cancel()
@@ -358,6 +367,7 @@ extension ScrunchDecoderProtocol.UnchangedReason {
         case .outOfTime: self = .outOfTime
         case .encodeFailed: self = .encodeFailed
         case .hdr: self = .hdr
+        case .hdrShrunk: self = .hdrShrunk
         case .hdrFlattened: self = .hdrFlattened
         case .alreadyOptimal, nil: self = .alreadyOptimal
         }
