@@ -299,4 +299,23 @@ import Testing
             #expect(Settings(defaults: defaults).historyMaximumSize == .megabytes500)
         }
     }
+
+    @Test func shrunkFilesAreSavedInPlaceByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).destination == .inPlace)
+        }
+    }
+
+    @Test func theChosenOutputFolderIsRemembered() {
+        withPrivateDefaults { defaults in
+            let bookmark = Data([1, 2, 3])
+            Settings(defaults: defaults).destination = .folder(bookmark: bookmark)
+
+            #expect(Settings(defaults: defaults).destination == .folder(bookmark: bookmark))
+
+            Settings(defaults: defaults).destination = .inPlace
+
+            #expect(Settings(defaults: defaults).destination == .inPlace)
+        }
+    }
 }
