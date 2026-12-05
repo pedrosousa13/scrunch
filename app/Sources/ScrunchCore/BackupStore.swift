@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Synchronization
 
@@ -97,16 +98,19 @@ public final class BackupStore: Sendable {
     /// #103, #108 and #109 call to write over a user file. `write` gets `file` and runs only once
     /// the backup is on disk; it must write over the file in place, keeping the file (same
     /// inode). A file replaced by a new one, as an atomic write does, is a different file: its
-    /// bookmark goes stale, and Restore treats it as gone (`RestoreResult.fileGone`).
+    /// bookmark goes stale, and Restore treats it as gone (`RestoreResult.fileGone`). With
+    /// `keepFileAttributes` ("Keep file dates and tags", #110), the file keeps its Finder **Tags**
+    /// and dates.
     ///
     /// Throws `Failure` when the backup cannot be saved, and `write` does not run. When `write`
     /// throws, puts the original back in the file in place, deletes the backup, and rethrows; when
     /// the original cannot be put back, the backup stays. The returned backup is pending until
     /// History claims it.
     @discardableResult
-    public func backUp(_ file: URL, thenWrite write: (URL) throws -> Void) throws -> ID {
+    public func backUp(_ file: URL, keepFileAttributes: Bool, thenWrite write: (URL) throws -> Void) throws -> ID {
         let id = try save(file)
         try access.withAccess(to: file) {
+            let attributes = keepFileAttributes ? FileAttributes.capture(file) : nil
             do {
                 try write(file)
             } catch {
@@ -115,8 +119,11 @@ public final class BackupStore: Sendable {
                 if let original = try? Data(contentsOf: originalFile(id)), (try? access.write(original, into: file)) != nil {
                     delete(id)
                 }
+                attributes?.apply(to: file)
                 throw error
             }
+            // Before the fingerprint, so Restore finds the file as Scrunch left it.
+            attributes?.apply(to: file)
             if let fingerprint = Self.fingerprint(of: file) { try? fingerprint.write(to: fingerprintFile(id)) }
         }
         return id
@@ -159,8 +166,10 @@ public final class BackupStore: Sendable {
     }
 
     /// Writes the backup's original bytes back into its file, keeping the file (same inode), when
-    /// the file is still as Scrunch left it (`backUp`).
-    public func restore(_ id: ID) -> RestoreResult {
+    /// the file is still as Scrunch left it (`backUp`). With `keepFileAttributes` ("Keep file
+    /// dates and tags", #110), the file keeps its Finder **Tags** and dates, and gets the
+    /// original's modification date back.
+    public func restore(_ id: ID, keepFileAttributes: Bool) -> RestoreResult {
         guard let original = try? Data(contentsOf: originalFile(id)) else { return .backupMissing }
         guard let bookmark = try? Data(contentsOf: bookmarkFile(id)), let file = access.resolve(bookmark) else {
             return .fileGone(original: original)
@@ -170,11 +179,19 @@ public final class BackupStore: Sendable {
             guard FileManager.default.isWritableFile(atPath: file.path(percentEncoded: false)) else {
                 return .fileGone(original: original)
             }
-            guard let written = try? Data(contentsOf: fingerprintFile(id)), Self.fingerprint(of: file) == written else {
+            guard let written = try? Data(contentsOf: fingerprintFile(id)), Self.matches(file, fingerprint: written) else {
                 return .fileChanged(original: original)
+            }
+            // The file's tags and dates, with the original's modification date, which the
+            // backup's clone kept (#110).
+            var attributes: FileAttributes?
+            if keepFileAttributes {
+                attributes = FileAttributes.capture(file)
+                if let saved = FileAttributes.capture(originalFile(id))?.modificationDate { attributes?.modificationDate = saved }
             }
             do {
                 try access.write(original, into: file)
+                attributes?.apply(to: file)
                 return .restored
             } catch {
                 return .writeFailed(original: original)
@@ -211,11 +228,30 @@ public final class BackupStore: Sendable {
     private func bookmarkFile(_ id: ID) -> URL { folder(id).appending(path: "bookmark") }
     private func fingerprintFile(_ id: ID) -> URL { folder(id).appending(path: "fingerprint") }
 
-    /// The file's size and modification date, to the nanosecond; nil when it cannot be read.
+    /// The file's size, its modification date to the nanosecond, and a SHA-256 hash of its bytes;
+    /// nil when it cannot be read. The hash finds an edit that keeps the size and the modification
+    /// date, as "Keep file dates and tags" does (#110): with it on, the date Scrunch leaves is the
+    /// user's own.
     private static func fingerprint(of file: URL) -> Data? {
+        guard let stamp = sizeAndDate(of: file),
+              let bytes = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
+        let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        return Data("\(stamp) \(hash)".utf8)
+    }
+
+    /// The fingerprint before #110: the size and the modification date only.
+    private static func sizeAndDate(of file: URL) -> String? {
         var info = stat()
         guard stat(file.path(percentEncoded: false), &info) == 0 else { return nil }
         let date = info.st_mtimespec
-        return Data("\(info.st_size) \(date.tv_sec) \(date.tv_nsec)".utf8)
+        return "\(info.st_size) \(date.tv_sec) \(date.tv_nsec)"
+    }
+
+    /// Whether `file` is as `fingerprint` recorded it. A backup made before #110 recorded only the
+    /// size and the modification date, and is checked on those.
+    private static func matches(_ file: URL, fingerprint: Data) -> Bool {
+        let recorded = String(decoding: fingerprint, as: UTF8.self)
+        if recorded.split(separator: " ").count == 3 { return sizeAndDate(of: file) == recorded }
+        return Self.fingerprint(of: file) == fingerprint
     }
 }

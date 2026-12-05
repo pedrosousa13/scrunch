@@ -8,7 +8,7 @@ Scrunch makes images on the clipboard smaller, keeping how they look and removin
 
 **Metadata**:
 Data in an image file that is not its pixels or its **Color profile**, such as EXIF, XMP, IPTC, comments and content credentials.
-_Avoid_: Tags, properties
+_Avoid_: Tags (those are Finder **Tags**), properties
 
 **Location**:
 The **Metadata** that tells where an image was made: GPS data, in EXIF, XMP or any other block.
@@ -57,7 +57,15 @@ _Avoid_: Source file, input file
 
 **Backup**:
 The original bytes of a **User file**, saved in the app's container before Scrunch writes over the
-file, with a bookmark to the file and its size and modification date as Scrunch left it. Restore
-writes the original back into the file only while the file is unchanged; otherwise it puts the
-original on the clipboard as a new file. A backup goes with its History entry.
+file, with a bookmark to the file and its size, modification date and a hash of its bytes as
+Scrunch left it (#110). Restore writes the original back into the file only while the file is
+unchanged; otherwise it puts the original on the clipboard as a new file. A backup goes with its
+History entry.
 _Avoid_: Undo copy, snapshot
+
+**Tags**:
+The Finder labels of a file, such as Red or Work: file system attributes, not **Metadata**, and
+not in the image's bytes. With "Keep file dates and tags" on, a **User file** Scrunch writes keeps
+its Tags, its created and modified dates and its Date Added (#110); the **Metadata policy** does
+not decide them. Image keywords in EXIF, XMP or IPTC are **Metadata**, not Tags.
+_Avoid_: Labels, keywords, file metadata
