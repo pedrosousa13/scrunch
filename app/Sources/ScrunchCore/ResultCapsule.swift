@@ -165,7 +165,7 @@ public enum ResultCapsule: Equatable, Sendable {
     /// Compare in the Shrunk capsule (#51): the History entry it opens, or nil for no Compare.
     /// Waits for the run's write; nil when its entry is not in `history`.
     public static func compare(_ outcome: ClipboardOutcome, in history: HistoryStore) async -> HistoryEntry.ID? {
-        guard case .shrunk = ResultCapsule(outcome), let run = outcome.historyEntry else { return nil }
+        guard case .shrunk = ResultCapsule(outcome), outcome.offersCompare, let run = outcome.historyEntry else { return nil }
         return await history.entry(run)?.id
     }
 

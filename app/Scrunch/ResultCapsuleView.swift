@@ -105,7 +105,7 @@ final class ResultCapsulePresenter {
     /// Shows Compare once the run's entry is in History, and hides it when the entry goes. Called
     /// on show and after each History change while the capsule shows.
     func checkCompare() {
-        guard state.isShown, let outcome = state.outcome, outcome.historyEntry != nil else { return }
+        guard state.isShown, let outcome = state.outcome, outcome.offersCompare else { return }
         Task { [weak self, compareEntry] in
             let id = await compareEntry(outcome)
             guard let self, state.outcome == outcome, state.compareEntryID != id else { return }
@@ -240,7 +240,7 @@ private struct ResultCapsuleView: View {
                         .accessibilityFocused($focused, equals: .undo)
                     // For a run History records, Compare's room is kept from the start and the
                     // button shows there once its entry is found, so Undo never moves.
-                    if state.outcome?.historyEntry != nil {
+                    if state.outcome?.offersCompare == true {
                         let id = state.compareEntryID
                         CapsuleButton(title: "Compare") {
                             guard let id else { return }

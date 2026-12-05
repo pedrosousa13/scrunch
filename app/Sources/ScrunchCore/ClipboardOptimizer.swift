@@ -44,6 +44,12 @@ extension ClipboardOutcome {
         default: nil
         }
     }
+
+    /// Whether the run's capsule offers Compare (#51): a shrink History records. Not a smaller HDR
+    /// image (#171): Compare shows decoded pixels, which do not show the HDR.
+    public var offersCompare: Bool {
+        if case .replaced(_, _, _?, hdrKept: false) = self { true } else { false }
+    }
 }
 
 /// Optimizes the PNG or JPEG on a pasteboard in place, keeping its format. Neither the pasteboard work nor the engine runs

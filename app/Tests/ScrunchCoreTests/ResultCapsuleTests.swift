@@ -202,6 +202,20 @@ import Testing
         }
     }
 
+    /// An HDR image that got smaller and stayed HDR (#171) shows Shrunk with its sizes, with no
+    /// Compare, which cannot show HDR: none, and no room kept for one.
+    @Test func aSmallerHDRImageShowsShrunkWithNoCompare() async throws {
+        try await withHistory { history in
+            let run = try #require(recordRun(history))
+            let outcome = ClipboardOutcome.replaced(before: 2_400_000, after: 380_000, historyEntry: run, hdrKept: true)
+
+            #expect(ResultCapsule(outcome) == .shrunk(before: "2.4 MB", after: "380 KB", change: "−84%"))
+            #expect(!outcome.offersCompare)
+            #expect(shrunk(run).offersCompare)
+            #expect(await ResultCapsule.compare(outcome, in: history) == nil)
+        }
+    }
+
     @Test func otherCapsulesOfferNoCompare() async throws {
         try await withHistory { history in
             let run = try #require(recordRun(history))
