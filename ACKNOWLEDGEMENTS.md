@@ -116,7 +116,7 @@ This list comes from the dependency tree of the engine, the only Rust code in th
 | num-traits | 0.2.19 | MIT OR Apache-2.0 | https://github.com/rust-num/num-traits |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 | https://github.com/matklad/once_cell |
 | ordered-float | 5.5.1 | MIT | https://github.com/reem/rust-ordered-float |
-| oxipng | 10.2.1 | MIT | https://github.com/oxipng/oxipng |
+| oxipng | 10.2.1 (patched, vendor/oxipng) | MIT | https://github.com/oxipng/oxipng |
 | palette | 0.7.7 | MIT OR Apache-2.0 | https://github.com/Ogeon/palette |
 | palette_derive | 0.7.7 | MIT OR Apache-2.0 | https://github.com/Ogeon/palette |
 | palette_math | 0.7.7 | MIT OR Apache-2.0 | https://github.com/Ogeon/palette |
