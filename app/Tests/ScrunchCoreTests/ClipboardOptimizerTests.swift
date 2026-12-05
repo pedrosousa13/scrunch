@@ -462,6 +462,12 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         #expect(ClipboardOutcome.replaced(before: 1_000, after: 1_000).summary == "Metadata removed; same size")
     }
 
+    /// Only the user's Cancel shows this (#172): a run that pausing automatic mode stops is not
+    /// reported at all (`ClipboardWatcherTests.stoppingCancelsTheRunAndStopsPolling`).
+    @Test func theStatusLineSaysACancelledRunLeftTheClipboard() {
+        #expect(ClipboardOutcome.cancelled.summary == "Cancelled; clipboard left as is")
+    }
+
     @Test func aJPEGIsReplacedWithASmallerJPEG() async throws {
         let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
 
