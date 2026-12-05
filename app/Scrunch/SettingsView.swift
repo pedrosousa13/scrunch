@@ -131,6 +131,18 @@ struct GeneralPane: View {
                     Text("Shrink copied image files")
                     Text("A copied PNG or JPEG file is shrunk into a new copy. The original file stays as it is.")
                 }
+                Toggle(isOn: $model.shrinkFilesDroppedOnIcon) {
+                    Text("Shrink files dropped on the menu bar icon")
+                    Text("Image files dropped on the icon shrink.")
+                }
+                Toggle(isOn: $model.shakeToShowDropZone) {
+                    Text("Shake while dragging to show drop zone")
+                    Text("Drop images on it to shrink them, as on the menu bar icon.")
+                }
+                Toggle(isOn: $model.optionShowsDropZone) {
+                    Text("Option shows the drop zone while dragging")
+                    Text("Press Option while dragging images to show the drop zone at the pointer.")
+                }
                 Picker(selection: saveChoice) {
                     Text("In place (original backed up)").tag(SaveChoice.inPlace)
                     Text("In a folder you choose…").tag(SaveChoice.folder)
