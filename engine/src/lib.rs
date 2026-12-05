@@ -120,7 +120,7 @@ pub struct OptimizeOptions {
     /// libdeflate. The PNG is byte-identical; the final search takes up to about a fifth longer,
     /// and a cancel stops a running compression at once, where libdeflate finishes it. The
     /// Advanced setting of that name, off by default. [`optimize_fast`] takes it as an argument.
-    #[uniffi(default = false)]
+    /// No default in the bindings, so every Swift caller passes the setting.
     pub pure_rust_png: bool,
 }
 
@@ -505,8 +505,8 @@ fn hdr_jpeg(input: Vec<u8>, policy: MetadataPolicy) -> OptimizeResult {
 /// fast oxipng compression. A JPEG has no fast lossless step, so it only loses the metadata
 /// `metadata` removes. The first result is what is pasted first, so it follows the metadata
 /// policy as [`optimize`] does. Never returns anything larger than the input. `pure_rust_png`
-/// is [`OptimizeOptions::pure_rust_png`].
-#[uniffi::export(default(pure_rust_png = false))]
+/// is [`OptimizeOptions::pure_rust_png`], with no default in the bindings.
+#[uniffi::export]
 pub fn optimize_fast(
     input: Vec<u8>,
     metadata: MetadataPolicy,
