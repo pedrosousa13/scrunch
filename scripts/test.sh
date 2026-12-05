@@ -49,10 +49,10 @@ project=(-project app/Scrunch.xcodeproj -scheme Scrunch -configuration Debug)
 # selects by name only, so the suites are found here, in the files and with the pattern
 # scripts/check-timing-tests.sh checks every such suite against.
 skip_timing=()
-only_timing=()
+timing_suites=()
 while IFS= read -r suite; do
   skip_timing+=("-skip-testing:ScrunchIntegrationTests/$suite")
-  only_timing+=("-only-testing:ScrunchIntegrationTests/$suite")
+  timing_suites+=("$suite")
 done < <(git ls-files -z 'app/IntegrationTests/*.swift' | xargs -0 grep -ohE '^(@[^ ]+ )*struct [A-Za-z0-9_]+TimingTests' | awk '{print $NF}')
 build="$SCRUNCH_BUILD_ROOT"
 app="$build/DerivedData/Build/Products/Debug/Scrunch.app"
@@ -146,11 +146,9 @@ advisories() {
 timing() {
   local log status=0 line integration_timing="true"
   # With no timing suite, -only-testing would select nothing and xcodebuild would run them all.
-  if ((${#only_timing[@]})); then
-    local bundle="$build/IntegrationTimingTests.xcresult"
-    integration_timing="rm -rf $bundle; xcodebuild ${project[*]} -derivedDataPath $build/DerivedDataTests -quiet test"
-    integration_timing+=" -resultBundlePath $bundle ${only_timing[*]}"
-    integration_timing+=" || { status=\$?; scripts/xcresult-failures.sh $bundle; exit \$status; }"
+  # The command holds no path: the script finds the build root itself (#195).
+  if ((${#timing_suites[@]})); then
+    printf -v integration_timing '%q ' scripts/integration-timing-tests.sh "${timing_suites[@]}"
   fi
   log="$(mktemp)"
   scripts/timing-step.sh \
@@ -168,6 +166,7 @@ step "Entitlements check (fake apps: the app's allowlist, network only in Sparkl
 step "Timing step scripts (load gate, retry, summary and Rust test names)" scripts/test-timing-step.sh
 step "CI wait script (waits for the run of the pushed head, not the latest run)" scripts/test-wait-for-ci.sh
 step "Build root helper (one root per checkout, outside it; SCRUNCH_BUILD_ROOT wins)" scripts/test-build-dir.sh
+step "Integration timing command (a build root with a space; xcodebuild is a stub)" scripts/test-integration-timing.sh
 step "Build root cleanup (this checkout's root; --merged deletes gone and merged checkouts' roots)" scripts/test-clean-build.sh
 step "Engine build lock (concurrent runs wait and reuse; stale locks are taken over)" scripts/test-engine-lock.sh
 step "Temp glob delete hook (rm with a glob in /tmp or \$TMPDIR is blocked, outside a scratchpad)" scripts/test-block-tmp-glob-rm.sh
