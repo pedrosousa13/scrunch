@@ -86,9 +86,9 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     }
 
     public func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?
     ) async throws(EngineFailure) -> OptimizeOutcome {
-        let milliseconds = Int(budget / .milliseconds(1))
+        let milliseconds = Int((budget ?? DecoderHelper.optimizerBudget) / .milliseconds(1))
         let id = UUID()
         return try await call(endsSearchWhenCancelled: id) { helper, finish in
             helper.optimize(

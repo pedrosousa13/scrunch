@@ -190,7 +190,7 @@ struct Unchanged: Engine {
     let reason: UnchangedReason
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?
     ) async throws(EngineFailure) -> OptimizeOutcome {
         .unchanged(reason)
     }
@@ -215,7 +215,7 @@ actor QualitySpy: Engine {
     private(set) var qualities: [QualityPreset] = []
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?
     ) async throws(EngineFailure) -> OptimizeOutcome {
         qualities.append(quality)
         return try await LocalEngine().optimize(image, quality: quality, metadata: metadata)
@@ -248,7 +248,7 @@ actor TwoTierEngine: Engine {
     private let beforeFinal: @Sendable () async -> Void
     private(set) var fastCalls = 0
     private(set) var finalInputs: [Data] = []
-    private(set) var finalBudgets: [Duration] = []
+    private(set) var finalBudgets: [Duration?] = []
     private(set) var finalSawCancellation = false
     /// Conversions started, and those that ended cancelled.
     private(set) var conversions = 0
@@ -280,7 +280,7 @@ actor TwoTierEngine: Engine {
     }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?
     ) async throws(EngineFailure) -> OptimizeOutcome {
         finalInputs.append(image)
         finalBudgets.append(budget)
@@ -938,7 +938,7 @@ final class HeldConversions: Engine, Sendable {
     func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome { fast }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?
     ) async throws(EngineFailure) -> OptimizeOutcome { final }
 
     func convert(

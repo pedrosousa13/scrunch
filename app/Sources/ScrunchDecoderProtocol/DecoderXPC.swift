@@ -9,7 +9,8 @@ import Foundation
     /// `Bool` is true when the image has a pixel that is not fully opaque (never for a JPEG).
     /// `quality` is a `QualityPreset` raw value. The search stops after `budgetMilliseconds`, at
     /// most `DecoderHelper.optimizerBudget`, from when the request reaches the helper: a wait for
-    /// a cancelled search to end comes off it (#42). `removeLocation` and `keepOtherMetadata` are the
+    /// a cancelled search to end comes off it (#42). With `DecoderHelper.noBudget` (any negative
+    /// value) it has no time limit and runs to its end (#172). `removeLocation` and `keepOtherMetadata` are the
     /// two halves of a `MetadataPolicy`, here and in `optimizeFast` and `convert`. `id` names
     /// the request for `cancelOptimize`; send a new one with each request.
     func optimize(
@@ -88,12 +89,22 @@ public enum DecoderHelper {
     /// fallback that could end past the slack uses the encoder's faster settings: at 100 MP
     /// about 0.7 s instead of 2 s on noise (#10).
     public static let lastStepMargin: Duration = .seconds(4)
+    /// The `budgetMilliseconds` of an `optimize` request with no time limit: the full search
+    /// runs to its end, however long it takes (#172). Any negative value means the same.
+    public static let noBudget = -1
     /// How long the app waits for a reply before it fails the request.
     public static let requestTimeout: Duration = optimizerBudget + lastStepMargin
     /// How long a request may run in the helper before the helper exits, so stuck work never
     /// outlives it. Longer than `requestTimeout`, so the app reports the timeout first, and so
     /// longer than the budget plus the last step: no valid image up to 6K reaches it.
     public static let watchdogTimeout: Duration = requestTimeout + .seconds(1)
+    /// How long the app waits for the reply to an `optimize` request with no budget (#172)
+    /// before it fails the request. Not a time limit: a hang guard, far past the longest valid
+    /// search, measured on a 100 MP PNG of noise at Smallest (ADR-0002, amendment of 2026-12-05).
+    public static let searchTimeout: Duration = .seconds(10 * 60)
+    /// The helper's watchdog for an `optimize` request with no budget: as `watchdogTimeout`,
+    /// past `searchTimeout`, so the app reports the timeout first.
+    public static let searchWatchdogTimeout: Duration = searchTimeout + .seconds(1)
     /// How long the app sends no request before it asks the helper to exit, to free the memory
     /// the helper keeps after a run (#75). The first copy after that pays the helper's launch:
     /// see ADR-0002's amendment of 2026-12-04.

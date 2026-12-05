@@ -73,7 +73,7 @@ public protocol Engine: Sendable {
     /// Shrinks a PNG or JPEG as far as `quality` allows within `budget`, keeping its format and
     /// the metadata `metadata` keeps.
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?
     ) async throws(EngineFailure) -> OptimizeOutcome
     /// The first tier (#28): a fast, lossless result, whatever the preset, with no quality search.
     /// A JPEG only loses the metadata `metadata` removes.
