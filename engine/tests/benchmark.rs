@@ -461,7 +461,8 @@ fn input_rgba(bytes: &[u8]) -> common::Rgba {
 /// rust-av's SSIMULACRA2 on the output decoded with image-webp. No time budget; one run each,
 /// the two encoders one after the other per fixture.
 ///
-///     cargo test --release -p scrunch-engine --test benchmark pure_rust_webp_lossy -- --ignored --nocapture
+///     cargo test --release -p scrunch-engine --test benchmark pure_rust_webp_lossy \
+///       -- --ignored --nocapture
 #[test]
 #[ignore = "benchmark; run in release mode with --ignored --nocapture"]
 fn pure_rust_webp_lossy_benchmark() {
@@ -584,7 +585,8 @@ fn zenwebp_lossless(rgba: &[u8], width: u32, height: u32, method: u8, quality: f
 /// meets the bar; the engine keeps libwebp for lossless when none does. GRID overrides the
 /// settings, as `m:q` pairs (`4:75,6:100`).
 ///
-///     cargo test --release -p scrunch-engine --test benchmark pure_rust_webp_lossless -- --ignored --nocapture
+///     cargo test --release -p scrunch-engine --test benchmark pure_rust_webp_lossless \
+///       -- --ignored --nocapture
 #[test]
 #[ignore = "benchmark; run in release mode with --ignored --nocapture"]
 fn pure_rust_webp_lossless_benchmark() {

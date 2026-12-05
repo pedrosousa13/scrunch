@@ -67,8 +67,9 @@ final class ConversionJob: @unchecked Sendable {
 /// The conversions of one copy, shared by the promised formats of each write of its run (the
 /// fast tier, then the final result), so the helper makes each one once per copy (#5). Every
 /// conversion here has the same inputs apart from its request: the original copy, the
-/// metadata policy and the encoder setting are fixed, and the request holds the format and the preset. Bytes made from
-/// anything else, such as a write's optimized bytes, stay with that write.
+/// metadata policy and the encoder setting are fixed, and the request holds the format and the
+/// preset. Bytes made from anything else, such as a write's optimized bytes, stay with that
+/// write.
 ///
 /// A conversion runs while at least one write's promised formats hold it. When the last one
 /// lets go (the clipboard moved on, or the write never happened), it is cancelled and forgotten.

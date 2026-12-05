@@ -232,11 +232,11 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Vec<u8>> {
     })
 }
 
-/// Adds an ICC profile and an EXIF block to a WebP that libwebp or zenwebp wrote, so the colors show as in
-/// the input and the metadata the policy keeps stays: an ICCP chunk after the VP8X header, which
-/// is added when the file has none (libwebp writes the simple format when there is no alpha to
-/// carry), and an EXIF chunk after the image data. `alpha` sets the VP8X alpha flag for a
-/// lossless file with transparency. None when the file is not what the encoders write.
+/// Adds an ICC profile and an EXIF block to a WebP that libwebp or zenwebp wrote, so the colors
+/// show as in the input and the metadata the policy keeps stays: an ICCP chunk after the VP8X
+/// header, which is added when the file has none (libwebp writes the simple format when there is
+/// no alpha to carry), and an EXIF chunk after the image data. `alpha` sets the VP8X alpha flag
+/// for a lossless file with transparency. None when the file is not what the encoders write.
 pub(crate) fn with_metadata(
     webp: &[u8],
     icc: Option<&[u8]>,

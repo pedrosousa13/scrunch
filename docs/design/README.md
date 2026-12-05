@@ -377,8 +377,8 @@ behavior is a setting in Advanced ([ADR-0002](../adr/0002-performance-and-config
     #171: its metadata is blanked in place, at the same size, and a copied or dropped HDR file is
     left as it is.
   - Pure-Rust WebP encoder (#185), in its own WebP section after HDR: photos converted to WebP
-    are encoded by zenwebp, a pure-Rust encoder, instead of libwebp. Graphics stay lossless WebP from libwebp either way. Off by
-    default until a later issue turns it on.
+    are encoded by zenwebp, a pure-Rust encoder, instead of libwebp. Graphics stay lossless WebP
+    from libwebp either way. Off by default until a later issue turns it on.
   - Keep history: 1 day, 7 days (default), 30 days, Until I clear it, Off. One control for History and Restore (#24).
   - Maximum stored: 100 MB, 500 MB (default), 1 GB, 5 GB. The oldest entries go first.
 - **About.** Icon, name with the Beta badge after it, version, the privacy promise in two rows,
