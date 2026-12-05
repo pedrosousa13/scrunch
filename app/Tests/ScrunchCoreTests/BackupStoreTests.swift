@@ -347,10 +347,14 @@ func inode(of url: URL) -> UInt64? {
             // (#110) is inside both times: the save hashes it, and the restore hashes it again.
             let output = Data((0..<10_000_000).map { UInt8(truncatingIfNeeded: ($0 &* 2_654_435_761) >> 13) })
 
+            // The producer's write of the output is not the backup's cost: it is taken out.
             var backup: BackupStore.ID?
+            var writing = Duration.zero
             let saving = try clock.measure {
-                backup = try store.backUp(file) { try FileHandle(forWritingTo: $0).truncateAndWrite(output) }
-            }
+                backup = try store.backUp(file) { written in
+                    writing = try clock.measure { try FileHandle(forWritingTo: written).truncateAndWrite(output) }
+                }
+            } - writing
             var result: BackupStore.RestoreResult?
             let restoring = clock.measure { result = store.restore(backup!) }
 
