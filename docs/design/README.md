@@ -13,7 +13,8 @@ The mockups are HTML approximations. When the mockups and this note differ, this
 1. **The size numbers are the hero.** The new size is the boldest thing on screen. Everything else is quieter.
 2. **Clear glass, minimal chrome.** Use native Liquid Glass and native controls. Add no borders,
    badges or decoration of our own. The one exception is the Beta badge (#80).
-3. **The user's accent color, nothing else.** Scrunch has no brand color in the UI.
+3. **One marigold tint, nothing else (#173).** Scrunch's marigold, from the app icon, takes the
+   place of the system accent. All other color is semantic.
 4. **System motion only.** Use the default SwiftUI and AppKit animations. Do not write custom
    curves, springs or durations, except the capsule times below. The working glyph's fill (#72) is
    not an animation: it is a state, redrawn when the run's elapsed time reaches the next pixel row.
@@ -44,10 +45,32 @@ Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-
 
 ## Color
 
-- Use only the system accent color and semantic colors: `Color.accentColor`, `.primary`, `.secondary`, `.tertiary`, `Color(nsColor: .separatorColor)`, `.controlBackgroundColor` and so on.
-- The mock accent is #007AFF light and #0A84FF dark. That is the macOS default blue. In the app, read the user's accent. Do not hard-code these values.
+- Use only Scrunch's tint and semantic colors: `.tint`, `.primary`, `.secondary`, `.tertiary`,
+  `Color(nsColor: .separatorColor)`, `.controlBackgroundColor` and so on. Do not use
+  `Color.accentColor` or the system selection colors: they follow the user's accent.
+- The tint is marigold, #FFC531, from the app icon's gradient (#173). It is defined once, in
+  `ScrunchTint` (ScrunchCore), and set with `.scrunchTint()` at the root of each window's content:
+  the menu panel, Settings, History, Compare, onboarding and the capsule. Views below use `.tint`.
+  Do not set it per view or hard-code its values in a view.
+- The app's accent color asset (`AccentColor`) holds the same values, for the native controls
+  `.tint` does not reach, such as checkboxes. `ScrunchTintTests` checks that the two match.
+- #FFC531 is too light for text or thin strokes on a light surface (1.6:1 on white), so each mode
+  has its own shade. Every shade meets WCAG AA for text, 4.5:1, on the window, menu glass and
+  grouped row surfaces of its mode, and on a light wash of the tint (`ScrunchTintTests`):
+
+  | Mode | Tint | Label on a tint fill |
+  |---|---|---|
+  | Light | #754C00 | white |
+  | Light, Increase Contrast | #5A3B00 | white |
+  | Dark | #FFC531 | black |
+  | Dark, Increase Contrast | #FFD466 | black |
+
+- Text on a control filled with the tint (the onboarding buttons, the menu selection) uses
+  `.labelOnTint`: white on the light shades, black on marigold. White on #FFC531 fails AA.
+- The menu bar glyph has no color: it stays a template image.
 - Warnings use the system orange (`Color.orange`) with a filled warning symbol, as in "Hotkey unavailable".
-- No brand color in the UI. The marigold-to-tangerine gradient (#FFC531 to #FF7A1A) lives only in the app icon.
+- The tint is the only brand color in the UI. The full marigold-to-tangerine gradient (#FFC531 to
+  #FF7A1A) lives only in the app icon.
 - Light and dark mode must both work. Check every screen in both.
 
 ## Type
@@ -63,7 +86,7 @@ Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-
 | Menu section header ("Recent") | 11.5 | semibold, `.secondary` |
 | Menu status line: new size | 14.5 | bold |
 | Capsule: old size / new size | 12.5 / 15 | regular / bold |
-| Capsule buttons, Recent Restore | 12.5 / 12 | medium |
+| Capsule buttons, Recent Copy | 12.5 / 12 | medium |
 | Settings pane title (toolbar) | 15 | bold |
 | Settings group header | 12 | semibold, `.secondary` |
 | Settings totals, preset size | 20 / 19 | bold |
@@ -117,7 +140,14 @@ Opens from the menu bar glyph. Items, top to bottom: Optimize Clipboard (⌃⇧C
 - **Clipboard access (#22).** When automatic mode needs "Always Allow", or macOS denies access, use the same warning row form, with a button to the Paste from Other Apps pane.
 - **Beta (#80).** While the version is below 1.0, a header row above Optimize Clipboard shows
   "Scrunch" in the section header style with the Beta badge after it. From 1.0 the row goes away.
-- **Recent.** The last three results. Each row: thumbnail, "2.4 MB → **380 KB**", "−84%, just now", and a Restore button. History… opens the full list.
+- **Recent.** The last three results. Each row: thumbnail, "2.4 MB → **380 KB**", "−84%, just now",
+  and a Copy button in tint text (#173). Copy puts that result's shrunk image on the clipboard
+  again, with Scrunch's marker so it is not shrunk twice: the same action as History's Copy Again.
+  VoiceOver reads it as "Copy shrunk image, <entry>". The row's right-click menu has Restore
+  Original, which puts the original back as History's Restore does; VoiceOver lists it in the
+  row's actions. History… opens the full list.
+- **Selection.** The highlighted row has an opaque tint fill with `.labelOnTint` text, in place of
+  the system menu selection colors (#173).
 
 ### Result capsule
 
@@ -239,8 +269,8 @@ A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped ro
   for the same screenshot, measured on the `dark@2x.png` fixture (291 KB as drawn): Lossless 181 KB,
   Balanced 71 KB, Smallest 66 KB (#29, with libimagequant since #31; Balanced at its current
   threshold of 80 since #92, see [the calibration
-  benchmark](../benchmarks/2026-11-29-balanced-calibration.md)). The selected card has an accent
-  ring and a light accent fill. Below: "How Scrunch picks the size" in plain words, the "Text in
+  benchmark](../benchmarks/2026-11-29-balanced-calibration.md)). The selected card has a tint
+  ring and a light tint fill. Below: "How Scrunch picks the size" in plain words, the "Text in
   screenshots stays sharp" switch, and Open Advanced.
 - **Formats.** "When you copy": a format popup per kind of image. "When you paste": "Give each app the best format it accepts" and the format per app.
   - Scrunch puts a promise on the clipboard for every image type, the copied type too. It makes the image when an app pastes. This has limits that the UI must not hide (#33):
@@ -277,9 +307,9 @@ panel, Settings > About and the onboarding welcome step. All three use one view,
 - It shows while the app version (`CFBundleShortVersionString`) is below 1.0, and goes away by
   itself from 1.0 (`Beta.isBeta(version:)` in ScrunchCore). A version that it cannot read shows no
   badge. There is no setting and no release-script step.
-- It is quiet: "Beta" in caption 2 semibold, accent text on a light accent capsule
+- It is quiet: "Beta" in caption 2 semibold, tint text on a light tint capsule
   (`.tint.quinary`), padding 6 × 1. It is not glass and not a button. It links nowhere.
-- With Increase Contrast it gets a 1 pt accent outline. It uses the user's accent color, so light
+- With Increase Contrast it gets a 1 pt tint outline. The tint has a shade for each mode, so light
   and dark mode both work.
 - In the menu and About, VoiceOver reads it with the name: "Scrunch, Beta".
 
@@ -294,7 +324,9 @@ The approved mockups came before these changes. Build from this note, not from t
 - **Settings > General.** Add "Show in menu bar" (on) and "Show in Dock" (off), with the line about how to get back (#23).
 - **Settings > Advanced.** "Keep originals for: 7 days" is replaced by "Keep history" and "Maximum stored" (#24).
 - **Onboarding finish.** Tell the user to choose "Always Allow", not "Allow" (#22).
-- **History rows** show the format; the mock's Recent rows do not. Recent stays as in the mock.
+- **History rows** show the format; the mock's Recent rows do not.
+- **Color.** The mockups use the system blue. The app uses the marigold tint instead (#173): see
+  Color. Recent rows have Copy, not Restore; Restore Original is in the row's right-click menu.
 - **Settings > Quality cards.** The mock's cards still show the old synthetic sizes. The measured sizes in the Quality section of this note win.
 
 ## Copy rules
