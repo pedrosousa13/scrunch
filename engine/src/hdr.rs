@@ -160,7 +160,7 @@ mod tests {
 
     /// Picks [`GAIN_MAP_QUALITY`]: for gain maps made from the photo fixtures as a phone makes
     /// them, stored at 95, the size and SSIMULACRA2 of the one re-encode at each quality
-    /// setting. Then the time to split and rebuild the 12 MP photo as an Ultra HDR file.
+    /// setting.
     ///
     ///     cargo test --release -p scrunch-engine --lib gain_map_quality -- --ignored --nocapture
     #[test]
@@ -195,7 +195,15 @@ mod tests {
                 );
             }
         }
+    }
 
+    /// ADR-0002 (#171): splitting and rebuilding the 12 MP photo as an Ultra HDR file takes
+    /// under 5 ms. In the engine, not `engine/tests/benchmark.rs`: the container is not public.
+    ///
+    ///     cargo test --release -p scrunch-engine --lib split_and_rebuild -- --ignored --nocapture
+    #[test]
+    #[ignore = "benchmark; run in release mode with --ignored --nocapture"]
+    fn split_and_rebuild_take_under_5_ms_on_12_mp() {
         let photo = common::fixture("photo-12mp.jpg");
         let (width, height, gain) = common::gain_map_pixels(&common::decode_rgb(&photo));
         let input = common::ultra_hdr(&photo, &[], &gray_jpeg(width, height, &gain, 95));
@@ -209,6 +217,11 @@ mod tests {
             })
             .collect();
         times.sort();
-        println!("split and rebuild, 12 MP: median {:?}", times[3]);
+        let median = times[3];
+        println!("split and rebuild, 12 MP: median {median:?}");
+        assert!(
+            median < std::time::Duration::from_millis(5),
+            "took {median:?}"
+        );
     }
 }

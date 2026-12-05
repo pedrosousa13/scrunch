@@ -65,8 +65,8 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   place. The first result does not change. The HDR final search runs in the same final tier as
   any other, with no time limit, and the user can cancel it (#172). Budget: the gain map's
   encode and the rebuild add at most 15% to the final search of the same base image as a plain
-  JPEG, and the split and rebuild alone take under 5 ms on a 12 MP file
-  (`engine/tests/benchmark.rs`).
+  JPEG (`engine/tests/benchmark.rs`), and the split and rebuild alone take under 5 ms on a
+  12 MP file (`engine/src/hdr.rs`, `split_and_rebuild_take_under_5_ms_on_12_mp`).
 
 ### Configurability
 
