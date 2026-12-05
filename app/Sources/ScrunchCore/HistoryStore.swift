@@ -310,8 +310,19 @@ public actor HistoryStore {
     public enum RestoreResult: Equatable, Sendable {
         /// The original is on the clipboard.
         case restored
-        /// The original is back in the user file the run wrote over (#105).
+        /// The original is back in the user file the run wrote over (#105); or, for a shrunk file
+        /// written in the output folder (#109), that file is deleted: the original never changed.
         case restoredInFile
+        /// The shrunk file written in the output folder (#109) changed since Scrunch wrote it, or
+        /// was moved, so it was kept: it is the user's now. The original never changed.
+        case restoredCopyKept
+        /// Deleting the shrunk file written in the output folder (#109) failed: it is still
+        /// there. The original never changed.
+        case copyNotDeleted
+        /// Undo of several shrunk files written in the output folder (#109): `count` of them
+        /// could not be deleted and are still there; the rest were deleted or kept. The originals
+        /// never changed.
+        case copiesNotDeleted(count: Int)
         /// The user file the run wrote over is moved or gone: its original is on the clipboard as
         /// a new file (#105).
         case restoredAsNewFile
@@ -357,22 +368,37 @@ public actor HistoryStore {
     /// clipboard with `restoreClipboard` (#79), which says whether it wrote. Over several files,
     /// the originals that cannot go back in their files go on the clipboard together, as new
     /// files, in one write; the result is `.restoredInFile` when every file got its original
-    /// back, else `.restoredFiles` with how many went each way.
+    /// back, else `.restoredFiles` with how many went each way. Over several shrunk files in the
+    /// output folder (#109), `.copiesNotDeleted` says how many could not be deleted.
+    /// `keepFileAttributes` is "Keep file dates and tags" (#110), as `BackupStore.restore` takes
+    /// it.
     public func undo(
-        _ runs: [UserFileRun], to pasteboard: any Pasteboard, orElse restoreClipboard: @Sendable () async -> Bool
+        _ runs: [UserFileRun], keepFileAttributes: Bool, to pasteboard: any Pasteboard,
+        orElse restoreClipboard: @Sendable () async -> Bool
     ) async -> RestoreResult {
         guard !runs.isEmpty else { return await restoreClipboard() ? .restored : .clipboardChanged }
-        if runs.count == 1 { return await restore(backup: runs[0].backup, originalType: runs[0].originalType, to: pasteboard) }
+        if runs.count == 1 {
+            return await restore(
+                backup: runs[0].backup, originalType: runs[0].originalType, keepFileAttributes: keepFileAttributes, to: pasteboard
+            )
+        }
         var inFile = 0
+        var (copiesKept, copiesNotDeleted) = (0, 0)
         var originals: [(data: Data, type: ImageType)] = []
         for run in runs {
-            switch backups?.restore(run.backup) {
+            switch backups?.restore(run.backup, keepFileAttributes: keepFileAttributes) {
             case .restored: inFile += 1
+            case .copyKept:
+                inFile += 1
+                copiesKept += 1
+            case .copyNotDeleted: copiesNotDeleted += 1
             case let .fileGone(data), let .fileChanged(data), let .writeFailed(data): originals.append((data, run.originalType))
             case .backupMissing, nil: break
             }
         }
-        if inFile == runs.count { return .restoredInFile }
+        // The files of one drop all went one way: in place, or in the output folder (#109).
+        if copiesNotDeleted > 0, originals.isEmpty { return .copiesNotDeleted(count: copiesNotDeleted) }
+        if inFile == runs.count { return copiesKept > 0 ? .restoredCopyKept : .restoredInFile }
         if originals.isEmpty { return inFile == 0 ? .originalMissing : .restoredFiles(inFile: inFile, onClipboard: 0) }
         let written = await writeNewFiles(originals, to: pasteboard) != .clipboardChanged
         if !written && inFile == 0 { return .clipboardChanged }
@@ -384,10 +410,13 @@ public actor HistoryStore {
     /// again. An entry made from a copied image file this session puts that file's URL back, as
     /// the menu's Restore Original does (#71, #79); when the file is gone, or after a relaunch,
     /// its image goes back instead. An entry from a user file Scrunch wrote over goes back in that
-    /// file (#105).
-    public func copyOriginal(of entry: HistoryEntry, to pasteboard: any Pasteboard) async -> RestoreResult {
+    /// file (#105), with `keepFileAttributes` ("Keep file dates and tags", #110).
+    public func copyOriginal(of entry: HistoryEntry, keepFileAttributes: Bool, to pasteboard: any Pasteboard) async -> RestoreResult {
         if let backup = entry.backup, backups != nil {
-            return await restore(backup: backup, originalType: entry.originalType, orElse: originalData(of: entry), to: pasteboard)
+            return await restore(
+                backup: backup, originalType: entry.originalType, keepFileAttributes: keepFileAttributes,
+                orElse: originalData(of: entry), to: pasteboard
+            )
         }
         if let file = originalFiles[entry.id], FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {
             let item = [PasteboardEntry(type: UTType.fileURL.identifier, data: Data(file.absoluteString.utf8))]
@@ -399,18 +428,25 @@ public actor HistoryStore {
 
     /// The capsule's Undo of a run that wrote over a user file, also with Keep history Off (#105):
     /// the backup's original goes back in the file; when the file is moved or gone, on the
-    /// clipboard as a new file.
-    public func restore(backup: BackupStore.ID, originalType: ImageType, to pasteboard: any Pasteboard) async -> RestoreResult {
-        await restore(backup: backup, originalType: originalType, orElse: nil, to: pasteboard)
+    /// clipboard as a new file. `keepFileAttributes` is "Keep file dates and tags" (#110).
+    public func restore(
+        backup: BackupStore.ID, originalType: ImageType, keepFileAttributes: Bool, to pasteboard: any Pasteboard
+    ) async -> RestoreResult {
+        await restore(backup: backup, originalType: originalType, keepFileAttributes: keepFileAttributes, orElse: nil, to: pasteboard)
     }
 
     /// `original` is History's copy of the original, for when the backup itself is gone.
     private func restore(
-        backup: BackupStore.ID, originalType: ImageType, orElse original: Data?, to pasteboard: any Pasteboard
+        backup: BackupStore.ID, originalType: ImageType, keepFileAttributes: Bool, orElse original: Data?,
+        to pasteboard: any Pasteboard
     ) async -> RestoreResult {
-        switch backups?.restore(backup) {
+        switch backups?.restore(backup, keepFileAttributes: keepFileAttributes) {
         case .restored:
             return .restoredInFile
+        case .copyKept:
+            return .restoredCopyKept
+        case .copyNotDeleted:
+            return .copyNotDeleted
         case let .fileGone(data):
             return await writeNewFile(data, type: originalType, to: pasteboard)
         case let .fileChanged(data):

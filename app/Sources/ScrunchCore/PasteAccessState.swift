@@ -44,17 +44,17 @@ public enum PasteAccessState: Equatable, Sendable {
     }
 
     /// The warning row for the menu and Settings, with "Open Privacy Settings…"; nil when allowed.
-    public var notice: PasteAccessNotice? {
+    public var notice: WarningNotice? {
         switch self {
         case .allowed:
             return nil
         case .asks:
-            return PasteAccessNotice(
+            return WarningNotice(
                 title: "macOS asks before Scrunch reads the clipboard",
                 detail: "Choose Always Allow. Otherwise macOS asks each time you copy."
             )
         case .denied:
-            return PasteAccessNotice(
+            return WarningNotice(
                 title: "Scrunch can't read the clipboard",
                 detail: "Choose Always Allow to shrink the images you copy."
             )
@@ -68,8 +68,9 @@ public enum PasteAccessState: Equatable, Sendable {
     )!
 }
 
-/// A warning row: what is wrong, and what to choose in Paste from Other Apps.
-public struct PasteAccessNotice: Equatable, Sendable {
+/// A warning row (`WarningRow` in the app): what is wrong, and how to fix it. Used for paste
+/// access, the hotkey and the output folder (#109).
+public struct WarningNotice: Equatable, Sendable {
     public let title: String
     public let detail: String
 

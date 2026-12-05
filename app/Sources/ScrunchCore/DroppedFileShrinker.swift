@@ -19,8 +19,37 @@ public final class DroppedFileShrinker: Sendable {
         public let userFileRuns: [HistoryStore.UserFileRun]
     }
 
+    /// The settings one drop runs with, read when it comes.
+    public struct Options: Sendable {
+        public var quality: QualityPreset
+        public var metadata: MetadataPolicy
+        /// "Shrink HDR images" (#171): when off, an HDR image is not written, as before #171.
+        public var shrinkHDR: Bool
+        /// "Pure-Rust PNG compression" (#183), for every engine request of the drop.
+        public var pureRustPNG: Bool
+        /// "Keep file dates and tags" (#110): a file written over keeps its Finder **Tags** and
+        /// dates; a new file in the output folder gets its original's Tags, creation date and
+        /// modification date.
+        public var keepFileAttributes: Bool
+        /// Save shrunk files (#109): where each shrunk file goes.
+        public var destination: ShrunkFileDestination
+
+        public init(
+            quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, pureRustPNG: Bool,
+            keepFileAttributes: Bool, destination: ShrunkFileDestination
+        ) {
+            self.quality = quality
+            self.metadata = metadata
+            self.shrinkHDR = shrinkHDR
+            self.pureRustPNG = pureRustPNG
+            self.keepFileAttributes = keepFileAttributes
+            self.destination = destination
+        }
+    }
+
     private let engine: any Engine
     private let backups: BackupStore
+    private let access: any BackupFileAccess
     private let history: HistoryStore?
     private let write: @Sendable (Data, URL) throws -> Void
     /// The last drop's run, which each new drop waits for; and every drop queued or running,
@@ -35,12 +64,15 @@ public final class DroppedFileShrinker: Sendable {
     ///     sandboxed decoder helper.
     ///   - history: when set, records each file that shrank, with its backup.
     ///   - write: writes the shrunk bytes over the file, in place; `writeInPlace` in the app.
+    ///   - access: resolves the bookmark of the output folder (#109) and holds access to it.
     public init(
         engine: any Engine, backups: BackupStore, history: HistoryStore? = nil,
-        write: @escaping @Sendable (Data, URL) throws -> Void = DroppedFileShrinker.writeInPlace
+        write: @escaping @Sendable (Data, URL) throws -> Void = DroppedFileShrinker.writeInPlace,
+        access: any BackupFileAccess = SecurityScopedFileAccess()
     ) {
         self.engine = engine
         self.backups = backups
+        self.access = access
         self.history = history
         self.write = write
     }
@@ -54,24 +86,71 @@ public final class DroppedFileShrinker: Sendable {
         try handle.write(contentsOf: data)
     }
 
+    /// Writes `data` as a new file named `name` in `folder` (#109), and returns it. The bytes go
+    /// into a hidden temporary file in `folder` first, which then gets the final name with a
+    /// rename that never replaces a file, so a crash part way leaves no part-written file under a
+    /// name the user sees. When the name is taken, " 2", " 3" and so on go before the extension;
+    /// nothing is overwritten. Any failure deletes the temporary file and throws. `writeBytes`
+    /// writes into the temporary file; tests inject it.
+    public static func writeNew(
+        _ data: Data, named name: String, in folder: URL,
+        writeBytes: (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
+    ) throws -> URL {
+        let temporary = folder.appending(path: ".\(name).scrunch-\(UUID().uuidString)", directoryHint: .notDirectory)
+        let temporaryPath = temporary.path(percentEncoded: false)
+        let descriptor = open(temporaryPath, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o666)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        do {
+            let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+            do {
+                try writeBytes(handle, data)
+                try handle.close()
+            } catch {
+                try? handle.close()
+                throw error
+            }
+            return try publish(temporaryPath, as: name, in: folder)
+        } catch {
+            unlink(temporaryPath)
+            throw error
+        }
+    }
+
+    /// Gives the file at `temporaryPath` the first free name from `name` in `folder`: a rename
+    /// that fails when the name is taken, a symbolic link included. Where the volume has no such
+    /// rename, a hard link to the name, which fails the same way, then the temporary name goes.
+    private static func publish(_ temporaryPath: String, as name: String, in folder: URL) throws -> URL {
+        let stem = (name as NSString).deletingPathExtension
+        let suffix = (name as NSString).pathExtension
+        for number in 1...10_000 {
+            let base = number == 1 ? stem : "\(stem) \(number)"
+            let file = folder.appending(path: suffix.isEmpty ? base : "\(base).\(suffix)", directoryHint: .notDirectory)
+            let path = file.path(percentEncoded: false)
+            if renamex_np(temporaryPath, path, UInt32(RENAME_EXCL)) == 0 { return file }
+            if errno == EEXIST { continue }
+            guard errno == ENOTSUP || errno == EINVAL else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            if link(temporaryPath, path) == 0 {
+                unlink(temporaryPath)
+                return file
+            }
+            if errno == EEXIST { continue }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        throw CocoaError(.fileWriteFileExists)
+    }
+
     /// Adds a drop to the end of the queue and returns at once. Its run starts once every earlier
-    /// drop's run has ended; it never cancels one. With `shrinkHDR` off ("Shrink HDR images",
-    /// #171), an HDR image is not written, as before #171. `pureRustPNG` is "Pure-Rust PNG
-    /// compression" (#183), for every engine request of the drop.
+    /// drop's run has ended; it never cancels one. When the output folder of `options` cannot be
+    /// found (#109), every file is skipped, and nothing is written in place instead.
     @discardableResult
-    public func enqueue(
-        _ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, pureRustPNG: Bool
-    ) -> Task<Result, Never> {
+    public func enqueue(_ urls: [URL], options: Options) -> Task<Result, Never> {
         queue.withLock { queue in
             let (previous, number) = (queue.last, queue.next)
             queue.next += 1
             let run = Task {
                 await previous?.value
                 defer { _ = self.queue.withLock { $0.runs.removeValue(forKey: number) } }
-                guard !Task.isCancelled else { return Result(outcome: .cancelled, userFileRuns: []) }
-                return await self.run(
-                    urls, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG
-                )
+                return await self.run(urls, options: options)
             }
             queue.runs[number] = run
             queue.last = Task { _ = await run.value }
@@ -79,15 +158,18 @@ public final class DroppedFileShrinker: Sendable {
         }
     }
 
-    /// Adds files the user sent, by a drop on the menu bar icon (#103) or Shrink with Scrunch
-    /// (#107), at the settings both use: Settings' preset, metadata policy, "Shrink HDR images"
-    /// and "Pure-Rust PNG compression", read now. One place, so both sources stay the same.
+    /// Adds files the user sent, by a drop on the menu bar icon or the drop zone (#103, #104) or
+    /// Shrink with Scrunch (#107), at the settings all of them use: Settings' preset, metadata
+    /// policy, "Shrink HDR images", "Pure-Rust PNG compression", "Keep file dates and tags" and
+    /// Save shrunk files, read now. The one place that makes `Options` from Settings, so every
+    /// source stays the same.
     @discardableResult
     public func enqueue(_ urls: [URL], settings: Settings) -> Task<Result, Never> {
-        enqueue(
-            urls, quality: settings.quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
-            pureRustPNG: settings.pureRustPNGCompression
-        )
+        enqueue(urls, options: Options(
+            quality: settings.quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
+            pureRustPNG: settings.pureRustPNGCompression, keepFileAttributes: settings.keepFileDatesAndTags,
+            destination: settings.destination
+        ))
     }
 
     /// The user's Cancel (#172): the file in progress is not written, and no later file of its
@@ -98,16 +180,22 @@ public final class DroppedFileShrinker: Sendable {
         writing.withLock { _ in queue.withLock { $0.runs.values }.forEach { $0.cancel() } }
     }
 
-    private func run(
-        _ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, pureRustPNG: Bool
-    ) async -> Result {
+    private func run(_ urls: [URL], options: Options) async -> Result {
+        // A Cancel that came first wins over a missing output folder.
+        guard !Task.isCancelled else { return Result(outcome: .cancelled, userFileRuns: []) }
+        var folder: OutputTarget?
+        if case let .folder(bookmark) = options.destination {
+            guard let found = OutputFolder.find(bookmark, access: access) else {
+                return Result(outcome: .skipped(.outputFolderNotFound), userFileRuns: [])
+            }
+            folder = OutputTarget(url: found.url, bookmark: found.refreshedBookmark ?? bookmark)
+        }
         let runID = HistoryStore.RunID()
         defer { history?.endRunLater(runID) }
         var runs: [HistoryStore.UserFileRun] = []
         let outcome = await CopiedFile.shrinkEach(urls) { index, data, type in
             let (outcome, run) = await shrink(
-                urls[index], data, type, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR,
-                pureRustPNG: pureRustPNG, run: runID
+                urls[index], data, type, options: options, into: folder, run: runID
             )
             if let run { runs.append(run) }
             return outcome
@@ -115,25 +203,58 @@ public final class DroppedFileShrinker: Sendable {
         return Result(outcome: outcome, userFileRuns: runs)
     }
 
+    /// The output folder a run writes in (#109), and its bookmark, for Restore to delete a copy.
+    private struct OutputTarget {
+        let url: URL
+        let bookmark: Data
+    }
+
+    /// Writes `best` for `file`: over it after a backup, or, with a `folder`, as a new file there,
+    /// recorded so Restore deletes it. With `keepFileAttributes` (#110), the new file gets the
+    /// original's Finder **Tags**, creation date and modification date; its Date Added stays its
+    /// own, the day it came in the folder. Returns the backup.
+    private func place(
+        _ best: Data, for file: URL, into folder: OutputTarget?, keepFileAttributes: Bool
+    ) throws -> BackupStore.ID {
+        guard let folder else {
+            return try backups.backUp(file, keepFileAttributes: keepFileAttributes) { try write(best, $0) }
+        }
+        var attributes = keepFileAttributes ? FileAttributes.capture(file) : nil
+        attributes?.dateAdded = nil
+        return try access.withAccess(to: folder.url) {
+            let copy = try Self.writeNew(best, named: file.lastPathComponent, in: folder.url)
+            // Before the record, so its fingerprint is of the file as Scrunch left it.
+            attributes?.apply(to: copy)
+            do {
+                return try backups.recordCopy(copy, in: folder.bookmark)
+            } catch {
+                try? FileManager.default.removeItem(at: copy)
+                throw error
+            }
+        }
+    }
+
     /// Shrinks one file in the two tiers a copied file gets (`ShrinkTiers`). The smallest result
     /// smaller than the original is written, once. An HDR image whose only change is blanked
     /// metadata is not written, as over several copied files (#73); one that gets smaller and
     /// stays HDR is (#171).
     private func shrink(
-        _ file: URL, _ input: Data, _ type: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
-        shrinkHDR: Bool, pureRustPNG: Bool, run runID: HistoryStore.RunID
+        _ file: URL, _ input: Data, _ type: ImageType, options: Options, into folder: OutputTarget?,
+        run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
+        let (quality, metadata) = (options.quality, options.metadata)
         var best: Data?
         if ShrinkTiers.runsFast(type, metadata: metadata),
             case let .changed(fast, _) = await ShrinkTiers.outcome(of: { () async throws(EngineFailure) in
-                try await engine.optimizeFast(input, metadata: metadata, pureRustPNG: pureRustPNG)
+                try await engine.optimizeFast(input, metadata: metadata, pureRustPNG: options.pureRustPNG)
             }),
             fast.count < input.count {
             best = fast
         }
         let final = await ShrinkTiers.outcome { () async throws(EngineFailure) in
             try await engine.optimize(
-                input, quality: quality, metadata: metadata, budget: nil, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG
+                input, quality: quality, metadata: metadata, budget: nil, shrinkHDR: options.shrinkHDR,
+                pureRustPNG: options.pureRustPNG
             )
         }
         var hdr: HistoryEntry.HDR?
@@ -157,7 +278,7 @@ public final class DroppedFileShrinker: Sendable {
         }
         let written = writing.withLock { _ -> Swift.Result<BackupStore.ID, any Error>? in
             guard !Task.isCancelled else { return nil }
-            return Swift.Result { try backups.backUp(file) { try write(best, $0) } }
+            return Swift.Result { try place(best, for: file, into: folder, keepFileAttributes: options.keepFileAttributes) }
         }
         let backup: BackupStore.ID
         switch written {

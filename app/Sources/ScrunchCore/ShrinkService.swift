@@ -15,8 +15,8 @@ public final class ShrinkService: NSObject {
     /// - Parameters:
     ///   - title: the Service's menu title, `ShrinkService.title(in:)` in the app.
     ///   - isOn: Settings > General's switch for the Service.
-    ///   - shrinkFiles: shrinks the files in place, as a drop on the menu bar icon does; returns
-    ///     at once.
+    ///   - shrinkFiles: shrinks the files as a drop on the menu bar icon does, in place or into
+    ///     the output folder; returns at once.
     public init(title: String, isOn: @escaping () -> Bool, shrinkFiles: @escaping ([URL]) -> Void) {
         self.title = title
         self.isOn = isOn

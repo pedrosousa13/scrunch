@@ -23,9 +23,10 @@ import Testing
         }
 
         func shrinker(
-            engine: any Engine = LocalEngine(), write: @escaping @Sendable (Data, URL) throws -> Void = DroppedFileShrinker.writeInPlace
+            engine: any Engine = LocalEngine(), write: @escaping @Sendable (Data, URL) throws -> Void = DroppedFileShrinker.writeInPlace,
+            access: any BackupFileAccess = SecurityScopedFileAccess()
         ) -> DroppedFileShrinker {
-            DroppedFileShrinker(engine: engine, backups: backups, history: history, write: write)
+            DroppedFileShrinker(engine: engine, backups: backups, history: history, write: write, access: access)
         }
 
         /// A file named `name` in the folder, holding `data`.
@@ -73,6 +74,42 @@ import Testing
         }
     }
 
+    /// A shrunk file keeps its Finder tags, creation date, modification date and Date Added (#110).
+    @Test func aShrunkFileKeepsItsTagsAndDates() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            try tagAndBackDate(file)
+            let before = try FinderAttributes(of: file)
+
+            let result = await drop([file], on: setup.shrinker())
+
+            guard case .replaced = result.outcome else {
+                Issue.record("expected replaced, got \(result.outcome)")
+                return
+            }
+            #expect(try FinderAttributes(of: file) == before)
+        }
+    }
+
+    /// With "Keep file dates and tags" off, the modification date is the time of the write (#110).
+    @Test func withKeepingDatesOffTheModificationDateIsTheWriteTime() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            try tagAndBackDate(file)
+            let start = Date()
+
+            _ = await setup.shrinker().enqueue(
+                [file], quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false,
+                keepFileAttributes: false
+            ).value
+
+            let modified = try #require(try FinderAttributes(of: file).modified)
+            #expect(modified >= start.addingTimeInterval(-1))
+        }
+    }
+
     /// An HDR image that gets smaller and stays HDR (#171) is written over its file like any
     /// other image, and recorded with its real sizes, HDR kept.
     @Test func aSmallerHDRImageOverwritesTheFile() async throws {
@@ -106,14 +143,17 @@ import Testing
             let engine = TwoTierEngine(fast: .changed(smaller, transparent: false), final: .changed(smaller, transparent: false))
 
             _ = await setup.shrinker(engine: engine)
-                .enqueue([file], quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: pureRustPNG).value
+                .enqueue([file], options: DroppedFileShrinker.Options(
+                    quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: pureRustPNG, destination: .inPlace
+                )).value
 
             #expect(await engine.pureRustPNG == [pureRustPNG, pureRustPNG])
         }
     }
 
     /// A drop and Shrink with Scrunch (#107) both enqueue with `Settings`: each request gets
-    /// its preset, metadata policy, "Shrink HDR images" and "Pure-Rust PNG compression".
+    /// its preset, metadata policy, "Shrink HDR images" and "Pure-Rust PNG compression", and the
+    /// file goes where Save shrunk files says, with "Keep file dates and tags".
     @Test func settingsReachEveryEngineRequest() async throws {
         let name = "scrunch-test-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -124,9 +164,14 @@ import Testing
         settings.removeLocation = false
         settings.shrinkHDRImages = false
         settings.pureRustPNGCompression = true
+        settings.keepFileDatesAndTags = true
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)
             let file = try setup.file("Screenshot.png", Fixture.compressible)
+            let modified = Date(timeIntervalSince1970: 1_000_000_000)
+            try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: file.path)
+            let (output, destination) = try outputFolder("Out", in: folder)
+            settings.destination = destination
             let smaller = Fixture.compressible.prefix(Fixture.compressible.count / 2)
             let engine = TwoTierEngine(fast: .changed(smaller, transparent: false), final: .changed(smaller, transparent: false))
 
@@ -137,6 +182,13 @@ import Testing
             #expect(await engine.finalShrinkHDR == [false])
             #expect(await engine.metadata == [metadata, metadata])
             #expect(await engine.pureRustPNG == [true, true])
+            // Save shrunk files and "Keep file dates and tags" (#109, #110): the new file is in
+            // the output folder, with its original's modification date.
+            let written = output.appending(path: "Screenshot.png")
+            #expect(try Data(contentsOf: written) == smaller)
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+            let writtenDate = try written.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            #expect(writtenDate == modified)
         }
     }
 
@@ -437,6 +489,373 @@ import Testing
             }
             #expect(urls.count == 2)
             #expect(try urls.map { try Data(contentsOf: $0) } == [inputs[0], inputs[1]])
+        }
+    }
+
+    // MARK: Save shrunk files in a folder you choose (#109)
+
+    /// A folder named `name` in `folder`, and the bookmark Settings keeps for it.
+    private func outputFolder(_ name: String, in folder: URL) throws -> (URL, ShrunkFileDestination) {
+        let output = folder.appending(path: name, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+        return (output, .folder(bookmark: try SecurityScopedFileAccess().bookmark(for: output)))
+    }
+
+    private func drop(
+        _ urls: [URL], on shrinker: DroppedFileShrinker, to destination: ShrunkFileDestination, keepFileAttributes: Bool = true
+    ) async -> DroppedFileShrinker.Result {
+        let options = DroppedFileShrinker.Options(
+            quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false,
+            keepFileAttributes: keepFileAttributes, destination: destination
+        )
+        return await shrinker.enqueue(urls, options: options).value
+    }
+
+    @Test func aFolderGetsTheShrunkFileUnderItsNameAndTheOriginalStays() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let (output, destination) = try outputFolder("Out", in: folder)
+
+            let result = await drop([file], on: setup.shrinker(), to: destination)
+
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+            let written = try Data(contentsOf: output.appending(path: "Photo.png"))
+            #expect(written.count < Fixture.compressible.count)
+            #expect(written.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+            #expect(folders(in: output) == ["Photo.png"])
+            guard case let .replaced(_, afterSize, entry, _) = result.outcome else {
+                Issue.record("expected replaced, got \(result.outcome)")
+                return
+            }
+            #expect(afterSize == written.count)
+            #expect(entry != nil)
+            #expect(result.userFileRuns.count == 1)
+        }
+    }
+
+    /// With "Keep file dates and tags" on (#110), the new file gets its original's Finder tags,
+    /// creation date and modification date; its Date Added is its own. Restore still finds it as
+    /// Scrunch left it, and deletes it.
+    @Test func aNewFileInTheFolderGetsTheOriginalsTagsAndDates() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            try tagAndBackDate(file)
+            let source = try FinderAttributes(of: file)
+            let (output, destination) = try outputFolder("Out", in: folder)
+
+            let result = await drop([file], on: setup.shrinker(), to: destination)
+
+            let copy = try FinderAttributes(of: output.appending(path: "Photo.png"))
+            #expect(copy.tags == source.tags)
+            #expect(copy.created == source.created)
+            #expect(copy.modified == source.modified)
+            #expect(copy.added != source.added)
+            #expect(try FinderAttributes(of: file) == source)
+            await setup.history.finishWrites()
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+            #expect(undo == .restoredInFile)
+            #expect(folders(in: output).isEmpty)
+        }
+    }
+
+    /// With "Keep file dates and tags" off (#110), the new file gets no tags and its own dates.
+    @Test func withKeepingDatesOffANewFileInTheFolderGetsNoTagsAndItsOwnDates() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            try tagAndBackDate(file)
+            let (output, destination) = try outputFolder("Out", in: folder)
+            let start = Date()
+
+            _ = await drop([file], on: setup.shrinker(), to: destination, keepFileAttributes: false)
+
+            let copy = try FinderAttributes(of: output.appending(path: "Photo.png"))
+            #expect(copy.tags.isEmpty)
+            #expect(try #require(copy.created) >= start.addingTimeInterval(-1))
+            #expect(try #require(copy.modified) >= start.addingTimeInterval(-1))
+        }
+    }
+
+    @Test func aNameAlreadyInTheFolderGetsANumberAndNothingIsOverwritten() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let (output, destination) = try outputFolder("Out", in: folder)
+            try Data("mine".utf8).write(to: output.appending(path: "Photo.png"))
+
+            _ = await drop([file], on: setup.shrinker(), to: destination)
+            _ = await drop([file], on: setup.shrinker(), to: destination)
+
+            #expect(try Data(contentsOf: output.appending(path: "Photo.png")) == Data("mine".utf8))
+            #expect(Set(folders(in: output)) == ["Photo.png", "Photo 2.png", "Photo 3.png"])
+            #expect(try Data(contentsOf: output.appending(path: "Photo 3.png")).count < Fixture.compressible.count)
+        }
+    }
+
+    /// A write that fails part way, as when the disk fills, is not a taken name: the part-written
+    /// file is deleted and no next name is tried.
+    @Test func aFailedWriteInTheFolderLeavesNoFileAndTriesNoOtherName() async throws {
+        try await withTemporaryFolder { folder in
+            struct DiskFull: Error {}
+            let attempts = Mutex(0)
+
+            #expect(throws: DiskFull.self) {
+                try DroppedFileShrinker.writeNew(Fixture.compressible, named: "Photo.png", in: folder) { handle, data in
+                    attempts.withLock { $0 += 1 }
+                    try handle.write(contentsOf: data.prefix(data.count / 2))
+                    throw DiskFull()
+                }
+            }
+
+            #expect(attempts.withLock { $0 } == 1)
+            #expect(folders(in: folder).isEmpty)
+        }
+    }
+
+    /// While its bytes are written, the new file has only a hidden temporary name, so a crash
+    /// part way leaves nothing under a name the user sees; once whole, it gets the first free
+    /// name, and the temporary name is gone.
+    @Test func aNewFileGetsItsNameOnlyOnceWhole() async throws {
+        try await withTemporaryFolder { folder in
+            try Data("mine".utf8).write(to: folder.appending(path: "Photo.png"))
+            let namesWhileWriting = Mutex<[String]>([])
+
+            let file = try DroppedFileShrinker.writeNew(Fixture.compressible, named: "Photo.png", in: folder) { handle, data in
+                try handle.write(contentsOf: data.prefix(data.count / 2))
+                namesWhileWriting.withLock { $0 = folders(in: folder).filter { !$0.hasPrefix(".") } }
+                try handle.write(contentsOf: data.dropFirst(data.count / 2))
+            }
+
+            #expect(namesWhileWriting.withLock { $0 } == ["Photo.png"])
+            #expect(file.lastPathComponent == "Photo 2.png")
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+            #expect(try Data(contentsOf: folder.appending(path: "Photo.png")) == Data("mine".utf8))
+            #expect(Set(folders(in: folder)) == ["Photo.png", "Photo 2.png"])
+        }
+    }
+
+    @Test func aMissingFolderSkipsEveryFileAndWritesNothingInPlace() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let (output, destination) = try outputFolder("Out", in: folder)
+            try FileManager.default.removeItem(at: output)
+            let engine = RecordingEngine()
+
+            let result = await drop([file], on: setup.shrinker(engine: engine), to: destination)
+
+            #expect(result.outcome == .skipped(.outputFolderNotFound))
+            #expect(result.userFileRuns.isEmpty)
+            #expect(engine.optimized.isEmpty)
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+            #expect(folders(in: setup.backups.directory).isEmpty)
+        }
+    }
+
+    /// A folder moved to the Trash counts as not found: nothing goes in the Trash.
+    @Test func aFolderInTheTrashSkipsEveryFile() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let (output, destination) = try outputFolder("Out", in: folder)
+            let trash = folder.appending(path: ".Trash", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: false)
+            try FileManager.default.moveItem(at: output, to: trash.appending(path: "Out"))
+
+            let result = await drop([file], on: setup.shrinker(), to: destination)
+
+            #expect(result.outcome == .skipped(.outputFolderNotFound))
+            #expect(folders(in: trash.appending(path: "Out")).isEmpty)
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+        }
+    }
+
+    /// A stale bookmark that still resolves finds the folder: the file is written there.
+    @Test func aStaleBookmarkStillFindsTheFolder() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let (output, destination) = try outputFolder("Out", in: folder)
+
+            let result = await drop([file], on: setup.shrinker(access: StaleBookmarkAccess()), to: destination)
+
+            #expect(result.userFileRuns.count == 1)
+            #expect(folders(in: output) == ["Photo.png"])
+        }
+    }
+
+    /// A Cancel that came before a queued drop's run wins over its missing folder.
+    @Test func aCancelledDropWithAMissingFolderIsCancelledNotSkipped() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let first = try setup.file("First.png", Fixture.compressible)
+            let queued = try setup.file("Queued.png", Fixture.compressible)
+            let (output, destination) = try outputFolder("Out", in: folder)
+            try FileManager.default.removeItem(at: output)
+            let engine = RecordingEngine(holdFirstCall: true)
+            let shrinker = setup.shrinker(engine: engine)
+
+            let firstRun = shrinker.enqueue([first], quality: .balanced, metadata: MetadataPolicy())
+            let queuedRun = shrinker.enqueue([queued], options: DroppedFileShrinker.Options(
+                quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, destination: destination
+            ))
+            await engine.firstCallStarted()
+            shrinker.cancel()
+            engine.release()
+            _ = await firstRun.value
+
+            #expect(await queuedRun.value.outcome == .cancelled)
+        }
+    }
+
+    @Test func aFileThatIsNotSmallerIsNotWrittenInTheFolder() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Tiny.png", Fixture.minimal)
+            let (output, destination) = try outputFolder("Out", in: folder)
+
+            let result = await drop([file], on: setup.shrinker(), to: destination)
+
+            #expect(result.outcome == .unchanged(size: Fixture.minimal.count, reason: .alreadyOptimal))
+            #expect(folders(in: output).isEmpty)
+        }
+    }
+
+    /// Also with Keep history Off, when only Undo keeps the record of the copy.
+    @Test(arguments: [HistoryRetention.sevenDays, .off])
+    func undoDeletesTheCopiesInTheFolder(_ retention: HistoryRetention) async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder, retention: retention)
+            let inputs = [Fixture.compressible, Fixture.photoJPEG]
+            let files = try inputs.enumerated().map { try setup.file("File \($0.offset).\($0.element.first == 0xFF ? "jpg" : "png")", $0.element) }
+            let (output, destination) = try outputFolder("Out", in: folder)
+            let result = await drop(files, on: setup.shrinker(), to: destination)
+            #expect(result.userFileRuns.count == 2)
+            #expect(folders(in: output).count == 2)
+            await setup.history.finishWrites()
+
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+
+            #expect(undo == .restoredInFile)
+            #expect(folders(in: output).isEmpty)
+            #expect(try files.map { try Data(contentsOf: $0) } == inputs)
+        }
+    }
+
+    /// History > Restore of a copy in the folder deletes it; the original was never changed.
+    @Test func historyRestoreDeletesTheCopyInTheFolder() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let (output, destination) = try outputFolder("Out", in: folder)
+            _ = await drop([file], on: setup.shrinker(), to: destination)
+            await setup.history.finishWrites()
+            let entry = try #require(await setup.history.pruneAndList().first)
+
+            let restore = await setup.history.copyOriginal(of: entry, to: FakePasteboard(png: Fixture.minimal))
+
+            #expect(restore == .restoredInFile)
+            #expect(folders(in: output).isEmpty)
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+        }
+    }
+
+    /// A copy the user changed since Scrunch wrote it is theirs now: Restore keeps it, says so.
+    @Test func restoreLeavesACopyThatChangedSince() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let (output, destination) = try outputFolder("Out", in: folder)
+            let result = await drop([file], on: setup.shrinker(), to: destination)
+            await setup.history.finishWrites()
+            let copy = output.appending(path: "Photo.png")
+            try Data("edited".utf8).write(to: copy)
+
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+
+            #expect(undo == .restoredCopyKept)
+            #expect(try Data(contentsOf: copy) == Data("edited".utf8))
+        }
+    }
+
+    /// Undo of a drop of several files, one copy edited since: the edited one is kept, the rest
+    /// deleted, and the result says a copy was kept.
+    @Test func undoOfSeveralSaysAnEditedCopyWasKept() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let files = try [setup.file("A.png", Fixture.compressible), setup.file("B.jpg", Fixture.photoJPEG)]
+            let (output, destination) = try outputFolder("Out", in: folder)
+            let result = await drop(files, on: setup.shrinker(), to: destination)
+            await setup.history.finishWrites()
+            try Data("edited".utf8).write(to: output.appending(path: "A.png"))
+
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+
+            #expect(undo == .restoredCopyKept)
+            #expect(folders(in: output) == ["A.png"])
+        }
+    }
+
+    /// Undo of a drop of several files, one copy moved since: it is kept, the rest deleted.
+    @Test func undoOfSeveralKeepsAMovedCopy() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let files = try [setup.file("A.png", Fixture.compressible), setup.file("B.jpg", Fixture.photoJPEG)]
+            let (output, destination) = try outputFolder("Out", in: folder)
+            let result = await drop(files, on: setup.shrinker(), to: destination)
+            await setup.history.finishWrites()
+            try FileManager.default.moveItem(at: output.appending(path: "A.png"), to: output.appending(path: "Mine.png"))
+
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+
+            #expect(undo == .restoredCopyKept)
+            #expect(folders(in: output) == ["Mine.png"])
+        }
+    }
+
+    /// Undo of a drop of several files where one copy is deleted and one cannot be: the result
+    /// says how many could not be deleted.
+    @Test func undoOfSeveralSaysHowManyCopiesCouldNotBeDeleted() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let files = try [setup.file("A.png", Fixture.compressible), setup.file("B.jpg", Fixture.photoJPEG)]
+            let (output, destination) = try outputFolder("Out", in: folder)
+            let locked = folder.appending(path: "Locked", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: false)
+            let lockedDestination = ShrunkFileDestination.folder(bookmark: try SecurityScopedFileAccess().bookmark(for: locked))
+            let first = await drop([files[0]], on: setup.shrinker(), to: destination)
+            let second = await drop([files[1]], on: setup.shrinker(), to: lockedDestination)
+            await setup.history.finishWrites()
+            let path = locked.path(percentEncoded: false)
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path) }
+
+            let runs = first.userFileRuns + second.userFileRuns
+            let undo = await setup.history.undo(runs, to: FakePasteboard(png: Fixture.minimal)) { false }
+
+            #expect(undo == .copiesNotDeleted(count: 1))
+            #expect(folders(in: output).isEmpty)
+            #expect(folders(in: locked) == ["B.jpg"])
+        }
+    }
+
+    /// A copy that cannot be deleted stays, and Restore does not say it went.
+    @Test func undoSaysWhenACopyCouldNotBeDeleted() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let (output, destination) = try outputFolder("Out", in: folder)
+            let result = await drop([file], on: setup.shrinker(), to: destination)
+            await setup.history.finishWrites()
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: output.path(percentEncoded: false))
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: output.path(percentEncoded: false)) }
+
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+
+            #expect(undo == .copyNotDeleted)
+            #expect(folders(in: output) == ["Photo.png"])
         }
     }
 

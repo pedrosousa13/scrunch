@@ -8,7 +8,7 @@ Scrunch makes images on the clipboard smaller, keeping how they look and removin
 
 **Metadata**:
 Data in an image file that is not its pixels or its **Color profile**, such as EXIF, XMP, IPTC, comments and content credentials.
-_Avoid_: Tags, properties
+_Avoid_: Tags (those are Finder **Tags**), properties
 
 **Location**:
 The **Metadata** that tells where an image was made: GPS data, in EXIF, XMP or any other block.
@@ -51,20 +51,38 @@ _Avoid_: Wide-range image
 
 **User file**:
 A file of the user's that Scrunch writes a shrunk image over, in place: from a drop, Shrink with
-Scrunch (the Finder Service), a watched folder or an output folder. A file copied to the
-clipboard is not a user file: Scrunch never writes over it.
+Scrunch (the Finder Service) or a watched folder, with "Save shrunk files" in place. A file copied
+to the clipboard is not a user file: Scrunch never writes over it.
 _Avoid_: Source file, input file
 
 **Shrink with Scrunch**:
-The Finder Service that shrinks the selected PNG and JPEG files in place, as a drop on the menu
-bar icon does, from Finder's right-click menu, the Services menu or ⌘⇧J. Settings > General can
-turn it off; macOS still lists it then, and it shrinks nothing. "Shrink with Scrunch Debug" in
-the Debug build.
+The Finder Service that shrinks the selected PNG and JPEG files, as a drop on the menu bar icon
+does, in place or into the output folder, from Finder's right-click menu, the Services menu or
+⌘⇧J. Settings > General can turn it off; macOS still lists it then, and it shrinks nothing.
+"Shrink with Scrunch Debug" in the Debug build.
 _Avoid_: Quick Action, Finder extension
 
 **Backup**:
 The original bytes of a **User file**, saved in the app's container before Scrunch writes over the
-file, with a bookmark to the file and its size and modification date as Scrunch left it. Restore
-writes the original back into the file only while the file is unchanged; otherwise it puts the
-original on the clipboard as a new file. A backup goes with its History entry.
+file, with a bookmark to the file and its size, modification date and a hash of its bytes as
+Scrunch left it (#110). Restore writes the original back into the file only while the file is
+unchanged; otherwise it puts the original on the clipboard as a new file. A backup goes with its
+History entry.
 _Avoid_: Undo copy, snapshot
+
+**Output folder**:
+The folder the user chooses in Settings > General > Save shrunk files (#109). A shrunk file is
+written there as a new file under its original's name, with " 2", " 3" and so on when the name is
+taken; the original is not touched, so it needs no **Backup**. Restore deletes the new file,
+except when the user edited, renamed or moved it since: then it is the user's, and stays. A
+folder in the Trash counts as not found.
+_Avoid_: Destination folder, export folder
+
+**Tags**:
+The Finder labels of a file, such as Red or Work: file system attributes, not **Metadata**, and
+not in the image's bytes. With "Keep file dates and tags" on, a **User file** Scrunch writes keeps
+its Tags, its created and modified dates and its Date Added (#110); the **Metadata policy** does
+not decide them. A new file in the **Output folder** gets its original's Tags and created and
+modified dates; its Date Added is its own. Image keywords in EXIF, XMP or IPTC are **Metadata**,
+not Tags.
+_Avoid_: Labels, keywords, file metadata

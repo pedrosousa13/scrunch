@@ -7,16 +7,16 @@ import Testing
         let behavior: NSPasteboard.AccessBehavior
         let state: PasteAccessState
         let canRead: Bool
-        let notice: PasteAccessNotice?
+        let notice: WarningNotice?
 
         var testDescription: String { "\(behavior.rawValue) → \(state)" }
     }
 
-    static let asksNotice = PasteAccessNotice(
+    static let asksNotice = WarningNotice(
         title: "macOS asks before Scrunch reads the clipboard",
         detail: "Choose Always Allow. Otherwise macOS asks each time you copy."
     )
-    static let deniedNotice = PasteAccessNotice(
+    static let deniedNotice = WarningNotice(
         title: "Scrunch can't read the clipboard",
         detail: "Choose Always Allow to shrink the images you copy."
     )

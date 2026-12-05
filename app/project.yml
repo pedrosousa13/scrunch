@@ -78,11 +78,12 @@ targets:
       path: Scrunch/Scrunch.entitlements
       properties:
         com.apple.security.app-sandbox: true
-        # A backup keeps an app-scoped bookmark to the user file it restores into (#105).
+        # A backup keeps an app-scoped bookmark to the user file it restores into (#105); Settings
+        # keeps one to the output folder the user chose (#109).
         com.apple.security.files.bookmarks.app-scope: true
         # A file dropped on the menu bar icon is shrunk in place (#103), so the drop grants write
-        # access to it. Also Settings > Apps: read the bundle ID of an app the user picks in the
-        # open panel (#8).
+        # access to it; the output folder picker grants it to the chosen folder (#109). Also
+        # Settings > Apps: read the bundle ID of an app the user picks in the open panel (#8).
         com.apple.security.files.user-selected.read-write: true
         # Sparkle's installer, which the sandboxed app talks to over these Mach services (#4).
         com.apple.security.temporary-exception.mach-lookup.global-name:

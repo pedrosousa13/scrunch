@@ -252,6 +252,12 @@ capsule"). That setting does not cover Restored (#87).
   since Scrunch wrote it, "File changed since: original on the clipboard", or, when the backup is
   gone, "Backup is gone: original on the clipboard". When writing the file fails, a warning
   symbol and "Could not restore the file: original on the clipboard".
+  For a shrunk file Scrunch wrote in the output folder (#109), Restore deletes that file, while it
+  is unchanged, and says "Original restored": the original was never changed. When the user
+  edited, renamed or moved that file since, it stays, and the capsule says "Original restored: the
+  shrunk file was kept". When deleting it fails, a warning symbol and "Could not delete the shrunk
+  file". When Undo of several files cannot delete some of them, a warning symbol and how many:
+  "Original restored; 1 shrunk file could not be deleted".
 - **HDR lost.** The same form as Skipped, with a warning symbol: "HDR image: metadata removed, HDR
   lost", then Undo. Removing the metadata also removed what makes the image HDR (#10). Undo is the
   same action as in Shrunk: the original, with its HDR, goes back on the clipboard (#13). The
@@ -360,13 +366,17 @@ General say when and where Scrunch works; every other behavior is a setting in A
 
 - **General.** Launch at login (on). Automatic mode (on). Optimize Clipboard hotkey recorder (⌃⇧C)
   with Restore Default. Shrink copied image files (on). Shrink files dropped on the menu bar icon
-  (on, #103, #104): "Image files dropped on the icon shrink in place." Shake while dragging to
-  show drop zone (on, #104): "Drop images on it to shrink them, as on the menu bar icon." Option
-  shows the drop zone while dragging (on, #104): "Press Option while dragging images to show the
-  drop zone at the pointer." Shrink with Scrunch in Finder (on, #107): "Right-click PNG or JPEG
-  files, or press ⌘⇧J, to shrink them in place. Change the shortcut, or hide the menu item, in
-  System Settings > Keyboard > Keyboard Shortcuts > Services." In the Debug build the label says
-  "Shrink with Scrunch Debug in Finder". Show result capsule (on), for shrink results only:
+  (on, #103, #104): "Image files dropped on the icon shrink." Shake while dragging to show drop
+  zone (on, #104): "Drop images on it to shrink them, as on the menu bar icon." Option shows the
+  drop zone while dragging (on, #104): "Press Option while dragging images to show the drop zone
+  at the pointer." Shrink with Scrunch in Finder (on, #107): "Right-click PNG or JPEG files, or
+  press ⌘⇧J, to shrink them. Change the shortcut, or hide the menu item, in System Settings >
+  Keyboard > Keyboard Shortcuts > Services." In the Debug build the label says "Shrink with
+  Scrunch Debug in Finder". Save shrunk files (#109): "In place (original backed up)" (default) or
+  "In a folder you choose…", which opens a folder picker; the folder's name shows below the choice
+  with "Change…". When the folder cannot be found, or is in the Trash, a warning row "Output folder
+  not found" says files are skipped, and the button reads "Choose…"; a drop or the Service then
+  shows "Skipped: output folder not found". Show result capsule (on), for shrink results only:
   "Shows the result of each shrink. Restore Original always says what it did." Show in menu bar
   (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset. Quit Scrunch, last,
   so a user whose menu bar panel does not open can still quit (#77).
@@ -390,8 +400,8 @@ General say when and where Scrunch works; every other behavior is a setting in A
     - Each image type that is not ready yet can make a reading app wait up to 300 ms. Scrunch starts the likely formats before it writes the clipboard, so most reads do not wait.
 - **Apps.** Per-app rules: Optimize, Skip, or another preset. Add and remove buttons. Note: "Password managers and content marked private are always skipped."
 - **Advanced.** Visual target (80), Maximum size (No limit), Remove location (on), Keep other
-  metadata (off), Shrink HDR images (on), Pure-Rust PNG compression (off), Keep history, Maximum
-  stored, Check for updates (off).
+  metadata (off), Shrink HDR images (on), Pure-Rust PNG compression (off), Keep file dates and
+  tags (on), Keep history, Maximum stored, Check for updates (off).
   Technical names, such as SSIMULACRA2, appear only here.
   - Shrink HDR images, in its own HDR section after Metadata: it is not about metadata. An HDR
     image gets smaller and stays HDR (#171). Off, it behaves as before
@@ -401,6 +411,12 @@ General say when and where Scrunch works; every other behavior is a setting in A
     writes is compressed by zenflate, in Rust, in place of the C library libdeflate. The PNG is
     byte-identical; the final result can take a little longer. Off by default until a later issue
     turns it on.
+  - Keep file dates and tags, in its own Files section after PNG: a **User file** Scrunch writes
+    keeps its Finder **Tags**, its created and modified dates and its Date Added (#110). These
+    are file system attributes, not **Metadata**: the **Metadata policy** does not decide them.
+    Off, the file gets the write's time as its modification date. Restore puts the original's
+    modification date back. A new file in the **Output folder** (#109) gets its original's Tags,
+    created date and modified date; its Date Added is its own.
   - Keep history: 1 day, 7 days (default), 30 days, Until I clear it, Off. One control for History and Restore (#24).
   - Maximum stored: 100 MB, 500 MB (default), 1 GB, 5 GB. The oldest entries go first.
 - **About.** Icon, name with the Beta badge after it, version, the privacy promise in two rows,
