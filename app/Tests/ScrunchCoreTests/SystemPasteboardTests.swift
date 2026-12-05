@@ -62,6 +62,22 @@ final class ProvidesNothing: NSObject, NSPasteboardItemDataProvider {
         }
     }
 
+    /// The drop zone's check (#104): a file URL counts, text does not.
+    @Test func tellsWhetherItHoldsAFileURL() async {
+        await withPrivatePasteboard { nsPasteboard in
+            let pasteboard = SystemPasteboard(name: nsPasteboard.name)
+            let text = NSPasteboardItem()
+            text.setString("caption", forType: .string)
+            copy([text], to: nsPasteboard)
+            #expect(await !pasteboard.hasFileURLs())
+
+            let file = NSPasteboardItem()
+            file.setString(URL(filePath: "/tmp/dragged.png").absoluteString, forType: .fileURL)
+            copy([file], to: nsPasteboard)
+            #expect(await pasteboard.hasFileURLs())
+        }
+    }
+
     /// A shrunk copy of a copied file (#65): one item with the file URL, the image and the marker.
     @Test func writesAFileAsOneItemWithItsURLImageAndMarker() async throws {
         try await withPrivatePasteboard { nsPasteboard in
