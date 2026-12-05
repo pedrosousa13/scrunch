@@ -49,8 +49,13 @@ pub(crate) struct GainMapJpeg<'a> {
     item_length: Option<usize>,
 }
 
-/// An image's width, height and number of channels, from its frame header.
-type Frame = (u16, u16, u8);
+/// An image's size and number of channels, from its frame header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Frame {
+    width: u16,
+    height: u16,
+    channels: u8,
+}
 
 /// Splits a gain map JPEG into its primary and gain map images. None when the file is not
 /// exactly that: the primary cannot be read, its index does not list exactly one other image
@@ -318,7 +323,7 @@ fn set_index(base: &mut [u8], gain_map_length: usize) -> Option<()> {
     Some(())
 }
 
-/// An image's size and number of channels, from its frame header.
+/// An image's [`Frame`].
 fn frame(jpeg: &Jpeg<'_>) -> Option<Frame> {
     let (_, header) = jpeg.segments().find(|&(marker, _)| {
         matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC)
@@ -326,11 +331,11 @@ fn frame(jpeg: &Jpeg<'_>) -> Option<Frame> {
     let [_, h0, h1, w0, w1, channels, ..] = *header else {
         return None;
     };
-    Some((
-        u16::from_be_bytes([w0, w1]),
-        u16::from_be_bytes([h0, h1]),
+    Some(Frame {
+        width: u16::from_be_bytes([w0, w1]),
+        height: u16::from_be_bytes([h0, h1]),
         channels,
-    ))
+    })
 }
 
 #[cfg(test)]
