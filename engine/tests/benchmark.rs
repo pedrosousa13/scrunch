@@ -20,12 +20,12 @@ const FIRST_RESULT_BUDGET: Duration = Duration::from_millis(150);
 /// the slowest and the cold time under `label`, with `sizes`, and returns the median.
 fn median_first_tier(label: &str, sizes: &str, input: &[u8]) -> Duration {
     let cold = Instant::now();
-    optimize_fast(input.to_vec(), Default::default()).unwrap();
+    optimize_fast(input.to_vec(), Default::default(), false).unwrap();
     let cold = cold.elapsed();
     let mut times: Vec<Duration> = (0..7)
         .map(|_| {
             let start = Instant::now();
-            let result = optimize_fast(input.to_vec(), Default::default()).unwrap();
+            let result = optimize_fast(input.to_vec(), Default::default(), false).unwrap();
             assert!(result.report.changed);
             start.elapsed()
         })
@@ -43,7 +43,7 @@ fn median_first_tier(label: &str, sizes: &str, input: &[u8]) -> Duration {
 #[ignore = "benchmark; run in release mode with --ignored --nocapture"]
 fn first_tier_is_within_150_ms_on_the_screenshot() {
     let input = fixture("screenshot.png");
-    let output = optimize_fast(input.clone(), Default::default())
+    let output = optimize_fast(input.clone(), Default::default(), false)
         .unwrap()
         .report
         .output_size;
@@ -86,6 +86,7 @@ fn fixture_set_benchmark() {
                     time_budget_ms: budget,
                     metadata: Default::default(),
                     shrink_hdr: true,
+                    pure_rust_png: false,
                 },
             )
             .unwrap();
@@ -126,6 +127,7 @@ fn screenshot_calibration() {
                         time_budget_ms: None,
                         metadata: Default::default(),
                         shrink_hdr: true,
+                        pure_rust_png: false,
                     },
                 )
                 .unwrap()
@@ -175,6 +177,7 @@ fn screenshot_calibration() {
                         time_budget_ms: None,
                         metadata: Default::default(),
                         shrink_hdr: true,
+                        pure_rust_png: false,
                     },
                 )
                 .unwrap()
@@ -231,6 +234,7 @@ fn lossy_png_search() {
                         time_budget_ms: None,
                         metadata: Default::default(),
                         shrink_hdr: true,
+                        pure_rust_png: false,
                     },
                 )
                 .unwrap();
@@ -290,6 +294,7 @@ fn webp_avif_benchmark() {
                 time_budget_ms: budget,
                 metadata: Default::default(),
                 shrink_hdr: true,
+                pure_rust_png: false,
             };
             let content = optimize(input.clone(), options.clone())
                 .unwrap()
@@ -344,6 +349,7 @@ fn hdr_photo_12mp() -> Vec<u8> {
         time_budget_ms: None,
         metadata: Default::default(),
         shrink_hdr: true,
+        pure_rust_png: false,
     };
     let gain_map = convert(png, ImageFormat::Jpeg, options).unwrap();
     common::ultra_hdr(&photo, &common::camera_jpeg_segments(), &gain_map)
@@ -379,6 +385,7 @@ fn hdr_jpeg_final_tier_benchmark() {
             time_budget_ms: None,
             metadata: Default::default(),
             shrink_hdr: true,
+            pure_rust_png: false,
         };
         let median = |name: &str, input: &[u8]| {
             let mut runs: Vec<_> = (0..3)

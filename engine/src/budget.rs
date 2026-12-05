@@ -30,6 +30,17 @@ impl Cancellation {
     }
 }
 
+/// Lets zenflate stop a running oxipng compression on a cancel (#183).
+impl enough::Stop for Cancellation {
+    fn check(&self) -> Result<(), enough::StopReason> {
+        if self.is_cancelled() {
+            Err(enough::StopReason::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+}
+
 /// When the search must stop. Remembers whether it stopped anything, so the report can say
 /// "out of time" rather than "already optimal".
 pub(crate) struct Deadline {
