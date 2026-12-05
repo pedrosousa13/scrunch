@@ -408,6 +408,9 @@ pub fn optimize_cancellable(
     let hdr = metadata::is_hdr(format, &input);
     if hdr && format == ImageFormat::Jpeg {
         let Some(shrunk) = hdr::shrink(&input, target, options.metadata, &deadline) else {
+            if deadline.cancelled() {
+                return Ok(cancelled(input, format));
+            }
             return Ok(hdr_jpeg(input, options.metadata));
         };
         let search = Search {
@@ -543,6 +546,22 @@ fn smallest(
             )
         }
     }
+}
+
+/// The input unchanged, out of time: what a cancelled search returns, as its caller no longer
+/// wants what it found.
+fn cancelled(input: Vec<u8>, format: ImageFormat) -> OptimizeResult {
+    let input_size = input.len() as u64;
+    let reason = Some(UnchangedReason::OutOfTime);
+    result(
+        input_size,
+        input,
+        format,
+        100.0,
+        false,
+        reason,
+        &Search::default(),
+    )
 }
 
 /// An optimization's output and its report.

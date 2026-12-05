@@ -5,8 +5,8 @@ mod common;
 
 use common::contains;
 use scrunch_engine::{
-    ImageFormat, MetadataPolicy, OptimizeOptions, OptimizeResult, Quality, UnchangedReason,
-    convert, optimize, optimize_fast,
+    Cancellation, ImageFormat, MetadataPolicy, OptimizeOptions, OptimizeResult, Quality,
+    UnchangedReason, convert, optimize, optimize_cancellable, optimize_fast,
 };
 
 const XMP_TAG: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
@@ -315,4 +315,23 @@ fn the_fast_tier_still_blanks_in_place() {
 
     assert_eq!(result.bytes.len(), input.len());
     assert_eq!(result.report.unchanged_reason, Some(UnchangedReason::Hdr));
+}
+
+/// A cancelled search of an HDR JPEG says it was cancelled, as any other search does (#28): the
+/// input unchanged, out of time. Not a blanked file, which the caller no longer wants.
+#[test]
+fn a_cancelled_search_returns_the_input_unchanged() {
+    let input = ultra_hdr();
+    let cancellation = Cancellation::new();
+    cancellation.cancel();
+
+    let options = options(Quality::Balanced, MetadataPolicy::default());
+    let result = optimize_cancellable(input.clone(), options, cancellation).unwrap();
+
+    assert!(result.bytes == input);
+    assert!(!result.report.changed);
+    assert_eq!(
+        result.report.unchanged_reason,
+        Some(UnchangedReason::OutOfTime)
+    );
 }

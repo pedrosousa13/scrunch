@@ -95,6 +95,14 @@ pub(crate) fn split(input: &[u8]) -> Option<GainMapJpeg<'_>> {
     })
 }
 
+impl GainMapJpeg<'_> {
+    /// The gain map image's number of pixels, for the time its re-encode takes.
+    pub fn gain_map_pixels(&self) -> u64 {
+        let Frame { width, height, .. } = self.frames[1];
+        u64::from(width) * u64::from(height)
+    }
+}
+
 /// Puts `base` and `gain_map`, each a whole JPEG with the markers of `original`'s images, back
 /// together: the primary's index gets the new sizes and offsets, and its `Item:Length` the
 /// gain map's new length. None when the parts cannot be read, the index cannot be rewritten, or

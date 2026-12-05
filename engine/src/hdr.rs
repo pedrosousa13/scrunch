@@ -2,7 +2,7 @@
 //! where it is, the file is split into its primary (SDR base) image and its gain map, each is
 //! re-encoded with its own markers, and the container is rebuilt around them.
 
-use crate::budget::Deadline;
+use crate::budget::{Deadline, Step, estimate};
 use crate::jpeg::{self, decode_jpeg};
 use crate::jpeg_encode::{Image, encode, transcode};
 use crate::metadata::{self, gain_map_jpeg};
@@ -48,9 +48,15 @@ pub(crate) fn shrink(
         .filter(|c| c.bytes.len() < split.base.len())
         .min_by_key(|c| c.bytes.len())
         .map_or((split.base.to_vec(), 100.0), |c| (c.bytes, c.score));
-    let gain_map = reencode_gain_map(split.gain_map, &split.gain_map_markers, target.is_some())
-        .filter(|g| g.len() < split.gain_map.len())
-        .unwrap_or_else(|| split.gain_map.to_vec());
+    let gain_map = reencode_gain_map(
+        split.gain_map,
+        &split.gain_map_markers,
+        target.is_some(),
+        split.gain_map_pixels(),
+        deadline,
+    )
+    .filter(|g| g.len() < split.gain_map.len())
+    .unwrap_or_else(|| split.gain_map.to_vec());
     let bytes = gain_map_jpeg::rebuild(&base, &gain_map, &split)?;
     if bytes.len() >= input.len() || deadline.cancelled() {
         return None;
@@ -65,9 +71,21 @@ pub(crate) fn shrink(
 /// The smaller of the gain map image rewritten losslessly and, when `lossy`, encoded once at
 /// [`GAIN_MAP_QUALITY`], gray when it is; each with `markers`. The rewrite wins on a gain map
 /// already stored at a low quality setting, which a re-encode would only lose detail from.
-fn reencode_gain_map(gain_map: &[u8], markers: &[(u8, Vec<u8>)], lossy: bool) -> Option<Vec<u8>> {
-    let rewrite = transcode(gain_map, markers).ok();
-    let encoded = lossy.then(|| encode_gain_map(gain_map, markers)).flatten();
+/// Each starts only when `deadline` allows it for a gain map of `pixels`; none once cancelled.
+fn reencode_gain_map(
+    gain_map: &[u8],
+    markers: &[(u8, Vec<u8>)],
+    lossy: bool,
+    pixels: u64,
+    deadline: &Deadline,
+) -> Option<Vec<u8>> {
+    let rewrite = deadline
+        .allows_first(estimate(Step::JpegRewrite, pixels))
+        .then(|| transcode(gain_map, markers).ok())
+        .flatten();
+    let encoded = (lossy && deadline.allows_first(estimate(Step::JpegEncode, pixels)))
+        .then(|| encode_gain_map(gain_map, markers))
+        .flatten();
     rewrite.into_iter().chain(encoded).min_by_key(Vec::len)
 }
 
@@ -115,6 +133,29 @@ mod tests {
         };
         let _lock = hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner());
         encode(&image, quality, &[]).unwrap()
+    }
+
+    /// The gain map is neither rewritten nor encoded once the search is cancelled, or when
+    /// the budget has no room for it.
+    #[test]
+    fn the_gain_map_is_not_reencoded_without_budget() {
+        let (width, height) = (64, 48);
+        let gain: Vec<u8> = (0..width * height).map(|i| (i % 251) as u8).collect();
+        let gain_map = gray_jpeg(width, height, &gain, 95);
+        let pixels = (width * height) as u64;
+        let cancellation = crate::Cancellation::new();
+        cancellation.cancel();
+        let cancelled = Deadline::cancellable(None, cancellation);
+        let out_of_time = Deadline::overrun_by(std::time::Duration::from_secs(10));
+        let _lock = hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        hooks::set_failing(false, false);
+
+        assert!(reencode_gain_map(&gain_map, &[], true, pixels, &cancelled).is_none());
+        assert!(reencode_gain_map(&gain_map, &[], true, pixels, &out_of_time).is_none());
+        let encodes = hooks::encodes(crate::jpeg_encode::Encoder::Jpegli);
+        assert_eq!(encodes, 0);
+        let with_budget = Deadline::new(None);
+        assert!(reencode_gain_map(&gain_map, &[], true, pixels, &with_budget).is_some());
     }
 
     /// Picks [`GAIN_MAP_QUALITY`]: for gain maps made from the photo fixtures as a phone makes
