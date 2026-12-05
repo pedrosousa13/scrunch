@@ -177,20 +177,20 @@ enum Lookup<T> {
 }
 
 /// The container directory's gain map item in an XMP packet: where its `Item:Length` value is
-/// in the packet, and the value. The item is the element with an `Item:Semantic` attribute of
-/// `GainMap`; XML allows white space around `=` and either quote around the value. Absent when
-/// there is no such item and the packet does not use the item namespace. Unsure when the value
-/// cannot be found for sure: an `Item:Semantic` that is not an attribute, two gain map items,
-/// no `Item:Length` attribute of digits on the item, or the namespace with no item found, as
-/// when the attributes have another prefix.
+/// in the packet, and the value. The item is the element with an `Item:Semantic` attribute (by
+/// that whole name) of `GainMap`; XML allows white space around `=` and either quote around the
+/// value. Absent when there is no such item and the packet does not use the item namespace.
+/// Unsure when the value cannot be found for sure: an `Item:Semantic` that is not an attribute,
+/// two gain map items, no `Item:Length` attribute of digits on the item, or the namespace with
+/// no item found, as when the attributes have another prefix.
 fn item_length(xmp: &[u8]) -> Lookup<(Range<usize>, usize)> {
     const SEMANTIC: &[u8] = b"Item:Semantic";
     let mut item = None;
     let mut from = 0;
     while let Some(at) = super::find(&xmp[from..], SEMANTIC).map(|i| from + i) {
         from = at + SEMANTIC.len();
-        if xmp[..at].ends_with(b"/") {
-            continue; // An end tag: its start tag was read already.
+        if !starts_name(xmp, at) {
+            continue; // An end tag, read with its start tag, or a longer name.
         }
         let Some(value) = attribute_value(xmp, from) else {
             return Lookup::Unsure;
@@ -215,7 +215,14 @@ fn length_on_item(xmp: &[u8], at: usize) -> Option<(Range<usize>, usize)> {
     const LENGTH: &[u8] = b"Item:Length";
     let start = xmp[..at].iter().rposition(|&b| b == b'<')?;
     let end = at + xmp[at..].iter().position(|&b| b == b'>')?;
-    let name = start + super::find(&xmp[start..end], LENGTH)?;
+    let mut name = start;
+    loop {
+        name += super::find(&xmp[name..end], LENGTH)?;
+        if starts_name(xmp, name) {
+            break;
+        }
+        name += LENGTH.len();
+    }
     let value = attribute_value(&xmp[..end], name + LENGTH.len())?;
     let digits = &xmp[value.clone()];
     if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
@@ -223,6 +230,13 @@ fn length_on_item(xmp: &[u8], at: usize) -> Option<(Range<usize>, usize)> {
     }
     let length = std::str::from_utf8(digits).ok()?.parse().ok()?;
     Some((value, length))
+}
+
+/// Whether a name starts at `at` in `text`: after white space or `<`, not inside a longer name
+/// or after the `/` of an end tag.
+fn starts_name(text: &[u8], at: usize) -> bool {
+    at.checked_sub(1)
+        .is_some_and(|before| text[before].is_ascii_whitespace() || text[before] == b'<')
 }
 
 /// Where the value of the XML attribute whose name ends at `at` is in `text`: after white
@@ -616,6 +630,23 @@ mod tests {
         assert!(split(&extended).is_none(), "extended XMP");
         assert!(split(&elements).is_none(), "elements");
         assert!(split(&two).is_none(), "two gain map items");
+    }
+
+    /// Only a whole `Item:Semantic` or `Item:Length` name counts: an attribute whose name ends
+    /// in one, as `XItem:Semantic`, is another attribute.
+    #[test]
+    fn an_attribute_name_that_ends_in_an_item_name_is_not_the_item() {
+        let gain_map = ultra_hdr_gain_map(16, 16);
+        let input = ultra_hdr_with(&gain_map, |text| {
+            text.replace(
+                "Item:Mime=",
+                "XItem:Semantic=\"GainMap\" XItem:Length=\"1\" Item:Mime=",
+            )
+        });
+
+        let split = split(&input).expect("does not split");
+
+        assert_eq!(split.item_length, Some(gain_map.len()));
     }
 
     /// A primary that no longer has its index, or whose index lists only itself, cannot be
