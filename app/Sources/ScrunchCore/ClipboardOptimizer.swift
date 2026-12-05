@@ -317,7 +317,8 @@ public struct ClipboardOptimizer: Sendable {
         if ShrinkTiers.runsFast(image.type, metadata: metadata) {
             switch await ShrinkTiers.outcome(of: { () async throws(EngineFailure) in try await engine.optimizeFast(input, metadata: metadata) }) {
             case .cancelled: return .cancelled
-            case .failed, .unchanged: break
+            // `optimizeFast` only blanks an HDR image's metadata: it never shrinks one.
+            case .failed, .unchanged, .hdrShrunk: break
             case .hdrMetadataRemoved where onlySmaller, .hdrFlattened where onlySmaller: break
             case let .changed(fast, _) where onlySmaller && fast.count >= input.count: break
             case let .changed(fast, transparent):
@@ -326,10 +327,6 @@ public struct ClipboardOptimizer: Sendable {
                 }
                 current = (fast.count, written)
                 firstWrite = { replaced(by: fast) }
-            case let .hdrShrunk(fast):
-                guard let written = await write(fast, over: current.changeCount) else { return notWritten() }
-                current = (fast.count, written)
-                firstWrite = { replaced(by: fast, hdr: .kept) }
             case let .hdrMetadataRemoved(blanked):
                 guard let written = await write(blanked, over: current.changeCount) else { return notWritten() }
                 current = (blanked.count, written)
