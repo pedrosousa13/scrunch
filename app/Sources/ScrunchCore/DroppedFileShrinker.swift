@@ -120,7 +120,6 @@ public final class DroppedFileShrinker: Sendable {
             let run = Task {
                 await previous?.value
                 defer { _ = self.queue.withLock { $0.runs.removeValue(forKey: number) } }
-                guard !Task.isCancelled else { return Result(outcome: .cancelled, userFileRuns: []) }
                 return await self.run(urls, options: options)
             }
             queue.runs[number] = run
@@ -138,12 +137,14 @@ public final class DroppedFileShrinker: Sendable {
     }
 
     private func run(_ urls: [URL], options: Options) async -> Result {
+        // A Cancel that came first wins over a missing output folder.
+        guard !Task.isCancelled else { return Result(outcome: .cancelled, userFileRuns: []) }
         var folder: URL?
         if case let .folder(bookmark) = options.destination {
-            guard let resolved = access.resolve(bookmark), exists(folder: resolved) else {
+            guard let found = OutputFolder.find(bookmark, access: access) else {
                 return Result(outcome: .skipped(.outputFolderNotFound), userFileRuns: [])
             }
-            folder = resolved
+            folder = found.url
         }
         let runID = HistoryStore.RunID()
         defer { history?.endRunLater(runID) }
@@ -156,14 +157,6 @@ public final class DroppedFileShrinker: Sendable {
             return outcome
         }
         return Result(outcome: outcome, userFileRuns: runs)
-    }
-
-    private func exists(folder: URL) -> Bool {
-        access.withAccess(to: folder) {
-            var isFolder: ObjCBool = false
-            return FileManager.default.fileExists(atPath: folder.path(percentEncoded: false), isDirectory: &isFolder)
-                && isFolder.boolValue
-        }
     }
 
     /// Writes `best` for `file`: over it after a backup, or, with a `folder`, as a new file there,

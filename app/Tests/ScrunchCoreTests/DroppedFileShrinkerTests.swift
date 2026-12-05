@@ -22,9 +22,10 @@ import Testing
         }
 
         func shrinker(
-            engine: any Engine = LocalEngine(), write: @escaping @Sendable (Data, URL) throws -> Void = DroppedFileShrinker.writeInPlace
+            engine: any Engine = LocalEngine(), write: @escaping @Sendable (Data, URL) throws -> Void = DroppedFileShrinker.writeInPlace,
+            access: any BackupFileAccess = SecurityScopedFileAccess()
         ) -> DroppedFileShrinker {
-            DroppedFileShrinker(engine: engine, backups: backups, history: history, write: write)
+            DroppedFileShrinker(engine: engine, backups: backups, history: history, write: write, access: access)
         }
 
         /// A file named `name` in the folder, holding `data`.
@@ -483,6 +484,62 @@ import Testing
             #expect(engine.optimized.isEmpty)
             #expect(try Data(contentsOf: file) == Fixture.compressible)
             #expect(folders(in: setup.backups.directory).isEmpty)
+        }
+    }
+
+    /// A folder moved to the Trash counts as not found: nothing goes in the Trash.
+    @Test func aFolderInTheTrashSkipsEveryFile() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let (output, destination) = try outputFolder("Out", in: folder)
+            let trash = folder.appending(path: ".Trash", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: false)
+            try FileManager.default.moveItem(at: output, to: trash.appending(path: "Out"))
+
+            let result = await drop([file], on: setup.shrinker(), to: destination)
+
+            #expect(result.outcome == .skipped(.outputFolderNotFound))
+            #expect(folders(in: trash.appending(path: "Out")).isEmpty)
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+        }
+    }
+
+    /// A stale bookmark that still resolves finds the folder: the file is written there.
+    @Test func aStaleBookmarkStillFindsTheFolder() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let (output, destination) = try outputFolder("Out", in: folder)
+
+            let result = await drop([file], on: setup.shrinker(access: StaleBookmarkAccess()), to: destination)
+
+            #expect(result.userFileRuns.count == 1)
+            #expect(folders(in: output) == ["Photo.png"])
+        }
+    }
+
+    /// A Cancel that came before a queued drop's run wins over its missing folder.
+    @Test func aCancelledDropWithAMissingFolderIsCancelledNotSkipped() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let first = try setup.file("First.png", Fixture.compressible)
+            let queued = try setup.file("Queued.png", Fixture.compressible)
+            let (output, destination) = try outputFolder("Out", in: folder)
+            try FileManager.default.removeItem(at: output)
+            let engine = RecordingEngine(holdFirstCall: true)
+            let shrinker = setup.shrinker(engine: engine)
+
+            let firstRun = shrinker.enqueue([first], quality: .balanced, metadata: MetadataPolicy())
+            let queuedRun = shrinker.enqueue([queued], options: DroppedFileShrinker.Options(
+                quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, destination: destination
+            ))
+            await engine.firstCallStarted()
+            shrinker.cancel()
+            engine.release()
+            _ = await firstRun.value
+
+            #expect(await queuedRun.value.outcome == .cancelled)
         }
     }
 

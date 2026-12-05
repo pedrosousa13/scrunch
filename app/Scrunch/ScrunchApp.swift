@@ -182,11 +182,14 @@ final class AppModel {
     var destination: ShrunkFileDestination {
         didSet {
             settings.destination = destination
-            refreshOutputFolder()
+            if !savingRefreshedBookmark { refreshOutputFolder() }
         }
     }
-    /// The chosen output folder's name; nil when files are saved in place, or when the folder's
-    /// bookmark no longer resolves.
+    /// Set while `refreshOutputFolder` saves a new bookmark for a stale one, so the save does not
+    /// look the folder up again.
+    @ObservationIgnored private var savingRefreshedBookmark = false
+    /// The chosen output folder's name; nil when files are saved in place, or when the folder
+    /// cannot be found (`OutputFolder.find`).
     private(set) var outputFolderName: String?
     /// A folder is chosen but cannot be found: drops are skipped, and Settings warns.
     var outputFolderMissing: Bool { destination != .inPlace && outputFolderName == nil }
@@ -407,6 +410,8 @@ final class AppModel {
         // The first look at History applies retention: expired entries go at launch.
         refreshHistory()
         historyPruneTimer.startOnMainActor { [weak self] in self?.refreshHistory() }
+        // A stale bookmark to the output folder is made again at launch (#109).
+        refreshOutputFolder()
     }
 
     /// Shows or hides one icon. Hiding the last one waits for the confirmation in Settings,
@@ -595,21 +600,20 @@ final class AppModel {
         destination = .folder(bookmark: bookmark)
     }
 
-    /// Reads the output folder's name again from its bookmark: when Settings opens, after a
-    /// choice, and after a drop found the folder gone.
+    /// Finds the output folder again from its bookmark: at launch, when Settings opens, after a
+    /// choice, and after a drop found the folder gone. A stale bookmark to a folder that is
+    /// still there is made again and saved.
     func refreshOutputFolder() {
         guard case let .folder(bookmark) = destination else {
             outputFolderName = nil
             return
         }
-        let access = SecurityScopedFileAccess()
-        outputFolderName = access.resolve(bookmark).flatMap { url in
-            access.withAccess(to: url) {
-                var isFolder: ObjCBool = false
-                let path = url.path(percentEncoded: false)
-                guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue else { return nil }
-                return FileManager.default.displayName(atPath: path)
-            }
+        let found = OutputFolder.find(bookmark)
+        outputFolderName = found?.name
+        if let fresh = found?.refreshedBookmark {
+            savingRefreshedBookmark = true
+            destination = .folder(bookmark: fresh)
+            savingRefreshedBookmark = false
         }
     }
 

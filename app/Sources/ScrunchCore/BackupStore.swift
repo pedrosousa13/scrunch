@@ -9,6 +9,10 @@ public protocol BackupFileAccess: Sendable {
     /// The file `bookmark` points to; nil when it does not resolve, or when the file moved
     /// since the bookmark was made (a moved file restores as a new file, #105).
     func resolve(_ bookmark: Data) -> URL?
+    /// What `bookmark` points to, also when the bookmark is stale: it still resolves, but should
+    /// be made again. Nil when it does not resolve. For the output folder (#109); a backup's file
+    /// uses the stricter `resolve`.
+    func resolveAllowingStale(_ bookmark: Data) -> (url: URL, isStale: Bool)?
     /// Runs `body` with access to `file`.
     func withAccess<T>(to file: URL, _ body: () throws -> T) rethrows -> T
     /// Writes `data` into `file` in place, keeping the file (same inode). Called with access.
@@ -16,6 +20,10 @@ public protocol BackupFileAccess: Sendable {
 }
 
 public extension BackupFileAccess {
+    func resolveAllowingStale(_ bookmark: Data) -> (url: URL, isStale: Bool)? {
+        resolve(bookmark).map { ($0, false) }
+    }
+
     func write(_ data: Data, into file: URL) throws {
         let handle = try FileHandle(forWritingTo: file)
         defer { try? handle.close() }
@@ -37,6 +45,14 @@ public struct SecurityScopedFileAccess: BackupFileAccess {
         guard let url = try? URL(resolvingBookmarkData: bookmark, options: .withSecurityScope, bookmarkDataIsStale: &isStale),
               !isStale else { return nil }
         return url
+    }
+
+    public func resolveAllowingStale(_ bookmark: Data) -> (url: URL, isStale: Bool)? {
+        var isStale = false
+        guard let url = try? URL(resolvingBookmarkData: bookmark, options: .withSecurityScope, bookmarkDataIsStale: &isStale) else {
+            return nil
+        }
+        return (url, isStale)
     }
 
     public func withAccess<T>(to file: URL, _ body: () throws -> T) rethrows -> T {
