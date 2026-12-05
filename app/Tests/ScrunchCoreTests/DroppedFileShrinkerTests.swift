@@ -492,6 +492,50 @@ import Testing
         }
     }
 
+    /// With "Keep file dates and tags" on (#110), the new file gets its original's Finder tags,
+    /// creation date and modification date; its Date Added is its own. Restore still finds it as
+    /// Scrunch left it, and deletes it.
+    @Test func aNewFileInTheFolderGetsTheOriginalsTagsAndDates() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            try tagAndBackDate(file)
+            let source = try FinderAttributes(of: file)
+            let (output, destination) = try outputFolder("Out", in: folder)
+
+            let result = await drop([file], on: setup.shrinker(), to: destination)
+
+            let copy = try FinderAttributes(of: output.appending(path: "Photo.png"))
+            #expect(copy.tags == source.tags)
+            #expect(copy.created == source.created)
+            #expect(copy.modified == source.modified)
+            #expect(copy.added != source.added)
+            #expect(try FinderAttributes(of: file) == source)
+            await setup.history.finishWrites()
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+            #expect(undo == .restoredInFile)
+            #expect(folders(in: output).isEmpty)
+        }
+    }
+
+    /// With "Keep file dates and tags" off (#110), the new file gets no tags and its own dates.
+    @Test func withKeepingDatesOffANewFileInTheFolderGetsNoTagsAndItsOwnDates() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            try tagAndBackDate(file)
+            let (output, destination) = try outputFolder("Out", in: folder)
+            let start = Date()
+
+            _ = await drop([file], on: setup.shrinker(), to: destination, keepFileAttributes: false)
+
+            let copy = try FinderAttributes(of: output.appending(path: "Photo.png"))
+            #expect(copy.tags.isEmpty)
+            #expect(try #require(copy.created) >= start.addingTimeInterval(-1))
+            #expect(try #require(copy.modified) >= start.addingTimeInterval(-1))
+        }
+    }
+
     @Test func aNameAlreadyInTheFolderGetsANumberAndNothingIsOverwritten() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)

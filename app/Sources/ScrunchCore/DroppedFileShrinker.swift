@@ -28,7 +28,8 @@ public final class DroppedFileShrinker: Sendable {
         /// "Pure-Rust PNG compression" (#183), for every engine request of the drop.
         public var pureRustPNG: Bool
         /// "Keep file dates and tags" (#110): a file written over keeps its Finder **Tags** and
-        /// dates.
+        /// dates; a new file in the output folder gets its original's Tags, creation date and
+        /// modification date.
         public var keepFileAttributes: Bool
         /// Save shrunk files (#109): where each shrunk file goes.
         public var destination: ShrunkFileDestination
@@ -195,15 +196,21 @@ public final class DroppedFileShrinker: Sendable {
     }
 
     /// Writes `best` for `file`: over it after a backup, or, with a `folder`, as a new file there,
-    /// recorded so Restore deletes it. Returns the backup.
+    /// recorded so Restore deletes it. With `keepFileAttributes` (#110), the new file gets the
+    /// original's Finder **Tags**, creation date and modification date; its Date Added stays its
+    /// own, the day it came in the folder. Returns the backup.
     private func place(
         _ best: Data, for file: URL, into folder: OutputTarget?, keepFileAttributes: Bool
     ) throws -> BackupStore.ID {
         guard let folder else {
             return try backups.backUp(file, keepFileAttributes: keepFileAttributes) { try write(best, $0) }
         }
+        var attributes = keepFileAttributes ? FileAttributes.capture(file) : nil
+        attributes?.dateAdded = nil
         return try access.withAccess(to: folder.url) {
             let copy = try Self.writeNew(best, named: file.lastPathComponent, in: folder.url)
+            // Before the record, so its fingerprint is of the file as Scrunch left it.
+            attributes?.apply(to: copy)
             do {
                 return try backups.recordCopy(copy, in: folder.bookmark)
             } catch {

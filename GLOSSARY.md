@@ -75,5 +75,7 @@ _Avoid_: Destination folder, export folder
 The Finder labels of a file, such as Red or Work: file system attributes, not **Metadata**, and
 not in the image's bytes. With "Keep file dates and tags" on, a **User file** Scrunch writes keeps
 its Tags, its created and modified dates and its Date Added (#110); the **Metadata policy** does
-not decide them. Image keywords in EXIF, XMP or IPTC are **Metadata**, not Tags.
+not decide them. A new file in the **Output folder** gets its original's Tags and created and
+modified dates; its Date Added is its own. Image keywords in EXIF, XMP or IPTC are **Metadata**,
+not Tags.
 _Avoid_: Labels, keywords, file metadata

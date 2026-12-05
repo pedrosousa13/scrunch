@@ -395,7 +395,8 @@ behavior is a setting in Advanced ([ADR-0002](../adr/0002-performance-and-config
     keeps its Finder **Tags**, its created and modified dates and its Date Added (#110). These
     are file system attributes, not **Metadata**: the **Metadata policy** does not decide them.
     Off, the file gets the write's time as its modification date. Restore puts the original's
-    modification date back.
+    modification date back. A new file in the **Output folder** (#109) gets its original's Tags,
+    created date and modified date; its Date Added is its own.
   - Keep history: 1 day, 7 days (default), 30 days, Until I clear it, Off. One control for History and Restore (#24).
   - Maximum stored: 100 MB, 500 MB (default), 1 GB, 5 GB. The oldest entries go first.
 - **About.** Icon, name with the Beta badge after it, version, the privacy promise in two rows,
