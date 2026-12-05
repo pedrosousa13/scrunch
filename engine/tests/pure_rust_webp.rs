@@ -131,6 +131,11 @@ fn with_the_setting_a_photo_keeps_its_transparency() {
 /// A 256 × 256 crop of the photo fixture with a Display P3 profile and a phone's metadata
 /// (EXIF with a GPS position, XMP, a comment), as a PNG.
 fn photo_with_metadata() -> Vec<u8> {
+    photo_with_metadata_and(|_| 255)
+}
+
+/// As [`photo_with_metadata`], with the alpha of each column from `alpha`.
+fn photo_with_metadata_and(alpha: impl Fn(usize) -> u8) -> Vec<u8> {
     let photo = decode_rgba(&fixture("photo.png"));
     let mut info = png::Info::with_size(256, 256);
     info.color_type = png::ColorType::Rgba;
@@ -140,7 +145,10 @@ fn photo_with_metadata() -> Vec<u8> {
     let mut rgba = Vec::with_capacity(256 * 256 * 4);
     for y in 0..256 {
         let at = ((y + 600) * photo.width + 800) * 4;
-        rgba.extend_from_slice(&photo.pixels[at..at + 256 * 4]);
+        for (x, pixel) in photo.pixels[at..at + 256 * 4].chunks(4).enumerate() {
+            rgba.extend_from_slice(&pixel[..3]);
+            rgba.push(alpha(x));
+        }
     }
     let mut png = Vec::new();
     {
@@ -196,6 +204,51 @@ fn the_metadata_policy_gives_the_same_chunks_with_the_setting_on_and_off() {
     }
 }
 
+/// The VP8X flags byte: ICC 0x20, alpha 0x10, EXIF 0x08, XMP 0x04, animation 0x02.
+fn vp8x_flags(webp: &[u8]) -> u8 {
+    assert_eq!(&webp[12..16], b"VP8X");
+    webp[20]
+}
+
+/// Alpha, an ICC profile and EXIF together with zenwebp's bitstream: the VP8X flags name each
+/// chunk that is there, ICCP comes before ALPH, and EXIF follows the metadata policy.
+#[test]
+fn with_the_setting_alpha_icc_and_exif_give_the_right_chunks_and_flags() {
+    let input = photo_with_metadata_and(|x| if x < 32 { 0 } else { 255 });
+    for (metadata, expected, flags) in [
+        (
+            MetadataPolicy {
+                remove_location: false,
+                keep_other: true,
+            },
+            ["VP8X", "ICCP", "ALPH", "VP8 ", "EXIF"].as_slice(),
+            0x20 | 0x10 | 0x08,
+        ),
+        (
+            MetadataPolicy::default(),
+            ["VP8X", "ICCP", "ALPH", "VP8 "].as_slice(),
+            0x20 | 0x10,
+        ),
+    ] {
+        let options = OptimizeOptions {
+            metadata,
+            ..options(Quality::Balanced, true)
+        };
+
+        let output = convert(input.clone(), ImageFormat::WebP, options).unwrap();
+
+        assert_eq!(chunks(&output), expected, "{metadata:?}");
+        assert_eq!(vp8x_flags(&output), flags, "{metadata:?}");
+        assert_eq!(
+            common::has_gps_exif(&output),
+            !metadata.remove_location,
+            "{metadata:?}"
+        );
+        let decoded = decode_webp(&output);
+        assert_eq!(decoded.pixels[3], 0, "{metadata:?}: alpha lost");
+    }
+}
+
 /// The 12 fixtures the engine writes as lossless WebP, as in the parity bar (#179): the five 2x
 /// screenshots, the same with a transparent shadow, the large screenshot and the card over a
 /// photo.
@@ -214,9 +267,12 @@ fn lossless_fixtures() -> Vec<(String, Vec<u8>)> {
     fixtures
 }
 
-/// Every pixel with alpha above 0 the same, and alpha 0 wherever the input has it.
+/// Lossless WebP stays with libwebp with the setting on (zenwebp missed the time bar, #185), so
+/// this does not test zenwebp: it checks that the setting leaves lossless output the same as
+/// with it off, and pixel-exact (every pixel with alpha above 0 the same, and alpha 0 wherever
+/// the input has it).
 #[test]
-fn with_the_setting_lossless_webp_is_pixel_exact_on_every_lossless_fixture() {
+fn with_the_setting_lossless_webp_stays_on_libwebp_and_pixel_exact() {
     for (name, input) in lossless_fixtures() {
         let output = convert(
             input.clone(),
@@ -224,6 +280,14 @@ fn with_the_setting_lossless_webp_is_pixel_exact_on_every_lossless_fixture() {
             options(Quality::Lossless, true),
         )
         .unwrap();
+        let off = convert(
+            input.clone(),
+            ImageFormat::WebP,
+            options(Quality::Lossless, false),
+        )
+        .unwrap();
+
+        assert_eq!(output, off, "{name}: the setting changed lossless output");
 
         assert!(
             chunks(&output).contains(&"VP8L".to_string()),
