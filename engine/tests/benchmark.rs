@@ -459,7 +459,8 @@ fn input_rgba(bytes: &[u8]) -> common::Rgba {
 /// (libwebp at method 2) and on (zenwebp). Total size no larger than libwebp's, and the
 /// conversion (decode, quality search, container) at most 1.5 times as long. Scores are
 /// rust-av's SSIMULACRA2 on the output decoded with image-webp. No time budget; one run each,
-/// the two encoders one after the other per fixture.
+/// the two encoders one after the other per fixture. At zenwebp method 1 it fails on size: the
+/// maintainer chose speed over the size bar (docs/benchmarks/2026-12-05-pure-rust-webp.md).
 ///
 ///     cargo test --release -p scrunch-engine --test benchmark pure_rust_webp_lossy \
 ///       -- --ignored --nocapture

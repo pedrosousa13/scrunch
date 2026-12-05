@@ -24,14 +24,19 @@ The parity bar of #185 for zenwebp 0.4.6 against libwebp 1.6.0, from the
 
 | Mode | Bar | zenwebp | Verdict |
 |---|---|---|---|
-| Lossy, Balanced | size ≤ libwebp m2, time ≤ 1.5× | −3.0%, 1.32× (method 2) | meets |
-| Lossy, Smallest | size ≤ libwebp m2, time ≤ 1.5× | −2.4%, 1.33× (method 2) | meets |
+| Lossy, Balanced | size ≤ libwebp m2, time ≤ 1.5× | +0.9%, ≤ 1.13× (method 1, M3 Pro) | misses size by 0.9% |
+| Lossy, Smallest | size ≤ libwebp m2, time ≤ 1.5× | +3.7%, ≤ 1.13× (method 1, M3 Pro) | misses size by 3.7% |
 | Lossless | size ≤ libwebp level 6, each encode ≤ 2× | no setting meets both | misses |
 
-- **Lossy:** the setting uses zenwebp at method 2 (`ZENWEBP_LOSSY_METHOD` in
-  `engine/src/webp.rs`). It is the fastest method that meets the size bar: methods 0 and 1 give
-  the same output as each other, 0.9% larger at Balanced and 3.7% larger at Smallest. Methods 3
-  and 4 are about 1% smaller than method 2 but take 1.43 to 1.46 times libwebp's time.
+- **Lossy: the setting uses zenwebp at method 1, which misses the size bar.** Method 2 met the
+  size bar (3.0% and 2.4% smaller) at 1.32 to 1.33 times libwebp's time on the rig, but on
+  Apple Silicon it took up to 1.65 times libwebp's time, over the 1.5 times bar. No zenwebp
+  setting meets both bars on Apple Silicon (see [the method choice](#method-choice-apple-silicon)).
+  The maintainer chose speed (2026-12-05): of the settings at most 1.5 times libwebp's time in
+  every round, method 1 gives the smallest files. It is 0.9% larger than libwebp at Balanced and
+  3.7% larger at Smallest, at 1.09 to 1.13 times its time. `ZENWEBP_LOSSY_METHOD` in
+  `engine/src/webp.rs`. Lossy WebP still uses zenwebp with the setting on, because the setting
+  is off by default and a later issue decides the default.
 - **Lossless misses the bar, so it stays on libwebp even with the setting on.** The closest
   settings: method 4 at effort 75 is 0.4% larger and its slowest encode takes 2.2 times
   libwebp's time; method 4 at effort 100 is 3.0% smaller but up to 3.9 times slower. Method 6,
@@ -39,6 +44,8 @@ The parity bar of #185 for zenwebp 0.4.6 against libwebp 1.6.0, from the
 - Cancellation: zenwebp has a stop hook (`enough::Stop`, checked per macroblock row). A cancel
   stops a lossy encode at its next check. A budget that runs out does not stop the encode; the
   quality search stops between trials, as it does with libwebp.
+- Paste-time budget: with the setting on, WebP conversions under the 1 s budget stay within it
+  (see [Paste-time budget](#paste-time-budget-setting-on)).
 
 ## Lossy
 
@@ -71,10 +78,11 @@ and 1.34 times the time.
 | `mixed/card-over-photo.png` | 598.5 KB, 100.0, 137 ms | 598.5 KB, 100.0, 137 ms |
 | **All** | **2786.0 KB, 9678 ms** | **2720.1 KB (−2.4%), 12863 ms (1.33×)** |
 
-### zenwebp by method (totals)
+### zenwebp by method (totals, rig)
 
-Each method was measured by changing `ZENWEBP_LOSSY_METHOD`. The machine was under load from
-other jobs during the method 0 and 1 runs, so compare their times within a row only.
+The tables above are at method 2, the first choice. Each method was measured by changing
+`ZENWEBP_LOSSY_METHOD`. The machine was under load from other jobs during the method 0 and 1
+runs, so compare their times within a row only.
 
 | Method | Balanced | Smallest |
 |---|---|---|
@@ -140,10 +148,11 @@ every run.
 | 2 | 8 to 15 | −3.0%, 1.36× | −2.4%, 1.50× | Smallest misses |
 | 3 | 5 | −3.0%, 1.49× | −2.4%, 1.59× | Smallest misses |
 
-- **Lossy:** the size bar holds. The time bar is at its limit: zenwebp at method 2 takes 1.36
-  to 1.59 times libwebp's time, against 1.32 to 1.33 times on the rig, and Smallest misses in two
-  of the three runs. The load makes the times swing by up to 10% between runs, so a run on an
-  idle Mac is still needed before the setting is turned on by default.
+- **Lossy, method 2:** the size bar holds. The time bar is at its limit: zenwebp at method 2
+  takes 1.36 to 1.59 times libwebp's time, against 1.32 to 1.33 times on the rig, and Smallest
+  misses in two of the three runs. The load makes the times swing by up to 10% between runs,
+  so a run on an idle Mac is still needed before the setting is turned on by default. This led
+  to [the method choice](#method-choice-apple-silicon): the setting now uses method 1.
 - **Lossless:** misses, as on the rig. Method 4 at effort 75 is 0.4% larger and its slowest
   encode takes 1.5 times libwebp's time; method 4 at effort 100 is 3.0% smaller and up to 5.4
   times slower; method 6 is 12.8% smaller and up to 48.8 times slower.
@@ -178,3 +187,46 @@ every run.
 | m4 q100 | −3.0% | 5.4× |
 | m5 q90 | −2.6% | 2.1× |
 | m6 q100 | −12.8% | 48.8× |
+
+## Method choice (Apple Silicon)
+
+The maintainer asked for a faster setting after the Apple Silicon runs above. Apple M3 Pro,
+macOS, release profile, the same lossy benchmark with zenwebp's method and segment count changed
+per run (`with_method`, `with_segments`; zenwebp's default is 4 segments). zenwebp 0.4.6 has no
+partition count or filter-strength search to turn off: its loop filter strength is a fixed value
+from its preset. Three rounds, each running every setting once; no `scripts/test.sh` run was
+active (checked with `pgrep` before each setting). Cells: total size change against libwebp
+method 2 (the same in every round), then the time as a multiple of libwebp's in rounds 1, 2
+and 3.
+
+Load average (1 minute) at the start of each setting: round 1, 4.9 to 9.0; round 2, 2.2 to 8.2;
+round 3, 2.7 to 3.9.
+
+| Setting | Balanced | Smallest | ≤ 1.5× in every round |
+|---|---|---|---|
+| method 0 | +0.9%; 1.15×, 1.06×, 1.11× | +3.7%; 1.11×, 1.14×, 1.12× | yes |
+| **method 1** | **+0.9%; 1.09×, 1.13×, 1.13×** | **+3.7%; 1.13×, 1.11×, 1.10×** | **yes** |
+| method 2 | −3.0%; 1.49×, 1.54×, 1.50× | −2.4%; 1.65×, 1.46×, 1.51× | no |
+| method 2, 2 segments | +0.1%; 1.55×, 1.51×, 1.51× | −0.7%; 1.45×, 1.41×, 1.44× | no |
+| method 2, 1 segment | +3.2%; 1.46×, 1.47×, 1.45× | +7.4%; 1.46×, 1.19×, 1.46× | yes |
+| method 1, 1 segment | +7.8%; 1.04×, 1.11×, 1.06× | +12.1%; 1.06×, 1.02×, 1.06× | yes |
+| method 0, 1 segment | +7.8%; 1.04×, 1.02×, 1.06× | +12.1%; 1.08×, 1.06×, 1.05× | yes |
+
+- No setting meets both bars. The settings that meet the size bar at a preset (method 2, and
+  method 2 with 2 segments at Smallest) all go over 1.5 times in at least one round.
+- Methods 0 and 1 give the same output. Method 1 is chosen: its slowest round is 1.13 times
+  against 1.15 times for method 0, and its total time over the three rounds is 1% lower. The
+  difference is within the noise.
+- Fewer segments make files 3% to 12% larger for little time saved, so the setting keeps
+  zenwebp's default of 4.
+- libwebp's own totals: 6.6 to 7.4 s at Balanced and 6.1 to 9.0 s at Smallest.
+
+## Paste-time budget (setting on)
+
+`timing_webp_and_avif_conversions_return_within_the_budget_up_to_6k` in
+`engine/tests/time_budget.rs` now converts each input to WebP with the setting off and on, under
+the 1 s budget, at Lossless, Balanced and Smallest (screenshot.png, photo.png, photo-12mp.jpg
+and a 6K screenshot). The test allows the budget plus one encode (`OVERRUN`, 500 ms). On the M3
+Pro it passed three times out of three, load average 2 to 3. In one run with the times printed
+(load 4.3), the slowest WebP conversion took 1063 ms with the setting on (photo-12mp.jpg,
+Balanced) and 1053 ms with it off (the 6K screenshot, Lossless).

@@ -23,11 +23,13 @@ pub(crate) const LOSSY_QUALITIES: RangeInclusive<u8> = 30..=95;
 /// slow for several trials in the app's 1 s budget.
 const LOSSY_METHOD: c_int = 2;
 
-/// zenwebp's lossy method (0, fastest, to 6), chosen from measurements (#185): the fastest
-/// method that meets the parity bar against libwebp at [`LOSSY_METHOD`]. On the 5 photos it is
-/// 3.0% smaller at Balanced and 2.4% at Smallest, at 1.33 times the conversion time on x86-64;
-/// methods 0 and 1 are 1% to 4% larger (docs/benchmarks/2026-12-05-pure-rust-webp.md).
-const ZENWEBP_LOSSY_METHOD: u8 = 2;
+/// zenwebp's lossy method (0, fastest, to 6), chosen from measurements (#185). Method 2 met the
+/// size bar against libwebp at [`LOSSY_METHOD`] but took up to 1.65 times its time on an M3 Pro,
+/// over the 1.5 times bar, so the maintainer chose speed: method 1 takes at most 1.13 times
+/// libwebp's time, and is 0.9% larger at Balanced and 3.7% larger at Smallest on the 5 photos.
+/// Method 0 gives the same output; fewer segments are faster but 3% to 12% larger
+/// (docs/benchmarks/2026-12-05-pure-rust-webp.md).
+const ZENWEBP_LOSSY_METHOD: u8 = 1;
 
 /// Which encoder writes lossy WebP (#185). Lossless WebP is always libwebp's: zenwebp missed
 /// the parity bar's time limit there at every method.
