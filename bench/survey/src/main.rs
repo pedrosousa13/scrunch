@@ -1,7 +1,10 @@
 //! The pure-Rust encoder survey (#179). Prints Markdown tables for the report in
 //! `docs/benchmarks/2026-12-05-own-encoders-survey.md`.
 //!
-//!     cargo run --release -p scrunch-encoder-survey -- <png-quant|png-lossless|jpeg|webp|all>
+//!     cargo run --release -p scrunch-encoder-survey -- <table>
+//!
+//! <table> is png-quant, png-lossless, jpeg, webp-lossy, webp-lossless or all. Progress goes to
+//! stderr.
 //!
 //! Every encoder starts from the same decoded pixels and is scored with the engine's metric
 //! (fast-ssim2) against them. See the report for the method.
@@ -35,15 +38,20 @@ fn main() {
         "png-quant" => png_quant_tables(),
         "png-lossless" => png_lossless_table(),
         "jpeg" => jpeg_tables(),
-        "webp" => webp_tables(),
+        "webp-lossy" => webp_lossy_tables(),
+        "webp-lossless" => webp_lossless_table(),
         "all" => {
             png_quant_tables();
             png_lossless_table();
             jpeg_tables();
-            webp_tables();
+            webp_lossy_tables();
+            webp_lossless_table();
         }
         other => {
-            eprintln!("unknown table {other}: png-quant, png-lossless, jpeg, webp or all");
+            eprintln!(
+                "unknown table {other}: png-quant, png-lossless, jpeg, webp-lossy, webp-lossless \
+                 or all"
+            );
             std::process::exit(2);
         }
     }
@@ -356,7 +364,7 @@ fn print_totals(totals: &[Total]) {
     println!("| **All** | {} |", cells.join(" | "));
 }
 
-fn webp_tables() {
+fn webp_lossy_tables() {
     let photos: Vec<Fixture> = [
         "photo.png",
         "photo-12mp.jpg",
@@ -383,7 +391,9 @@ fn webp_tables() {
         }
         print_totals(&totals);
     }
+}
 
+fn webp_lossless_table() {
     println!("\n### WebP lossless (one encode, median of 3)\n");
     let mut graphics: Vec<Fixture> = SCREENSHOTS.iter().map(|n| screenshot(n, 2)).collect();
     graphics.extend(SCREENSHOTS.iter().map(|n| screenshot_with_shadow(n, 2)));
@@ -399,6 +409,7 @@ fn webp_tables() {
             .iter()
             .zip(&mut totals)
             .map(|(e, total)| {
+                eprintln!("{}: {}", f.name, e.name);
                 let (out, _) = timed(|| (e.run)(&f.image));
                 let Some(out) = out else {
                     total.missing += 1;

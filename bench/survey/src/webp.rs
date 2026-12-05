@@ -100,7 +100,7 @@ fn webp_rust_lossy(image: &Image, quality: u8) -> Option<Vec<u8>> {
 }
 
 fn webp_rust_lossless(image: &Image) -> Option<Vec<u8>> {
-    let config = webp_rust::LosslessEncodingConfig { z_level: 9 };
+    let config = webp_rust::LosslessEncodingConfig { z_level: 6 };
     webp_rust::encode_lossless_with_config(&webp_rust_buffer(image), &config, None).ok()
 }
 
