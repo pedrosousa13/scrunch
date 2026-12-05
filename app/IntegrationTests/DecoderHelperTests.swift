@@ -261,7 +261,7 @@ import UniformTypeIdentifiers
         }
         for quality in QualityPreset.allCases {
             try await measure("optimize \(quality)") { _ = try await engine.optimize(png, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: DecoderHelper.optimizerBudget) }
-            try await measure("convert to JPEG \(quality)") { _ = try await engine.convert(png, to: .jpeg, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }
+            try await measure("convert to JPEG \(quality)") { _ = try await engine.convert(png, to: .jpeg, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy(), pureRustWebP: false) }
         }
         try await measure("decode") { _ = try await engine.decode(png) }
 
@@ -311,10 +311,10 @@ import UniformTypeIdentifiers
         for quality in QualityPreset.allCases {
             let outcome = try await measure("optimize \(quality)") { try await engine.optimize(png, quality: quality, metadata: keepAll, budget: DecoderHelper.optimizerBudget) }
             #expect(outcome == .unchanged(.outOfTime), "optimize \(quality)")
-            conversions.append(try await measure("convert to JPEG \(quality)") { try await engine.convert(png, to: .jpeg, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy()) })
+            conversions.append(try await measure("convert to JPEG \(quality)") { try await engine.convert(png, to: .jpeg, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy(), pureRustWebP: false) })
         }
         // Lossless asks for no search, so its conversion is the fallback.
-        let fallback = try await engine.convert(png, to: .jpeg, quality: .lossless, metadata: ScrunchDecoderProtocol.MetadataPolicy())
+        let fallback = try await engine.convert(png, to: .jpeg, quality: .lossless, metadata: ScrunchDecoderProtocol.MetadataPolicy(), pureRustWebP: false)
         #expect(fallback.starts(with: [0xFF, 0xD8, 0xFF]))
         for (quality, output) in zip(QualityPreset.allCases, conversions) {
             #expect(output == fallback, "convert to JPEG \(quality)")

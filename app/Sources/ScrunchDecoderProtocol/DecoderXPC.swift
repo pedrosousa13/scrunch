@@ -34,8 +34,9 @@ import Foundation
     )
     /// Replies with the smallest image in `format` (an `ImageType` raw value) that meets
     /// `quality`, converting when the input is in the other format; or with an error alone.
+    /// `pureRustWebP` is "Pure-Rust WebP encoder" (#185): lossy WebP comes from zenwebp.
     func convert(
-        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
+        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustWebP: Bool,
         reply: @escaping @Sendable (Data?, String?) -> Void
     )
     /// Exits the helper when it has no request in flight, and otherwise does nothing; there is

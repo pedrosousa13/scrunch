@@ -118,8 +118,8 @@ pub struct OptimizeOptions {
     pub shrink_hdr: bool,
     /// Encodes lossy WebP with zenwebp, a pure-Rust encoder, instead of libwebp (#185): the
     /// "Pure-Rust WebP encoder" Advanced setting, off by default. Lossless WebP stays with
-    /// libwebp either way: zenwebp missed the time bar there. Only [`convert()`] reads it.
-    #[uniffi(default = false)]
+    /// libwebp either way: zenwebp missed the time bar there. Only [`convert()`] reads it. It
+    /// has no UniFFI default, so every Swift caller passes the setting.
     pub pure_rust_webp: bool,
 }
 

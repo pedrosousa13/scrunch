@@ -9,6 +9,8 @@ public struct PasteContext: Sendable {
 
     public var formats: PasteTargetFormats
     public var waitBudget: Duration
+    /// "Pure-Rust WebP encoder" (#185), for every conversion of the copy.
+    public let pureRustWebP: Bool
     /// Bundle ID of the frontmost app. macOS does not tell a data provider which app asked for
     /// the data, so the frontmost app at paste time is taken as the paste target.
     public let frontmostApp: @Sendable () -> String?
@@ -16,10 +18,12 @@ public struct PasteContext: Sendable {
     public init(
         formats: PasteTargetFormats = .standard,
         waitBudget: Duration = defaultWaitBudget,
+        pureRustWebP: Bool,
         frontmostApp: @escaping @Sendable () -> String?
     ) {
         self.formats = formats
         self.waitBudget = waitBudget
+        self.pureRustWebP = pureRustWebP
         self.frontmostApp = frontmostApp
     }
 }
@@ -62,8 +66,8 @@ final class ConversionJob: @unchecked Sendable {
 
 /// The conversions of one copy, shared by the promised formats of each write of its run (the
 /// fast tier, then the final result), so the helper makes each one once per copy (#5). Every
-/// conversion here has the same inputs apart from its request: the original copy and the
-/// metadata policy are fixed, and the request holds the format and the preset. Bytes made from
+/// conversion here has the same inputs apart from its request: the original copy, the
+/// metadata policy and the encoder setting are fixed, and the request holds the format and the preset. Bytes made from
 /// anything else, such as a write's optimized bytes, stay with that write.
 ///
 /// A conversion runs while at least one write's promised formats hold it. When the last one
@@ -72,13 +76,15 @@ final class ConversionJob: @unchecked Sendable {
 final class CopyConversions: @unchecked Sendable {
     let original: Data
     let metadata: MetadataPolicy
+    let pureRustWebP: Bool
     private let engine: any Engine
     private let lock = NSLock()
     private var held: [ConversionRequest: (job: ConversionJob, holders: Int)] = [:]
 
-    init(original: Data, metadata: MetadataPolicy, engine: any Engine) {
+    init(original: Data, metadata: MetadataPolicy, pureRustWebP: Bool, engine: any Engine) {
         self.original = original
         self.metadata = metadata
+        self.pureRustWebP = pureRustWebP
         self.engine = engine
     }
 
@@ -91,10 +97,12 @@ final class CopyConversions: @unchecked Sendable {
                 return entry.job
             }
             let job = ConversionJob()
-            let (engine, original, metadata) = (engine, original, metadata)
+            let (engine, original, metadata, pureRustWebP) = (engine, original, metadata, pureRustWebP)
             // Detached, so it never runs on the main actor that a paste may be blocking.
             job.task = Task.detached(priority: .userInitiated) {
-                job.finish(try? await engine.convert(original, to: request.type, quality: request.quality, metadata: metadata))
+                job.finish(try? await engine.convert(
+                    original, to: request.type, quality: request.quality, metadata: metadata, pureRustWebP: pureRustWebP
+                ))
             }
             held[request] = (job, 1)
             return job
@@ -176,7 +184,9 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
         quality: QualityPreset, metadata: MetadataPolicy, engine: any Engine, context: PasteContext
     ) {
         self.init(
-            conversions: CopyConversions(original: original, metadata: metadata, engine: engine),
+            conversions: CopyConversions(
+                original: original, metadata: metadata, pureRustWebP: context.pureRustWebP, engine: engine
+            ),
             copied: copied, optimized: optimized, opaque: opaque, quality: quality, context: context
         )
     }

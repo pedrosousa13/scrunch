@@ -581,7 +581,9 @@ final class AppModel {
         _ history: HistoryStore, _ copies: ShrunkCopyStore
     ) -> ClipboardOptimizer {
         // At paste time the frontmost app is the paste target; macOS does not say which app asked.
-        let context = PasteContext { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
+        let context = PasteContext(pureRustWebP: settings.pureRustWebP) {
+            NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        }
         return ClipboardOptimizer(
             pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil, original: original,
             metadata: settings.metadata, history: history, copies: settings.shrinkCopiedFiles ? copies : nil,

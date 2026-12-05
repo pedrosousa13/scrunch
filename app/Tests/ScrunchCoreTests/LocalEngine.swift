@@ -13,7 +13,8 @@ struct LocalEngine: Engine {
     ) async throws(EngineFailure) -> OptimizeOutcome {
         do {
             let options = OptimizeOptions(
-                quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata), shrinkHdr: shrinkHDR
+                quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata), shrinkHdr: shrinkHDR,
+                pureRustWebp: false
             )
             let result = try ScrunchEngine.optimize(input: image, options: options)
             guard result.report.changed else {
@@ -38,11 +39,14 @@ struct LocalEngine: Engine {
     }
 
     func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy,
+        pureRustWebP: Bool
     ) async throws(EngineFailure) -> Data {
         let target: ImageFormat = format == .png ? .png : .jpeg
         do {
-            let options = OptimizeOptions(quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata))
+            let options = OptimizeOptions(
+                quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata), pureRustWebp: pureRustWebP
+            )
             return try ScrunchEngine.convert(input: image, format: target, options: options)
         } catch {
             throw .rejected("\(error)")

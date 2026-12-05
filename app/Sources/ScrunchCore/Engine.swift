@@ -85,9 +85,10 @@ public protocol Engine: Sendable {
     func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome
     /// The smallest image in `format` that meets `quality`, converted from the other format when
     /// needed, with the metadata `metadata` keeps. Unlike `optimize`, the result may be larger
-    /// than the input.
+    /// than the input. With `pureRustWebP` on ("Pure-Rust WebP encoder", #185), lossy WebP is
+    /// encoded by zenwebp instead of libwebp.
     func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustWebP: Bool
     ) async throws(EngineFailure) -> Data
     /// Decodes the first frame of an image to RGBA8.
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage
