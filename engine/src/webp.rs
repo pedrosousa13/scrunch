@@ -1,6 +1,7 @@
 //! WebP with libwebp (ADR-0001): lossless for graphics, a lossy quality search for photos (#6).
-//! libwebp only encodes; the engine's own output is decoded with the pure-Rust image-webp to
-//! score it.
+//! With the "Pure-Rust WebP encoder" setting, zenwebp writes the lossy WebP instead (#185).
+//! The encoders only encode; the engine's own output is decoded with the pure-Rust image-webp
+//! to score it.
 
 use std::ffi::c_int;
 use std::ops::RangeInclusive;
@@ -21,6 +22,92 @@ pub(crate) const LOSSY_QUALITIES: RangeInclusive<u8> = 30..=95;
 /// 1% to 5% smaller: about 0.7 s against 0.35 s per encode of a 12 MP photo on an M3 Pro, too
 /// slow for several trials in the app's 1 s budget.
 const LOSSY_METHOD: c_int = 2;
+
+/// zenwebp's lossy method (0, fastest, to 6), chosen from measurements (#185): the fastest
+/// method that meets the parity bar against libwebp at [`LOSSY_METHOD`]. On the 5 photos it is
+/// 3.0% smaller at Balanced and 2.4% at Smallest, at 1.33 times the conversion time on x86-64;
+/// methods 0 and 1 are 1% to 4% larger (docs/benchmarks/2026-12-05-pure-rust-webp.md).
+const ZENWEBP_LOSSY_METHOD: u8 = 2;
+
+/// Which encoder writes lossy WebP (#185). Lossless WebP is always libwebp's: zenwebp missed
+/// the parity bar's time limit there at every method.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LossyEncoder {
+    Libwebp,
+    /// zenwebp, pure Rust, for [`crate::OptimizeOptions::pure_rust_webp`].
+    Zenwebp,
+}
+
+impl LossyEncoder {
+    pub(crate) fn new(pure_rust_webp: bool) -> Self {
+        if pure_rust_webp {
+            Self::Zenwebp
+        } else {
+            Self::Libwebp
+        }
+    }
+}
+
+/// Lossy WebP at a quality from 0 to 100, for the quality search. The encode runs to its end
+/// when the budget runs out, as the search expects (it stops between trials); a cancel stops a
+/// zenwebp encode at its next check, through zenwebp's stop hook. None when the encode fails or
+/// is cancelled.
+pub(crate) fn lossy(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    quality: u8,
+    encoder: LossyEncoder,
+    deadline: &Deadline,
+) -> Option<Vec<u8>> {
+    match encoder {
+        LossyEncoder::Libwebp => encode(rgba, width, height, Mode::Lossy { quality }, None),
+        LossyEncoder::Zenwebp => zenwebp_lossy(rgba, width, height, quality, deadline),
+    }
+}
+
+/// Stops a zenwebp encode once the search is cancelled, but not when the budget runs out.
+struct UntilCancelled<'a>(&'a Deadline);
+
+impl enough::Stop for UntilCancelled<'_> {
+    fn check(&self) -> Result<(), enough::StopReason> {
+        if self.0.cancelled() {
+            Err(enough::StopReason::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn zenwebp_lossy(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    quality: u8,
+    deadline: &Deadline,
+) -> Option<Vec<u8>> {
+    if rgba.len() != width as usize * height as usize * 4 {
+        return None;
+    }
+    let config = zenwebp::LossyConfig::new()
+        .with_quality(f32::from(quality))
+        .with_method(ZENWEBP_LOSSY_METHOD);
+    // zenwebp writes an alpha chunk for any RGBA input; libwebp leaves it out when every pixel
+    // is opaque. RGB for an opaque image keeps the same chunks, and the bytes.
+    let pixels = rgba.as_chunks::<4>().0;
+    let rgb: Vec<u8>;
+    let (data, layout) = if pixels.iter().all(|p| p[3] == 255) {
+        rgb = pixels.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+        (rgb.as_slice(), zenwebp::PixelLayout::Rgb8)
+    } else {
+        (rgba, zenwebp::PixelLayout::Rgba8)
+    };
+    let stop = UntilCancelled(deadline);
+    zenwebp::EncodeRequest::lossy(&config, data, layout, width, height)
+        .with_stop(&stop)
+        .encode()
+        .ok()
+}
 
 /// libwebp's lossless effort level when there is time for it (`cwebp -z 6`, its default).
 const LOSSLESS_LEVEL: u8 = 6;
@@ -145,11 +232,11 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Vec<u8>> {
     })
 }
 
-/// Adds an ICC profile and an EXIF block to a WebP that libwebp wrote, so the colors show as in
+/// Adds an ICC profile and an EXIF block to a WebP that libwebp or zenwebp wrote, so the colors show as in
 /// the input and the metadata the policy keeps stays: an ICCP chunk after the VP8X header, which
 /// is added when the file has none (libwebp writes the simple format when there is no alpha to
 /// carry), and an EXIF chunk after the image data. `alpha` sets the VP8X alpha flag for a
-/// lossless file with transparency. None when the file is not what libwebp writes.
+/// lossless file with transparency. None when the file is not what the encoders write.
 pub(crate) fn with_metadata(
     webp: &[u8],
     icc: Option<&[u8]>,
@@ -208,4 +295,43 @@ pub(crate) fn with_metadata(
     let riff_size = u32::try_from(out.len() - 8).ok()?;
     out[4..8].copy_from_slice(&riff_size.to_le_bytes());
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{LossyEncoder, lossy};
+    use crate::budget::{Cancellation, Deadline};
+
+    /// 512 × 512 of smooth color, enough macroblock rows for zenwebp to check its stop hook.
+    fn gradient() -> Vec<u8> {
+        (0..512u32 * 512)
+            .flat_map(|i| [(i % 512 / 2) as u8, (i / 512 / 2) as u8, 128, 255])
+            .collect()
+    }
+
+    /// A cancel stops a zenwebp encode at its next check (#185), as libwebp's progress hook
+    /// does; the search then ends as cancelled.
+    #[test]
+    fn a_cancel_stops_a_zenwebp_encode() {
+        let cancellation = Cancellation::new();
+        let deadline = Deadline::cancellable(None, cancellation.clone());
+        cancellation.cancel();
+
+        let output = lossy(&gradient(), 512, 512, 80, LossyEncoder::Zenwebp, &deadline);
+
+        assert_eq!(output, None);
+    }
+
+    /// A budget that runs out does not stop the encode: the quality search stops between
+    /// trials, as with libwebp, so its last trial still has an output.
+    #[test]
+    fn a_budget_that_runs_out_lets_a_zenwebp_encode_finish() {
+        let deadline = Deadline::standing_still(Duration::ZERO);
+
+        let output = lossy(&gradient(), 512, 512, 80, LossyEncoder::Zenwebp, &deadline);
+
+        assert!(output.is_some_and(|webp| super::decode(&webp).is_some()));
+    }
 }

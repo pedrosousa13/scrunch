@@ -19,6 +19,7 @@ fn check_meets_target(name: &str, quality: Quality, target: f64) -> usize {
             time_budget_ms: None,
             metadata: Default::default(),
             shrink_hdr: true,
+            pure_rust_webp: false,
         },
     )
     .unwrap();
@@ -51,6 +52,7 @@ fn lossless_keeps_every_fixture_pixel_identical() {
                 time_budget_ms: None,
                 metadata: Default::default(),
                 shrink_hdr: true,
+                pure_rust_webp: false,
             },
         )
         .unwrap();
@@ -123,6 +125,7 @@ fn lossy_png_keeps_the_pixel_density_so_it_pastes_at_the_same_size() {
             time_budget_ms: None,
             metadata: Default::default(),
             shrink_hdr: true,
+            pure_rust_webp: false,
         },
     )
     .unwrap();
@@ -180,6 +183,7 @@ fn check_meets_target_rgba(input: &[u8], quality: Quality, target: f64) -> Vec<u
             time_budget_ms: None,
             metadata: Default::default(),
             shrink_hdr: true,
+            pure_rust_webp: false,
         },
     )
     .unwrap();
@@ -235,6 +239,7 @@ fn lossy_jpeg_keeps_the_color_profile_and_exif() {
                 keep_other,
             },
             shrink_hdr: true,
+            pure_rust_webp: false,
         };
 
         let result = optimize(input.clone(), options).unwrap();

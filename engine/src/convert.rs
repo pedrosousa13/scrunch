@@ -74,7 +74,8 @@ pub fn convert(
                     webp::MAX_DIMENSION
                 )));
             }
-            let output = to_webp(&image, icc.as_deref(), target, &deadline)?;
+            let encoder = webp::LossyEncoder::new(options.pure_rust_webp);
+            let output = to_webp(&image, icc.as_deref(), target, encoder, &deadline)?;
             if icc.is_none() && exif.is_none() {
                 return Ok(output);
             }
@@ -238,12 +239,13 @@ fn to_webp(
     image: &DecodedImage,
     profile: Option<&[u8]>,
     target: Option<f64>,
+    encoder: webp::LossyEncoder,
     deadline: &Deadline,
 ) -> Result<Vec<u8>, EngineError> {
     let content = content::classify(&image.rgba, 4, image.width, image.height);
     if let (Some(target), ContentKind::Photo) = (target, content) {
         let lossy = |rgba: &[u8], width, height, quality| {
-            webp::encode(rgba, width, height, webp::Mode::Lossy { quality }, None)
+            webp::lossy(rgba, width, height, quality, encoder, deadline)
         };
         let found = lossy_search(
             image,

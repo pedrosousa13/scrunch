@@ -752,6 +752,7 @@ mod tests {
                 time_budget_ms: None,
                 metadata: Default::default(),
                 shrink_hdr: true,
+                pure_rust_webp: false,
             },
         )
         .unwrap();
@@ -772,6 +773,7 @@ mod tests {
                 time_budget_ms: Some(HOUR.as_millis() as u64),
                 metadata: Default::default(),
                 shrink_hdr: true,
+                pure_rust_webp: false,
             },
         )
         .unwrap();

@@ -116,6 +116,11 @@ pub struct OptimizeOptions {
     /// [`convert()`] does not read it.
     #[uniffi(default = true)]
     pub shrink_hdr: bool,
+    /// Encodes lossy WebP with zenwebp, a pure-Rust encoder, instead of libwebp (#185): the
+    /// "Pure-Rust WebP encoder" Advanced setting, off by default. Lossless WebP stays with
+    /// libwebp either way: zenwebp missed the time bar there. Only [`convert()`] reads it.
+    #[uniffi(default = false)]
+    pub pure_rust_webp: bool,
 }
 
 impl Default for OptimizeOptions {
@@ -125,6 +130,7 @@ impl Default for OptimizeOptions {
             time_budget_ms: None,
             metadata: MetadataPolicy::default(),
             shrink_hdr: true,
+            pure_rust_webp: false,
         }
     }
 }
