@@ -38,7 +38,7 @@ import UniformTypeIdentifiers
     @Test func aJPEGShrinksInTheHelperAndStaysAJPEG() async throws {
         let input = try Self.resource("Fixtures", "photo.jpg")
 
-        guard case let .changed(output, _) = try await engine.optimize(input, quality: .smallest, metadata: ScrunchDecoderProtocol.MetadataPolicy()) else {
+        guard case let .changed(output, _) = try await engine.optimize(input, quality: .smallest, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: DecoderHelper.optimizerBudget) else {
             Issue.record("expected a smaller JPEG")
             return
         }
@@ -54,7 +54,7 @@ import UniformTypeIdentifiers
         let input = try Self.resource("untrusted_input", name)
         await expectRejected("decode \(name)") { try await engine.decode(input) }
         await expectRejected("optimize \(name)") {
-            try await engine.optimize(input, quality: .balanced, metadata: ScrunchDecoderProtocol.MetadataPolicy())
+            try await engine.optimize(input, quality: .balanced, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: DecoderHelper.optimizerBudget)
         }
     }
 
@@ -260,7 +260,7 @@ import UniformTypeIdentifiers
             print("6016x3384 noisy PNG (\(png.count) bytes), \(name): \(elapsed)")
         }
         for quality in QualityPreset.allCases {
-            try await measure("optimize \(quality)") { _ = try await engine.optimize(png, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }
+            try await measure("optimize \(quality)") { _ = try await engine.optimize(png, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: DecoderHelper.optimizerBudget) }
             try await measure("convert to JPEG \(quality)") { _ = try await engine.convert(png, to: .jpeg, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }
         }
         try await measure("decode") { _ = try await engine.decode(png) }
@@ -309,7 +309,7 @@ import UniformTypeIdentifiers
         let keepAll = ScrunchDecoderProtocol.MetadataPolicy(removeLocation: false, keepOther: true)
         var conversions: [Data] = []
         for quality in QualityPreset.allCases {
-            let outcome = try await measure("optimize \(quality)") { try await engine.optimize(png, quality: quality, metadata: keepAll) }
+            let outcome = try await measure("optimize \(quality)") { try await engine.optimize(png, quality: quality, metadata: keepAll, budget: DecoderHelper.optimizerBudget) }
             #expect(outcome == .unchanged(.outOfTime), "optimize \(quality)")
             conversions.append(try await measure("convert to JPEG \(quality)") { try await engine.convert(png, to: .jpeg, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy()) })
         }
@@ -400,7 +400,7 @@ private func failure<T>(of body: () async throws -> T) async -> EngineFailure? {
             if case .timedOut? = await failure(of: { try await engine.decode(input) }) {
                 Issue.record("\(url.lastPathComponent): decode timed out")
             }
-            if case .timedOut? = await failure(of: { try await engine.optimize(input, quality: .smallest, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }) {
+            if case .timedOut? = await failure(of: { try await engine.optimize(input, quality: .smallest, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: DecoderHelper.optimizerBudget) }) {
                 Issue.record("\(url.lastPathComponent): optimize timed out")
             }
         }
@@ -422,7 +422,7 @@ private func failure<T>(of body: () async throws -> T) async -> EngineFailure? {
         let tiny = try DecoderHelperTests.resource("Fixtures", "minimal.png")
         var tinyOverXPC: [Duration] = []
         for _ in 0..<runs {
-            tinyOverXPC.append(try await ContinuousClock().measure { _ = try await engine.optimize(tiny, quality: .lossless, metadata: ScrunchDecoderProtocol.MetadataPolicy()) })
+            tinyOverXPC.append(try await ContinuousClock().measure { _ = try await engine.optimize(tiny, quality: .lossless, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: DecoderHelper.optimizerBudget) })
         }
         let median = { (d: [Duration]) in d.sorted()[d.count / 2] }
         print("""

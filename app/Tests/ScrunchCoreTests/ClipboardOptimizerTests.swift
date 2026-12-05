@@ -218,7 +218,7 @@ actor QualitySpy: Engine {
         _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?
     ) async throws(EngineFailure) -> OptimizeOutcome {
         qualities.append(quality)
-        return try await LocalEngine().optimize(image, quality: quality, metadata: metadata)
+        return try await LocalEngine().optimize(image, quality: quality, metadata: metadata, budget: budget)
     }
 
     nonisolated func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {

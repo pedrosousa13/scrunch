@@ -87,12 +87,3 @@ public protocol Engine: Sendable {
     /// Decodes the first frame of an image to RGBA8.
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage
 }
-
-extension Engine {
-    /// With the whole budget, `DecoderHelper.optimizerBudget`.
-    public func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy
-    ) async throws(EngineFailure) -> OptimizeOutcome {
-        try await optimize(image, quality: quality, metadata: metadata, budget: DecoderHelper.optimizerBudget)
-    }
-}
