@@ -90,12 +90,12 @@ public struct HotkeyRefusal: Equatable, Sendable {
 
     /// The menu's warning row when the hotkey does not work, and the Settings error for a
     /// refused new one. It shares the form of the paste-permission warning.
-    public var notice: PasteAccessNotice {
+    public var notice: WarningNotice {
         let detail = switch problem {
         case .anotherApp: "Another app uses this shortcut."
         case .macOS: "macOS uses this shortcut."
         case .everyApp: "Every app uses this shortcut."
         }
-        return PasteAccessNotice(title: "Hotkey \(shortcut.displayString) unavailable", detail: detail)
+        return WarningNotice(title: "Hotkey \(shortcut.displayString) unavailable", detail: detail)
     }
 }

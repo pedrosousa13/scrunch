@@ -36,15 +36,29 @@ extension HistoryStore {
     }
 }
 
+extension DroppedFileShrinker.Options {
+    /// Options with "Keep file dates and tags" on.
+    init(
+        quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, pureRustPNG: Bool,
+        destination: ShrunkFileDestination
+    ) {
+        self.init(
+            quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG,
+            keepFileAttributes: true, destination: destination
+        )
+    }
+}
+
 extension DroppedFileShrinker {
-    /// `enqueue` with "Keep file dates and tags" on.
+    /// `enqueue` writing in place, the default "Save shrunk files" (#109).
     @discardableResult
     func enqueue(
-        _ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, pureRustPNG: Bool
+        _ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, pureRustPNG: Bool,
+        keepFileAttributes: Bool
     ) -> Task<Result, Never> {
-        enqueue(
-            urls, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG,
-            keepFileAttributes: true
-        )
+        enqueue(urls, options: Options(
+            quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG,
+            keepFileAttributes: keepFileAttributes, destination: .inPlace
+        ))
     }
 }

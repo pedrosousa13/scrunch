@@ -40,10 +40,13 @@ extension ClipboardOptimizer {
 }
 
 extension DroppedFileShrinker {
-    /// `enqueue` with "Pure-Rust PNG compression" off.
+    /// `enqueue` with "Pure-Rust PNG compression" off, writing in place, the default "Save
+    /// shrunk files" (#109).
     @discardableResult
     func enqueue(_ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool) -> Task<Result, Never> {
-        enqueue(urls, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, pureRustPNG: false)
+        enqueue(urls, options: Options(
+            quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, pureRustPNG: false, destination: .inPlace
+        ))
     }
 }
 

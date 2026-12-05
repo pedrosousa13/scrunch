@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The warning row form from docs/design: a title, and one line on how to fix it.
 struct WarningRow: View {
-    let notice: PasteAccessNotice
+    let notice: WarningNotice
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {

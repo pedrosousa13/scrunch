@@ -1,5 +1,6 @@
 import Foundation
 import ScrunchCore
+import Synchronization
 import Testing
 
 /// The file's inode, to tell that a restore kept the same file.
@@ -329,6 +330,90 @@ func inode(of url: URL) -> UInt64? {
             store.deleteAll()
             #expect(folders(in: store.directory).isEmpty)
         }
+    }
+
+    // MARK: New files in the output folder (#109)
+
+    /// A shrunk copy in `folder/Out`, recorded with the folder's bookmark.
+    private func recordedCopy(in folder: URL, store: BackupStore) throws -> (output: URL, copy: URL, id: BackupStore.ID) {
+        let output = folder.appending(path: "Out", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+        let copy = output.appending(path: "Photo.png")
+        try shrunk.write(to: copy)
+        let id = try store.recordCopy(copy, in: SecurityScopedFileAccess().bookmark(for: output))
+        return (output, copy, id)
+    }
+
+    /// The sandbox lets Scrunch remove a file only with access to its folder: the delete runs
+    /// inside the output folder's access, and the copy's own access inside that.
+    @Test func aCopyIsDeletedWithAccessToItsFolder() async throws {
+        try await withTemporaryFolder { folder in
+            let access = AccessRecorder()
+            let store = BackupStore(directory: folder.appending(path: "Backups"), access: access)
+            let (output, copy, id) = try recordedCopy(in: folder, store: store)
+            access.clear()
+
+            #expect(store.restore(id) == .restored)
+
+            #expect(!FileManager.default.fileExists(atPath: copy.path(percentEncoded: false)))
+            // By name: the deleted copy's path no longer resolves /private/var to /var.
+            #expect(access.accessed.map(\.lastPathComponent) == [output.lastPathComponent, copy.lastPathComponent])
+        }
+    }
+
+    @Test func aCopyEditedSinceIsKept() async throws {
+        try await withTemporaryFolder { folder in
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            let (_, copy, id) = try recordedCopy(in: folder, store: store)
+            try Data("edited".utf8).write(to: copy)
+
+            #expect(store.restore(id) == .copyKept)
+            #expect(try Data(contentsOf: copy) == Data("edited".utf8))
+        }
+    }
+
+    @Test func aCopyThatCannotBeDeletedIsReported() async throws {
+        try await withTemporaryFolder { folder in
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            let (output, copy, id) = try recordedCopy(in: folder, store: store)
+            let path = output.path(percentEncoded: false)
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path) }
+
+            #expect(store.restore(id) == .copyNotDeleted)
+            #expect(try Data(contentsOf: copy) == shrunk)
+        }
+    }
+
+    /// A copy its bookmark no longer finds, as when the user renamed or moved it, is the user's
+    /// now: Restore keeps it, as an edited one.
+    @Test func aCopyTheUserMovedIsKept() async throws {
+        try await withTemporaryFolder { folder in
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            let (output, copy, id) = try recordedCopy(in: folder, store: store)
+            let moved = output.appending(path: "Renamed.png")
+            try FileManager.default.moveItem(at: copy, to: moved)
+
+            #expect(store.restore(id) == .copyKept)
+            #expect(try Data(contentsOf: moved) == shrunk)
+        }
+    }
+}
+
+/// Real bookmarks; records each file or folder access is asked for, in order.
+final class AccessRecorder: BackupFileAccess, Sendable {
+    private let real = SecurityScopedFileAccess()
+    private let log = Mutex<[URL]>([])
+
+    var accessed: [URL] { log.withLock { $0 } }
+    func clear() { log.withLock { $0.removeAll() } }
+
+    func bookmark(for file: URL) throws -> Data { try real.bookmark(for: file) }
+    func resolve(_ bookmark: Data) -> URL? { real.resolve(bookmark) }
+    func resolveAllowingStale(_ bookmark: Data) -> (url: URL, isStale: Bool)? { real.resolveAllowingStale(bookmark) }
+    func withAccess<T>(to file: URL, _ body: () throws -> T) rethrows -> T {
+        log.withLock { $0.append(file) }
+        return try body()
     }
 }
 

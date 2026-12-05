@@ -50,9 +50,9 @@ _Avoid_: Wide-range image
 ### Files
 
 **User file**:
-A file of the user's that Scrunch writes a shrunk image over, in place: from a drop, a watched
-folder or an output folder. A file copied to the clipboard is not a user file: Scrunch never
-writes over it.
+A file of the user's that Scrunch writes a shrunk image over, in place: from a drop or a watched
+folder, with "Save shrunk files" in place. A file copied to the clipboard is not a user file:
+Scrunch never writes over it.
 _Avoid_: Source file, input file
 
 **Backup**:
@@ -63,9 +63,19 @@ unchanged; otherwise it puts the original on the clipboard as a new file. A back
 History entry.
 _Avoid_: Undo copy, snapshot
 
+**Output folder**:
+The folder the user chooses in Settings > General > Save shrunk files (#109). A shrunk file is
+written there as a new file under its original's name, with " 2", " 3" and so on when the name is
+taken; the original is not touched, so it needs no **Backup**. Restore deletes the new file,
+except when the user edited, renamed or moved it since: then it is the user's, and stays. A
+folder in the Trash counts as not found.
+_Avoid_: Destination folder, export folder
+
 **Tags**:
 The Finder labels of a file, such as Red or Work: file system attributes, not **Metadata**, and
 not in the image's bytes. With "Keep file dates and tags" on, a **User file** Scrunch writes keeps
 its Tags, its created and modified dates and its Date Added (#110); the **Metadata policy** does
-not decide them. Image keywords in EXIF, XMP or IPTC are **Metadata**, not Tags.
+not decide them. A new file in the **Output folder** gets its original's Tags and created and
+modified dates; its Date Added is its own. Image keywords in EXIF, XMP or IPTC are **Metadata**,
+not Tags.
 _Avoid_: Labels, keywords, file metadata

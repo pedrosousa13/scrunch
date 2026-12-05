@@ -19,6 +19,7 @@ public struct Settings: @unchecked Sendable {
     private static let historyRetentionKey = "historyRetention"
     private static let historyMaximumSizeKey = "historyMaximumSize"
     private static let shrinkCopiedFilesKey = "shrinkCopiedFiles"
+    private static let destinationKey = "destination"
     private static let shakeToShowDropZoneKey = "shakeToShowDropZone"
     private static let optionShowsDropZoneKey = "optionShowsDropZone"
     private static let shrinkFilesDroppedOnIconKey = "shrinkFilesDroppedOnIcon"
@@ -68,6 +69,18 @@ public struct Settings: @unchecked Sendable {
     public var shrinkCopiedFiles: Bool {
         get { defaults.object(forKey: Self.shrinkCopiedFilesKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.shrinkCopiedFilesKey) }
+    }
+
+    /// Settings > General: Save shrunk files (#109). In place unless the user chose a folder; the
+    /// folder is kept as its bookmark.
+    public var destination: ShrunkFileDestination {
+        get { defaults.data(forKey: Self.destinationKey).map { .folder(bookmark: $0) } ?? .inPlace }
+        nonmutating set {
+            switch newValue {
+            case .inPlace: defaults.removeObject(forKey: Self.destinationKey)
+            case let .folder(bookmark): defaults.set(bookmark, forKey: Self.destinationKey)
+            }
+        }
     }
 
     /// Settings > General: "Shake while dragging to show drop zone" (#104). On unless the user

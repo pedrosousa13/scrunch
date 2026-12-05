@@ -10,6 +10,10 @@ public protocol BackupFileAccess: Sendable {
     /// The file `bookmark` points to; nil when it does not resolve, or when the file moved
     /// since the bookmark was made (a moved file restores as a new file, #105).
     func resolve(_ bookmark: Data) -> URL?
+    /// What `bookmark` points to, also when the bookmark is stale: it still resolves, but should
+    /// be made again. Nil when it does not resolve. For the output folder (#109); a backup's file
+    /// uses the stricter `resolve`.
+    func resolveAllowingStale(_ bookmark: Data) -> (url: URL, isStale: Bool)?
     /// Runs `body` with access to `file`.
     func withAccess<T>(to file: URL, _ body: () throws -> T) rethrows -> T
     /// Writes `data` into `file` in place, keeping the file (same inode). Called with access.
@@ -17,6 +21,10 @@ public protocol BackupFileAccess: Sendable {
 }
 
 public extension BackupFileAccess {
+    func resolveAllowingStale(_ bookmark: Data) -> (url: URL, isStale: Bool)? {
+        resolve(bookmark).map { ($0, false) }
+    }
+
     func write(_ data: Data, into file: URL) throws {
         let handle = try FileHandle(forWritingTo: file)
         defer { try? handle.close() }
@@ -40,6 +48,14 @@ public struct SecurityScopedFileAccess: BackupFileAccess {
         return url
     }
 
+    public func resolveAllowingStale(_ bookmark: Data) -> (url: URL, isStale: Bool)? {
+        var isStale = false
+        guard let url = try? URL(resolvingBookmarkData: bookmark, options: .withSecurityScope, bookmarkDataIsStale: &isStale) else {
+            return nil
+        }
+        return (url, isStale)
+    }
+
     public func withAccess<T>(to file: URL, _ body: () throws -> T) rethrows -> T {
         let started = file.startAccessingSecurityScopedResource()
         defer { if started { file.stopAccessingSecurityScopedResource() } }
@@ -47,9 +63,10 @@ public struct SecurityScopedFileAccess: BackupFileAccess {
     }
 }
 
-/// The backups of user files Scrunch writes over (#105): before a drop, a watched folder or an
-/// output folder (#103, #108, #109) writes a shrunk file in place, the file's original bytes and
-/// a bookmark to it are saved here, so Restore can put the original back in that file. Each
+/// The backups of user files Scrunch writes over (#105): before a drop or a watched folder (#103,
+/// #108) writes a shrunk file in place, the file's original bytes and a bookmark to it are saved
+/// here, so Restore can put the original back in that file. A new file in the output folder
+/// (#109) gets a record here too, with no original, so Restore can delete it (`recordCopy`). Each
 /// backup has a folder of its own, mode 0700, named by its id; nothing is written outside
 /// `directory`. The bookmark is never decoded except to restore.
 ///
@@ -70,8 +87,16 @@ public final class BackupStore: Sendable {
 
     /// What `restore` did.
     public enum RestoreResult: Equatable, Sendable {
-        /// The original bytes are back in the file.
+        /// The original bytes are back in the file; or, for a new file in the output folder
+        /// (#109), the original was never changed and the copy is deleted (`recordCopy`).
         case restored
+        /// A new file in the output folder (#109) changed since Scrunch wrote it, or its bookmark
+        /// no longer finds it, as when the user moved it: it is the user's now, and stays. The
+        /// original was never changed.
+        case copyKept
+        /// Deleting a new file in the output folder (#109) failed: it stays. The original was
+        /// never changed.
+        case copyNotDeleted
         /// The file is moved, deleted or out of reach: here are its original bytes, for a new file.
         case fileGone(original: Data)
         /// The file changed since Scrunch wrote it, or how Scrunch left it is not known: it is
@@ -95,7 +120,7 @@ public final class BackupStore: Sendable {
     }
 
     /// Backs `file` up, then runs `write`, then records the file as Scrunch left it: what
-    /// #103, #108 and #109 call to write over a user file. `write` gets `file` and runs only once
+    /// #103 and #108 call to write over a user file. `write` gets `file` and runs only once
     /// the backup is on disk; it must write over the file in place, keeping the file (same
     /// inode). A file replaced by a new one, as an atomic write does, is a different file: its
     /// bookmark goes stale, and Restore treats it as gone (`RestoreResult.fileGone`). With
@@ -125,6 +150,31 @@ public final class BackupStore: Sendable {
             // Before the fingerprint, so Restore finds the file as Scrunch left it.
             attributes?.apply(to: file)
             if let fingerprint = Self.fingerprint(of: file) { try? fingerprint.write(to: fingerprintFile(id)) }
+        }
+        return id
+    }
+
+    /// Records `copy`, a new file Scrunch wrote in the output folder (#109), as Scrunch left it:
+    /// a bookmark to it and no original, since the original file was not touched; and
+    /// `folderBookmark`, the output folder's bookmark, since deleting a file in the sandbox needs
+    /// access to its folder. Restore of this backup deletes the copy. Call with access to `copy`.
+    /// The returned backup is pending until History claims it.
+    @discardableResult
+    public func recordCopy(_ copy: URL, in folderBookmark: Data) throws -> ID {
+        let id = UUID()
+        pending.withLock { _ = $0.insert(id) }
+        do {
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+            )
+            guard mkdir(folder(id).path(percentEncoded: false), 0o700) == 0 else { throw Failure.couldNotWrite }
+            try access.bookmark(for: copy).write(to: bookmarkFile(id), options: .withoutOverwriting)
+            try folderBookmark.write(to: folderBookmarkFile(id), options: .withoutOverwriting)
+            if let fingerprint = Self.fingerprint(of: copy) { try fingerprint.write(to: fingerprintFile(id)) }
+            try Data().write(to: copyMarkerFile(id), options: .withoutOverwriting)
+        } catch {
+            delete(id)
+            throw Failure.couldNotWrite
         }
         return id
     }
@@ -170,6 +220,7 @@ public final class BackupStore: Sendable {
     /// dates and tags", #110), the file keeps its Finder **Tags** and dates, and gets the
     /// original's modification date back.
     public func restore(_ id: ID, keepFileAttributes: Bool) -> RestoreResult {
+        if FileManager.default.fileExists(atPath: copyMarkerFile(id).path(percentEncoded: false)) { return deleteCopy(id) }
         guard let original = try? Data(contentsOf: originalFile(id)) else { return .backupMissing }
         guard let bookmark = try? Data(contentsOf: bookmarkFile(id)), let file = access.resolve(bookmark) else {
             return .fileGone(original: original)
@@ -197,6 +248,32 @@ public final class BackupStore: Sendable {
                 return .writeFailed(original: original)
             }
         }
+    }
+
+    /// Restore of a new file in the output folder (#109): its original was never changed, so
+    /// the copy is deleted, when it is still as Scrunch left it (`.restored`). One that changed
+    /// since, or that its bookmark no longer finds, is the user's now and stays (`.copyKept`);
+    /// one that cannot be deleted stays (`.copyNotDeleted`). The delete runs with
+    /// access to the output folder, which the sandbox needs to remove a file from it, and the
+    /// copy is checked just before it, under the same access.
+    private func deleteCopy(_ id: ID) -> RestoreResult {
+        guard let bookmark = try? Data(contentsOf: bookmarkFile(id)), let copy = access.resolve(bookmark) else { return .copyKept }
+        func delete() -> RestoreResult {
+            access.withAccess(to: copy) { () -> RestoreResult in
+                guard let written = try? Data(contentsOf: fingerprintFile(id)), Self.fingerprint(of: copy) == written else {
+                    return .copyKept
+                }
+                do {
+                    try FileManager.default.removeItem(at: copy)
+                    return .restored
+                } catch {
+                    return .copyNotDeleted
+                }
+            }
+        }
+        guard let folderBookmark = try? Data(contentsOf: folderBookmarkFile(id)),
+              let folder = access.resolveAllowingStale(folderBookmark)?.url else { return delete() }
+        return access.withAccess(to: folder, delete)
     }
 
     /// The size of the backup's original bytes, for Maximum stored; 0 when there is no such backup.
@@ -227,6 +304,10 @@ public final class BackupStore: Sendable {
     private func originalFile(_ id: ID) -> URL { folder(id).appending(path: "original") }
     private func bookmarkFile(_ id: ID) -> URL { folder(id).appending(path: "bookmark") }
     private func fingerprintFile(_ id: ID) -> URL { folder(id).appending(path: "fingerprint") }
+    /// The output folder's bookmark, for a new file there (#109).
+    private func folderBookmarkFile(_ id: ID) -> URL { folder(id).appending(path: "folder") }
+    /// Present when the backup is of a new file in the output folder (#109), with no original.
+    private func copyMarkerFile(_ id: ID) -> URL { folder(id).appending(path: "copy") }
 
     /// The file's size, its modification date to the nanosecond, and a SHA-256 hash of its bytes;
     /// nil when it cannot be read. The hash finds an edit that keeps the size and the modification
