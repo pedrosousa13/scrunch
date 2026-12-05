@@ -1,5 +1,5 @@
 | Crate | Version | License | Source |
 |---|---|---|---|
 {{#each crates}}
-| {{{package.name}}} | {{{package.version}}} | {{{license}}} | {{{package.repository}}} |
+| {{{package.name}}} | {{{package.version}}}{{#unless package.source}} (patched, vendor/{{{package.name}}}){{/unless}} | {{{license}}} | {{{package.repository}}} |
 {{/each}}

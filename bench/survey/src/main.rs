@@ -328,6 +328,7 @@ fn jpeg_tables() {
             time_budget_ms: None,
             metadata: Default::default(),
             shrink_hdr: true,
+            pure_rust_png: false,
         };
         // At Lossless, convert writes one JPEG at the top of its range (95).
         let current = median_time(3, || {

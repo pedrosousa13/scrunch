@@ -116,6 +116,18 @@ struct GeneralPane: View {
                     Text("Shrink copied image files")
                     Text("A copied PNG or JPEG file is shrunk into a new copy. The original file stays as it is.")
                 }
+                Toggle(isOn: $model.shrinkFilesDroppedOnIcon) {
+                    Text("Shrink files dropped on the menu bar icon")
+                    Text("Image files dropped on the icon shrink in place.")
+                }
+                Toggle(isOn: $model.shakeToShowDropZone) {
+                    Text("Shake while dragging to show drop zone")
+                    Text("Drop images on it to shrink them, as on the menu bar icon.")
+                }
+                Toggle(isOn: $model.optionShowsDropZone) {
+                    Text("Option shows the drop zone while dragging")
+                    Text("Press Option while dragging images to show the drop zone at the pointer.")
+                }
                 Toggle(isOn: $model.showResultCapsule) {
                     Text("Show result capsule")
                     Text("Shows the result of each shrink. Restore Original always says what it did.")
@@ -422,8 +434,8 @@ struct AboutPane: View {
     }
 }
 
-/// Settings > Advanced: the metadata switches (#10), Shrink HDR images (#171) and History limits
-/// (#24); the other rows come in later issues.
+/// Settings > Advanced: the metadata switches (#10), Shrink HDR images (#171), Pure-Rust PNG
+/// compression (#183) and History limits (#24); the other rows come in later issues.
 struct AdvancedPane: View {
     @Bindable var model: AppModel
     @Environment(\.openWindow) private var openWindow
@@ -443,6 +455,14 @@ struct AdvancedPane: View {
                 }
             } header: {
                 Text("HDR")
+            }
+            Section {
+                Toggle(isOn: $model.pureRustPNGCompression) {
+                    Text("Pure-Rust PNG compression")
+                    Text("The same PNGs, compressed by code written in Rust. A little slower.")
+                }
+            } header: {
+                Text("PNG")
             }
             Section {
                 Picker(selection: $model.historyRetention) {

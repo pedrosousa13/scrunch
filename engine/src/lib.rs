@@ -116,6 +116,12 @@ pub struct OptimizeOptions {
     /// [`convert()`] does not read it.
     #[uniffi(default = true)]
     pub shrink_hdr: bool,
+    /// Pure-Rust PNG compression (#183): oxipng deflates with zenflate, in Rust, in place of C
+    /// libdeflate. The PNG is byte-identical; the final search takes up to about a fifth longer,
+    /// and a cancel stops a running compression at once, where libdeflate finishes it. The
+    /// Advanced setting of that name, off by default. [`optimize_fast`] takes it as an argument.
+    /// No default in the bindings, so every Swift caller passes the setting.
+    pub pure_rust_png: bool,
 }
 
 impl Default for OptimizeOptions {
@@ -125,6 +131,7 @@ impl Default for OptimizeOptions {
             time_budget_ms: None,
             metadata: MetadataPolicy::default(),
             shrink_hdr: true,
+            pure_rust_png: false,
         }
     }
 }
@@ -447,7 +454,12 @@ pub fn optimize_cancellable(
     let source = stripped.as_deref().unwrap_or(&input);
     let search = match format {
         // Palettes are 8-bit: an HDR PNG is only compressed losslessly.
-        ImageFormat::Png => png_search::optimize(source, target.filter(|_| !hdr), &deadline)?,
+        ImageFormat::Png => png_search::optimize(
+            source,
+            target.filter(|_| !hdr),
+            options.pure_rust_png,
+            &deadline,
+        )?,
         _ => jpeg::optimize(source, target, &deadline)?,
     };
     Ok(smallest(input, stripped, format, search, &deadline))
@@ -492,11 +504,13 @@ fn hdr_jpeg(input: Vec<u8>, policy: MetadataPolicy) -> OptimizeResult {
 /// quality preset, with no SSIMULACRA2 search; [`optimize`] is the second tier. A PNG gets one
 /// fast oxipng compression. A JPEG has no fast lossless step, so it only loses the metadata
 /// `metadata` removes. The first result is what is pasted first, so it follows the metadata
-/// policy as [`optimize`] does. Never returns anything larger than the input.
+/// policy as [`optimize`] does. Never returns anything larger than the input. `pure_rust_png`
+/// is [`OptimizeOptions::pure_rust_png`], with no default in the bindings.
 #[uniffi::export]
 pub fn optimize_fast(
     input: Vec<u8>,
     metadata: MetadataPolicy,
+    pure_rust_png: bool,
 ) -> Result<OptimizeResult, EngineError> {
     let format = input_format(&input)?;
     if format == ImageFormat::Jpeg && metadata::is_hdr(format, &input) {
@@ -504,7 +518,7 @@ pub fn optimize_fast(
     }
     let stripped = metadata::strip(format, &input, metadata)?;
     let search = match format {
-        ImageFormat::Png => png_search::fast(stripped.as_deref().unwrap_or(&input))?,
+        ImageFormat::Png => png_search::fast(stripped.as_deref().unwrap_or(&input), pure_rust_png)?,
         _ => Search::default(),
     };
     // No budget: the fast tier is never cut short.

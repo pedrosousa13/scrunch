@@ -1,0 +1,84 @@
+import Foundation
+import ScrunchCore
+import ScrunchDecoderProtocol
+import ScrunchDecoderService
+import ScrunchEngine
+import Synchronization
+import Testing
+
+/// The "Pure-Rust PNG compression" flag (#183) on its way from the app to the engine: every
+/// request that can compress a PNG carries it, so no PNG is deflated by the other back end.
+@Suite struct PureRustPNGProtocolTests {
+    /// The flag reaches the engine's options as the app sent it, on or off.
+    @Test(arguments: [true, false])
+    func theFlagReachesTheEngine(pureRustPNG: Bool) async throws {
+        let seen = Mutex<[Bool]>([])
+        let service = DecoderService(search: { input, options, _ in
+            seen.withLock { $0.append(options.pureRustPng) }
+            return HDRShrinkProtocolTests.result(input, reason: .alreadyOptimal, changed: false)
+        })
+
+        _ = try await InProcessHelper(service).engine().optimize(
+            Fixture.compressible, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), budget: nil, shrinkHDR: true,
+            pureRustPNG: pureRustPNG
+        )
+
+        #expect(seen.withLock { $0 } == [pureRustPNG])
+    }
+
+    /// The first tier and a conversion send the flag to the helper too.
+    @Test(arguments: [true, false])
+    func theFirstTierAndAConversionSendTheFlag(pureRustPNG: Bool) async throws {
+        let helper = RecordsPureRustPNG()
+        let engine = InProcessHelper(helper).engine()
+
+        _ = try await engine.optimizeFast(Fixture.compressible, metadata: ScrunchCore.MetadataPolicy(), pureRustPNG: pureRustPNG)
+        _ = try await engine.convert(
+            Fixture.photoJPEG, to: .png, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), pureRustPNG: pureRustPNG
+        )
+
+        #expect(helper.seen == [pureRustPNG, pureRustPNG])
+    }
+}
+
+/// A helper that records the "Pure-Rust PNG compression" flag of each request.
+private final class RecordsPureRustPNG: NSObject, DecoderXPC, @unchecked Sendable {
+    private let lock = NSLock()
+    private var flags: [Bool] = []
+    var seen: [Bool] { lock.withLock { flags } }
+
+    private func record(_ flag: Bool) { lock.withLock { flags.append(flag) } }
+
+    func optimize(
+        _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
+        shrinkHDR: Bool, pureRustPNG: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+    ) {
+        record(pureRustPNG)
+        reply(nil, false, ScrunchDecoderProtocol.UnchangedReason.alreadyOptimal.rawValue, nil)
+    }
+    func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) { reply() }
+    func optimizeFast(
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+    ) {
+        record(pureRustPNG)
+        reply(nil, false, ScrunchDecoderProtocol.UnchangedReason.alreadyOptimal.rawValue, nil)
+    }
+    func convert(
+        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        reply: @escaping @Sendable (Data?, String?) -> Void
+    ) {
+        record(pureRustPNG)
+        reply(Data([0x89, 0x50, 0x4E, 0x47]), nil)
+    }
+    func exitIfIdle() {}
+    func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) { reply(nil, 0, 0, "unused") }
+
+    #if DEBUG
+    func crashForTesting(reply: @escaping @Sendable () -> Void) {}
+    func stallForTesting(seconds: Double, reply: @escaping @Sendable () -> Void) {}
+    func processIDForTesting(reply: @escaping @Sendable (Int32) -> Void) {}
+    func stallsInProgressForTesting(reply: @escaping @Sendable (Int) -> Void) {}
+    func compressionsRunningForTesting(reply: @escaping @Sendable (Int) -> Void) {}
+    #endif
+}

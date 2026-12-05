@@ -29,6 +29,16 @@ const OXIPNG_LEVEL: u8 = 2;
 /// fixture set, rounded up.
 const DEFLATE_LADDER: [(u8, u32); 3] = [(5, 1), (8, 3), (11, 6)];
 
+/// oxipng's deflate back end at `level`: zenflate with Pure-Rust PNG compression on (#183),
+/// else C libdeflate. zenflate writes the same bytes as libdeflate at the same level.
+fn deflater(pure_rust_png: bool, level: u8) -> oxipng::Deflater {
+    if pure_rust_png {
+        oxipng::Deflater::Zenflate { compression: level }
+    } else {
+        oxipng::Deflater::Libdeflater { compression: level }
+    }
+}
+
 /// The fast tier (#28): oxipng's fastest preset at libdeflate level 3. On a 2880 × 1800
 /// screenshot on an M3 Pro this takes about 100 ms after the 30 ms decode, inside the 150 ms
 /// budget for the first result. Higher levels gain a few percent and cost the margin.
@@ -54,6 +64,7 @@ const PALETTE_SIZES: [u16; 12] = [2, 4, 8, 16, 24, 32, 48, 64, 96, 128, 192, 256
 pub(crate) fn optimize(
     input: &[u8],
     target: Option<f64>,
+    pure_rust_png: bool,
     deadline: &Deadline,
 ) -> Result<Search, EngineError> {
     let (decoded, facts) = decode_png(input)?;
@@ -61,8 +72,9 @@ pub(crate) fn optimize(
     let transparent = has_transparency(&decoded.rgba);
     let pixels = u64::from(decoded.width) * u64::from(decoded.height);
     let (lossless, lossy) = std::thread::scope(|scope| {
-        let lossless = scope.spawn(|| lossless(input, pixels, deadline));
-        let lossy = target.map(|target| lossy(input, decoded, &facts, target, deadline));
+        let lossless = scope.spawn(|| lossless(input, pixels, pure_rust_png, deadline));
+        let lossy =
+            target.map(|target| lossy(input, decoded, &facts, target, pure_rust_png, deadline));
         let lossless = lossless
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
@@ -84,13 +96,11 @@ pub(crate) fn optimize(
 
 /// The fast tier: one fast oxipng compression, lossless, with no quality search. Like
 /// [`optimize`], oxipng only sees bytes the pure-Rust decoder accepted.
-pub(crate) fn fast(input: &[u8]) -> Result<Search, EngineError> {
+pub(crate) fn fast(input: &[u8], pure_rust_png: bool) -> Result<Search, EngineError> {
     // The pixels are freed before oxipng runs.
     let transparent = has_transparency(&decode_png(input)?.0.rgba);
     let mut opts = oxipng::Options::from_preset(FAST_OXIPNG_LEVEL);
-    opts.deflater = oxipng::Deflater::Libdeflater {
-        compression: FAST_DEFLATE_LEVEL,
-    };
+    opts.deflater = deflater(pure_rust_png, FAST_DEFLATE_LEVEL);
     let mut search = Search {
         transparent,
         ..Search::default()
@@ -134,10 +144,11 @@ struct EncodeFailed;
 fn lossless(
     input: &[u8],
     pixels: u64,
+    pure_rust_png: bool,
     deadline: &Deadline,
 ) -> Result<Option<Candidate>, EncodeFailed> {
     let first = estimate(Step::Compression, pixels);
-    let bytes = compress(deadline, first, |opts| {
+    let bytes = compress(pure_rust_png, deadline, first, |opts| {
         oxipng::optimize_from_memory(input, opts).ok()
     })?;
     Ok(bytes.map(|bytes| Candidate {
@@ -149,9 +160,12 @@ fn lossless(
 /// Runs oxipng through `run` at its level 2. With no budget, once. Under a budget, up the
 /// deflate ladder while the next level is expected to fit, keeping the smallest output: the
 /// first level by `first` ([`Deadline::allows_first`]), each later one from the time the last
-/// took.
+/// took. With Pure-Rust PNG compression on, a cancel, or under a budget the budget's end plus
+/// the slack ([`Deadline::compression_stop`]), also stops the compression that runs: a run it
+/// stopped is out of time, not failed, though oxipng may then return no output.
 /// Ok(None) when the budget allowed no run; Err when a run failed and none succeeded.
 fn compress(
+    pure_rust_png: bool,
     deadline: &Deadline,
     first: Duration,
     run: impl Fn(&oxipng::Options) -> Option<Vec<u8>>,
@@ -161,8 +175,26 @@ fn compress(
         run(opts)
     };
     let mut opts = oxipng::Options::from_preset(OXIPNG_LEVEL);
+    // Only zenflate gets the stop token: oxipng gives it to no other deflater, as C libdeflate
+    // has no check to stop at and always runs a compression to its end.
+    if pure_rust_png {
+        if let oxipng::Deflater::Libdeflater { compression } = opts.deflater {
+            opts.deflater = deflater(true, compression);
+        }
+        opts.stop = Some(oxipng::StopToken::new(deadline.compression_stop()));
+    }
+    let stopped = |opts: &oxipng::Options| {
+        opts.stop
+            .as_ref()
+            .is_some_and(oxipng::StopToken::should_stop)
+    };
     if deadline.remaining().is_none() {
-        return run(&opts).map(Some).ok_or(EncodeFailed);
+        // With no budget, only a cancel stops the run, and a cancelled search is out of time.
+        return match run(&opts) {
+            Some(output) => Ok(Some(output)),
+            None if stopped(&opts) => Ok(None),
+            None => Err(EncodeFailed),
+        };
     }
     let mut best: Option<Vec<u8>> = None;
     let mut failed = false;
@@ -175,15 +207,21 @@ fn compress(
         if !fits {
             break;
         }
-        opts.deflater = oxipng::Deflater::Libdeflater { compression: level };
+        opts.deflater = deflater(pure_rust_png, level);
         opts.timeout = deadline.remaining();
         let (output, elapsed) = timed(|| run(&opts));
         last = Some(elapsed);
+        // A compression the stop token ended is out of time, even on the ladder's last level.
+        let stopped = stopped(&opts);
+        if stopped {
+            deadline.allows(Duration::ZERO);
+        }
         match output {
             Some(output) if best.as_ref().is_none_or(|b| output.len() < b.len()) => {
                 best = Some(output)
             }
             Some(_) => {}
+            None if stopped => {}
             None => failed = true,
         }
     }
@@ -401,6 +439,7 @@ fn lossy(
     decoded: DecodedImage,
     facts: &PngFacts,
     target: f64,
+    pure_rust_png: bool,
     deadline: &Deadline,
 ) -> Result<Option<Candidate>, EncodeFailed> {
     let pixels = u64::from(decoded.width) * u64::from(decoded.height);
@@ -415,7 +454,17 @@ fn lossy(
     // long as the setup, and quantizing at 256 colors about as long again: on a 6K opaque
     // screenshot the setup takes 340 ms and the first trial 700 ms (M3 Pro).
     let first_trial = setup_time * 2;
-    let search = |quantizer| palettes(&trials, quantizer, input, target, deadline, first_trial);
+    let search = |quantizer| {
+        palettes(
+            &trials,
+            quantizer,
+            input,
+            target,
+            pure_rust_png,
+            deadline,
+            first_trial,
+        )
+    };
     let (first, first_time) = timed(|| search(Quantizer::Libimagequant));
     #[cfg(test)]
     let first_time = hooks::libimagequant_took().unwrap_or(first_time);
@@ -460,6 +509,7 @@ fn palettes(
     quantizer: Quantizer,
     input: &[u8],
     target: f64,
+    pure_rust_png: bool,
     deadline: &Deadline,
     first_estimate: Duration,
 ) -> Result<Option<Candidate>, EncodeFailed> {
@@ -506,7 +556,14 @@ fn palettes(
     let Some((score, quantized)) = best else {
         return Ok(None);
     };
-    let bytes = encode(input, trials.width, trials.height, quantized, deadline)?;
+    let bytes = encode(
+        input,
+        trials.width,
+        trials.height,
+        quantized,
+        pure_rust_png,
+        deadline,
+    )?;
     Ok(bytes.map(|bytes| Candidate { bytes, score }))
 }
 
@@ -520,7 +577,16 @@ pub fn palette_trial(input: &[u8], size: u16, dither: bool) -> Option<Candidate>
     let (score, quantized) = trials
         .run(Quantizer::Libimagequant, size, dither, &deadline)
         .ok()??;
-    let bytes = encode(input, trials.width, trials.height, quantized, &deadline).ok()??;
+    let bytes = encode(
+        input,
+        trials.width,
+        trials.height,
+        quantized,
+        // The C back end: a benchmark helper, with no setting to follow.
+        false,
+        &deadline,
+    )
+    .ok()??;
     Some(Candidate { bytes, score })
 }
 
@@ -531,6 +597,7 @@ fn encode(
     width: u32,
     height: u32,
     quantized: Quantized,
+    pure_rust_png: bool,
     deadline: &Deadline,
 ) -> Result<Option<Vec<u8>>, EncodeFailed> {
     let palette = quantized
@@ -553,7 +620,9 @@ fn encode(
         Step::PaletteCompression,
         u64::from(width) * u64::from(height),
     );
-    compress(deadline, first, |opts| raw.create_optimized_png(opts).ok())
+    compress(pure_rust_png, deadline, first, |opts| {
+        raw.create_optimized_png(opts).ok()
+    })
 }
 
 /// Ancillary chunks that still describe the image after quantization. Drops chunks tied to the
@@ -645,8 +714,8 @@ mod tests {
     use std::sync::MutexGuard;
     use std::time::Duration;
 
-    use super::{Quantizer, hooks, lossy};
-    use crate::budget::Deadline;
+    use super::{OXIPNG_LEVEL, Quantized, Quantizer, deflater, encode, hooks, lossy};
+    use crate::budget::{Deadline, LAST_STEP_SLACK};
     use crate::decode_png;
     use crate::test_common as common;
 
@@ -681,7 +750,7 @@ mod tests {
         }
         let (decoded, facts) = decode_png(input).unwrap();
         let deadline = Deadline::new(Some(HOUR));
-        let found = lossy(input, decoded, &facts, TARGET, &deadline)
+        let found = lossy(input, decoded, &facts, TARGET, false, &deadline)
             .ok()
             .unwrap();
         let runs = (
@@ -752,6 +821,7 @@ mod tests {
                 time_budget_ms: None,
                 metadata: Default::default(),
                 shrink_hdr: true,
+                pure_rust_png: false,
             },
         )
         .unwrap();
@@ -772,6 +842,7 @@ mod tests {
                 time_budget_ms: Some(HOUR.as_millis() as u64),
                 metadata: Default::default(),
                 shrink_hdr: true,
+                pure_rust_png: false,
             },
         )
         .unwrap();
@@ -823,5 +894,92 @@ mod tests {
         assert!(libimagequant > 0);
         assert_eq!(quantette, 0);
         assert_eq!(found.unwrap().bytes, alone.unwrap().bytes);
+    }
+
+    /// oxipng on `input` at the final search's preset and level 11, with zenflate and the stop
+    /// token of `deadline`, as `compress` runs it.
+    fn zenflate_level_11(input: &[u8], deadline: &Deadline) -> Vec<u8> {
+        let mut opts = oxipng::Options::from_preset(OXIPNG_LEVEL);
+        opts.deflater = deflater(true, 11);
+        opts.stop = Some(oxipng::StopToken::new(deadline.compression_stop()));
+        oxipng::optimize_from_memory(input, &opts).unwrap()
+    }
+
+    /// Under a budget, zenflate stops a compression that runs past the budget's end plus the
+    /// slack, as it stops one on a cancel (#183). The stop comes 100 ms into a level 11
+    /// compression of `screenshot.png`, which takes about 3 s (M3 Pro, release build): oxipng
+    /// finds nothing, and writes what it writes when cancelled before it starts.
+    #[test]
+    fn a_pure_rust_compression_stops_at_the_budgets_end_plus_the_slack() {
+        let input = common::fixture("screenshot.png");
+        let stopped_in_the_run = Deadline::overrun_by(LAST_STEP_SLACK - Duration::from_millis(100));
+        let stopped = zenflate_level_11(&input, &stopped_in_the_run);
+        let cancellation = crate::Cancellation::new();
+        cancellation.cancel();
+        let cancelled = Deadline::cancellable(None, cancellation);
+        let nothing_found = zenflate_level_11(&input, &cancelled);
+        assert!(
+            stopped == nothing_found,
+            "{} bytes, where a stopped compression writes {}",
+            stopped.len(),
+            nothing_found.len()
+        );
+    }
+
+    /// A palette compression that a cancel stops mid-run leaves the input unchanged out of time,
+    /// not as an encode failure (#183): oxipng returns no output for it, as for a failed run.
+    /// With no budget and under one, where `compress` runs the deflate ladder.
+    #[test]
+    fn a_stopped_palette_compression_is_out_of_time() {
+        let input = common::fixture("screenshot.png");
+        let (decoded, _) = decode_png(&input).unwrap();
+        for budget in [None, Some(HOUR)] {
+            let quantized = Quantized {
+                palette: (0..=255)
+                    .map(|v| imagequant::RGBA::new(v, v, v, 255))
+                    .collect(),
+                indices: decoded
+                    .rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|p| p[1])
+                    .collect(),
+            };
+            let cancellation = crate::Cancellation::new();
+            let deadline = Deadline::cancellable(budget, std::sync::Arc::clone(&cancellation));
+            let encoded = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    while super::compressions_running() == 0 {
+                        std::thread::yield_now();
+                    }
+                    cancellation.cancel();
+                });
+                encode(
+                    &input,
+                    decoded.width,
+                    decoded.height,
+                    quantized,
+                    true,
+                    &deadline,
+                )
+            });
+            let search = crate::Search {
+                encode_failed: encoded.is_err(),
+                ..crate::Search::default()
+            };
+            let result = crate::smallest(
+                input.clone(),
+                None,
+                crate::ImageFormat::Png,
+                search,
+                &deadline,
+            );
+            assert_eq!(
+                result.report.unchanged_reason,
+                Some(crate::UnchangedReason::OutOfTime),
+                "budget {budget:?}"
+            );
+        }
     }
 }
