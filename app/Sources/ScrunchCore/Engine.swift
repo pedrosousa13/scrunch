@@ -92,12 +92,3 @@ public protocol Engine: Sendable {
     /// Decodes the first frame of an image to RGBA8.
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage
 }
-
-extension Engine {
-    /// `optimize` with "Shrink HDR images" on, its default (#171).
-    public func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?
-    ) async throws(EngineFailure) -> OptimizeOutcome {
-        try await optimize(image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: true)
-    }
-}

@@ -59,7 +59,7 @@ public final class DroppedFileShrinker: Sendable {
     /// #171), an HDR image is not written, as before #171.
     @discardableResult
     public func enqueue(
-        _ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool = true
+        _ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool
     ) -> Task<Result, Never> {
         queue.withLock { queue in
             let (previous, number) = (queue.last, queue.next)

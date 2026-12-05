@@ -512,3 +512,12 @@ private func failure<T>(of body: () async throws -> T) async -> EngineFailure? {
         }
     }
 }
+
+extension XPCEngine {
+    /// `optimize` with "Shrink HDR images" on (#171): the app always passes the user's setting.
+    func optimize(
+        _ image: Data, quality: QualityPreset, metadata: ScrunchDecoderProtocol.MetadataPolicy, budget: Duration?
+    ) async throws(EngineFailure) -> OptimizeOutcome {
+        try await optimize(image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: true)
+    }
+}
