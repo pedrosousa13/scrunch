@@ -33,7 +33,7 @@
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>Shrink with Scrunch</string>
+				<string>Shrink with $(SCRUNCH_DISPLAY_NAME)</string>
 			</dict>
 			<key>NSMessage</key>
 			<string>shrinkWithScrunch</string>

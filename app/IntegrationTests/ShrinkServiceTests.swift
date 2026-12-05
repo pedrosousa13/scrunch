@@ -9,7 +9,10 @@ import Testing
         let services = try #require(Bundle.main.infoDictionary?["NSServices"] as? [[String: Any]])
         #expect(services.count == 1)
         let service = try #require(services.first)
-        #expect((service["NSMenuItem"] as? [String: String])?["default"] == "Shrink with Scrunch")
+        // "Scrunch Debug" in the Debug build these tests run in (#7).
+        let name = try #require(Bundle.main.infoDictionary?["CFBundleDisplayName"] as? String)
+        #expect(name.hasPrefix("Scrunch"))
+        #expect((service["NSMenuItem"] as? [String: String])?["default"] == "Shrink with \(name)")
         #expect(service["NSMessage"] as? String == "shrinkWithScrunch")
         #expect(service["NSPortName"] as? String == "Scrunch")
         #expect(service["NSSendFileTypes"] as? [String] == ["public.png", "public.jpeg"])

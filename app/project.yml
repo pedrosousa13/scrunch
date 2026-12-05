@@ -60,10 +60,11 @@ targets:
         # files arrive on the Service's pasteboard, which gives the sandboxed app access to
         # them: no new entitlement. The key equivalent is ⌘⇧J (uppercase adds Shift); users
         # change it in System Settings > Keyboard > Keyboard Shortcuts > Services. An empty
-        # NSRequiredContext turns the Service on by default.
+        # NSRequiredContext turns the Service on by default. Debug says "Shrink with Scrunch
+        # Debug", so the two builds tell apart (#7).
         NSServices:
           - NSMenuItem:
-              default: Shrink with Scrunch
+              default: Shrink with $(SCRUNCH_DISPLAY_NAME)
             NSMessage: shrinkWithScrunch
             NSPortName: Scrunch
             NSSendFileTypes: [public.png, public.jpeg]
