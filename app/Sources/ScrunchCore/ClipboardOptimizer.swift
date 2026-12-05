@@ -222,7 +222,11 @@ public struct ClipboardOptimizer: Sendable {
         let pasteContext = if case .clipboardImage = target { self.pasteContext } else { PasteContext?.none }
         // Shared by both writes' promised formats, so a conversion started for the fast tier
         // serves the final result too (#5). Made for this copy only.
-        let conversions = pasteContext.map { _ in CopyConversions(original: input, metadata: metadata, pureRustPNG: pureRustPNG, engine: engine)
+        let conversions = pasteContext.map {
+            CopyConversions(
+                original: input, metadata: metadata, pureRustPNG: pureRustPNG, pureRustWebP: $0.pureRustWebP,
+                engine: engine
+            )
         }
         // The copied file the run shrinks, so History's Restore puts it back (#79).
         let originalFile = if case let .copy(index, run) = target { run.files[index] } else { URL?.none }

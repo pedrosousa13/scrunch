@@ -474,8 +474,8 @@ struct AboutPane: View {
 }
 
 /// Settings > Advanced: the metadata switches (#10), Shrink HDR images (#171), Pure-Rust PNG
-/// compression (#183), Keep file dates and tags (#110) and History limits (#24); the other rows
-/// come in later issues.
+/// compression (#183), Pure-Rust WebP encoder (#185), Keep file dates and tags (#110) and History
+/// limits (#24); the other rows come in later issues.
 struct AdvancedPane: View {
     @Bindable var model: AppModel
     @Environment(\.openWindow) private var openWindow
@@ -503,6 +503,14 @@ struct AdvancedPane: View {
                 }
             } header: {
                 Text("PNG")
+            }
+            Section {
+                Toggle(isOn: $model.pureRustWebP) {
+                    Text("Pure-Rust WebP encoder")
+                    Text("Encodes photos converted to WebP with zenwebp instead of libwebp.")
+                }
+            } header: {
+                Text("WebP")
             }
             Section {
                 Toggle(isOn: $model.keepFileDatesAndTags) {

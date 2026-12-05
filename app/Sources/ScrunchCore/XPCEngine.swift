@@ -149,12 +149,14 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     }
 
     public func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
+        pureRustWebP: Bool
     ) async throws(EngineFailure) -> Data {
         try await call { helper, finish in
             helper.convert(
                 image, format: format.rawValue, quality: quality.rawValue,
-                removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther, pureRustPNG: pureRustPNG
+                removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther, pureRustPNG: pureRustPNG,
+                pureRustWebP: pureRustWebP
             ) { data, error in
                 if let data, error == nil {
                     finish(.success(data))

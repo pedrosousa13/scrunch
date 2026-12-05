@@ -15,6 +15,7 @@ fn options(quality: Quality, metadata: MetadataPolicy) -> OptimizeOptions {
         metadata,
         shrink_hdr: true,
         pure_rust_png: false,
+        pure_rust_webp: false,
     }
 }
 

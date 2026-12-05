@@ -126,6 +126,12 @@ add docs/e.md "$long_prose"
 expect fail "long prose after the fences" "docs/e.md:10 (110 chars)"
 
 new_repo
+add ACKNOWLEDGEMENTS.md "Used by: $long_prose"
+expect pass "long lines in the generated ACKNOWLEDGEMENTS.md"
+add docs/g.md "$long_prose"
+expect fail "long lines beside ACKNOWLEDGEMENTS.md" "docs/g.md:1 (110 chars)"
+
+new_repo
 git -C "$repo" checkout -q main
 add docs/f.md "$long_prose" "short"
 add Sources/D.swift "// $long_prose"

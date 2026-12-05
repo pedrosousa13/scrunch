@@ -19,6 +19,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     private let budgetLimit: Duration
     private let onOverrun: @Sendable () -> Void
     private let search: Search
+    private let conversion: Conversion
     /// The `optimize` searches running now, and the cancels that came first, for
     /// `cancelOptimize` (#28, #42).
     private let searches = Searches()
@@ -26,6 +27,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     /// The engine call an `optimize` request makes.
     public typealias Search = @Sendable (Data, OptimizeOptions, Cancellation) throws -> OptimizeResult
+    /// The engine call a `convert` request makes.
+    public typealias Conversion = @Sendable (Data, ImageFormat, OptimizeOptions) throws -> Data
 
     /// - Parameters:
     ///   - watchdog: how long a request may run before the helper exits.
@@ -36,6 +39,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     ///     delay.
     ///   - onOverrun: called when a request runs past `watchdog`; exits the helper.
     ///   - search: the engine's search. Tests replace it to hold a search in the engine.
+    ///   - conversion: the engine's conversion. Tests replace it to see the options it gets.
     ///   - onIdle: called on `exitIfIdle` when no request is in flight; the helper's exits.
     ///     The default does nothing, so a service in a test never exits the test process.
     public init(
@@ -44,6 +48,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         budgetLimit: Duration = DecoderHelper.optimizerBudget,
         onOverrun: @escaping @Sendable () -> Void = { _exit(EXIT_FAILURE) },
         search: @escaping Search = { try optimizeCancellable(input: $0, options: $1, cancellation: $2) },
+        conversion: @escaping Conversion = { try ScrunchEngine.convert(input: $0, format: $1, options: $2) },
         onIdle: @escaping @Sendable () -> Void = {}
     ) {
         self.watchdog = watchdog
@@ -51,6 +56,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         self.budgetLimit = budgetLimit
         self.onOverrun = onOverrun
         self.search = search
+        self.conversion = conversion
         self.requests = RequestsInFlight(onIdle: onIdle)
     }
 
@@ -87,7 +93,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 let options = OptimizeOptions(
                     quality: preset.engineQuality, timeBudgetMs: budget,
                     metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata), shrinkHdr: shrinkHDR,
-                    pureRustPng: pureRustPNG
+                    pureRustPng: pureRustPNG,
+                    pureRustWebp: false
                 )
                 Self.reply(try search(image, options, cancellation), reply.send)
             } catch {
@@ -136,7 +143,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     public func convert(
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        pureRustWebP: Bool, reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         watched {
             guard let preset = QualityPreset(rawValue: quality) else {
@@ -156,9 +163,10 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 let options = OptimizeOptions(
                     quality: preset.engineQuality, timeBudgetMs: budget,
                     metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata),
-                    pureRustPng: pureRustPNG
+                    pureRustPng: pureRustPNG,
+                    pureRustWebp: pureRustWebP
                 )
-                reply(try ScrunchEngine.convert(input: image, format: target, options: options), nil)
+                reply(try conversion(image, target, options), nil)
             } catch {
                 reply(nil, Self.message(error))
             }

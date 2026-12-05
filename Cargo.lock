@@ -1705,6 +1705,7 @@ dependencies = [
  "ssimulacra2",
  "thiserror",
  "uniffi",
+ "zenwebp",
  "zune-jpeg",
 ]
 

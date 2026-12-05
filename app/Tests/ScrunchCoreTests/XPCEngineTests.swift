@@ -137,12 +137,12 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
 
     func convert(
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        pureRustWebP: Bool, reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         answer {
             self.real.convert(
                 image, format: format, quality: quality, removeLocation: removeLocation,
-                keepOtherMetadata: keepOtherMetadata, pureRustPNG: pureRustPNG, reply: reply
+                keepOtherMetadata: keepOtherMetadata, pureRustPNG: pureRustPNG, pureRustWebP: pureRustWebP, reply: reply
             )
         }
     }
@@ -534,7 +534,7 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
 
     func convert(
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        pureRustWebP: Bool, reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         reply(nil, "unused")
     }
@@ -613,7 +613,7 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
 
     func convert(
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        pureRustWebP: Bool, reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         let connection = arrive()
         lock.withLock { stalling[connection, default: 0] += 1 }
@@ -777,7 +777,7 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
     ) {}
     func convert(
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        pureRustWebP: Bool, reply: @escaping @Sendable (Data?, String?) -> Void
     ) {}
 
     #if DEBUG

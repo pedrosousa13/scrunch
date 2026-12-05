@@ -17,11 +17,11 @@ extension Engine {
         try await optimizeFast(image, metadata: metadata, pureRustPNG: false)
     }
 
-    /// `convert` with "Pure-Rust PNG compression" off.
+    /// `convert` with "Pure-Rust PNG compression" and "Pure-Rust WebP encoder" (#185) off.
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy
     ) async throws(EngineFailure) -> Data {
-        try await convert(image, to: format, quality: quality, metadata: metadata, pureRustPNG: false)
+        try await convert(image, to: format, quality: quality, metadata: metadata, pureRustPNG: false, pureRustWebP: false)
     }
 }
 

@@ -146,6 +146,7 @@ fn fixture_set_benchmark() {
                     metadata: Default::default(),
                     shrink_hdr: true,
                     pure_rust_png: false,
+                    pure_rust_webp: false,
                 },
             )
             .unwrap();
@@ -187,6 +188,7 @@ fn screenshot_calibration() {
                         metadata: Default::default(),
                         shrink_hdr: true,
                         pure_rust_png: false,
+                        pure_rust_webp: false,
                     },
                 )
                 .unwrap()
@@ -237,6 +239,7 @@ fn screenshot_calibration() {
                         metadata: Default::default(),
                         shrink_hdr: true,
                         pure_rust_png: false,
+                        pure_rust_webp: false,
                     },
                 )
                 .unwrap()
@@ -294,6 +297,7 @@ fn lossy_png_search() {
                         metadata: Default::default(),
                         shrink_hdr: true,
                         pure_rust_png: false,
+                        pure_rust_webp: false,
                     },
                 )
                 .unwrap();
@@ -354,6 +358,7 @@ fn webp_avif_benchmark() {
                 metadata: Default::default(),
                 shrink_hdr: true,
                 pure_rust_png: false,
+                pure_rust_webp: false,
             };
             let content = optimize(input.clone(), options.clone())
                 .unwrap()
@@ -409,6 +414,7 @@ fn hdr_photo_12mp() -> Vec<u8> {
         metadata: Default::default(),
         shrink_hdr: true,
         pure_rust_png: false,
+        pure_rust_webp: false,
     };
     let gain_map = convert(png, ImageFormat::Jpeg, options).unwrap();
     common::ultra_hdr(&photo, &common::camera_jpeg_segments(), &gain_map)
@@ -445,6 +451,7 @@ fn hdr_jpeg_final_tier_benchmark() {
             metadata: Default::default(),
             shrink_hdr: true,
             pure_rust_png: false,
+            pure_rust_webp: false,
         };
         let median = |name: &str, input: &[u8]| {
             let mut runs: Vec<_> = (0..3)
@@ -474,4 +481,256 @@ fn hdr_jpeg_final_tier_benchmark() {
             "{quality:?}: HDR took {hdr_time:?}, SDR {sdr_time:?}"
         );
     }
+}
+
+/// Decodes a WebP to RGBA8 with image-webp, independently of the engine.
+fn decode_webp_rgba(bytes: &[u8]) -> common::Rgba {
+    let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).unwrap();
+    let (width, height) = decoder.dimensions();
+    let mut buf = vec![0; decoder.output_buffer_size().unwrap()];
+    decoder.read_image(&mut buf).unwrap();
+    let pixels = if decoder.has_alpha() {
+        buf
+    } else {
+        buf.chunks(3)
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect()
+    };
+    common::Rgba {
+        width: width as usize,
+        height: height as usize,
+        pixels,
+    }
+}
+
+/// A PNG or JPEG as RGBA8, independently of the engine.
+fn input_rgba(bytes: &[u8]) -> common::Rgba {
+    if bytes.starts_with(b"\x89PNG") {
+        return common::decode_rgba(bytes);
+    }
+    let rgb = decode_rgb(bytes);
+    common::Rgba {
+        width: rgb.width,
+        height: rgb.height,
+        pixels: rgb
+            .pixels
+            .chunks(3)
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
+    }
+}
+
+/// The parity bar of the "Pure-Rust WebP encoder" setting (#185, from the #179 survey), lossy
+/// part: on the 5 photos at Balanced and Smallest, `convert` to WebP with the setting off
+/// (libwebp at method 2) and on (zenwebp). The conversion (decode, quality search, container)
+/// takes at most 1.5 times as long, and the total size is at most 1.5% larger at Balanced and
+/// 4.5% larger at Smallest. The survey bar was "no larger"; zenwebp at method 1 measured +0.9%
+/// and +3.7%, and on 2026-12-05 the maintainer accepted that size for the speed
+/// (docs/benchmarks/2026-12-05-pure-rust-webp.md). Scores are rust-av's SSIMULACRA2 on the
+/// output decoded with image-webp. No time budget; one run each, the two encoders one after the
+/// other per fixture.
+///
+///     cargo test --release -p scrunch-engine --test benchmark pure_rust_webp_lossy \
+///       -- --ignored --nocapture
+#[test]
+#[ignore = "benchmark; run in release mode with --ignored --nocapture"]
+fn pure_rust_webp_lossy_benchmark() {
+    let photos = [
+        "photo.png",
+        "photo-12mp.jpg",
+        "photos/sky.jpg",
+        "photos/beach.jpg",
+        "mixed/card-over-photo.png",
+    ];
+    let mut fails = Vec::new();
+    for quality in [Quality::Balanced, Quality::Smallest] {
+        println!("\n{quality:?}\n");
+        println!("| Fixture | libwebp m2 (setting off) | zenwebp (setting on) |");
+        println!("|---|---:|---:|");
+        let mut totals = [(0usize, Duration::ZERO); 2];
+        for name in photos {
+            let input = fixture(name);
+            let original = input_rgba(&input);
+            let cells: Vec<String> = [false, true]
+                .into_iter()
+                .zip(&mut totals)
+                .map(|(pure_rust_webp, total)| {
+                    let options = OptimizeOptions {
+                        quality,
+                        time_budget_ms: None,
+                        metadata: Default::default(),
+                        shrink_hdr: true,
+                        pure_rust_png: false,
+                        pure_rust_webp,
+                    };
+                    let start = Instant::now();
+                    let output = convert(input.clone(), ImageFormat::WebP, options).unwrap();
+                    let time = start.elapsed();
+                    let score = common::ssimulacra2_alpha(&original, &decode_webp_rgba(&output));
+                    *total = (total.0 + output.len(), total.1 + time);
+                    format!(
+                        "{:.1} KB, {score:.1}, {} ms",
+                        output.len() as f64 / 1000.0,
+                        time.as_millis()
+                    )
+                })
+                .collect();
+            println!("| `{name}` | {} |", cells.join(" | "));
+        }
+        let [(lib_size, lib_time), (zen_size, zen_time)] = totals;
+        let size = zen_size as f64 / lib_size as f64 - 1.0;
+        let time = zen_time.as_secs_f64() / lib_time.as_secs_f64();
+        println!(
+            "| **All** | **{:.1} KB, {} ms** | **{:.1} KB ({:+.1}%), {} ms ({time:.2}x)** |",
+            lib_size as f64 / 1000.0,
+            lib_time.as_millis(),
+            zen_size as f64 / 1000.0,
+            size * 100.0,
+            zen_time.as_millis(),
+        );
+        let max_size = match quality {
+            Quality::Smallest => 0.045,
+            _ => 0.015,
+        };
+        if size > max_size || time > 1.5 {
+            fails.push(format!(
+                "{quality:?}: size {:+.1}%, time {time:.2}x",
+                size * 100.0
+            ));
+        }
+    }
+    assert!(fails.is_empty(), "misses the accepted bar: {fails:?}");
+}
+
+/// libwebp lossless at level 6 with exact colors, as the engine encodes it.
+fn libwebp_lossless(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
+    use libwebp_sys as ffi;
+    use std::ffi::c_int;
+    // SAFETY: as in engine/src/webp.rs: every struct is initialized by its init function, the
+    // picture copies the pixels, and the writer outlives WebPEncode.
+    unsafe {
+        let mut config = std::mem::zeroed::<ffi::WebPConfig>();
+        let version = ffi::WEBP_ENCODER_ABI_VERSION as c_int;
+        let preset = ffi::WebPPreset::WEBP_PRESET_DEFAULT;
+        assert_ne!(
+            ffi::WebPConfigInitInternal(&mut config, preset, 75.0, version),
+            0
+        );
+        assert_ne!(ffi::WebPConfigLosslessPreset(&mut config, 6), 0);
+        config.exact = 1;
+        config.thread_level = 1;
+        let mut picture = std::mem::zeroed::<ffi::WebPPicture>();
+        assert_ne!(ffi::WebPPictureInitInternal(&mut picture, version), 0);
+        picture.use_argb = 1;
+        picture.width = width as c_int;
+        picture.height = height as c_int;
+        let mut writer = std::mem::zeroed::<ffi::WebPMemoryWriter>();
+        ffi::WebPMemoryWriterInit(&mut writer);
+        picture.writer = Some(ffi::WebPMemoryWrite);
+        picture.custom_ptr = (&raw mut writer).cast();
+        let stride = width as c_int * 4;
+        assert_ne!(
+            ffi::WebPPictureImportRGBA(&mut picture, rgba.as_ptr(), stride),
+            0
+        );
+        assert_ne!(ffi::WebPEncode(&config, &mut picture), 0);
+        let out = std::slice::from_raw_parts(writer.mem, writer.size).to_vec();
+        ffi::WebPMemoryWriterClear(&mut writer);
+        ffi::WebPPictureFree(&mut picture);
+        out
+    }
+}
+
+/// zenwebp lossless at `method` (0 to 6) and effort `quality` (0 to 100), exact colors.
+fn zenwebp_lossless(rgba: &[u8], width: u32, height: u32, method: u8, quality: f32) -> Vec<u8> {
+    let config = zenwebp::LosslessConfig::new()
+        .with_method(method)
+        .with_quality(quality)
+        .with_exact(true);
+    zenwebp::EncodeRequest::lossless(&config, rgba, zenwebp::PixelLayout::Rgba8, width, height)
+        .encode()
+        .unwrap()
+}
+
+/// The parity bar of the "Pure-Rust WebP encoder" setting (#185), lossless part: on the 12
+/// lossless fixtures, libwebp level 6 against zenwebp at several methods and efforts (`m4 q75`
+/// is method 4, effort 75). One encode, median of 3. The bar: total size no larger than
+/// libwebp's and each encode at most 2 times libwebp's time. Prints, per setting, whether it
+/// meets the bar; the engine keeps libwebp for lossless when none does. GRID overrides the
+/// settings, as `m:q` pairs (`4:75,6:100`).
+///
+///     cargo test --release -p scrunch-engine --test benchmark pure_rust_webp_lossless \
+///       -- --ignored --nocapture
+#[test]
+#[ignore = "benchmark; run in release mode with --ignored --nocapture"]
+fn pure_rust_webp_lossless_benchmark() {
+    let grid: Vec<(u8, f32)> = std::env::var("GRID")
+        .unwrap_or_else(|_| "0:100,2:75,4:75,4:100,5:90,6:100".into())
+        .split(',')
+        .map(|pair| {
+            let (m, q) = pair.split_once(':').unwrap();
+            (m.parse().unwrap(), q.parse().unwrap())
+        })
+        .collect();
+    let median = |encode: &dyn Fn() -> Vec<u8>| {
+        let mut runs: Vec<_> = (0..3)
+            .map(|_| {
+                let start = Instant::now();
+                let bytes = encode();
+                (start.elapsed(), bytes.len())
+            })
+            .collect();
+        runs.sort();
+        runs[1]
+    };
+    let screenshots = SCREENSHOTS.map(|(name, _, _)| format!("screenshots/{name}@2x.png"));
+    let mut fixtures: Vec<(String, Vec<u8>)> = screenshots
+        .iter()
+        .map(|name| (name.clone(), fixture(name)))
+        .collect();
+    for name in &screenshots {
+        fixtures.push((format!("{name} + shadow"), window_with_shadow(name)));
+    }
+    for name in ["screenshot.png", "mixed/card-over-photo.png"] {
+        fixtures.push((name.to_string(), fixture(name)));
+    }
+    let header: Vec<String> = grid.iter().map(|(m, q)| format!("m{m} q{q}")).collect();
+    println!("| Fixture | libwebp level 6 | {} |", header.join(" | "));
+    println!("|---|---:|{}", "---:|".repeat(grid.len()));
+    let mut lib_total = 0;
+    let mut totals = vec![(0usize, 0f64); grid.len()];
+    for (name, png) in &fixtures {
+        let image = common::decode_rgba(png);
+        let (w, h) = (image.width as u32, image.height as u32);
+        let (lib_time, lib_size) = median(&|| libwebp_lossless(&image.pixels, w, h));
+        lib_total += lib_size;
+        let mut row = format!(
+            "| `{name}` | {:.1} KB, {} ms |",
+            lib_size as f64 / 1000.0,
+            lib_time.as_millis()
+        );
+        for (&(m, q), total) in grid.iter().zip(&mut totals) {
+            let (time, size) = median(&|| zenwebp_lossless(&image.pixels, w, h, m, q));
+            let ratio = time.as_secs_f64() / lib_time.as_secs_f64();
+            *total = (total.0 + size, total.1.max(ratio));
+            row += &format!(
+                " {:.1} KB, {} ms ({:+.0}%, {ratio:.1}x) |",
+                size as f64 / 1000.0,
+                time.as_millis(),
+                (size as f64 / lib_size as f64 - 1.0) * 100.0
+            );
+        }
+        println!("{row}");
+    }
+    let mut row = format!("| **All** | **{:.1} KB** |", lib_total as f64 / 1000.0);
+    for (size, worst) in &totals {
+        let meets = *size <= lib_total && *worst <= 2.0;
+        row += &format!(
+            " **{:.1} KB ({:+.1}%), slowest {worst:.1}x: {}** |",
+            *size as f64 / 1000.0,
+            (*size as f64 / lib_total as f64 - 1.0) * 100.0,
+            if meets { "meets the bar" } else { "misses" }
+        );
+    }
+    println!("{row}");
 }

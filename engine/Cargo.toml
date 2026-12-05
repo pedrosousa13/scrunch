@@ -25,6 +25,10 @@ fast-ssim2 = { version = "0.9.1", features = ["rayon"] }
 image-webp = "=0.2.4"
 # The WebP encoder (ADR-0001). libwebp is only used to encode: nothing it decodes reaches it.
 libwebp-sys = "=0.14.4"
+# Pure-Rust WebP encoder (AGPL-3.0-only, ADR-0003 amendment of 2026-12-05), behind the
+# "pure-Rust WebP encoder" Advanced setting (#185). Pinned exactly: a new release changes
+# output sizes and scores.
+zenwebp = "=0.4.6"
 # Builds libjpeg (mozjpeg) for the fallback encoder and the lossless JPEG rewrite (#30). Rust
 # never calls it: csrc/mozjpeg_shim.c does. No unwinding: the shim handles errors with
 # setjmp/longjmp.
