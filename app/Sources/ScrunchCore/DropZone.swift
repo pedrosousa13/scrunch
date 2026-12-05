@@ -24,8 +24,10 @@ public struct DropZone: Equatable {
     public var shakeToShow: Bool
     /// Settings > General: "Option shows the drop zone while dragging". Off, Option does nothing.
     public var optionShows: Bool
-    /// The drag in progress carries a file Scrunch can shrink (`isEligible(fileURLs:)`).
-    private var isEligibleDrag = false
+    /// Whether the drag in progress carries a file Scrunch can shrink (`isEligible(fileURLs:)`),
+    /// as the app decided off the main thread when the drag started. Nil when no drag started
+    /// that the app saw: with neither trigger on it does not look.
+    private var dragEligibility: Bool?
 
     public init(shakeToShow: Bool, optionShows: Bool = true) {
         self.shakeToShow = shakeToShow
@@ -33,7 +35,8 @@ public struct DropZone: Equatable {
     }
 
     /// Whether the app must watch presses for a drag at all: only a shake or Option shows the
-    /// zone, so with both off it does not. The icon's highlight does not need it.
+    /// zone, so with both off it does not. The icon's highlight does not need it
+    /// (`dragEnteredIcon(readEligibility:)`).
     public var watchesDrags: Bool {
         shakeToShow || optionShows
     }
@@ -41,7 +44,7 @@ public struct DropZone: Equatable {
     /// Whether the app must look for a shake now: during an eligible drag, with the setting on,
     /// until the zone shows.
     public var watchesForShake: Bool {
-        isEligibleDrag && shakeToShow && placement == .hidden
+        dragEligibility == true && shakeToShow && placement == .hidden
     }
 
     /// Whether a drag of `fileURLs` may show the drop zone and highlight the icon: at least one
@@ -57,7 +60,7 @@ public struct DropZone: Equatable {
 
     /// A drag started anywhere on screen. It shows nothing yet.
     public mutating func dragStarted(isEligible: Bool) {
-        isEligibleDrag = isEligible
+        dragEligibility = isEligible
         placement = .hidden
         isHovered = false
     }
@@ -74,23 +77,25 @@ public struct DropZone: Equatable {
     /// it shows at the pointer already, so `placement` alone does not change.
     @discardableResult
     public mutating func optionTapped() -> Bool {
-        guard isEligibleDrag, optionShows else { return false }
+        guard dragEligibility == true, optionShows else { return false }
         placement = .atPointer
         return true
     }
 
     /// The drag ended, dropped here, elsewhere or nowhere: the drop zone goes away.
     public mutating func dragEnded() {
-        isEligibleDrag = false
+        dragEligibility = nil
         placement = .hidden
         isIconHighlighted = false
         isHovered = false
     }
 
     /// A drag entered the menu bar icon: only an eligible drag highlights it. The icon takes a
-    /// drag only while "Shrink files dropped on the menu bar icon" is on.
-    public mutating func dragEnteredIcon(isEligible: Bool) {
-        isIconHighlighted = isEligible
+    /// drag only while "Shrink files dropped on the menu bar icon" is on. The eligibility
+    /// decided when the drag started is used when there is one; only otherwise is
+    /// `readEligibility` called, which reads the dragged URLs on the main thread (ADR-0002).
+    public mutating func dragEnteredIcon(readEligibility: () -> Bool) {
+        isIconHighlighted = dragEligibility ?? readEligibility()
     }
 
     /// The drag left the menu bar icon.

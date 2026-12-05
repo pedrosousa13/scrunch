@@ -214,7 +214,7 @@ final class DropZonePresenter {
     /// A drag over the menu bar icon, from `StatusItemDrop`.
     func iconDrag(_ drag: StatusItemDrop.IconDrag) {
         switch drag {
-        case let .entered(isEligible): update { $0.dragEnteredIcon(isEligible: isEligible) }
+        case let .entered(readEligibility): update { $0.dragEnteredIcon { readEligibility() } }
         case .exited: update { $0.dragExitedIcon() }
         case .ended: endPress()
         }

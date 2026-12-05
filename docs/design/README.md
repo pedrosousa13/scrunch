@@ -291,6 +291,9 @@ dropped on it or not.
   drop zone" and "Option shows the drop zone while dragging" off, no press polls. During an
   eligible drag only, a timer samples the pointer about every 16 ms for a shake, and checks Option
   and the button.
+- The menu bar icon's highlight uses the eligibility the poll decided. Only for a drag no poll
+  saw start does it read the dragged URLs when the drag enters the icon, on the main thread
+  (ADR-0002, the exception for drag-destination callbacks).
 
 ### Compare
 

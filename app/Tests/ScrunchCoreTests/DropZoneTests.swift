@@ -123,14 +123,49 @@ import Testing
     @Test func anEligibleDragOverTheIconHighlightsIt() {
         var zone = DropZone(shakeToShow: true)
         #expect(!zone.isIconHighlighted)
-        zone.dragEnteredIcon(isEligible: true)
+        zone.dragEnteredIcon { true }
         #expect(zone.isIconHighlighted)
     }
 
     @Test func anIneligibleDragOverTheIconDoesNotHighlightIt() {
         var zone = DropZone(shakeToShow: true)
-        zone.dragEnteredIcon(isEligible: false)
+        zone.dragEnteredIcon { false }
         #expect(!zone.isIconHighlighted)
+    }
+
+    // The URLs are read on the main thread only when no off-main poll decided for the drag.
+
+    @Test func aDragTheAppSawStartDoesNotReadItsURLsOverTheIcon() {
+        for isEligible in [true, false] {
+            var zone = DropZone(shakeToShow: true)
+            zone.dragStarted(isEligible: isEligible)
+            var didRead = false
+            zone.dragEnteredIcon {
+                didRead = true
+                return !isEligible
+            }
+            #expect(!didRead)
+            #expect(zone.isIconHighlighted == isEligible)
+        }
+    }
+
+    @Test func aDragTheAppDidNotSeeStartReadsItsURLsOverTheIcon() {
+        var zone = DropZone(shakeToShow: false, optionShows: false)
+        var didRead = false
+        zone.dragEnteredIcon {
+            didRead = true
+            return true
+        }
+        #expect(didRead)
+        #expect(zone.isIconHighlighted)
+    }
+
+    @Test func aDragThatEndedLeavesNoEligibilityForTheNextOne() {
+        var zone = DropZone(shakeToShow: true)
+        zone.dragStarted(isEligible: false)
+        zone.dragEnded()
+        zone.dragEnteredIcon { true }
+        #expect(zone.isIconHighlighted)
     }
 
     // Watching presses for a drag at all.
@@ -143,7 +178,7 @@ import Testing
 
     @Test func theDragLeavingTheIconClearsTheHighlight() {
         var zone = DropZone(shakeToShow: true)
-        zone.dragEnteredIcon(isEligible: true)
+        zone.dragEnteredIcon { true }
         zone.dragExitedIcon()
         #expect(!zone.isIconHighlighted)
     }
@@ -151,7 +186,7 @@ import Testing
     @Test func theDragEndingOnTheIconClearsTheHighlight() {
         var zone = DropZone(shakeToShow: true)
         zone.dragStarted(isEligible: true)
-        zone.dragEnteredIcon(isEligible: true)
+        zone.dragEnteredIcon { true }
         zone.dragEnded()
         #expect(!zone.isIconHighlighted)
     }

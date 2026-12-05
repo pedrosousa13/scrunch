@@ -1,8 +1,8 @@
 import AppKit
 import ScrunchCore
 
-/// Makes the menu bar icon accept file drags (#103), and the drop zone (#104) too. Thin glue: it
-/// reads the dropped file URLs and hands them to `onDrop`, which returns at once;
+/// Makes the menu bar icon accept file drags (#103), and the drop zone (#104) too. Thin glue: on a
+/// drop it reads the dropped file URLs and hands them to `onDrop`, which returns at once;
 /// `DroppedFileShrinker` does the rest. MenuBarExtra gives no status item, so the icon's windows
 /// are found by class, one per display's menu bar (#97), and each gets this as its delegate,
 /// which NSWindow sends the dragging messages to. While a drag is over an icon, `onIconDrag`
@@ -13,8 +13,10 @@ import ScrunchCore
 final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
     /// A drag over the menu bar icon.
     enum IconDrag {
-        /// `isEligible`: the drag carries a file Scrunch can shrink (`DropZone.isEligible`).
-        case entered(isEligible: Bool)
+        /// `readEligibility` reads the dragged URLs, on the main thread, and returns whether one
+        /// is a file Scrunch can shrink (`DropZone.isEligible`). Call it only when the drag's
+        /// eligibility is not known yet (ADR-0002).
+        case entered(readEligibility: @MainActor () -> Bool)
         case exited
         case ended
     }
@@ -100,11 +102,16 @@ final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
         sender.draggingDestinationWindow?.className == statusBarWindowClass
     }
 
+    /// Reads nothing from the drag pasteboard itself: AppKit sends this only for a drag that
+    /// carries a file URL, the one type the windows are registered for. The icon reads the URLs
+    /// only when its handler asks (ADR-0002). `draggingUpdated` is left to AppKit, which repeats
+    /// this answer.
     func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        let urls = Self.fileURLs(sender)
-        if Self.isIcon(sender) { onIconDrag(.entered(isEligible: DropZone.isEligible(fileURLs: urls))) }
+        if Self.isIcon(sender) {
+            onIconDrag(.entered { DropZone.isEligible(fileURLs: Self.fileURLs(sender)) })
+        }
         dragOver(sender, true)
-        return urls.isEmpty ? [] : .generic
+        return .generic
     }
 
     func draggingExited(_ sender: (any NSDraggingInfo)?) {
