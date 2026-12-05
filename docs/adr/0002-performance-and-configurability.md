@@ -38,11 +38,19 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
 - **No engine work or pasteboard I/O on the main thread.** The one exception is a paste that asks for a promised format (#7). That paste waits at most 300 ms, then gets the best result already made, or the original.
 - Amendment (2026-12-05): a second exception is reading **file URLs**, and only file URLs, in
   AppKit callbacks that get a pasteboard on the main thread and that must read it before they
-  return. The Shrink with Scrunch Service handler (#107) is one: the Service's pasteboard is
-  valid only during the callback, and the read is what gives the sandboxed app access to the
-  files. AppKit's drag-destination callbacks (#103, #104) are the other: AppKit calls them on
-  the main thread and waits for their answer. The read is `FileURLPasteboard.fileURLs(on:)`; it
-  reads no image data. The engine work and the file writes still run off the main thread.
+  return. The read is `FileURLPasteboard.fileURLs(on:)`; it reads no image data. The engine work
+  and the file writes still run off the main thread. Two kinds of callback do this:
+  - The Shrink with Scrunch Service handler (#107). The Service's pasteboard is valid only during
+    the callback, and the read is what gives the sandboxed app access to the files.
+  - AppKit's drag-destination callbacks (#103, #104). AppKit calls `draggingEntered` and
+    `performDragOperation` on the main thread and waits for their answer.
+    `performDragOperation` reads the dropped file URLs, which it must hand on before it returns.
+    `draggingEntered` reads nothing for the drop zone, and nothing for the menu bar icon when the
+    off-main poll of the drag pasteboard already decided whether the drag is eligible. Only when
+    no poll saw the drag start (both drop zone triggers off, or the drag reached the icon before
+    the poll's next tick) does it read the dragged file URLs, once per entry into the icon, for
+    the icon's highlight. Its answer is decided without a read: the windows take drags only of
+    file URLs.
 - **Each feature brief states its own budget.** A brief without a budget is not ready for an agent.
 - **The benchmark reports speed.** The #11 benchmark reports time, together with size and SSIMULACRA2 score.
 - Amendment (2026-12-05): the maintainer decided (#172): "We don't need a 1 second limit. Take as

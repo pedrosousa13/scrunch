@@ -11,6 +11,7 @@ public struct Settings: @unchecked Sendable {
     private static let removeLocationKey = "removeLocation"
     private static let keepOtherMetadataKey = "keepOtherMetadata"
     private static let shrinkHDRImagesKey = "shrinkHDRImages"
+    private static let pureRustPNGCompressionKey = "pureRustPNGCompression"
     private static let hotkeyKey = "hotkey"
     private static let showInMenuBarKey = "showInMenuBar"
     private static let showInDockKey = "showInDock"
@@ -18,6 +19,9 @@ public struct Settings: @unchecked Sendable {
     private static let historyMaximumSizeKey = "historyMaximumSize"
     private static let shrinkCopiedFilesKey = "shrinkCopiedFiles"
     private static let shrinkWithScrunchServiceKey = "shrinkWithScrunchService"
+    private static let shakeToShowDropZoneKey = "shakeToShowDropZone"
+    private static let optionShowsDropZoneKey = "optionShowsDropZone"
+    private static let shrinkFilesDroppedOnIconKey = "shrinkFilesDroppedOnIcon"
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
@@ -73,6 +77,27 @@ public struct Settings: @unchecked Sendable {
         nonmutating set { defaults.set(newValue, forKey: Self.shrinkWithScrunchServiceKey) }
     }
 
+    /// Settings > General: "Shake while dragging to show drop zone" (#104). On unless the user
+    /// turned it off; off, a shake does nothing.
+    public var shakeToShowDropZone: Bool {
+        get { defaults.object(forKey: Self.shakeToShowDropZoneKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.shakeToShowDropZoneKey) }
+    }
+
+    /// Settings > General: "Option shows the drop zone while dragging" (#104). On unless the user
+    /// turned it off; off, Option does nothing during a drag.
+    public var optionShowsDropZone: Bool {
+        get { defaults.object(forKey: Self.optionShowsDropZoneKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.optionShowsDropZoneKey) }
+    }
+
+    /// Settings > General: "Shrink files dropped on the menu bar icon" (#103, #104). On unless the
+    /// user turned it off; off, the icon takes no drop and shows no highlight.
+    public var shrinkFilesDroppedOnIcon: Bool {
+        get { defaults.object(forKey: Self.shrinkFilesDroppedOnIconKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.shrinkFilesDroppedOnIconKey) }
+    }
+
     /// Settings > Advanced: remove where a photo was taken (GPS data). On unless the user turned it off.
     public var removeLocation: Bool {
         get { defaults.object(forKey: Self.removeLocationKey) as? Bool ?? true }
@@ -91,6 +116,14 @@ public struct Settings: @unchecked Sendable {
     public var shrinkHDRImages: Bool {
         get { defaults.object(forKey: Self.shrinkHDRImagesKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.shrinkHDRImagesKey) }
+    }
+
+    /// Settings > Advanced: compress PNGs with zenflate, in Rust, in place of C libdeflate
+    /// (#183). The PNG is byte-identical; the final search takes a little longer. Off unless the
+    /// user turned it on.
+    public var pureRustPNGCompression: Bool {
+        get { defaults.object(forKey: Self.pureRustPNGCompressionKey) as? Bool ?? false }
+        nonmutating set { defaults.set(newValue, forKey: Self.pureRustPNGCompressionKey) }
     }
 
     /// The two metadata settings, as every engine request takes them.

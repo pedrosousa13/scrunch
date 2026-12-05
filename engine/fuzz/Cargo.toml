@@ -22,3 +22,8 @@ path = "fuzz_targets/untrusted_input.rs"
 test = false
 doc = false
 bench = false
+
+# The patched oxipng the main workspace uses (see the root Cargo.toml). A [patch] applies only in
+# its own workspace, so this one repeats it.
+[patch.crates-io]
+oxipng = { path = "../../vendor/oxipng" }

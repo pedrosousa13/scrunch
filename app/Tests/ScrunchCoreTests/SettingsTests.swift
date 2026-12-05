@@ -148,6 +148,48 @@ import Testing
         }
     }
 
+    @Test func shakingToShowTheDropZoneIsOnByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).shakeToShowDropZone)
+        }
+    }
+
+    @Test func turningShakeToShowTheDropZoneOffIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).shakeToShowDropZone = false
+
+            #expect(!Settings(defaults: defaults).shakeToShowDropZone)
+        }
+    }
+
+    @Test func shrinkingFilesDroppedOnTheIconIsOnByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).shrinkFilesDroppedOnIcon)
+        }
+    }
+
+    @Test func turningShrinkingFilesDroppedOnTheIconOffIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).shrinkFilesDroppedOnIcon = false
+
+            #expect(!Settings(defaults: defaults).shrinkFilesDroppedOnIcon)
+        }
+    }
+
+    @Test func optionShowingTheDropZoneIsOnByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).optionShowsDropZone)
+        }
+    }
+
+    @Test func turningOptionShowingTheDropZoneOffIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).optionShowsDropZone = false
+
+            #expect(!Settings(defaults: defaults).optionShowsDropZone)
+        }
+    }
+
     @Test func shrinkingHDRImagesIsOnByDefault() {
         withPrivateDefaults { defaults in
             #expect(Settings(defaults: defaults).shrinkHDRImages)
@@ -159,6 +201,20 @@ import Testing
             Settings(defaults: defaults).shrinkHDRImages = false
 
             #expect(!Settings(defaults: defaults).shrinkHDRImages)
+        }
+    }
+
+    @Test func pureRustPNGCompressionIsOffByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(!Settings(defaults: defaults).pureRustPNGCompression)
+        }
+    }
+
+    @Test func turningPureRustPNGCompressionOnIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).pureRustPNGCompression = true
+
+            #expect(Settings(defaults: defaults).pureRustPNGCompression)
         }
     }
 

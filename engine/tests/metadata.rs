@@ -14,6 +14,7 @@ fn options(quality: Quality, metadata: MetadataPolicy) -> OptimizeOptions {
         time_budget_ms: None,
         metadata,
         shrink_hdr: true,
+        pure_rust_png: false,
     }
 }
 
@@ -82,7 +83,7 @@ fn every_optimization_removes_the_location_and_other_metadata_by_default() {
         }
     }
     for (name, input) in [("JPEG", &jpeg), ("PNG", &png)] {
-        let result = optimize_fast(input.clone(), MetadataPolicy::default()).unwrap();
+        let result = optimize_fast(input.clone(), MetadataPolicy::default(), false).unwrap();
         assert!(result.report.changed, "fast {name}");
         assert_only_orientation(&result.bytes, &format!("fast {name}"));
     }
@@ -99,7 +100,7 @@ fn a_jpeg_that_is_not_re_encoded_keeps_its_image_data() {
         options(Quality::Lossless, MetadataPolicy::default()),
     )
     .unwrap();
-    let fast = optimize_fast(input.clone(), MetadataPolicy::default()).unwrap();
+    let fast = optimize_fast(input.clone(), MetadataPolicy::default(), false).unwrap();
 
     for result in [lossless, fast] {
         assert_eq!(scan(&result.bytes), scan(&input));
@@ -238,7 +239,7 @@ fn a_gain_map_jpeg_loses_the_metadata_the_policy_removes() {
         assert!(result.report.changed);
         assert_eq!(result.report.unchanged_reason, Some(reason), "{quality:?}");
     }
-    let fast = optimize_fast(input.clone(), MetadataPolicy::default()).unwrap();
+    let fast = optimize_fast(input.clone(), MetadataPolicy::default(), false).unwrap();
     assert_eq!(fast.bytes.len(), input.len());
     assert!(!has_gps_exif(&fast.bytes));
     assert_eq!(fast.report.unchanged_reason, Some(UnchangedReason::Hdr));
@@ -260,7 +261,7 @@ fn a_gain_map_jpeg_loses_the_metadata_the_policy_removes() {
     assert!(has_gps_exif(&kept));
     assert!(contains(&kept, b"Shot on"));
 
-    let kept_fast = optimize_fast(input.clone(), policy(false, true)).unwrap();
+    let kept_fast = optimize_fast(input.clone(), policy(false, true), false).unwrap();
     assert_eq!(kept_fast.bytes, input);
     assert!(!kept_fast.report.changed);
     assert_eq!(
@@ -316,7 +317,7 @@ fn markers_before_the_scan_do_not_hide_the_location() {
     segments.extend(common::camera_jpeg_segments());
     let input = common::jpeg_with_segments(&photo_jpeg(), &segments);
 
-    let fast = optimize_fast(input.clone(), MetadataPolicy::default()).unwrap();
+    let fast = optimize_fast(input.clone(), MetadataPolicy::default(), false).unwrap();
     let balanced = optimize(input, options(Quality::Balanced, MetadataPolicy::default())).unwrap();
 
     for result in [fast, balanced] {
@@ -331,7 +332,7 @@ fn a_jpeg_whose_segments_cannot_be_read_is_refused_rather_than_passed_on() {
     // A segment whose length runs past the end of the file.
     let input = common::jpeg_with_segments(&camera_jpeg(), &[vec![0xFF, 0xE1, 0xFF, 0xF0]]);
 
-    assert!(optimize_fast(input.clone(), MetadataPolicy::default()).is_err());
+    assert!(optimize_fast(input.clone(), MetadataPolicy::default(), false).is_err());
     assert!(
         optimize(
             input.clone(),
@@ -488,13 +489,13 @@ fn what_follows_the_last_image_of_an_hdr_jpeg_goes_with_the_metadata() {
         policy(true, true),
         policy(false, false),
     ] {
-        let fast = optimize_fast(input.clone(), policy).unwrap();
+        let fast = optimize_fast(input.clone(), policy, false).unwrap();
         assert_eq!(fast.bytes.len(), input.len(), "{policy:?}");
         assert!(!contains(&fast.bytes, b"+38.7204"), "{policy:?}");
         assert!(!contains(&fast.bytes, b"ftypmp42"), "{policy:?}");
         assert_eq!(fast.report.unchanged_reason, Some(UnchangedReason::Hdr));
     }
-    let kept = optimize_fast(input.clone(), policy(false, true)).unwrap();
+    let kept = optimize_fast(input.clone(), policy(false, true), false).unwrap();
     assert_eq!(kept.bytes, input);
 }
 
@@ -512,7 +513,7 @@ fn an_unreadable_image_after_the_primary_does_not_keep_its_metadata() {
     let input = common::gain_map_jpeg(&camera_jpeg(), &broken);
 
     for policy in [MetadataPolicy::default(), policy(true, true)] {
-        let fast = optimize_fast(input.clone(), policy).unwrap();
+        let fast = optimize_fast(input.clone(), policy, false).unwrap();
         assert_eq!(fast.bytes.len(), input.len(), "{policy:?}");
         assert!(
             !contains(&fast.bytes[input.len() - broken.len()..], b"Exif\0\0"),
@@ -535,7 +536,7 @@ fn removing_an_unusual_xmp_location_keeps_the_gain_map_settings() {
     let input = common::with_mpf(&photo_jpeg(), &[app1], &[&photo_jpeg()]);
 
     for policy in [MetadataPolicy::default(), policy(true, true)] {
-        let fast = optimize_fast(input.clone(), policy).unwrap();
+        let fast = optimize_fast(input.clone(), policy, false).unwrap();
         assert_eq!(fast.bytes.len(), input.len(), "{policy:?}");
         assert!(!contains(&fast.bytes, b"38,43.2057N"), "{policy:?}");
         assert!(
@@ -567,11 +568,11 @@ fn an_unknown_png_chunk_goes_with_the_metadata() {
         policy(true, true),
         policy(false, false),
     ] {
-        let fast = optimize_fast(input.clone(), policy).unwrap();
+        let fast = optimize_fast(input.clone(), policy, false).unwrap();
         assert!(!contains(&fast.bytes, b"prVt"), "{policy:?}");
         assert!(contains(&fast.bytes, &phys), "{policy:?}");
     }
-    let kept = optimize_fast(input, policy(false, true)).unwrap();
+    let kept = optimize_fast(input, policy(false, true), false).unwrap();
     assert!(contains(&kept.bytes, b"38,43.2N"));
 }
 
@@ -595,7 +596,7 @@ fn app0_and_app14_keep_only_what_decoders_need() {
 
     for input in [&sdr, &hdr] {
         for policy in [MetadataPolicy::default(), policy(true, true)] {
-            let fast = optimize_fast(input.clone(), policy).unwrap();
+            let fast = optimize_fast(input.clone(), policy, false).unwrap();
             assert!(!contains(&fast.bytes, b"38,43.2N"), "{policy:?}");
             assert!(!contains(&fast.bytes, b"9,8.1W"), "{policy:?}");
             assert!(contains(&fast.bytes, b"JFIF\0\x01\x02"), "{policy:?}");
@@ -675,7 +676,7 @@ fn a_location_in_a_block_inside_exif_goes() {
         let hdr = common::gain_map_jpeg(&jpeg, &photo_jpeg());
         let png = common::png_with_chunks(&photo_png(), &[common::png_chunk(b"eXIf", &exif)]);
         for input in [jpeg, hdr, png] {
-            let fast = optimize_fast(input, policy(true, true)).unwrap();
+            let fast = optimize_fast(input, policy(true, true), false).unwrap();
             assert!(!contains(&fast.bytes, b"38,43.2057N"), "{what}");
             assert!(!contains(&fast.bytes, &1234u32.to_le_bytes()), "{what}");
             assert!(exif_tags(&fast.bytes).contains(&exif::Tag::Make), "{what}");
@@ -701,7 +702,7 @@ fn exif_data_no_entry_points_to_goes_from_an_hdr_jpeg() {
         &photo_jpeg(),
     );
 
-    let fast = optimize_fast(input.clone(), MetadataPolicy::default()).unwrap();
+    let fast = optimize_fast(input.clone(), MetadataPolicy::default(), false).unwrap();
 
     assert_eq!(fast.bytes.len(), input.len());
     assert!(!contains(&fast.bytes, b"Jane Doe"));
@@ -718,7 +719,7 @@ fn an_apple_gain_map_is_kept() {
     let gain_map = common::jpeg_with_segments(&photo_jpeg(), &[common::jpeg_segment(0xE1, &app1)]);
     let input = common::with_mpf(&camera_jpeg(), &[], &[&gain_map]);
 
-    let fast = optimize_fast(input.clone(), MetadataPolicy::default()).unwrap();
+    let fast = optimize_fast(input.clone(), MetadataPolicy::default(), false).unwrap();
 
     assert_eq!(fast.report.unchanged_reason, Some(UnchangedReason::Hdr));
     assert_eq!(fast.bytes.len(), input.len());
@@ -739,7 +740,7 @@ fn only_the_images_the_index_lists_are_kept_after_an_hdr_primary() {
     ]
     .concat();
 
-    let fast = optimize_fast(input.clone(), MetadataPolicy::default()).unwrap();
+    let fast = optimize_fast(input.clone(), MetadataPolicy::default(), false).unwrap();
 
     assert_eq!(fast.bytes.len(), input.len());
     assert!(!contains(&fast.bytes, b"+38.7204"));
@@ -761,7 +762,7 @@ fn an_hdr_jpeg_that_loses_its_gain_map_is_reported_as_flattened() {
     let settings = common::with_mpf(&photo_jpeg(), &[app1], &[&photo_jpeg()]);
 
     for input in [unreadable, settings] {
-        let fast = optimize_fast(input.clone(), MetadataPolicy::default()).unwrap();
+        let fast = optimize_fast(input.clone(), MetadataPolicy::default(), false).unwrap();
         assert_eq!(fast.bytes.len(), input.len());
         assert!(fast.report.changed);
         assert_eq!(
@@ -774,6 +775,7 @@ fn an_hdr_jpeg_that_loses_its_gain_map_is_reported_as_flattened() {
     let kept = optimize_fast(
         common::gain_map_jpeg(&camera_jpeg(), &photo_jpeg()),
         MetadataPolicy::default(),
+        false,
     )
     .unwrap();
     assert_eq!(kept.report.unchanged_reason, Some(UnchangedReason::Hdr));

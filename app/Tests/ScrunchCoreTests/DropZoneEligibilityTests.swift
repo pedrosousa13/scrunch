@@ -1,0 +1,40 @@
+import Foundation
+import ScrunchCore
+import Testing
+
+/// #104: only a drag whose files include an image Scrunch can shrink shows the drop zone and
+/// highlights the menu bar icon. Decided from the dragged URLs alone, without reading a file.
+@Suite struct DropZoneEligibilityTests {
+    @Test func aPNGIsEligible() {
+        #expect(DropZone.isEligible(fileURLs: [URL(fileURLWithPath: "/tmp/shot.png")]))
+    }
+
+    @Test func aJPEGIsEligible() {
+        #expect(DropZone.isEligible(fileURLs: [URL(fileURLWithPath: "/tmp/photo.jpg")]))
+    }
+
+    @Test func aPDFIsNotEligible() {
+        #expect(!DropZone.isEligible(fileURLs: [URL(fileURLWithPath: "/tmp/report.pdf")]))
+    }
+
+    @Test func aFolderIsNotEligible() {
+        #expect(!DropZone.isEligible(fileURLs: [URL(fileURLWithPath: "/tmp/Shots", isDirectory: true)]))
+    }
+
+    @Test func aFolderNamedLikeAnImageIsNotEligible() {
+        #expect(!DropZone.isEligible(fileURLs: [URL(fileURLWithPath: "/tmp/Shots.png", isDirectory: true)]))
+    }
+
+    @Test func aPNGWithAPDFIsEligible() {
+        let urls = [URL(fileURLWithPath: "/tmp/report.pdf"), URL(fileURLWithPath: "/tmp/shot.png")]
+        #expect(DropZone.isEligible(fileURLs: urls))
+    }
+
+    @Test func anImageScrunchCannotShrinkIsNotEligible() {
+        #expect(!DropZone.isEligible(fileURLs: [URL(fileURLWithPath: "/tmp/scan.tiff")]))
+    }
+
+    @Test func noFilesIsNotEligible() {
+        #expect(!DropZone.isEligible(fileURLs: []))
+    }
+}

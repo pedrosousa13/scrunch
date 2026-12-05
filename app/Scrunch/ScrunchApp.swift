@@ -114,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // only name the App Sandbox lets it register, so Info.plist's NSPortName is the bundle
         // ID too.
         NSApp.servicesProvider = shrinkService
+        model.watchDrags()
         // The open-application event is the current one while launching finishes.
         let atLogin = AppPresence.launchedAtLogin(NSAppleEventManager.shared().currentAppleEvent)
         if model.shouldShowOnboarding {
@@ -145,10 +146,13 @@ final class AppModel {
     /// True during any run: the hotkey's, automatic mode's or a drop's. The menu shows Cancel
     /// Shrinking while it is (#172).
     var isShrinking: Bool { activeRuns > 0 }
-    /// Dimmed while automatic mode is paused; filled from the bottom during any run (#72).
+    /// Dimmed while automatic mode is paused; filled from the bottom during any run (#72), and
+    /// full while a file drag is over the icon (#104).
     var glyphAppearance: MenuBarGlyph.Appearance {
-        MenuBarGlyph.Appearance(automaticMode: automaticMode, fill: glyphFillFraction)
+        MenuBarGlyph.Appearance(automaticMode: automaticMode, fill: isIconDragHighlighted ? 1 : glyphFillFraction)
     }
+    /// A file drag is over the menu bar icon (#104).
+    private var isIconDragHighlighted = false
     /// How much of the glyph is filled: 0 when no run is in progress.
     private var glyphFillFraction: CGFloat = 0
     /// The Optimize Clipboard hotkey, from Settings > General.
@@ -191,6 +195,28 @@ final class AppModel {
     var shrinkWithScrunchService: Bool {
         didSet { settings.shrinkWithScrunchService = shrinkWithScrunchService }
     }
+    /// Settings > General: shake while dragging to show the drop zone (#104). Applies at once.
+    var shakeToShowDropZone: Bool {
+        didSet {
+            settings.shakeToShowDropZone = shakeToShowDropZone
+            dropZone.shakeToShow = shakeToShowDropZone
+        }
+    }
+    /// Settings > General: Option while dragging shows the drop zone (#104). Applies at once.
+    var optionShowsDropZone: Bool {
+        didSet {
+            settings.optionShowsDropZone = optionShowsDropZone
+            dropZone.optionShows = optionShowsDropZone
+        }
+    }
+    /// Settings > General: files dropped on the menu bar icon shrink (#103, #104). Off, the icon
+    /// takes no drop and shows no highlight. Applies at once.
+    var shrinkFilesDroppedOnIcon: Bool {
+        didSet {
+            settings.shrinkFilesDroppedOnIcon = shrinkFilesDroppedOnIcon
+            statusItemDrop.acceptsIconDrops = shrinkFilesDroppedOnIcon
+        }
+    }
     /// Onboarding's "Open Scrunch at login": checked unless the user unchecks it. Applies when the
     /// onboarding window closes, by any route.
     var onboardingOpensAtLogin = Onboarding.defaultOpenAtLogin
@@ -219,6 +245,11 @@ final class AppModel {
     /// Settings > Advanced: shrink an HDR image and keep it HDR (#171). Applies from the next copy.
     var shrinkHDRImages: Bool {
         didSet { settings.shrinkHDRImages = shrinkHDRImages }
+    }
+    /// Settings > Advanced: compress PNGs with zenflate, in Rust, in place of libdeflate (#183).
+    /// Applies from the next copy or drop.
+    var pureRustPNGCompression: Bool {
+        didSet { settings.pureRustPNGCompression = pureRustPNGCompression }
     }
     /// Whether Restore Original can put the last original back: only until the next copy.
     /// Checked after each run and when the menu opens.
@@ -278,7 +309,20 @@ final class AppModel {
     /// Scrunch (#107), in place, one request after another.
     @ObservationIgnored private lazy var sentFileShrinker = DroppedFileShrinker(engine: engine, backups: backups, history: history)
     /// The drag destination on the menu bar icon.
-    @ObservationIgnored private lazy var statusItemDrop = StatusItemDrop { [weak self] in self?.shrinkFiles($0) }
+    @ObservationIgnored private lazy var statusItemDrop: StatusItemDrop = {
+        let drop = StatusItemDrop(
+            onDrop: { [weak self] in self?.shrinkFiles($0) }, onIconDrag: { [weak self] in self?.dropZone.iconDrag($0) }
+        )
+        drop.acceptsIconDrops = shrinkFilesDroppedOnIcon
+        return drop
+    }()
+    /// The drop zone that shows when the user shakes a drag of files Scrunch can shrink, or taps
+    /// Option (#104). A drop on it takes the icon's path.
+    @ObservationIgnored private lazy var dropZone: DropZonePresenter = DropZonePresenter(
+        drop: statusItemDrop,
+        zone: DropZone(shakeToShow: shakeToShowDropZone, optionShows: optionShowsDropZone),
+        iconHighlight: { [weak self] in self?.highlightIcon($0) }
+    )
     /// Runs in progress: the gate's, and each drop queued or running. The glyph fills while any
     /// is, and the menu shows Cancel Shrinking.
     private var activeRuns = 0
@@ -314,6 +358,9 @@ final class AppModel {
         showResultCapsule = settings.showResultCapsule
         shrinkCopiedFiles = settings.shrinkCopiedFiles
         shrinkWithScrunchService = settings.shrinkWithScrunchService
+        shakeToShowDropZone = settings.shakeToShowDropZone
+        optionShowsDropZone = settings.optionShowsDropZone
+        shrinkFilesDroppedOnIcon = settings.shrinkFilesDroppedOnIcon
         // Copies left from an earlier run.
         copies.removeAll()
         // One login item, for onboarding and Settings.
@@ -331,6 +378,7 @@ final class AppModel {
         removeLocation = settings.removeLocation
         keepOtherMetadata = settings.keepOtherMetadata
         shrinkHDRImages = settings.shrinkHDRImages
+        pureRustPNGCompression = settings.pureRustPNGCompression
         historyRetention = settings.historyRetention
         historyMaximumSize = settings.historyMaximumSize
         history = HistoryStore(
@@ -559,7 +607,7 @@ final class AppModel {
         return ClipboardOptimizer(
             pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil, original: original,
             metadata: settings.metadata, history: history, copies: settings.shrinkCopiedFiles ? copies : nil,
-            shrinkHDR: settings.shrinkHDRImages
+            shrinkHDR: settings.shrinkHDRImages, pureRustPNG: settings.pureRustPNGCompression
         )
     }
 
@@ -586,6 +634,19 @@ final class AppModel {
         statusItemDrop.attach()
     }
 
+    /// Starts watching mouse drags for the drop zone (#104).
+    func watchDrags() {
+        dropZone.start()
+    }
+
+    /// The icon's highlight while a file drag is over it (#104): the glyph fills, crossfading at
+    /// the system's default duration; with Reduce Motion, at once. The new image is drawn in the
+    /// same run loop pass, so the fade added now animates it.
+    private func highlightIcon(_ isOn: Bool) {
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { statusItemDrop.crossfadeIcons() }
+        isIconDragHighlighted = isOn
+    }
+
     /// Files the user sent Scrunch, by a drop on the menu bar icon (#103) or Shrink with Scrunch
     /// (#107): queued behind any earlier such request, at the current preset and metadata
     /// policy. Paused automatic mode does not stop them: it is the user's own action. Returns at
@@ -593,7 +654,8 @@ final class AppModel {
     func shrinkFiles(_ urls: [URL]) {
         runStarted()
         let run = sentFileShrinker.enqueue(
-            urls, quality: quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages
+            urls, quality: quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
+            pureRustPNG: settings.pureRustPNGCompression
         )
         Task { [weak self] in
             let result = await run.value

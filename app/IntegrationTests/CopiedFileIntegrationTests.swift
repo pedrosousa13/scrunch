@@ -56,7 +56,7 @@ import Testing
         let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies", directoryHint: .isDirectory))
         let engine = XPCEngine()
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy(), copies: copies, shrinkHDR: true)
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy(), copies: copies, shrinkHDR: true, pureRustPNG: false)
             .runAutomatic(sourceApp: "com.apple.finder", rules: ClipboardRules(), quality: .balanced)
 
         guard case let .replaced(beforeSize, afterSize, _, _) = outcome else {
@@ -101,7 +101,7 @@ import Testing
         let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies", directoryHint: .isDirectory))
         let engine = XPCEngine()
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy(), copies: copies, shrinkHDR: true)
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy(), copies: copies, shrinkHDR: true, pureRustPNG: false)
             .runAutomatic(sourceApp: "com.apple.finder", rules: ClipboardRules(), quality: .balanced)
 
         guard case .filesReplaced(shrunk: 2, files: 3, _, _) = outcome else {
