@@ -104,10 +104,10 @@ final class DropZonePresenter {
         // global monitor does not see.
         monitors = [
             NSEvent.addGlobalMonitorForEvents(matching: events) { [weak self] event in
-                MainActor.assumeIsolated { self?.mouseEvent(event) }
+                MainActor.assumeIsolated { self?.pressEvent(event) }
             },
             NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
-                MainActor.assumeIsolated { self?.mouseEvent(event) }
+                MainActor.assumeIsolated { self?.pressEvent(event) }
                 return event
             },
         ].compactMap { $0 }
@@ -122,10 +122,11 @@ final class DropZonePresenter {
         }
     }
 
-    private func mouseEvent(_ event: NSEvent) {
+    /// The left button went down or up, or the press dragged.
+    private func pressEvent(_ event: NSEvent) {
         switch event.type {
         case .leftMouseDown, .leftMouseUp:
-            dragEnded()
+            endPress()
         case .leftMouseDragged:
             guard let known = dragChangeCount, let poll = press.dragged() else { return }
             startPolling(poll, known: known)
@@ -176,7 +177,7 @@ final class DropZonePresenter {
         dragCheck.startOnMainActor { [weak self] in
             guard let self else { return }
             if NSEvent.pressedMouseButtons & Self.leftMouseButtonMask == 0 {
-                dragEnded()
+                endPress()
             } else {
                 checkShake()
                 checkOption()
@@ -201,7 +202,7 @@ final class DropZonePresenter {
     }
 
     /// The press ended, or a new one started: any drag in it is over.
-    private func dragEnded() {
+    private func endPress() {
         dragCheck.stop()
         pasteboardCheck.stop()
         press.buttonChanged()
@@ -213,7 +214,7 @@ final class DropZonePresenter {
         switch drag {
         case let .entered(isEligible): update { $0.dragEnteredIcon(isEligible: isEligible) }
         case .exited: update { $0.dragExitedIcon() }
-        case .ended: dragEnded()
+        case .ended: endPress()
         }
     }
 
