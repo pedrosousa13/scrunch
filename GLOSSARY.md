@@ -37,7 +37,14 @@ The data that tells what colors the pixel values stand for: an ICC profile, or t
 _Avoid_: Color space, ICC
 
 **HDR image**:
-An image with more brightness range than SDR: a JPEG with a gain map, or a PNG whose **Color profile** has a PQ or HLG transfer or states its light levels. Scrunch never flattens one to SDR without saying so. An HDR JPEG keeps its size and every byte of its images: the **Metadata** that the **Metadata policy** removes is overwritten with zeros or spaces where it is. When that **Metadata** takes the gain map or its settings with it, Scrunch reports that the image lost its HDR.
+An image with more brightness range than SDR: a JPEG with a gain map, or a PNG whose **Color
+profile** has a PQ or HLG transfer or states its light levels. Scrunch never flattens one to SDR
+without saying so. The final result of an HDR JPEG re-encodes its base image and its gain map
+separately and puts them back together with their gain map settings, so it is smaller and still HDR
+(#171). The first result, and a final result that cannot be made that way or is not smaller, keeps
+the JPEG's size and every byte of its images: the **Metadata** that the **Metadata policy** removes
+is overwritten with zeros or spaces where it is. When that **Metadata** takes the gain map or its
+settings with it, Scrunch reports that the image lost its HDR.
 _Avoid_: Wide-range image
 
 ### Files

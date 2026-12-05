@@ -1,8 +1,9 @@
 import Foundation
 
 /// The text of a History or Recent row (docs/design/README.md, "History"): "2.4 MB → **380 KB**",
-/// then "−84%, PNG, just now". An HDR entry (#13) is the same size on both sides, so it shows
-/// its HDR outcome where a shrink shows the percent change: "HDR lost, JPEG, just now".
+/// then "−84%, PNG, just now". An HDR entry with its metadata removed (#13) is the same size on
+/// both sides, so it shows its HDR outcome where a shrink shows the percent change: "HDR lost,
+/// JPEG, just now". An HDR entry that got smaller (#171) shows both: "−84%, HDR kept, JPEG".
 public struct HistoryRowText: Sendable {
     public let entry: HistoryEntry
 
@@ -10,14 +11,19 @@ public struct HistoryRowText: Sendable {
         self.entry = entry
     }
 
-    /// "−84%", or the HDR outcome: "HDR kept, metadata removed", "HDR lost".
+    /// "−84%", or the HDR outcome: "HDR kept, metadata removed", "HDR lost", or "−84%, HDR kept"
+    /// for an HDR entry that got smaller.
     public var change: String {
         switch entry.hdr {
         case nil: return FileSize.change(from: entry.originalSize, to: entry.optimizedSize)
+        case .kept? where isSmaller: return "\(FileSize.change(from: entry.originalSize, to: entry.optimizedSize)), HDR kept"
         case .kept?: return "HDR kept, metadata removed"
         case .lost?: return "HDR lost"
         }
     }
+
+    /// An HDR entry is the same size on both sides but when it got smaller (#171).
+    private var isSmaller: Bool { entry.optimizedSize < entry.originalSize }
 
     /// "−84%, PNG, just now"; the format only in History.
     public func detail(showsFormat: Bool, now: Date) -> String {
@@ -26,27 +32,33 @@ public struct HistoryRowText: Sendable {
 
     /// "84 percent smaller, PNG, just now": no minus sign for VoiceOver.
     public func spokenDetail(showsFormat: Bool, now: Date) -> String {
-        let spoken = entry.hdr == nil ? FileSize.spokenChange(from: entry.originalSize, to: entry.optimizedSize) : change
+        let percent = FileSize.spokenChange(from: entry.originalSize, to: entry.optimizedSize)
+        let spoken = switch entry.hdr {
+        case nil: percent
+        case .kept? where isSmaller: "\(percent), HDR kept"
+        default: change
+        }
         return joined(spoken, showsFormat: showsFormat, now: now)
     }
 
     /// What VoiceOver reads for the sizes: "Shrunk from 2.4 megabytes to 380 kilobytes, 84
-    /// percent smaller", or for an HDR entry "2.4 megabytes, same size".
+    /// percent smaller", or for an HDR entry of the same size "2.4 megabytes, same size".
     public var sizesLabel: String {
-        guard entry.hdr == nil else { return "\(FileSize.spoken(entry.originalSize)), same size" }
+        guard entry.hdr == nil || isSmaller else { return "\(FileSize.spoken(entry.originalSize)), same size" }
         return ResultCapsule(.replaced(before: entry.originalSize, after: entry.optimizedSize))?.accessibilityLabel ?? ""
     }
 
-    /// Copy Again's tooltip. An HDR entry is no smaller, so it does not say "smaller".
+    /// Copy Again's tooltip. An HDR entry of the same size does not say "smaller".
     public var copyAgainHelp: String {
-        entry.hdr == nil
+        entry.hdr == nil || isSmaller
             ? "Put the smaller image on the clipboard again"
             : "Put the image with its metadata removed on the clipboard again"
     }
 
-    /// Compare shows the two images side by side to judge a lossy change. An HDR entry's images
-    /// have the same pixels, only metadata differs, and Compare shows decoded pixels, which do
-    /// not show the HDR: both sides would look the same. So an HDR entry has no Compare.
+    /// Compare shows the two images side by side to judge a lossy change. It shows decoded
+    /// pixels, which do not show the HDR, so an HDR entry has no Compare: one with its metadata
+    /// removed would look the same on both sides, and one that got smaller (#171) would be
+    /// judged without its HDR.
     public var hasCompare: Bool { entry.hdr == nil }
 
     private func joined(_ change: String, showsFormat: Bool, now: Date) -> String {

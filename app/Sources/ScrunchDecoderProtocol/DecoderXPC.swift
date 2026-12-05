@@ -5,7 +5,10 @@ import Foundation
 @objc public protocol DecoderXPC {
     /// Replies with a changed image in the same format, never larger; or with no data, an
     /// `UnchangedReason` raw value and no error when the image stays as it is; or with an error
-    /// alone. An HDR JPEG whose location was blanked comes with both the image and `hdr`. The
+    /// alone. An HDR JPEG comes with both the image and a reason: `hdr` when its metadata was
+    /// blanked in place, `hdrShrunk` when it got smaller and is still HDR (#171), `hdrFlattened`
+    /// when the blanking took the HDR. With `shrinkHDR` off ("Shrink HDR images"), never
+    /// `hdrShrunk`: an HDR JPEG only has its metadata blanked in place, as before #171. The
     /// `Bool` is true when the image has a pixel that is not fully opaque (never for a JPEG).
     /// `quality` is a `QualityPreset` raw value. The search stops after `budgetMilliseconds`, at
     /// most `DecoderHelper.optimizerBudget`, from when the request reaches the helper: a wait for
@@ -16,7 +19,7 @@ import Foundation
     /// request.
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     )
     /// Ends the `optimize` request with this `id`, as if its budget ran out, then replies. The
     /// request returns at once, unchanged, even in a step the engine cannot interrupt (#42). That
@@ -126,9 +129,12 @@ public enum UnchangedReason: String, Sendable {
     case outOfTime
     /// The encoder failed before anything smaller was found.
     case encodeFailed
-    /// An HDR JPEG: making it smaller or removing its metadata would lose its gain map. Only its
-    /// location can go, blanked where it is.
+    /// An HDR JPEG that stays as it is, or comes back at the same size with the metadata the
+    /// policy removes blanked where it is.
     case hdr
+    /// An HDR JPEG that came back smaller and still HDR: its primary image and gain map
+    /// re-encoded (#171).
+    case hdrShrunk
     /// An HDR JPEG whose metadata, blanked where it was, took with it what makes the image HDR:
     /// the image that comes back, at the same size, shows as SDR.
     case hdrFlattened

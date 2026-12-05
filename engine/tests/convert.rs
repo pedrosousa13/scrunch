@@ -10,6 +10,7 @@ fn options(quality: Quality) -> OptimizeOptions {
         quality,
         time_budget_ms: None,
         metadata: Default::default(),
+        shrink_hdr: true,
     }
 }
 

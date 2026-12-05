@@ -85,6 +85,7 @@ fn fixture_set_benchmark() {
                     quality,
                     time_budget_ms: budget,
                     metadata: Default::default(),
+                    shrink_hdr: true,
                 },
             )
             .unwrap();
@@ -124,6 +125,7 @@ fn screenshot_calibration() {
                         quality,
                         time_budget_ms: None,
                         metadata: Default::default(),
+                        shrink_hdr: true,
                     },
                 )
                 .unwrap()
@@ -172,6 +174,7 @@ fn screenshot_calibration() {
                         quality,
                         time_budget_ms: None,
                         metadata: Default::default(),
+                        shrink_hdr: true,
                     },
                 )
                 .unwrap()
@@ -227,6 +230,7 @@ fn lossy_png_search() {
                         quality: Quality::Target { score: target },
                         time_budget_ms: None,
                         metadata: Default::default(),
+                        shrink_hdr: true,
                     },
                 )
                 .unwrap();
@@ -285,6 +289,7 @@ fn webp_avif_benchmark() {
                 quality,
                 time_budget_ms: budget,
                 metadata: Default::default(),
+                shrink_hdr: true,
             };
             let content = optimize(input.clone(), options.clone())
                 .unwrap()
@@ -323,5 +328,84 @@ fn webp_avif_benchmark() {
                 cells.join(" | ")
             );
         }
+    }
+}
+
+/// The 12 MP photo as an Ultra HDR file (#171), with a phone's metadata on the primary and a
+/// gain map made from its highlights, a quarter of its size each way. The gain map is stored in
+/// color, at the top of the encoder's range: three channels are the slowest case to re-encode.
+fn hdr_photo_12mp() -> Vec<u8> {
+    let photo = fixture("photo-12mp.jpg");
+    let (width, height, gain) = common::gain_map_pixels(&decode_rgb(&photo));
+    let rgba: Vec<u8> = gain.iter().flat_map(|&g| [g, g, g, 255]).collect();
+    let png = common::encode_rgba(width as u32, height as u32, &rgba);
+    let options = OptimizeOptions {
+        quality: Quality::Lossless,
+        time_budget_ms: None,
+        metadata: Default::default(),
+        shrink_hdr: true,
+    };
+    let gain_map = convert(png, ImageFormat::Jpeg, options).unwrap();
+    common::ultra_hdr(&photo, &common::camera_jpeg_segments(), &gain_map)
+}
+
+/// ADR-0002 and #171: the first tier of an HDR JPEG only blanks its metadata, within 150 ms.
+#[test]
+#[ignore = "benchmark; run in release mode with --ignored --nocapture"]
+fn first_tier_blanks_an_hdr_jpegs_metadata_within_150_ms() {
+    let input = hdr_photo_12mp();
+    let sizes = format!("{} KB", input.len() / 1000);
+
+    let median = median_first_tier("photo-12mp.jpg as Ultra HDR", &sizes, &input);
+
+    assert!(median <= FIRST_RESULT_BUDGET, "first tier took {median:?}");
+}
+
+/// #171: the final tier of an HDR JPEG, against the same photo as a plain JPEG. The gain map's
+/// encode and the container rebuild add at most 15% to the time of the primary's search. Prints
+/// sizes, scores and the median time of 3 runs per preset. No time budget.
+///
+///     cargo test --release -p scrunch-engine --test benchmark hdr_jpeg -- --ignored --nocapture
+#[test]
+#[ignore = "benchmark; run in release mode with --ignored --nocapture"]
+fn hdr_jpeg_final_tier_benchmark() {
+    let sdr = fixture("photo-12mp.jpg");
+    let hdr = hdr_photo_12mp();
+    println!("| Input | Preset | Input size | Output | Score | Time |");
+    println!("|---|---|---:|---:|---:|---:|");
+    for quality in [Quality::Balanced, Quality::Smallest] {
+        let options = OptimizeOptions {
+            quality,
+            time_budget_ms: None,
+            metadata: Default::default(),
+            shrink_hdr: true,
+        };
+        let median = |name: &str, input: &[u8]| {
+            let mut runs: Vec<_> = (0..3)
+                .map(|_| {
+                    let start = Instant::now();
+                    let result = optimize(input.to_vec(), options.clone()).unwrap();
+                    (start.elapsed(), result)
+                })
+                .collect();
+            runs.sort_by_key(|(time, _)| *time);
+            let (time, result) = runs.swap_remove(1);
+            assert!(result.report.changed);
+            println!(
+                "| {name} | {quality:?} | {} KB | {} KB | {:.1} | {} ms |",
+                input.len() / 1000,
+                result.bytes.len() / 1000,
+                result.report.score,
+                time.as_millis()
+            );
+            time
+        };
+        let sdr_time = median("photo-12mp.jpg", &sdr);
+        let hdr_time = median("as Ultra HDR", &hdr);
+
+        assert!(
+            hdr_time.as_secs_f64() <= sdr_time.as_secs_f64() * 1.15,
+            "{quality:?}: HDR took {hdr_time:?}, SDR {sdr_time:?}"
+        );
     }
 }

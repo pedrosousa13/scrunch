@@ -1,0 +1,52 @@
+import Foundation
+import ScrunchCore
+import ScrunchDecoderService
+import ScrunchEngine
+import Synchronization
+import Testing
+
+/// What the app and the helper tell each other about HDR shrinking (#171), with the engine's
+/// search stood in for: the "Shrink HDR images" flag on the way in, and on the way out which
+/// HDR result came back.
+@Suite struct HDRShrinkProtocolTests {
+    /// The flag reaches the engine's options as the app sent it, on or off.
+    @Test(arguments: [true, false])
+    func theShrinkHDRFlagReachesTheEngine(shrinkHDR: Bool) async throws {
+        let seen = Mutex<[Bool]>([])
+        let service = DecoderService(search: { input, options, _ in
+            seen.withLock { $0.append(options.shrinkHdr) }
+            return Self.result(input, reason: .alreadyOptimal, changed: false)
+        })
+
+        _ = try await InProcessHelper(service).engine()
+            .optimize(Fixture.photoJPEG, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), budget: nil, shrinkHDR: shrinkHDR)
+
+        #expect(seen.withLock { $0 } == [shrinkHDR])
+    }
+
+    /// The reply says which HDR result came back, whatever its size: a shrunk HDR image is not
+    /// told from a blanked one by being smaller (#171).
+    @Test func theReplySaysWhetherAnHDRImageShrankWhateverItsSize() async throws {
+        let input = Fixture.photoJPEG
+        let sameSize = Data(repeating: 7, count: input.count)
+        let smaller = Data(repeating: 7, count: input.count / 2)
+        let engine = { (bytes: Data, reason: ScrunchEngine.UnchangedReason) in
+            InProcessHelper(DecoderService(search: { _, _, _ in Self.result(bytes, reason: reason, changed: true) })).engine()
+        }
+
+        let shrunk = try await engine(sameSize, .hdrShrunk).optimize(input, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), budget: nil)
+        let blanked = try await engine(smaller, .hdr).optimize(input, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), budget: nil)
+
+        #expect(shrunk == .hdrShrunk(sameSize))
+        #expect(blanked == .hdrMetadataRemoved(smaller))
+    }
+
+    /// An engine result of `bytes` with `reason`.
+    static func result(_ bytes: Data, reason: ScrunchEngine.UnchangedReason, changed: Bool) -> OptimizeResult {
+        let size = UInt64(bytes.count)
+        let report = OptimizeReport(
+            inputSize: size, outputSize: size, format: .jpeg, score: 100, changed: changed, unchangedReason: reason, content: nil
+        )
+        return OptimizeResult(bytes: bytes, report: report, transparent: false)
+    }
+}

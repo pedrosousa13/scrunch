@@ -190,7 +190,7 @@ struct Unchanged: Engine {
     let reason: UnchangedReason
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
         .unchanged(reason)
     }
@@ -215,7 +215,7 @@ actor QualitySpy: Engine {
     private(set) var qualities: [QualityPreset] = []
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
         qualities.append(quality)
         return try await LocalEngine().optimize(image, quality: quality, metadata: metadata, budget: budget)
@@ -249,6 +249,8 @@ actor TwoTierEngine: Engine {
     private(set) var fastCalls = 0
     private(set) var finalInputs: [Data] = []
     private(set) var finalBudgets: [Duration?] = []
+    /// The "Shrink HDR images" flag of every final request (#171).
+    private(set) var finalShrinkHDR: [Bool] = []
     private(set) var finalSawCancellation = false
     /// Conversions started, and those that ended cancelled.
     private(set) var conversions = 0
@@ -280,10 +282,11 @@ actor TwoTierEngine: Engine {
     }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
         finalInputs.append(image)
         finalBudgets.append(budget)
+        finalShrinkHDR.append(shrinkHDR)
         self.metadata.append(metadata)
         await beforeFinal()
         if Task.isCancelled { finalSawCancellation = true }
@@ -744,6 +747,52 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         #expect(await history.optimizedData(of: entry) == blanked)
     }
 
+    /// A smaller HDR image from the final search (#171) replaces tier 1's blanked one, or the
+    /// original when every metadata is kept and tier 1 does not run. It is a shrink that stays
+    /// HDR: one History entry with the real sizes, marked HDR kept.
+    @Test(arguments: [MetadataPolicy(), MetadataPolicy(removeLocation: false, keepOther: true)])
+    func aSmallerHDRImageIsWrittenAndRecordedAsAShrinkThatKeptItsHDR(metadata: MetadataPolicy) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "scrunch-history-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let history = HistoryStore(directory: directory, limits: HistoryLimits(retention: .sevenDays, maximumSize: 500_000_000))
+        let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
+        var blanked = Fixture.photoJPEG
+        blanked[blanked.count - 3] ^= 0xFF
+        let shrunk = Fixture.photoJPEG.prefix(Fixture.photoJPEG.count / 2)
+        let engine = TwoTierEngine(fast: .hdrMetadataRemoved(blanked), final: .hdrShrunk(shrunk))
+
+        let outcome = await ClipboardOptimizer(
+            pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: metadata, history: history
+        ).run(quality: .balanced)
+
+        let id = try #require(outcome.historyEntry, "expected an entry, got \(outcome)")
+        #expect(outcome == .replaced(before: Fixture.photoJPEG.count, after: shrunk.count, historyEntry: id, hdr: .kept))
+        #expect(await pasteboard.writes.last == shrunk)
+        let entry = try #require(await history.entry(id))
+        #expect(entry.originalSize == Fixture.photoJPEG.count)
+        #expect(entry.optimizedSize == shrunk.count)
+        #expect(entry.hdr == .kept)
+        #expect(await history.optimizedData(of: entry) == shrunk)
+    }
+
+    /// "Shrink HDR images" reaches the engine's final search (#171): off, the engine only blanks
+    /// an HDR image's metadata in place, and the run ends as before #171.
+    @Test(arguments: [true, false])
+    func shrinkHDRImagesReachesTheFinalSearch(shrinkHDR: Bool) async {
+        let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
+        var blanked = Fixture.photoJPEG
+        blanked[blanked.count - 3] ^= 0xFF
+        let engine = TwoTierEngine(fast: .hdrMetadataRemoved(blanked), final: .hdrMetadataRemoved(blanked))
+
+        let outcome = await ClipboardOptimizer(
+            pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy(), shrinkHDR: shrinkHDR
+        ).run(quality: .balanced)
+
+        #expect(await engine.finalShrinkHDR == [shrinkHDR])
+        #expect(outcome == .hdrMetadataRemoved(size: Fixture.photoJPEG.count))
+        #expect(await pasteboard.writes == [blanked])
+    }
+
     @Test(arguments: [true, false], [true, false])
     func anHDRRunRecordsNothingWithHistoryOff(lost: Bool, inFastTier: Bool) async {
         let directory = FileManager.default.temporaryDirectory.appending(path: "scrunch-history-\(UUID().uuidString)")
@@ -928,7 +977,7 @@ final class HeldConversions: Engine, Sendable {
     func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome { fast }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome { final }
 
     func convert(

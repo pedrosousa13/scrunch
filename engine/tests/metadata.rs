@@ -13,6 +13,7 @@ fn options(quality: Quality, metadata: MetadataPolicy) -> OptimizeOptions {
         quality,
         time_budget_ms: None,
         metadata,
+        shrink_hdr: true,
     }
 }
 
@@ -208,26 +209,34 @@ fn converting_keeps_the_location_when_asked() {
     assert!(has_gps_exif(&png));
 }
 
-/// An Ultra HDR photo: re-encoding the primary image would drop the gain map after it, and
-/// removing segments would break the offsets that point to the gain map. The metadata the
-/// policy removes is blanked where it is.
+/// An Ultra HDR photo: the final tier re-encodes the primary image and the gain map and rebuilds
+/// the container (#171); the fast tier blanks the metadata where it is, so the file keeps its
+/// size and every offset. Either way the metadata the policy removes goes.
 #[test]
-fn a_gain_map_jpeg_keeps_every_byte_but_the_metadata_the_policy_removes() {
+fn a_gain_map_jpeg_loses_the_metadata_the_policy_removes() {
     let photo = common::jpeg_with_segments(&photo_jpeg(), &common::camera_jpeg_segments());
     let input = common::gain_map_jpeg(&photo, &photo_jpeg());
 
     for quality in [Quality::Lossless, Quality::Balanced, Quality::Smallest] {
         let result = optimize(input.clone(), options(quality, MetadataPolicy::default())).unwrap();
-        assert_eq!(result.bytes.len(), input.len(), "{quality:?}");
+        // At Lossless the images, the engine's own output, are already as small as a rewrite
+        // makes them: the metadata is blanked in place, at the same size.
+        let reason = if quality == Quality::Lossless {
+            assert_eq!(result.bytes.len(), input.len());
+            UnchangedReason::Hdr
+        } else {
+            assert!(result.bytes.len() < input.len(), "{quality:?}");
+            UnchangedReason::HdrShrunk
+        };
         assert!(!has_gps_exif(&result.bytes), "{quality:?}");
         // Other metadata is off by default: the EXIF make ("Acme", NUL-ended) and the comment
-        // are zeroed, the orientation stays. The XMP keeps its creator tool: XMP loses only its
+        // go, the orientation stays. The XMP keeps its creator tool: XMP loses only its
         // location, as the gain map's own metadata can be in it.
         assert!(!contains(&result.bytes, b"Acme\0"), "{quality:?}");
         assert!(!contains(&result.bytes, b"Shot on"), "{quality:?}");
         assert_eq!(exif_orientation(&result.bytes), Some(6), "{quality:?}");
         assert!(result.report.changed);
-        assert_eq!(result.report.unchanged_reason, Some(UnchangedReason::Hdr));
+        assert_eq!(result.report.unchanged_reason, Some(reason), "{quality:?}");
     }
     let fast = optimize_fast(input.clone(), MetadataPolicy::default()).unwrap();
     assert_eq!(fast.bytes.len(), input.len());
@@ -243,18 +252,21 @@ fn a_gain_map_jpeg_keeps_every_byte_but_the_metadata_the_policy_removes() {
     assert!(!has_gps_exif(&other));
     assert!(exif_tags(&other).contains(&exif::Tag::Make));
     let location = run(policy(false, false));
-    assert_eq!(location.len(), input.len());
+    assert!(location.len() < input.len());
     assert!(has_gps_exif(&location));
     assert!(!contains(&location, b"Acme\0"));
+    let kept = run(policy(false, true));
+    assert!(kept.len() < input.len());
+    assert!(has_gps_exif(&kept));
+    assert!(contains(&kept, b"Shot on"));
 
-    let kept = optimize(
-        input.clone(),
-        options(Quality::Balanced, policy(false, true)),
-    )
-    .unwrap();
-    assert_eq!(kept.bytes, input);
-    assert!(!kept.report.changed);
-    assert_eq!(kept.report.unchanged_reason, Some(UnchangedReason::Hdr));
+    let kept_fast = optimize_fast(input.clone(), policy(false, true)).unwrap();
+    assert_eq!(kept_fast.bytes, input);
+    assert!(!kept_fast.report.changed);
+    assert_eq!(
+        kept_fast.report.unchanged_reason,
+        Some(UnchangedReason::Hdr)
+    );
 
     for format in [ImageFormat::Png, ImageFormat::WebP, ImageFormat::Avif] {
         let result = convert(

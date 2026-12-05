@@ -10,6 +10,7 @@ fn lossless() -> OptimizeOptions {
         quality: Quality::Lossless,
         time_budget_ms: None,
         metadata: Default::default(),
+        shrink_hdr: true,
     }
 }
 
