@@ -17,7 +17,10 @@ The mockups are HTML approximations. When the mockups and this note differ, this
 4. **System motion only.** Use the default SwiftUI and AppKit animations. Do not write custom
    curves, springs or durations, except the capsule times below. The working glyph's fill (#72) is
    not an animation: it is a state, redrawn when the run's elapsed time reaches the next pixel row.
-   The drag-over highlight (#104) crossfades at the system's default duration.
+   The drag-over highlight (#104) crossfades at the system's default duration. The drop zone (#104)
+   uses the system Liquid Glass transition (`glassEffectTransition(.materialize)` in a
+   `GlassEffectContainer`) driven by the system spring (`Animation.smooth`), with no duration of
+   our own.
 5. **Quiet by default.** Show a result, then go away. Errors say what happened and how to fix it, in one row.
 
 ## Privacy rule
@@ -202,8 +205,20 @@ dropped on it or not.
   dragged URL's extension, and a URL that ends in a slash is a folder; no file is read. A drag of
   PDFs, documents, folders, videos, other images, text or a window shows nothing on a shake or on
   Option, and the menu bar icon does not highlight for it.
-- Native glass (`.glassEffect`), corner radius 20, 132 × 96: the Scrunch glyph in the accent
-  color and one label, "Drop to shrink". No buttons.
+- Native interactive glass (`.glassEffect(.regular.interactive())`), corner radius 20, 132 × 96:
+  the Scrunch glyph in the accent color and one label, "Drop to shrink". No buttons.
+- Motion is Apple's Liquid Glass, with no curve or duration of our own. The glass sits in a
+  `GlassEffectContainer` and appears and goes with `glassEffectTransition(.materialize)`, animated
+  with the system spring (`Animation.smooth`). The panel shows first and the glass then
+  materializes in it; on hide the glass goes first, and the panel is ordered out when the
+  removal is over. Moving the zone to the pointer on Option uses the same spring
+  (`NSAnimationContext.animate(_:changes:completion:)` with `Animation.smooth`).
+- Hover: while the dragged files are over the zone, the glass takes the accent tint
+  (`Glass.tint(_:)`), grows by 6%, and the glyph turns the primary label color so it stands out
+  on the tint. It springs back when the drag leaves.
+- Reduce Motion: no materialize, no growth and no move. The glass appears and goes with
+  `glassEffectTransition(.identity)` and the content's plain fade, and the Option move is
+  instant. The hover tint stays.
 - Option during such a drag shows the zone at the pointer, or moves it there, with "Shake while
   dragging to show drop zone" on or off. With the setting off, a shake does nothing.
 - It works with the menu bar icon hidden (#23).
@@ -363,9 +378,10 @@ The approved mockups came before these changes. Build from this note, not from t
 
 ## Accessibility
 
-- **Reduce Motion.** The capsule fades in place. It does not drop. System animations follow the
-  setting by themselves; do not override them. The working glyph is half filled for the whole run
-  and does not fill as time passes (#72).
+- **Reduce Motion.** The capsule fades in place. It does not drop. The drop zone appears and goes
+  without the materialize effect, does not grow on hover, and moves at once (#104). System
+  animations follow the setting by themselves; do not override them. The working glyph is half
+  filled for the whole run and does not fill as time passes (#72).
 - **Reduce Transparency and Increase Contrast.** Native glass adapts. Do not hard-code opacity or borders that break this. Check both settings on every screen.
 - **VoiceOver.** Give each size number a full label. Read "2.4 MB → 380 KB (−84%)" as "Shrunk from 2.4 megabytes to 380 kilobytes, 84 percent smaller". Do not let VoiceOver read the arrow or the minus sign.
 - When the capsule shows, post an announcement with the same label. While VoiceOver focus is on the capsule, keep it open, as with hover.
