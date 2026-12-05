@@ -1,7 +1,8 @@
+#[cfg(feature = "zenflate")]
+use std::sync::Arc;
 use std::{
     fmt,
     path::{Path, PathBuf},
-    sync::Arc,
     time::Duration,
 };
 
@@ -11,9 +12,11 @@ use log::warn;
 use crate::{deflate::Deflater, filters::FilterStrategy, headers::StripChunks};
 
 /// Asks a running optimization to stop, from another thread (see [`Options::stop`]).
+#[cfg(feature = "zenflate")]
 #[derive(Clone)]
 pub struct StopToken(Arc<dyn enough::Stop>);
 
+#[cfg(feature = "zenflate")]
 impl StopToken {
     pub fn new(stop: impl enough::Stop + 'static) -> Self {
         Self(Arc::new(stop))
@@ -25,12 +28,14 @@ impl StopToken {
     }
 }
 
+#[cfg(feature = "zenflate")]
 impl enough::Stop for StopToken {
     fn check(&self) -> Result<(), enough::StopReason> {
         self.0.check()
     }
 }
 
+#[cfg(feature = "zenflate")]
 impl fmt::Debug for StopToken {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("StopToken")
@@ -187,6 +192,7 @@ pub struct Options {
     /// An optimization that stops returns what it found so far, or an error.
     ///
     /// Default: `None`
+    #[cfg(feature = "zenflate")]
     pub stop: Option<StopToken>,
     /// Maximum decompressed size of the input IDAT.
     /// If decompression would exceed this size, it will be rejected.
@@ -337,6 +343,7 @@ impl Default for Options {
             deflater: Deflater::Libdeflater { compression: 11 },
             fast_evaluation: true,
             timeout: None,
+            #[cfg(feature = "zenflate")]
             stop: None,
             max_decompressed_size: None,
         }

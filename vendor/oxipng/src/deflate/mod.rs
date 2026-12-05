@@ -3,7 +3,7 @@ use std::{fmt, fmt::Display};
 
 pub use deflater::{crc32, deflate, inflate};
 
-use crate::{PngError, PngResult, StopToken};
+use crate::{Deadline, PngError, PngResult};
 
 #[cfg(feature = "zenflate")]
 mod zenflate_oxipng;
@@ -61,20 +61,24 @@ impl Deflater {
         self.deflate_until(data, max_size, None)
     }
 
-    /// Like `deflate`, but a deflater that can stop mid-compression stops when `stop` says so.
+    /// Like `deflate`, but a deflater that can stop mid-compression stops when the stop token of
+    /// `deadline` says so.
     #[cfg_attr(not(feature = "zenflate"), allow(unused_variables))]
     pub(crate) fn deflate_until(
         self,
         data: &[u8],
         max_size: Option<usize>,
-        stop: Option<&StopToken>,
+        deadline: Option<&Deadline>,
     ) -> PngResult<Vec<u8>> {
         let compressed = match self {
             Self::Libdeflater { compression } => deflate(data, compression, max_size)?,
             #[cfg(feature = "zenflate")]
-            Self::Zenflate { compression } => {
-                zenflate_oxipng::deflate(data, compression, max_size, stop)?
-            }
+            Self::Zenflate { compression } => zenflate_oxipng::deflate(
+                data,
+                compression,
+                max_size,
+                deadline.and_then(Deadline::stop),
+            )?,
             #[cfg(feature = "zopfli")]
             Self::Zopfli(options) => zopfli_deflate(data, options)?,
         };

@@ -99,7 +99,10 @@ parallel = [
 ]
 sanity-checks = ["dep:image"]
 system-libdeflate = ["libdeflater/dynamic"]
-zenflate = ["dep:zenflate"]
+zenflate = [
+    "dep:zenflate",
+    "dep:enough",
+]
 zopfli = ["dep:zopfli"]
 
 [lib]
@@ -129,8 +132,11 @@ features = ["png"]
 optional = true
 default-features = false
 
+# Pinned exactly (Scrunch, #183), like zenflate: its stop token is part of the zenflate back
+# end, and a new release is a deliberate update.
 [dependencies.enough]
-version = "0.4.5"
+version = "=0.4.5"
+optional = true
 default-features = false
 
 [dependencies.indexmap]

@@ -24,13 +24,15 @@ pub use rgb::{RGB16, RGBA8};
 
 #[cfg(feature = "zopfli")]
 pub use crate::deflate::ZopfliOptions;
+#[cfg(feature = "zenflate")]
+pub use crate::options::StopToken;
 pub use crate::{
     colors::{BitDepth, ColorType},
     deflate::Deflater,
     error::PngError,
     filters::{FilterStrategy, RowFilter},
     headers::StripChunks,
-    options::{InFile, Options, OutFile, StopToken},
+    options::{InFile, Options, OutFile},
 };
 use crate::{
     evaluate::{Candidate, Evaluator},
@@ -145,7 +147,7 @@ impl RawImage {
             .collect();
         preprocess_chunks(&mut aux_chunks, &mut opts);
 
-        let deadline = Arc::new(Deadline::new(opts.timeout, opts.stop.clone()));
+        let deadline = Arc::new(Deadline::for_options(&opts));
         let Some(result) = optimize_raw(self.png.clone(), &opts, deadline, None) else {
             return Err(PngError::new("Failed to optimize input data"));
         };
@@ -169,7 +171,7 @@ pub fn optimize(input: &InFile, output: &OutFile, opts: &Options) -> Optimizatio
     // Read in the file and try to decode as PNG.
     info!("Processing: {input}");
 
-    let deadline = Arc::new(Deadline::new(opts.timeout, opts.stop.clone()));
+    let deadline = Arc::new(Deadline::for_options(opts));
 
     let in_data = match *input {
         InFile::Path(ref input_path) => PngData::read_file(input_path)?,
@@ -287,7 +289,7 @@ pub fn optimize_from_memory(data: &[u8], opts: &Options) -> PngResult<Vec<u8>> {
     // Read in the file and try to decode as PNG.
     info!("Processing from memory");
 
-    let deadline = Arc::new(Deadline::new(opts.timeout, opts.stop.clone()));
+    let deadline = Arc::new(Deadline::for_options(opts));
 
     let original_size = data.len();
     let mut png = PngData::from_slice(data, opts)?;
@@ -499,7 +501,10 @@ fn perform_trials(
             // Compress with the main deflater
             debug!("Trying filter {} with {}", result.filter, opts.deflater);
             let (data, _) = image.filter_image(result.filter_used.clone(), opts.optimize_alpha);
-            match opts.deflater.deflate_until(&data, max_size, deadline.stop()) {
+            match opts
+                .deflater
+                .deflate_until(&data, max_size, Some(&deadline))
+            {
                 Ok(idat_data) => {
                     result.estimated_output_size = result.image.estimated_output_size(&idat_data);
                     result.idat_data = Some(idat_data);
@@ -536,23 +541,37 @@ struct DeadlineImp {
 #[derive(Debug)]
 pub struct Deadline {
     imp: Option<DeadlineImp>,
+    #[cfg(feature = "zenflate")]
     stop: Option<StopToken>,
 }
 
 impl Deadline {
     #[must_use]
-    pub fn new(timeout: Option<Duration>, stop: Option<StopToken>) -> Self {
+    pub fn new(timeout: Option<Duration>) -> Self {
         Self {
             imp: timeout.map(|timeout| DeadlineImp {
                 start: Instant::now(),
                 timeout,
                 print_message: AtomicBool::new(true),
             }),
-            stop,
+            #[cfg(feature = "zenflate")]
+            stop: None,
         }
     }
 
+    /// The deadline of `opts`: its timeout and, with the `zenflate` feature, its stop token.
+    fn for_options(opts: &Options) -> Self {
+        #[cfg_attr(not(feature = "zenflate"), allow(unused_mut))]
+        let mut deadline = Self::new(opts.timeout);
+        #[cfg(feature = "zenflate")]
+        {
+            deadline.stop = opts.stop.clone();
+        }
+        deadline
+    }
+
     /// The caller's stop token ([`Options::stop`]), for a deflater that can stop mid-compression.
+    #[cfg(feature = "zenflate")]
     #[must_use]
     pub const fn stop(&self) -> Option<&StopToken> {
         self.stop.as_ref()
@@ -563,6 +582,7 @@ impl Deadline {
     ///
     /// If the verbose option is on, it also prints a timeout message once.
     pub fn passed(&self) -> bool {
+        #[cfg(feature = "zenflate")]
         if self.stop.as_ref().is_some_and(StopToken::should_stop) {
             return true;
         }
@@ -625,7 +645,10 @@ fn recompress_frames(
             let image = PngImage::new(ihdr, &frame.data)?;
             let (filtered, _) = image.filter_image(filter.clone(), opts.optimize_alpha);
             let max_size = Some(frame.data.len() - 1);
-            if let Ok(data) = opts.deflater.deflate_until(&filtered, max_size, deadline.stop()) {
+            if let Ok(data) = opts
+                .deflater
+                .deflate_until(&filtered, max_size, Some(&deadline))
+            {
                 debug!(
                     "Recompressed fdAT #{:<2}: {} ({} bytes decrease)",
                     i,
