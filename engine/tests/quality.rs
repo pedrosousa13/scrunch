@@ -3,7 +3,8 @@
 mod common;
 
 use common::{
-    decode_rgb, decode_rgba, fixture, ssimulacra2, ssimulacra2_alpha, window_with_shadow,
+    SCREENSHOTS, decode_rgb, decode_rgba, fixture, ssimulacra2, ssimulacra2_alpha,
+    window_with_shadow,
 };
 use scrunch_engine::{BALANCED_SCORE, MetadataPolicy, OptimizeOptions, Quality, optimize};
 
@@ -99,6 +100,26 @@ fn with_the_own_quantizer_png_fixtures_meet_balanced_and_smallest_targets() {
         let lossy = check_meets_target_with("screenshot.png", quality, target, true);
         assert!(lossy < lossless / 2, "{quality:?}: {lossy} bytes");
         check_meets_target_with("photo.png", quality, target, true);
+    }
+}
+
+/// With the own quantizer (#184), every screenshot of the survey's png-quant table (#179), opaque
+/// and as a window with a drop shadow, meets both presets' targets, by the independent score
+/// too. With the test above, this covers every lossy PNG fixture of that table.
+#[test]
+fn with_the_own_quantizer_every_survey_screenshot_meets_balanced_and_smallest_targets() {
+    for (name, _, _) in SCREENSHOTS {
+        for scale in [1, 2] {
+            let name = format!("screenshots/{name}@{scale}x.png");
+            let shadowed = window_with_shadow(&name);
+            for (quality, target) in [
+                (Quality::Balanced, BALANCED_SCORE),
+                (Quality::Smallest, 70.0),
+            ] {
+                check_meets_target_with(&name, quality, target, true);
+                check_meets_target_rgba(&shadowed, quality, target, true);
+            }
+        }
     }
 }
 
