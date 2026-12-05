@@ -18,6 +18,8 @@ public struct DropZone: Equatable {
     public private(set) var placement = Placement.hidden
     /// An eligible drag is over the menu bar icon: the icon shows a highlight.
     public private(set) var isIconHighlighted = false
+    /// A drag is over the shown drop zone: the zone shows its hover response.
+    public private(set) var isHovered = false
     /// Settings > General: "Shake while dragging to show drop zone". Off, only Option shows it.
     public var shakeToShow: Bool
     /// The drag in progress carries a file Scrunch can shrink (`isEligible(fileURLs:)`).
@@ -48,6 +50,7 @@ public struct DropZone: Equatable {
     public mutating func dragStarted(isEligible: Bool) {
         isEligibleDrag = isEligible
         placement = .hidden
+        isHovered = false
     }
 
     /// The user shook the pointer during the drag: an eligible drag's zone shows near it.
@@ -71,6 +74,7 @@ public struct DropZone: Equatable {
         isEligibleDrag = false
         placement = .hidden
         isIconHighlighted = false
+        isHovered = false
     }
 
     /// A drag entered the menu bar icon: only an eligible drag highlights it.
@@ -81,5 +85,15 @@ public struct DropZone: Equatable {
     /// The drag left the menu bar icon.
     public mutating func dragExitedIcon() {
         isIconHighlighted = false
+    }
+
+    /// A drag entered the drop zone: a shown zone shows its hover response.
+    public mutating func dragEnteredZone() {
+        isHovered = placement != .hidden
+    }
+
+    /// The drag left the drop zone.
+    public mutating func dragExitedZone() {
+        isHovered = false
     }
 }

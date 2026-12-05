@@ -130,4 +130,40 @@ import Testing
         zone.dragEnded()
         #expect(!zone.isIconHighlighted)
     }
+
+    // The zone's hover state while a drag is over the shown zone.
+
+    @Test func aDragOverTheShownZoneHoversIt() {
+        var zone = DropZone(shakeToShow: true)
+        zone.dragStarted(isEligible: true)
+        zone.shaken()
+        #expect(!zone.isHovered)
+        zone.dragEnteredZone()
+        #expect(zone.isHovered)
+    }
+
+    @Test func theDragLeavingTheZoneClearsTheHover() {
+        var zone = DropZone(shakeToShow: true)
+        zone.dragStarted(isEligible: true)
+        zone.shaken()
+        zone.dragEnteredZone()
+        zone.dragExitedZone()
+        #expect(!zone.isHovered)
+    }
+
+    @Test func aHiddenZoneIsNeverHovered() {
+        var zone = DropZone(shakeToShow: true)
+        zone.dragStarted(isEligible: true)
+        zone.dragEnteredZone()
+        #expect(!zone.isHovered)
+    }
+
+    @Test func theDragEndingClearsTheHover() {
+        var zone = DropZone(shakeToShow: true)
+        zone.dragStarted(isEligible: true)
+        zone.optionTapped()
+        zone.dragEnteredZone()
+        zone.dragEnded()
+        #expect(!zone.isHovered)
+    }
 }
