@@ -39,7 +39,13 @@ pub(crate) struct GainMapJpeg<'a> {
     pub base_markers: Vec<(u8, Vec<u8>)>,
     /// The same for the gain map image.
     pub gain_map_markers: Vec<(u8, Vec<u8>)>,
+    /// The size and number of channels of the primary and of the gain map, for [`rebuild`]'s
+    /// check.
+    frames: [Frame; 2],
 }
+
+/// An image's width, height and number of channels, from its frame header.
+type Frame = (u16, u16, u8);
 
 /// Splits a gain map JPEG into its primary and gain map images. None when the file is not
 /// exactly that: the primary cannot be read, its index does not list exactly one other image
@@ -74,6 +80,7 @@ pub(crate) fn split(input: &[u8]) -> Option<GainMapJpeg<'_>> {
         variant,
         base_markers: markers(&primary),
         gain_map_markers: markers(&image),
+        frames: [frame(&primary)?, frame(&image)?],
     })
 }
 
@@ -87,9 +94,7 @@ pub(crate) fn rebuild(base: &[u8], gain_map: &[u8], original: &GainMapJpeg<'_>) 
     set_index(&mut output, gain_map.len())?;
     output.extend_from_slice(gain_map);
     let again = split(&output)?;
-    let same = again.variant == original.variant
-        && frame(again.base)? == frame(original.base)?
-        && frame(again.gain_map)? == frame(original.gain_map)?;
+    let same = again.variant == original.variant && again.frames == original.frames;
     same.then_some(output)
 }
 
@@ -254,8 +259,7 @@ fn set_index(base: &mut [u8], gain_map_length: usize) -> Option<()> {
 }
 
 /// An image's size and number of channels, from its frame header.
-fn frame(image: &[u8]) -> Option<(u16, u16, u8)> {
-    let jpeg = walk_jpeg(image)?;
+fn frame(jpeg: &Jpeg<'_>) -> Option<Frame> {
     let (_, header) = jpeg.segments().find(|&(marker, _)| {
         matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC)
     })?;

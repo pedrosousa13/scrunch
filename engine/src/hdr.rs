@@ -9,8 +9,9 @@ use crate::metadata::{self, gain_map_jpeg};
 use crate::{ContentKind, MetadataPolicy};
 
 /// The quality setting (libjpeg scale) of the gain map's one re-encode, when the preset is lossy.
-/// A gain map is smooth and only scales the base image's brightness, so it takes a lower
-/// setting than the base image's search would pick; measured in `gain_map_quality_scores`.
+/// Measured with `gain_map_quality_scores` on gain maps made from the photo fixtures and stored
+/// at 95: at 85 the gain map scores 81.8 to 86.8 on SSIMULACRA2, above Balanced's target on
+/// every fixture, at 34% to 48% less size; at 80 the 12 MP photo's scores 77.5.
 pub(crate) const GAIN_MAP_QUALITY: u8 = 85;
 
 /// An HDR JPEG made smaller, still HDR.
@@ -23,8 +24,8 @@ pub(crate) struct Shrunk {
 }
 
 /// The input re-encoded part by part: the primary through the JPEG quality search at `target`
-/// (the lossless rewrite only when None), the gain map once at [`GAIN_MAP_QUALITY`] (rewritten
-/// losslessly when None), each part kept as it is when that is no smaller. None, for the caller
+/// (the lossless rewrite only when None), the gain map as [`reencode_gain_map`] does, each part
+/// kept as it is when that is no smaller. None, for the caller
 /// to fall back on blanking in place, when the policy's blanking takes the HDR with it, the file
 /// is not exactly a primary and a gain map ([`gain_map_jpeg::split`]), the rebuild fails its
 /// check, the output is not smaller than the input, or the search was cancelled.
@@ -61,19 +62,25 @@ pub(crate) fn shrink(
     })
 }
 
-/// The gain map image encoded once at [`GAIN_MAP_QUALITY`] with `markers`, gray when it is, or
-/// when not `lossy` (or it is neither gray nor YCbCr nor RGB) rewritten losslessly.
+/// The smaller of the gain map image rewritten losslessly and, when `lossy`, encoded once at
+/// [`GAIN_MAP_QUALITY`], gray when it is; each with `markers`. The rewrite wins on a gain map
+/// already stored at a low quality setting, which a re-encode would only lose detail from.
 fn reencode_gain_map(gain_map: &[u8], markers: &[(u8, Vec<u8>)], lossy: bool) -> Option<Vec<u8>> {
+    let rewrite = transcode(gain_map, markers).ok();
+    let encoded = lossy.then(|| encode_gain_map(gain_map, markers)).flatten();
+    rewrite.into_iter().chain(encoded).min_by_key(Vec::len)
+}
+
+/// The gain map image encoded at [`GAIN_MAP_QUALITY`]; None when it is neither gray nor YCbCr
+/// nor RGB, or the encode fails.
+fn encode_gain_map(gain_map: &[u8], markers: &[(u8, Vec<u8>)]) -> Option<Vec<u8>> {
     use zune_jpeg::zune_core::colorspace::ColorSpace;
     let decoded = decode_jpeg(gain_map).ok()?;
     let gray = match decoded.input_colorspace {
         ColorSpace::Luma => true,
         ColorSpace::YCbCr | ColorSpace::RGB => false,
-        _ => return transcode(gain_map, markers).ok(),
+        _ => return None,
     };
-    if !lossy {
-        return transcode(gain_map, markers).ok();
-    }
     let luma: Vec<u8>;
     let pixels = if gray {
         luma = decoded.rgb.iter().step_by(3).copied().collect();
@@ -88,4 +95,79 @@ fn reencode_gain_map(gain_map: &[u8], markers: &[(u8, Vec<u8>)], lossy: bool) ->
         gray,
     };
     encode(&image, GAIN_MAP_QUALITY, markers).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::jpeg_encode::hooks;
+    use crate::score::{Layout, Scorer};
+    use crate::test_common as common;
+    use std::time::Instant;
+
+    /// A gray JPEG of `gain` at `quality`, with the encoder hooks' lock held.
+    fn gray_jpeg(width: usize, height: usize, gain: &[u8], quality: u8) -> Vec<u8> {
+        let image = Image {
+            pixels: gain,
+            width: width as u32,
+            height: height as u32,
+            gray: true,
+        };
+        let _lock = hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        encode(&image, quality, &[]).unwrap()
+    }
+
+    /// Picks [`GAIN_MAP_QUALITY`]: for gain maps made from the photo fixtures as a phone makes
+    /// them, stored at 95, the size and SSIMULACRA2 of the one re-encode at each quality
+    /// setting. Then the time to split and rebuild the 12 MP photo as an Ultra HDR file.
+    ///
+    ///     cargo test --release -p scrunch-engine --lib gain_map_quality -- --ignored --nocapture
+    #[test]
+    #[ignore = "benchmark; run in release mode with --ignored --nocapture"]
+    fn gain_map_quality_scores() {
+        let deadline = Deadline::new(None);
+        println!("| Fixture | Gain map | Quality | Size | SSIMULACRA2 |");
+        println!("|---|---|---:|---:|---:|");
+        for name in ["photo-12mp.jpg", "photos/sky.jpg", "photos/beach.jpg"] {
+            let photo = common::decode_rgb(&common::fixture(name));
+            let (width, height, gain) = common::gain_map_pixels(&photo);
+            let stored = gray_jpeg(width, height, &gain, 95);
+            let reference = decode_jpeg(&stored).unwrap();
+            let luma: Vec<u8> = reference.rgb.iter().step_by(3).copied().collect();
+            let scorer = Scorer::new(
+                &reference.rgb,
+                Layout::Rgb,
+                reference.width,
+                reference.height,
+                None,
+                &deadline,
+            )
+            .unwrap();
+            let size = format!("{width}×{height}, {:.1} KB", stored.len() as f64 / 1000.0);
+            for quality in [50, 60, 70, 75, 80, 85, 90, 95] {
+                let output = gray_jpeg(width, height, &luma, quality);
+                let decoded = decode_jpeg(&output).unwrap();
+                let score = scorer.score(&decoded.rgb, &deadline).unwrap();
+                println!(
+                    "| {name} | {size} | {quality} | {:.1} KB | {score:.1} |",
+                    output.len() as f64 / 1000.0
+                );
+            }
+        }
+
+        let photo = common::fixture("photo-12mp.jpg");
+        let (width, height, gain) = common::gain_map_pixels(&common::decode_rgb(&photo));
+        let input = common::ultra_hdr(&photo, &[], &gray_jpeg(width, height, &gain, 95));
+        let mut times: Vec<_> = (0..7)
+            .map(|_| {
+                let start = Instant::now();
+                let split = gain_map_jpeg::split(&input).unwrap();
+                let output = gain_map_jpeg::rebuild(split.base, split.gain_map, &split).unwrap();
+                assert_eq!(output.len(), input.len());
+                start.elapsed()
+            })
+            .collect();
+        times.sort();
+        println!("split and rebuild, 12 MP: median {:?}", times[3]);
+    }
 }
