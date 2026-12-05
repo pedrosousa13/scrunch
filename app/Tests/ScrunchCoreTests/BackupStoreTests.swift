@@ -52,6 +52,23 @@ func inode(of url: URL) -> UInt64? {
         }
     }
 
+    /// With "Keep file dates and tags" off, a restore gives the file the restore's time as its
+    /// modification date, not the original's (#110).
+    @Test func withKeepingDatesOffARestoreGetsTheRestoreTime() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            try tagAndBackDate(file)
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            let backup = try store.backUp(file, keepFileAttributes: false) { try FileHandle(forWritingTo: $0).truncateAndWrite(shrunk) }
+            let start = Date()
+
+            #expect(store.restore(backup, keepFileAttributes: false) == .restored)
+
+            let modified = try #require(try FinderAttributes(of: file).modified)
+            #expect(modified >= start.addingTimeInterval(-1))
+        }
+    }
+
     @Test func aMovedFileIsNotWrittenAndItsOriginalComesBack() async throws {
         try await withTemporaryFolder { folder in
             let file = try userFile(in: folder)

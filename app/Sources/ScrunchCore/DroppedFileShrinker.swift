@@ -56,10 +56,11 @@ public final class DroppedFileShrinker: Sendable {
 
     /// Adds a drop to the end of the queue and returns at once. Its run starts once every earlier
     /// drop's run has ended; it never cancels one. With `shrinkHDR` off ("Shrink HDR images",
-    /// #171), an HDR image is not written, as before #171.
+    /// #171), an HDR image is not written, as before #171. With `keepFileAttributes` ("Keep file
+    /// dates and tags", #110), a written file keeps its Finder **Tags** and dates.
     @discardableResult
     public func enqueue(
-        _ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool
+        _ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, keepFileAttributes: Bool
     ) -> Task<Result, Never> {
         queue.withLock { queue in
             let (previous, number) = (queue.last, queue.next)
@@ -68,7 +69,9 @@ public final class DroppedFileShrinker: Sendable {
                 await previous?.value
                 defer { _ = self.queue.withLock { $0.runs.removeValue(forKey: number) } }
                 guard !Task.isCancelled else { return Result(outcome: .cancelled, userFileRuns: []) }
-                return await self.run(urls, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR)
+                return await self.run(
+                    urls, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, keepFileAttributes: keepFileAttributes
+                )
             }
             queue.runs[number] = run
             queue.last = Task { _ = await run.value }
@@ -84,13 +87,16 @@ public final class DroppedFileShrinker: Sendable {
         writing.withLock { _ in queue.withLock { $0.runs.values }.forEach { $0.cancel() } }
     }
 
-    private func run(_ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool) async -> Result {
+    private func run(
+        _ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, keepFileAttributes: Bool
+    ) async -> Result {
         let runID = HistoryStore.RunID()
         defer { history?.endRunLater(runID) }
         var runs: [HistoryStore.UserFileRun] = []
         let outcome = await CopiedFile.shrinkEach(urls) { index, data, type in
             let (outcome, run) = await shrink(
-                urls[index], data, type, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, run: runID
+                urls[index], data, type, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR,
+                keepFileAttributes: keepFileAttributes, run: runID
             )
             if let run { runs.append(run) }
             return outcome
@@ -104,7 +110,7 @@ public final class DroppedFileShrinker: Sendable {
     /// stays HDR is (#171).
     private func shrink(
         _ file: URL, _ input: Data, _ type: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
-        shrinkHDR: Bool, run runID: HistoryStore.RunID
+        shrinkHDR: Bool, keepFileAttributes: Bool, run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
         var best: Data?
         if ShrinkTiers.runsFast(type, metadata: metadata),
@@ -138,7 +144,7 @@ public final class DroppedFileShrinker: Sendable {
         }
         let written = writing.withLock { _ -> Swift.Result<BackupStore.ID, any Error>? in
             guard !Task.isCancelled else { return nil }
-            return Swift.Result { try backups.backUp(file) { try write(best, $0) } }
+            return Swift.Result { try backups.backUp(file, keepFileAttributes: keepFileAttributes) { try write(best, $0) } }
         }
         let backup: BackupStore.ID
         switch written {

@@ -59,7 +59,6 @@ public final class BackupStore: Sendable {
 
     public let directory: URL
     private let access: any BackupFileAccess
-    private let keepsFileAttributes: @Sendable () -> Bool
     private let pending = Mutex<Set<ID>>([])
 
     public enum Failure: Error, Equatable {
@@ -89,32 +88,28 @@ public final class BackupStore: Sendable {
         URL.applicationSupportDirectory.appending(path: "Backups", directoryHint: .isDirectory)
     }
 
-    /// - Parameter keepsFileAttributes: "Keep file dates and tags" (#110), read at each write.
-    public init(
-        directory: URL, access: any BackupFileAccess = SecurityScopedFileAccess(),
-        keepsFileAttributes: @escaping @Sendable () -> Bool = { true }
-    ) {
+    public init(directory: URL, access: any BackupFileAccess = SecurityScopedFileAccess()) {
         self.directory = directory
         self.access = access
-        self.keepsFileAttributes = keepsFileAttributes
     }
 
     /// Backs `file` up, then runs `write`, then records the file as Scrunch left it: what
     /// #103, #108 and #109 call to write over a user file. `write` gets `file` and runs only once
     /// the backup is on disk; it must write over the file in place, keeping the file (same
     /// inode). A file replaced by a new one, as an atomic write does, is a different file: its
-    /// bookmark goes stale, and Restore treats it as gone (`RestoreResult.fileGone`). With "Keep
-    /// file dates and tags" on, the file keeps its Finder tags and dates (#110).
+    /// bookmark goes stale, and Restore treats it as gone (`RestoreResult.fileGone`). With
+    /// `keepFileAttributes` ("Keep file dates and tags", #110), the file keeps its Finder **Tags**
+    /// and dates.
     ///
     /// Throws `Failure` when the backup cannot be saved, and `write` does not run. When `write`
     /// throws, puts the original back in the file in place, deletes the backup, and rethrows; when
     /// the original cannot be put back, the backup stays. The returned backup is pending until
     /// History claims it.
     @discardableResult
-    public func backUp(_ file: URL, thenWrite write: (URL) throws -> Void) throws -> ID {
+    public func backUp(_ file: URL, keepFileAttributes: Bool, thenWrite write: (URL) throws -> Void) throws -> ID {
         let id = try save(file)
         try access.withAccess(to: file) {
-            let attributes = keepsFileAttributes() ? FileAttributes.capture(file) : nil
+            let attributes = keepFileAttributes ? FileAttributes.capture(file) : nil
             do {
                 try write(file)
             } catch {
@@ -170,9 +165,10 @@ public final class BackupStore: Sendable {
     }
 
     /// Writes the backup's original bytes back into its file, keeping the file (same inode), when
-    /// the file is still as Scrunch left it (`backUp`). With "Keep file dates and tags" on, the
-    /// file keeps its Finder tags and dates, and gets the original's modification date back (#110).
-    public func restore(_ id: ID) -> RestoreResult {
+    /// the file is still as Scrunch left it (`backUp`). With `keepFileAttributes` ("Keep file
+    /// dates and tags", #110), the file keeps its Finder **Tags** and dates, and gets the
+    /// original's modification date back.
+    public func restore(_ id: ID, keepFileAttributes: Bool) -> RestoreResult {
         guard let original = try? Data(contentsOf: originalFile(id)) else { return .backupMissing }
         guard let bookmark = try? Data(contentsOf: bookmarkFile(id)), let file = access.resolve(bookmark) else {
             return .fileGone(original: original)
@@ -187,8 +183,11 @@ public final class BackupStore: Sendable {
             }
             // The file's tags and dates, with the original's modification date, which the
             // backup's clone kept (#110).
-            var attributes = keepsFileAttributes() ? FileAttributes.capture(file) : nil
-            if let saved = FileAttributes.capture(originalFile(id))?.modificationDate { attributes?.modificationDate = saved }
+            var attributes: FileAttributes?
+            if keepFileAttributes {
+                attributes = FileAttributes.capture(file)
+                if let saved = FileAttributes.capture(originalFile(id))?.modificationDate { attributes?.modificationDate = saved }
+            }
             do {
                 try access.write(original, into: file)
                 attributes?.apply(to: file)

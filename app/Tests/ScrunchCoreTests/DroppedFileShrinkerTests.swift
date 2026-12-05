@@ -12,9 +12,9 @@ import Testing
         let backups: BackupStore
         let history: HistoryStore
 
-        init(_ folder: URL, retention: HistoryRetention = .sevenDays, keepsFileAttributes: Bool = true) {
+        init(_ folder: URL, retention: HistoryRetention = .sevenDays) {
             self.folder = folder
-            backups = BackupStore(directory: folder.appending(path: "Store/Backups"), keepsFileAttributes: { keepsFileAttributes })
+            backups = BackupStore(directory: folder.appending(path: "Store/Backups"))
             history = HistoryStore(
                 directory: folder.appending(path: "Store/History"), limits: HistoryLimits(retention: retention, maximumSize: 500_000_000),
                 backups: backups, copies: ShrunkCopyStore(directory: folder.appending(path: "Store/Copies"))
@@ -93,12 +93,13 @@ import Testing
     /// With "Keep file dates and tags" off, the modification date is the time of the write (#110).
     @Test func withKeepingDatesOffTheModificationDateIsTheWriteTime() async throws {
         try await withTemporaryFolder { folder in
-            let setup = Setup(folder, keepsFileAttributes: false)
+            let setup = Setup(folder)
             let file = try setup.file("Photo.png", Fixture.compressible)
             try tagAndBackDate(file)
             let start = Date()
 
-            _ = await drop([file], on: setup.shrinker())
+            _ = await setup.shrinker()
+                .enqueue([file], quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, keepFileAttributes: false).value
 
             let modified = try #require(try FinderAttributes(of: file).modified)
             #expect(modified >= start.addingTimeInterval(-1))
