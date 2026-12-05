@@ -29,6 +29,16 @@ static SEARCHING: Mutex<()> = Mutex::new(());
 /// Searches `input` at Smallest under `budget_ms`, cancels it once `wait` returns, checks it
 /// returns the input unchanged, and returns how long it took to return after the cancel.
 fn cancel_a_search_of(input: &[u8], budget_ms: u64, wait: impl FnOnce()) -> Duration {
+    cancel_a_search_with(input, budget_ms, false, wait)
+}
+
+/// [`cancel_a_search_of`], with the "Pure-Rust JPEG encoder" setting as `pure_rust_jpeg` (#186).
+fn cancel_a_search_with(
+    input: &[u8],
+    budget_ms: u64,
+    pure_rust_jpeg: bool,
+    wait: impl FnOnce(),
+) -> Duration {
     let _searching = SEARCHING.lock().unwrap_or_else(|e| e.into_inner());
     let input = input.to_vec();
     let cancellation = Cancellation::new();
@@ -39,7 +49,7 @@ fn cancel_a_search_of(input: &[u8], budget_ms: u64, wait: impl FnOnce()) -> Dura
         shrink_hdr: true,
         pure_rust_png: false,
         pure_rust_webp: false,
-        pure_rust_jpeg: false,
+        pure_rust_jpeg,
     };
 
     let search = {
@@ -108,9 +118,17 @@ fn until_a_compression_runs() {
 /// Cancels the quality search of a 1600 × 1066 photo 100 ms in (it takes about 0.4 s), and
 /// returns how long it took to return after the cancel.
 fn cancel_during_a_jpeg_quality_search() -> Duration {
-    cancel_a_search_of(&fixture("photos/sky.jpg"), LONG_BUDGET_MS, || {
-        thread::sleep(Duration::from_millis(100))
-    })
+    cancel_during_a_jpeg_quality_search_with(false)
+}
+
+/// [`cancel_during_a_jpeg_quality_search`], with zenjpeg when `pure_rust_jpeg` (#186).
+fn cancel_during_a_jpeg_quality_search_with(pure_rust_jpeg: bool) -> Duration {
+    cancel_a_search_with(
+        &fixture("photos/sky.jpg"),
+        LONG_BUDGET_MS,
+        pure_rust_jpeg,
+        || thread::sleep(Duration::from_millis(100)),
+    )
 }
 
 /// A quantizer stopped by the cancel is out of time, not an encode that failed. Under a long
@@ -130,6 +148,13 @@ fn a_search_cancelled_during_a_jpeg_quality_search_returns_the_input_unchanged()
     cancel_during_a_jpeg_quality_search();
 }
 
+/// With the "Pure-Rust JPEG encoder" setting (#186), a cancel stops the zenjpeg encode that is
+/// running at its next row, and the search returns the input unchanged.
+#[test]
+fn a_search_cancelled_during_a_zenjpeg_quality_search_returns_the_input_unchanged() {
+    cancel_during_a_jpeg_quality_search_with(true);
+}
+
 #[test]
 #[ignore = "timing"]
 fn timing_a_search_cancelled_during_a_palette_trial_returns_promptly() {
@@ -141,6 +166,13 @@ fn timing_a_search_cancelled_during_a_palette_trial_returns_promptly() {
 #[ignore = "timing"]
 fn timing_a_search_cancelled_during_a_jpeg_quality_search_returns_promptly() {
     let waited = cancel_during_a_jpeg_quality_search();
+    assert!(waited < PROMPT, "took {waited:?}");
+}
+
+#[test]
+#[ignore = "timing"]
+fn timing_a_search_cancelled_during_a_zenjpeg_quality_search_returns_promptly() {
+    let waited = cancel_during_a_jpeg_quality_search_with(true);
     assert!(waited < PROMPT, "took {waited:?}");
 }
 
