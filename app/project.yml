@@ -55,6 +55,21 @@ targets:
         # service and installs through its installer launcher service.
         SUEnableDownloaderService: true
         SUEnableInstallerLauncherService: true
+        # "Shrink with Scrunch" (#107), in Finder's right-click menu and the Services menu when
+        # the selection holds a PNG or a JPEG; each new input format adds its type here. The
+        # files arrive on the Service's pasteboard, which gives the sandboxed app access to
+        # them: no new entitlement. The key equivalent is ⌘⇧J (uppercase adds Shift); users
+        # change it in System Settings > Keyboard > Keyboard Shortcuts > Services. An empty
+        # NSRequiredContext turns the Service on by default.
+        NSServices:
+          - NSMenuItem:
+              default: Shrink with Scrunch
+            NSMessage: shrinkWithScrunch
+            NSPortName: Scrunch
+            NSSendFileTypes: [public.png, public.jpeg]
+            NSKeyEquivalent:
+              default: J
+            NSRequiredContext: {}
     entitlements:
       path: Scrunch/Scrunch.entitlements
       properties:
