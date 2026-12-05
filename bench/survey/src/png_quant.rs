@@ -28,7 +28,7 @@ pub struct Quantizer {
     pub run: Quantize,
 }
 
-pub const QUANTIZERS: [Quantizer; 5] = [
+pub const QUANTIZERS: [Quantizer; 6] = [
     Quantizer {
         name: "libimagequant (current)",
         alpha: true,
@@ -54,7 +54,17 @@ pub const QUANTIZERS: [Quantizer; 5] = [
         alpha: true,
         run: zenquant,
     },
+    Quantizer {
+        name: "own quantizer (#184)",
+        alpha: true,
+        run: own,
+    },
 ];
+
+/// The engine's own quantizer (#184).
+pub const OWN: usize = 5;
+/// quantette, the engine's second quantizer on opaque images.
+pub const QUANTETTE: usize = 1;
 
 fn libimagequant(image: &Image, size: u16, dither: bool) -> Option<Quantized> {
     let pixels: Vec<imagequant::RGBA> = image
@@ -172,6 +182,21 @@ fn neuquant(image: &Image, size: u16, dither: bool) -> Option<Quantized> {
         .map(|p| nq.index_of(p) as u8)
         .collect();
     Some(Quantized { palette, indices })
+}
+
+fn own(image: &Image, size: u16, dither: bool) -> Option<Quantized> {
+    let q = scrunch_engine::quantize(
+        &image.rgba,
+        image.width,
+        image.height,
+        size,
+        dither,
+        &enough::Unstoppable,
+    )?;
+    Some(Quantized {
+        palette: q.palette,
+        indices: q.indices,
+    })
 }
 
 fn zenquant(image: &Image, size: u16, dither: bool) -> Option<Quantized> {
