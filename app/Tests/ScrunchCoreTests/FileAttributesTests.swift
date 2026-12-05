@@ -64,3 +64,20 @@ func tagAndBackDate(_ file: URL) throws {
         }
     }
 }
+
+/// The #110 budget: capture and apply take under 5 ms per file. A Swift timing test lives in a
+/// suite whose name ends in `TimingTests`: scripts/test.sh runs those only in its Timing step.
+@Suite struct FileAttributesTimingTests {
+    @Test func captureAndApplyTakeUnder5ms() async throws {
+        try await withTemporaryFolder { folder in
+            let file = folder.appending(path: "Photo.png")
+            try Data([1, 2, 3]).write(to: file)
+            try tagAndBackDate(file)
+            let clock = ContinuousClock()
+
+            let elapsed = clock.measure { FileAttributes.capture(file)?.apply(to: file) }
+
+            #expect(elapsed < .milliseconds(5))
+        }
+    }
+}
