@@ -45,6 +45,17 @@ enum Fixture {
         return properties[kCGImagePropertyGPSDictionary] != nil
     }
 
+    /// 256x192 HDR JPEG with an ISO 21496-1 gain map, as ImageIO writes one, at quality 1: it
+    /// shrinks at every lossy preset and stays HDR (#171).
+    static let isoGainMapJPEG = drawISOGainMap()
+
+    /// The same image with an Apple gain map (iOS 14 to 17): the gain map as an auxiliary image
+    /// with Apple's XMP, and the headroom in maker note tags 33 and 48 (#171).
+    static let appleGainMapJPEG = drawAppleGainMap()
+
+    /// The headroom `appleGainMapJPEG` has in its maker note.
+    static let appleHeadroom: [String: Double] = ["33": 1.01, "48": 0.008]
+
     private static func load(_ name: String, _ ext: String = "png") -> Data {
         let url = Bundle.module.url(forResource: name, withExtension: ext, subdirectory: "Fixtures")!
         return try! Data(contentsOf: url)
@@ -106,6 +117,55 @@ enum Fixture {
         let data = NSMutableData()
         let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)!
         CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        precondition(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    /// A gradient up to 4 times brighter than SDR white, in extended linear Display P3, saved by
+    /// ImageIO as an SDR image with an ISO gain map.
+    private static func drawISOGainMap() -> Data {
+        let space = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)!
+        let context = CGContext(
+            data: nil, width: 256, height: 192, bitsPerComponent: 16, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.floatComponents.rawValue
+                | CGBitmapInfo.byteOrder16Little.rawValue)!
+        let colors = ([[0.0, 0.05, 0.1, 1], [1.0, 0.6, 0.3, 1], [4.0, 3.0, 2.0, 1]] as [[CGFloat]]).map {
+            CGColor(colorSpace: space, components: $0)!
+        }
+        let gradient = CGGradient(colorsSpace: space, colors: colors as CFArray, locations: [0, 0.6, 1])!
+        context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 256, y: 192), options: [])
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)!
+        let options: [CFString: Any] = [
+            kCGImageDestinationEncodeRequest: kCGImageDestinationEncodeToISOGainmap,
+            kCGImageDestinationLossyCompressionQuality: 1.0,
+        ]
+        // Content headroom tells ImageIO that values above 1 are HDR, to keep in the gain map.
+        let image = CGImageCreateCopyWithContentHeadroom(4, context.makeImage()!)!
+        CGImageDestinationAddImage(destination, image, options as CFDictionary)
+        precondition(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    /// `isoGainMapJPEG`'s SDR image and gain map, saved again with Apple's gain map metadata.
+    private static func drawAppleGainMap() -> Data {
+        let source = CGImageSourceCreateWithData(isoGainMapJPEG as CFData, nil)!
+        var gainMap = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeISOGainMap)
+            as! [CFString: Any]
+        let metadata = CGImageMetadataCreateMutable()
+        let namespace = "http://ns.apple.com/HDRGainMap/1.0/" as CFString
+        precondition(CGImageMetadataRegisterNamespaceForPrefix(metadata, namespace, "HDRGainMap" as CFString, nil))
+        precondition(
+            CGImageMetadataSetValueWithPath(metadata, nil, "HDRGainMap:HDRGainMapVersion" as CFString, 65536 as CFNumber))
+        gainMap[kCGImageAuxiliaryDataInfoMetadata] = metadata
+        gainMap[kCGImageAuxiliaryDataInfoColorSpace] = nil
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)!
+        let properties: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: 1.0, kCGImagePropertyMakerAppleDictionary: appleHeadroom,
+        ]
+        CGImageDestinationAddImage(destination, CGImageSourceCreateImageAtIndex(source, 0, nil)!, properties as CFDictionary)
+        CGImageDestinationAddAuxiliaryDataInfo(destination, kCGImageAuxiliaryDataTypeHDRGainMap, gainMap as CFDictionary)
         precondition(CGImageDestinationFinalize(destination))
         return data as Data
     }
