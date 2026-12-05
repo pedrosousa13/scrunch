@@ -157,9 +157,23 @@ Recent, History… (⌘Y), Settings… (⌘,), Quit Scrunch (⌘Q).
 - **Selection.** The highlighted row has an opaque tint fill with `.labelOnTint` text, in place of
   the system menu selection colors (#173).
 
+### Shrink with Scrunch (#107)
+
+A Service, "Shrink with Scrunch", for PNG and JPEG files. macOS shows it in Finder's right-click
+menu, under Quick Actions or Services, and in the Services menu, only when the selection holds at
+least one such file. It shrinks the selected files in place, as a drop on the menu bar icon does:
+same queue, backups, output and capsule. Scrunch need not be in front; macOS launches it when it
+is not running. In the Debug build it is "Shrink with Scrunch Debug" (#7).
+
+- **Shortcut: ⌘⇧J.** Finder and macOS do not use ⌘⇧J. Users change it in System Settings >
+  Keyboard > Keyboard Shortcuts > Services. An app's own menu shortcut wins over it in that app.
+- **Off.** With Settings > General > "Shrink with Scrunch in Finder" off, macOS still lists the
+  item (a Service is declared in Info.plist), but it shrinks nothing.
+
 ### Result capsule
 
-After each shrink, automatic, from the hotkey or from files dropped on the icon (#103), a capsule
+After each shrink, automatic, from the hotkey, from files dropped on the icon (#103) or from Shrink
+with Scrunch (#107), a capsule
 drops from under the menu bar icon. It stays about 2 seconds, then fades. While the pointer is on
 it, it stays. Settings > General can turn off the capsules for shrink results ("Show result
 capsule"). That setting does not cover Restored (#87).
@@ -283,7 +297,9 @@ A window that lists past results, newest first. Open it from the menu ("History�
 A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped rows. Six panes in this order: General, Quality, Formats, Apps, Advanced, About. Presets come first; every other behavior is a setting in Advanced ([ADR-0002](../adr/0002-performance-and-configurability.md), #17).
 
 - **General.** Launch at login (on). Automatic mode (on). Optimize Clipboard hotkey recorder (⌃⇧C)
-  with Restore Default. Shrink copied image files (on). Show result capsule (on), for shrink
+  with Restore Default. Shrink copied image files (on). Shrink with Scrunch in Finder (on, #107):
+  "Right-click PNG or JPEG files, or press ⌘⇧J, to shrink them in place. Change the shortcut in
+  System Settings > Keyboard > Keyboard Shortcuts > Services." Show result capsule (on), for shrink
   results only: "Shows the result of each shrink. Restore Original always says what it did." Show
   in menu bar (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset. Quit
   Scrunch, last, so a user whose menu bar panel does not open can still quit (#77).

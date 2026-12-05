@@ -17,6 +17,7 @@ public struct Settings: @unchecked Sendable {
     private static let historyRetentionKey = "historyRetention"
     private static let historyMaximumSizeKey = "historyMaximumSize"
     private static let shrinkCopiedFilesKey = "shrinkCopiedFiles"
+    private static let shrinkWithScrunchServiceKey = "shrinkWithScrunchService"
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
@@ -63,6 +64,13 @@ public struct Settings: @unchecked Sendable {
     public var shrinkCopiedFiles: Bool {
         get { defaults.object(forKey: Self.shrinkCopiedFilesKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.shrinkCopiedFilesKey) }
+    }
+
+    /// Settings > General: "Shrink with Scrunch" in Finder's right-click menu and the Services
+    /// menu shrinks the selected files in place (#107). On unless the user turned it off.
+    public var shrinkWithScrunchService: Bool {
+        get { defaults.object(forKey: Self.shrinkWithScrunchServiceKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.shrinkWithScrunchServiceKey) }
     }
 
     /// Settings > Advanced: remove where a photo was taken (GPS data). On unless the user turned it off.

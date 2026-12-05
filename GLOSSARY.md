@@ -50,9 +50,9 @@ _Avoid_: Wide-range image
 ### Files
 
 **User file**:
-A file of the user's that Scrunch writes a shrunk image over, in place: from a drop, a watched
-folder or an output folder. A file copied to the clipboard is not a user file: Scrunch never
-writes over it.
+A file of the user's that Scrunch writes a shrunk image over, in place: from a drop, Shrink with
+Scrunch (the Finder Service), a watched folder or an output folder. A file copied to the
+clipboard is not a user file: Scrunch never writes over it.
 _Avoid_: Source file, input file
 
 **Backup**:

@@ -65,6 +65,7 @@ private struct MenuBarLabel: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
     private var quitRequestObserver: NSObjectProtocol?
+    private lazy var shrinkService = ShrinkService(model: model)
 
     /// Only one Scrunch runs at a time (#91), settled before the menu bar item is set up: listen
     /// for quit requests first, so a newer Scrunch that misses this one's list still reaches it.
@@ -104,6 +105,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         model.icons.applyActivationPolicy()
+        // "Shrink with Scrunch" (#107). Set here, so a launch that macOS makes to run the
+        // Service gets its request.
+        NSApp.servicesProvider = shrinkService
         // The open-application event is the current one while launching finishes.
         let atLogin = AppPresence.launchedAtLogin(NSAppleEventManager.shared().currentAppleEvent)
         if model.shouldShowOnboarding {
@@ -176,6 +180,10 @@ final class AppModel {
     /// next copy.
     var shrinkCopiedFiles: Bool {
         didSet { settings.shrinkCopiedFiles = shrinkCopiedFiles }
+    }
+    /// Settings > General: the "Shrink with Scrunch" Service shrinks the Finder selection (#107).
+    var shrinkWithScrunchService: Bool {
+        didSet { settings.shrinkWithScrunchService = shrinkWithScrunchService }
     }
     /// Onboarding's "Open Scrunch at login": checked unless the user unchecks it. Applies when the
     /// onboarding window closes, by any route.
@@ -263,7 +271,7 @@ final class AppModel {
     /// Shrinks files dropped on the menu bar icon in place, one drop after another (#103).
     @ObservationIgnored private lazy var dropShrinker = DroppedFileShrinker(engine: engine, backups: backups, history: history)
     /// The drag destination on the menu bar icon.
-    @ObservationIgnored private lazy var statusItemDrop = StatusItemDrop { [weak self] in self?.shrinkDroppedFiles($0) }
+    @ObservationIgnored private lazy var statusItemDrop = StatusItemDrop { [weak self] in self?.shrinkFiles($0) }
     /// Runs in progress: the gate's, and each drop queued or running. The glyph fills while any
     /// is, and the menu shows Cancel Shrinking.
     private var activeRuns = 0
@@ -298,6 +306,7 @@ final class AppModel {
         appRules = settings.appRules
         showResultCapsule = settings.showResultCapsule
         shrinkCopiedFiles = settings.shrinkCopiedFiles
+        shrinkWithScrunchService = settings.shrinkWithScrunchService
         // Copies left from an earlier run.
         copies.removeAll()
         // One login item, for onboarding and Settings.
@@ -570,10 +579,11 @@ final class AppModel {
         statusItemDrop.attach()
     }
 
-    /// Files dropped on the menu bar icon: queued behind any earlier drop, at the current preset
-    /// and metadata policy. Paused automatic mode does not stop a drop: it is the user's own
-    /// action. Returns at once; the engine and the file writes run off the main actor.
-    private func shrinkDroppedFiles(_ urls: [URL]) {
+    /// Files dropped on the menu bar icon, or sent by the "Shrink with Scrunch" Service (#107):
+    /// queued behind any earlier drop, at the current preset and metadata policy. Paused
+    /// automatic mode does not stop them: it is the user's own action. Returns at once; the
+    /// engine and the file writes run off the main actor.
+    func shrinkFiles(_ urls: [URL]) {
         runStarted()
         let run = dropShrinker.enqueue(
             urls, quality: quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages
