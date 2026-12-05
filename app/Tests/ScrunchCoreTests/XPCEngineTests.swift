@@ -110,12 +110,12 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, pureRustPNG: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         answer {
             self.real.optimize(
                 image, id: id, quality: quality, budgetMilliseconds: budgetMilliseconds, removeLocation: removeLocation,
-                keepOtherMetadata: keepOtherMetadata, shrinkHDR: shrinkHDR, reply: reply
+                keepOtherMetadata: keepOtherMetadata, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG, reply: reply
             )
         }
     }
@@ -125,21 +125,24 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         answer {
-            self.real.optimizeFast(image, removeLocation: removeLocation, keepOtherMetadata: keepOtherMetadata, reply: reply)
+            self.real.optimizeFast(
+                image, removeLocation: removeLocation, keepOtherMetadata: keepOtherMetadata, pureRustPNG: pureRustPNG, reply: reply
+            )
         }
     }
 
     func convert(
-        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
+        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         answer {
             self.real.convert(
                 image, format: format, quality: quality, removeLocation: removeLocation,
-                keepOtherMetadata: keepOtherMetadata, reply: reply
+                keepOtherMetadata: keepOtherMetadata, pureRustPNG: pureRustPNG, reply: reply
             )
         }
     }
@@ -505,7 +508,7 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, pureRustPNG: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         lock.withLock {
             searched.append(id)
@@ -523,13 +526,14 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         reply(nil, false, UnchangedReason.alreadyOptimal.rawValue, nil)
     }
 
     func convert(
-        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
+        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         reply(nil, "unused")
@@ -608,7 +612,7 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func convert(
-        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
+        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         let connection = arrive()
@@ -622,7 +626,7 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, pureRustPNG: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         _ = arrive()
         reply(nil, false, UnchangedReason.alreadyOptimal.rawValue, nil)
@@ -633,7 +637,8 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         _ = arrive()
         reply(nil, false, UnchangedReason.alreadyOptimal.rawValue, nil)
@@ -763,14 +768,15 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, pureRustPNG: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {}
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) { reply() }
     func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {}
     func convert(
-        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
+        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         reply: @escaping @Sendable (Data?, String?) -> Void
     ) {}
 

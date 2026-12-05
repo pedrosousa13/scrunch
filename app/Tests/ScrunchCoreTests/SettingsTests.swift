@@ -204,6 +204,20 @@ import Testing
         }
     }
 
+    @Test func pureRustPNGCompressionIsOffByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(!Settings(defaults: defaults).pureRustPNGCompression)
+        }
+    }
+
+    @Test func turningPureRustPNGCompressionOnIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).pureRustPNGCompression = true
+
+            #expect(Settings(defaults: defaults).pureRustPNGCompression)
+        }
+    }
+
     @Test func theHotkeyIsControlShiftCByDefault() {
         withPrivateDefaults { defaults in
             // ⌃⇧C as Carbon stores it: key code 8 is C; 0x1000 is ⌃ and 0x200 is ⇧.

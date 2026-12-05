@@ -39,7 +39,12 @@ extension HistoryStore {
 extension DroppedFileShrinker {
     /// `enqueue` with "Keep file dates and tags" on.
     @discardableResult
-    func enqueue(_ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool) -> Task<Result, Never> {
-        enqueue(urls, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, keepFileAttributes: true)
+    func enqueue(
+        _ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, pureRustPNG: Bool
+    ) -> Task<Result, Never> {
+        enqueue(
+            urls, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG,
+            keepFileAttributes: true
+        )
     }
 }

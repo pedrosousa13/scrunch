@@ -31,7 +31,8 @@ crate_version() {
   cargo metadata --format-version 1 --locked --offline \
     | jq -r --arg name "$1" '.packages[] | select(.name == $name) | .version'
 }
-commit() { git -C "$third_party/$1" rev-parse --short HEAD; }
+# Seven characters on every machine: --short alone grows with the repository and git config.
+commit() { git -C "$third_party/$1" rev-parse --short=7 HEAD; }
 
 about() {
   cargo about generate --frozen -c "$dir/about.toml" -m engine/Cargo.toml "$dir/$1"

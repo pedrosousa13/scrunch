@@ -11,6 +11,7 @@ public struct Settings: @unchecked Sendable {
     private static let removeLocationKey = "removeLocation"
     private static let keepOtherMetadataKey = "keepOtherMetadata"
     private static let shrinkHDRImagesKey = "shrinkHDRImages"
+    private static let pureRustPNGCompressionKey = "pureRustPNGCompression"
     private static let keepFileDatesAndTagsKey = "keepFileDatesAndTags"
     private static let hotkeyKey = "hotkey"
     private static let showInMenuBarKey = "showInMenuBar"
@@ -110,6 +111,13 @@ public struct Settings: @unchecked Sendable {
         nonmutating set { defaults.set(newValue, forKey: Self.shrinkHDRImagesKey) }
     }
 
+    /// Settings > Advanced: compress PNGs with zenflate, in Rust, in place of C libdeflate
+    /// (#183). The PNG is byte-identical; the final search takes a little longer. Off unless the
+    /// user turned it on.
+    public var pureRustPNGCompression: Bool {
+        get { defaults.object(forKey: Self.pureRustPNGCompressionKey) as? Bool ?? false }
+        nonmutating set { defaults.set(newValue, forKey: Self.pureRustPNGCompressionKey) }
+    }
     /// Settings > Advanced: a file Scrunch writes keeps its Finder **Tags**, creation date,
     /// modification date and Date Added (#110). On unless the user turned it off.
     public var keepFileDatesAndTags: Bool {

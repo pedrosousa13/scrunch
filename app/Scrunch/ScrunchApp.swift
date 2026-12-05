@@ -232,6 +232,11 @@ final class AppModel {
     var shrinkHDRImages: Bool {
         didSet { settings.shrinkHDRImages = shrinkHDRImages }
     }
+    /// Settings > Advanced: compress PNGs with zenflate, in Rust, in place of libdeflate (#183).
+    /// Applies from the next copy or drop.
+    var pureRustPNGCompression: Bool {
+        didSet { settings.pureRustPNGCompression = pureRustPNGCompression }
+    }
     /// Settings > Advanced: a file Scrunch writes keeps its Finder tags and dates (#110). Applies
     /// from the next write.
     var keepFileDatesAndTags: Bool {
@@ -362,6 +367,7 @@ final class AppModel {
         removeLocation = settings.removeLocation
         keepOtherMetadata = settings.keepOtherMetadata
         shrinkHDRImages = settings.shrinkHDRImages
+        pureRustPNGCompression = settings.pureRustPNGCompression
         keepFileDatesAndTags = settings.keepFileDatesAndTags
         historyRetention = settings.historyRetention
         historyMaximumSize = settings.historyMaximumSize
@@ -591,7 +597,7 @@ final class AppModel {
         return ClipboardOptimizer(
             pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil, original: original,
             metadata: settings.metadata, history: history, copies: settings.shrinkCopiedFiles ? copies : nil,
-            shrinkHDR: settings.shrinkHDRImages
+            shrinkHDR: settings.shrinkHDRImages, pureRustPNG: settings.pureRustPNGCompression
         )
     }
 
@@ -638,7 +644,7 @@ final class AppModel {
         runStarted()
         let run = dropShrinker.enqueue(
             urls, quality: quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
-            keepFileAttributes: settings.keepFileDatesAndTags
+            pureRustPNG: settings.pureRustPNGCompression, keepFileAttributes: settings.keepFileDatesAndTags
         )
         Task { [weak self] in
             let result = await run.value
