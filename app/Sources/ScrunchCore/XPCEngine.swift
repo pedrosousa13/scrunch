@@ -27,10 +27,17 @@ import ScrunchDecoderProtocol
 public final class XPCEngine: Engine, @unchecked Sendable {
     public static let defaultTimeout = DecoderHelper.requestTimeout
 
-    private let timeout: Duration
-    private let helperWatchdog: Duration
-    private let searchTimeout: Duration
-    private let searchWatchdog: Duration
+    /// How long the app waits for a reply, and how long the helper lets a request run before it
+    /// exits.
+    private struct Limits: Sendable {
+        let timeout: Duration
+        let watchdog: Duration
+    }
+
+    /// For every request but an `optimize` with no budget.
+    private let limits: Limits
+    /// For an `optimize` with no budget (#172): hang guards.
+    private let searchLimits: Limits
     private let makeConnection: @Sendable () -> NSXPCConnection
     private let lock = NSLock()
     private var current: NSXPCConnection?
@@ -79,10 +86,8 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         idleClock: any Clock<Duration> = ContinuousClock(),
         makeConnection: @escaping @Sendable () -> NSXPCConnection
     ) {
-        self.timeout = timeout
-        self.helperWatchdog = helperWatchdog
-        self.searchTimeout = searchTimeout
-        self.searchWatchdog = searchWatchdog
+        limits = Limits(timeout: timeout, watchdog: helperWatchdog)
+        searchLimits = Limits(timeout: searchTimeout, watchdog: searchWatchdog)
         self.idleTimeout = idleTimeout
         self.idleClock = idleClock
         self.makeConnection = makeConnection
@@ -100,8 +105,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         let milliseconds = budget.map { Int($0 / .milliseconds(1)) } ?? DecoderHelper.noBudget
         let id = UUID()
         // A search with no budget runs to its end (#172): only the search's hang guard ends it.
-        let limits = budget == nil ? (searchTimeout, searchWatchdog) : (timeout, helperWatchdog)
-        return try await call(endsSearchWhenCancelled: id, timeout: limits.0, watchdog: limits.1) { helper, finish in
+        return try await call(endsSearchWhenCancelled: id, limits: budget == nil ? searchLimits : limits) { helper, finish in
             helper.optimize(
                 image, id: id, quality: quality.rawValue, budgetMilliseconds: milliseconds,
                 removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther
@@ -218,13 +222,12 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     ///   - endsSearchWhenCancelled: the ID of the `optimize` request sent; on cancellation, also
     ///     ask the helper to end that search, so it answers at once rather than when the search
     ///     ends (#28, #42).
-    ///   - timeout, watchdog: the request's timeout and the helper's watchdog for it;
-    ///     `timeout` and `helperWatchdog` unless given.
+    ///   - limits: the request's timeout and the helper's watchdog for it; `limits` unless given.
     private func call<T: Sendable>(
-        endsSearchWhenCancelled search: UUID? = nil, timeout: Duration? = nil, watchdog: Duration? = nil,
+        endsSearchWhenCancelled search: UUID? = nil, limits: Limits? = nil,
         _ send: (DecoderXPC, @escaping Finish<T>) -> Void
     ) async throws(EngineFailure) -> T {
-        let (timeout, watchdog) = (timeout ?? self.timeout, watchdog ?? helperWatchdog)
+        let limits = limits ?? self.limits
         let connection = try await connection()
         let id = ObjectIdentifier(connection)
         let start = ContinuousClock.now
@@ -247,14 +250,14 @@ public final class XPCEngine: Engine, @unchecked Sendable {
                 }
                 // Retired before the caller resumes, so its next request cannot reach the busy
                 // helper first (#30).
-                DispatchQueue.global().asyncAfter(deadline: .now() + timeout.timeInterval) { [weak self] in
-                    once.resume(.failure(.timedOut)) { self?.retire(id, requestStart: start, watchdog: watchdog) }
+                DispatchQueue.global().asyncAfter(deadline: .now() + limits.timeout.timeInterval) { [weak self] in
+                    once.resume(.failure(.timedOut)) { self?.retire(id, requestStart: start, watchdog: limits.watchdog) }
                 }
                 send(helper, finish)
             }
         } onCancel: { [weak self] in
             once.resume(.failure(.cancelled)) {
-                self?.retire(id, requestStart: start, watchdog: watchdog)
+                self?.retire(id, requestStart: start, watchdog: limits.watchdog)
                 if let search { self?.cancelSearch(search) }
             }
         }
