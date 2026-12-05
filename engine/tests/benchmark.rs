@@ -456,11 +456,13 @@ fn input_rgba(bytes: &[u8]) -> common::Rgba {
 
 /// The parity bar of the "Pure-Rust WebP encoder" setting (#185, from the #179 survey), lossy
 /// part: on the 5 photos at Balanced and Smallest, `convert` to WebP with the setting off
-/// (libwebp at method 2) and on (zenwebp). Total size no larger than libwebp's, and the
-/// conversion (decode, quality search, container) at most 1.5 times as long. Scores are
-/// rust-av's SSIMULACRA2 on the output decoded with image-webp. No time budget; one run each,
-/// the two encoders one after the other per fixture. At zenwebp method 1 it fails on size: the
-/// maintainer chose speed over the size bar (docs/benchmarks/2026-12-05-pure-rust-webp.md).
+/// (libwebp at method 2) and on (zenwebp). The conversion (decode, quality search, container)
+/// takes at most 1.5 times as long, and the total size is at most 1.5% larger at Balanced and
+/// 4.5% larger at Smallest. The survey bar was "no larger"; zenwebp at method 1 measured +0.9%
+/// and +3.7%, and on 2026-12-05 the maintainer accepted that size for the speed
+/// (docs/benchmarks/2026-12-05-pure-rust-webp.md). Scores are rust-av's SSIMULACRA2 on the
+/// output decoded with image-webp. No time budget; one run each, the two encoders one after the
+/// other per fixture.
 ///
 ///     cargo test --release -p scrunch-engine --test benchmark pure_rust_webp_lossy \
 ///       -- --ignored --nocapture
@@ -519,14 +521,18 @@ fn pure_rust_webp_lossy_benchmark() {
             size * 100.0,
             zen_time.as_millis(),
         );
-        if zen_size > lib_size || time > 1.5 {
+        let max_size = match quality {
+            Quality::Smallest => 0.045,
+            _ => 0.015,
+        };
+        if size > max_size || time > 1.5 {
             fails.push(format!(
                 "{quality:?}: size {:+.1}%, time {time:.2}x",
                 size * 100.0
             ));
         }
     }
-    assert!(fails.is_empty(), "misses the parity bar: {fails:?}");
+    assert!(fails.is_empty(), "misses the accepted bar: {fails:?}");
 }
 
 /// libwebp lossless at level 6 with exact colors, as the engine encodes it.

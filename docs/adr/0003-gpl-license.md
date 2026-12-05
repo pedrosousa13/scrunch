@@ -43,7 +43,10 @@ Maintainer decision (#185): **AGPL is allowed for now.** A later issue may revis
 - The source terms are the GPL's: each copy must come with its complete corresponding source, or
   with access to it. Scrunch does this through GPLv3 section 6(d): the DMG is downloaded from a
   GitHub release of the public repository, and the same release offers the source of its tag.
-  The AGPL parts add no new source duty for a distribution.
+  That source archive does not include the Rust crates that are statically linked into the app.
+  The complete corresponding source is the tagged repository plus the exact crate versions that
+  its `Cargo.lock` names, which crates.io serves. The AGPL parts add no new source duty for a
+  distribution.
 - The network-interaction requirement applies to users who interact with a modified version of
   the combined work over a network. Scrunch is a local Mac app with no server: nobody interacts
   with it remotely, so the requirement changes nothing today. It would matter if Scrunch code ran
