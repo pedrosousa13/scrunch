@@ -6,6 +6,8 @@
 //! No encoder here: this module only reads and writes the container. A child of
 //! [`crate::metadata`], so it reads JPEG structure the one way the rest of the engine does.
 
+use std::ops::Range;
+
 use super::{
     APPLE_GAIN_MAP_NAMESPACE, EXIF_TAG, HDRGM_NAMESPACE, Jpeg, MPF_TAG, MpfEntry, PHOTOSHOP_TAG,
     Piece, Segment, Tiff, contains, mpf_entries, walk_jpeg,
@@ -42,6 +44,8 @@ pub(crate) struct GainMapJpeg<'a> {
     /// The size and number of channels of the primary and of the gain map, for [`rebuild`]'s
     /// check.
     frames: [Frame; 2],
+    /// The primary's `Item:Length`, when it has a gain map item: the gain map's length.
+    item_length: Option<usize>,
 }
 
 /// An image's width, height and number of channels, from its frame header.
@@ -70,9 +74,9 @@ pub(crate) fn split(input: &[u8]) -> Option<GainMapJpeg<'_>> {
         return None;
     }
     let variant = variant(&primary, &image)?;
-    match gain_map_item(&primary)? {
-        Some((_, length)) if length != gain_map.len() => return None,
-        _ => {}
+    let item_length = gain_map_item(&primary)?.map(|item| item.length);
+    if item_length.is_some_and(|length| length != gain_map.len()) {
+        return None;
     }
     Some(GainMapJpeg {
         base,
@@ -81,6 +85,7 @@ pub(crate) fn split(input: &[u8]) -> Option<GainMapJpeg<'_>> {
         base_markers: markers(&primary),
         gain_map_markers: markers(&image),
         frames: [frame(&primary)?, frame(&image)?],
+        item_length,
     })
 }
 
@@ -88,13 +93,16 @@ pub(crate) fn split(input: &[u8]) -> Option<GainMapJpeg<'_>> {
 /// together: the primary's index gets the new sizes and offsets, and its `Item:Length` the
 /// gain map's new length. None when the parts cannot be read, the index cannot be rewritten, or
 /// the output does not split again into the same variant, with images of the same size and
-/// number of channels as `original`'s.
+/// number of channels as `original`'s, and with an `Item:Length`, the gain map's, when
+/// `original` has one.
 pub(crate) fn rebuild(base: &[u8], gain_map: &[u8], original: &GainMapJpeg<'_>) -> Option<Vec<u8>> {
     let mut output = with_item_length(base, gain_map.len())?;
     set_index(&mut output, gain_map.len())?;
     output.extend_from_slice(gain_map);
     let again = split(&output)?;
-    let same = again.variant == original.variant && again.frames == original.frames;
+    let same = again.variant == original.variant
+        && again.frames == original.frames
+        && again.item_length.is_some() == original.item_length.is_some();
     same.then_some(output)
 }
 
@@ -137,51 +145,99 @@ fn markers(jpeg: &Jpeg<'_>) -> Vec<(u8, Vec<u8>)> {
         .collect()
 }
 
+/// The namespace of the container directory's item attributes.
+const ITEM_NAMESPACE: &[u8] = b"http://ns.google.com/photos/1.0/container/item/";
+
 /// The container directory's gain map item in an XMP packet: where its `Item:Length` value is
-/// in the packet, and the value. The item is the element with `Item:Semantic="GainMap"`.
-/// Some(None) when there is no such item; None when it has no `Item:Length` attribute that
-/// can be read.
-fn item_length(xmp: &[u8]) -> Option<Option<(std::ops::Range<usize>, usize)>> {
-    const SEMANTIC: &[u8] = b"Item:Semantic=\"GainMap\"";
-    const LENGTH: &[u8] = b"Item:Length=\"";
-    let Some(at) = super::find(xmp, SEMANTIC) else {
-        return Some(None);
+/// in the packet, and the value. The item is the element with an `Item:Semantic` attribute of
+/// `GainMap`; XML allows white space around `=` and either quote around the value. Some(None)
+/// when there is no such item and the packet does not use the item namespace. None when the
+/// value cannot be found for sure: an `Item:Semantic` that is not an attribute, two gain map
+/// items, no `Item:Length` attribute of digits on the item, or the namespace with no item found,
+/// as when the attributes have another prefix.
+fn item_length(xmp: &[u8]) -> Option<Option<(Range<usize>, usize)>> {
+    const SEMANTIC: &[u8] = b"Item:Semantic";
+    const LENGTH: &[u8] = b"Item:Length";
+    let mut item = None;
+    let mut from = 0;
+    while let Some(at) = super::find(&xmp[from..], SEMANTIC).map(|i| from + i) {
+        from = at + SEMANTIC.len();
+        if xmp[..at].ends_with(b"/") {
+            continue; // An end tag: its start tag was read already.
+        }
+        let value = attribute_value(xmp, from)?;
+        if &xmp[value] == b"GainMap" {
+            if item.is_some() {
+                return None;
+            }
+            item = Some(at);
+        }
+    }
+    let Some(at) = item else {
+        return (!contains(xmp, ITEM_NAMESPACE)).then_some(None);
     };
     let start = xmp[..at].iter().rposition(|&b| b == b'<')?;
     let end = at + xmp[at..].iter().position(|&b| b == b'>')?;
-    let element = &xmp[start..end];
-    let value_at = start + super::find(element, LENGTH)? + LENGTH.len();
-    let digits = xmp[value_at..end]
-        .iter()
-        .take_while(|b| b.is_ascii_digit())
-        .count();
-    if digits == 0 || xmp.get(value_at + digits) != Some(&b'"') {
+    let name = start + super::find(&xmp[start..end], LENGTH)?;
+    let value = attribute_value(&xmp[..end], name + LENGTH.len())?;
+    let digits = &xmp[value.clone()];
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
         return None;
     }
-    let value = std::str::from_utf8(&xmp[value_at..value_at + digits])
-        .ok()?
-        .parse()
-        .ok()?;
-    Some(Some((value_at..value_at + digits, value)))
+    let length = std::str::from_utf8(digits).ok()?.parse().ok()?;
+    Some(Some((value, length)))
 }
 
-/// The gain map item of the primary's XMP packet ([`item_length`]): the segment's data, the
-/// range of the value in it, and the value. Some(None) when no packet has one; None when one
-/// cannot be read or more than one has one.
-#[allow(clippy::type_complexity)]
-fn gain_map_item<'a>(
-    primary: &Jpeg<'a>,
-) -> Option<Option<((&'a [u8], std::ops::Range<usize>), usize)>> {
+/// Where the value of the XML attribute whose name ends at `at` is in `text`: after white
+/// space, `=`, white space, and a single or double quote, up to the same quote. None when the
+/// name is not followed so, as when it names an element.
+fn attribute_value(text: &[u8], at: usize) -> Option<Range<usize>> {
+    let skip = |at: usize| {
+        at + text[at..]
+            .iter()
+            .take_while(|b| b.is_ascii_whitespace())
+            .count()
+    };
+    let at = skip(at);
+    if text.get(at) != Some(&b'=') {
+        return None;
+    }
+    let at = skip(at + 1);
+    let quote = *text.get(at).filter(|&&q| q == b'"' || q == b'\'')?;
+    let len = text[at + 1..].iter().position(|&b| b == quote)?;
+    Some(at + 1..at + 1 + len)
+}
+
+/// The gain map item of the primary's XMP ([`item_length`]).
+struct GainMapItem<'a> {
+    /// The data of the XMP segment it is in.
+    segment: &'a [u8],
+    /// Where the `Item:Length` value is in `segment`.
+    value: Range<usize>,
+    /// The value.
+    length: usize,
+}
+
+/// The gain map item of the primary's XMP packet. Some(None) when no packet has one; None when
+/// one cannot be read, more than one has one, or the primary has extended XMP, where the item
+/// could be and could not be rewritten in place.
+fn gain_map_item<'a>(primary: &Jpeg<'a>) -> Option<Option<GainMapItem<'a>>> {
     let mut found = None;
     for (marker, data) in primary.segments() {
-        if !matches!(Segment::of(marker, data), Segment::Xmp) {
-            continue;
+        match Segment::of(marker, data) {
+            Segment::XmpPart => return None,
+            Segment::Xmp => {}
+            _ => continue,
         }
-        if let Some((range, value)) = item_length(data)? {
+        if let Some((value, length)) = item_length(data)? {
             if found.is_some() {
                 return None;
             }
-            found = Some(((data, range), value));
+            found = Some(GainMapItem {
+                segment: data,
+                value,
+                length,
+            });
         }
     }
     Some(found)
@@ -190,7 +246,7 @@ fn gain_map_item<'a>(
 /// `base` with its gain map item's `Item:Length` set to `length`, when it has one.
 fn with_item_length(base: &[u8], length: usize) -> Option<Vec<u8>> {
     let jpeg = walk_jpeg(base).filter(|jpeg| jpeg.trailer.is_empty())?;
-    let Some(((item, range), _)) = gain_map_item(&jpeg)? else {
+    let Some(item) = gain_map_item(&jpeg)? else {
         return Some(base.to_vec());
     };
     let mut output = Vec::with_capacity(base.len() + 8);
@@ -199,8 +255,9 @@ fn with_item_length(base: &[u8], length: usize) -> Option<Vec<u8>> {
             Piece::Raw(raw) => output.extend_from_slice(raw),
             Piece::Segment { marker, data } => {
                 let patched;
-                let data = if std::ptr::eq(data, item) {
+                let data = if std::ptr::eq(data, item.segment) {
                     let digits = length.to_string();
+                    let range = &item.value;
                     patched =
                         [&data[..range.start], digits.as_bytes(), &data[range.end..]].concat();
                     &patched[..]
@@ -423,6 +480,99 @@ mod tests {
         assert!(split(&common::preview_jpeg(&primary, &preview)).is_none());
     }
 
+    /// An Ultra HDR file whose container XMP is `container_xmp(length)` with `edit` applied to
+    /// its text: another way to write the same attributes.
+    fn ultra_hdr_with(gain_map: &[u8], edit: impl Fn(String) -> String) -> Vec<u8> {
+        let primary = jpeg(32, 32, false, &[]);
+        let xmp = container_xmp(gain_map.len());
+        let text = edit(String::from_utf8(xmp[XMP_TAG.len()..].to_vec()).unwrap());
+        let xmp = common::jpeg_segment(0xE1, &[XMP_TAG, text.as_bytes()].concat());
+        common::with_mpf(&primary, &[xmp], &[gain_map])
+    }
+
+    /// XMP allows single quotes around a value and white space around `=`: the gain map's
+    /// `Item:Length` is found and rewritten in either form.
+    #[test]
+    fn item_length_in_single_quotes_or_with_spaces_is_rewritten() {
+        let small = ultra_hdr_gain_map(8, 8);
+        let large = jpeg(
+            8,
+            8,
+            true,
+            &[(0xE1, gain_map_hdrgm_xmp()), (0xFE, vec![b'x'; 20_000])],
+        );
+        let length = |n: usize| format!("Item:Length=\"{n}\"");
+        let single_quotes = |s: &str| s.replace('"', "'");
+        let spaces = |s: &str| s.replace("=\"", " =\n\t\"");
+        for (form, write) in [
+            ("single quotes", &single_quotes as &dyn Fn(&str) -> String),
+            ("spaces", &spaces),
+        ] {
+            let input = ultra_hdr_with(&small, |text| {
+                let semantic = "Item:Semantic=\"GainMap\"";
+                text.replace(semantic, &write(semantic))
+                    .replace(&length(small.len()), &write(&length(small.len())))
+            });
+            let split = split(&input).unwrap_or_else(|| panic!("{form}: does not split"));
+
+            let output = rebuild(split.base, &large, &split).unwrap();
+
+            let base = &output[..output.len() - large.len()];
+            assert!(
+                common::contains(base, write(&length(large.len())).as_bytes()),
+                "{form}: the new length is not written"
+            );
+            assert!(
+                !common::contains(base, write(&length(small.len())).as_bytes()),
+                "{form}"
+            );
+        }
+    }
+
+    /// An `Item:Length` that cannot be found for sure is not left stale in a smaller file: the
+    /// file does not split, so the caller blanks it in place. The container directory in
+    /// extended XMP, the gain map item's attributes written as elements, two gain map items.
+    #[test]
+    fn a_directory_whose_item_length_cannot_be_found_for_sure_does_not_split() {
+        let gain_map = ultra_hdr_gain_map(16, 16);
+        let primary = jpeg(32, 32, false, &[]);
+        let main = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmpNote="http://ns.adobe.com/xmp/note/" xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0" xmpNote:HasExtendedXMP="0123456789ABCDEF0123456789ABCDEF"/></rdf:RDF></x:xmpmeta>"#;
+        let directory = &container_xmp(gain_map.len())[XMP_TAG.len()..];
+        let total = u32::try_from(directory.len()).unwrap().to_be_bytes();
+        let part = [
+            b"http://ns.adobe.com/xmp/extension/\0".as_slice(),
+            b"0123456789ABCDEF0123456789ABCDEF",
+            &total,
+            &[0; 4],
+            directory,
+        ]
+        .concat();
+        let extended = common::with_mpf(
+            &primary,
+            &[
+                common::jpeg_segment(0xE1, &[XMP_TAG, main].concat()),
+                common::jpeg_segment(0xE1, &part),
+            ],
+            &[&gain_map],
+        );
+        let elements = ultra_hdr_with(&gain_map, |text| {
+            text.replace(
+                "Item:Semantic=\"GainMap\"",
+                "><Item:Semantic>GainMap</Item:Semantic></Container:Item",
+            )
+        });
+        let two = ultra_hdr_with(&gain_map, |text| {
+            text.replace(
+                "Item:Semantic=\"Primary\"",
+                "Item:Semantic='GainMap' Item:Length='1'",
+            )
+        });
+
+        assert!(split(&extended).is_none(), "extended XMP");
+        assert!(split(&elements).is_none(), "elements");
+        assert!(split(&two).is_none(), "two gain map items");
+    }
+
     /// A primary that no longer has its index, or whose index lists only itself, cannot be
     /// rebuilt.
     #[test]
@@ -439,6 +589,19 @@ mod tests {
 
         assert!(rebuild(&no_index, &gain_map, &split).is_none());
         assert!(rebuild(&one_image, &gain_map, &split).is_none());
+    }
+
+    /// A primary that lost its gain map item is not rebuilt: the output must have an
+    /// `Item:Length` when the input had one.
+    #[test]
+    fn a_primary_without_its_gain_map_item_is_not_rebuilt() {
+        let gain_map = ultra_hdr_gain_map(16, 16);
+        let input = ultra_hdr(&gain_map);
+        let split = split(&input).unwrap();
+        let no_item = common::with_mpf(&jpeg(32, 32, false, &[]), &[], &[&gain_map]);
+        let base = &no_item[..no_item.len() - gain_map.len()];
+
+        assert!(rebuild(base, &gain_map, &split).is_none());
     }
 
     /// The rebuilt file must split again into images of the same size and channels.
