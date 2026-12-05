@@ -20,7 +20,7 @@ final class InProcessHelper: NSObject, NSXPCListenerDelegate, @unchecked Sendabl
     /// An in-process helper never exits, so by default do not wait for it after a timeout.
     func engine(timeout: Duration = XPCEngine.defaultTimeout, helperWatchdog: Duration = .zero) -> XPCEngine {
         // The engine keeps the helper alive: the listener holds its delegate weakly.
-        XPCEngine(timeout: timeout, helperWatchdog: helperWatchdog) {
+        XPCEngine(timeout: timeout, helperWatchdog: helperWatchdog, searchWatchdog: helperWatchdog) {
             NSXPCConnection(listenerEndpoint: self.listener.endpoint)
         }
     }
@@ -181,6 +181,17 @@ extension XPCEngineTests {
             try await engine.decode(Data("not an image".utf8))
         }
         await #expect(throws: EngineFailure.self) { try await engine.optimize(Data("x".utf8), quality: .balanced, metadata: MetadataPolicy()) }
+    }
+
+    /// The final tier's search has no budget (#172): it reaches the engine with no time limit.
+    @Test func aSearchWithNoBudgetReachesTheEngineWithNoTimeLimit() async throws {
+        let held = DecoderServiceTests.HeldEngine()
+        let engine = InProcessHelper(DecoderServiceTests.service(over: held)).engine()
+        let image = DecoderServiceTests.image("no budget")
+
+        _ = try await engine.optimize(image, quality: .smallest, metadata: MetadataPolicy(), budget: nil)
+
+        #expect(held.budget(of: image) == .some(nil))
     }
 
     @Test func theBudgetReachesTheEngine() async throws {
@@ -384,6 +395,20 @@ extension XPCEngineTests {
 /// them only in its Timing step.
 @Suite struct XPCEngineTimingTests {
     /// The next request must finish within the same 200 ms timeout.
+    /// A search with no budget (#172) outlasts the request timeout: only its hang guard ends it.
+    @Test func aSearchWithNoBudgetIsNotEndedByTheRequestTimeout() async throws {
+        let held = DecoderServiceTests.HeldEngine()
+        let engine = InProcessHelper(DecoderServiceTests.service(over: held)).engine(timeout: .milliseconds(100))
+        let image = DecoderServiceTests.image("long search")
+        held.hold(image)
+        let search = Task { try await engine.optimize(image, quality: .smallest, metadata: MetadataPolicy(), budget: nil) }
+        try #require(try await held.untilEntered(image))
+        try await Task.sleep(for: .milliseconds(400))
+
+        held.release(image)
+        #expect(try await search.value == .unchanged(.alreadyOptimal))
+    }
+
     @Test func aRequestTheHelperDoesNotAnswerTimesOutWithinTwoSecondsAndTheNextOneWorks() async throws {
         #expect(try await XPCEngineTests.timeOutARequest() < .seconds(2))
     }

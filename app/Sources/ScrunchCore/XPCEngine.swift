@@ -15,9 +15,10 @@ import ScrunchDecoderProtocol
 /// macOS gives XPC services no reliable hard memory limit. Instead the engine rejects images
 /// over `MAX_PIXELS` or `MAX_DIMENSION` before it allocates their pixels, every request here
 /// fails after `timeout`, and the helper exits when a request runs past
-/// `DecoderHelper.watchdogTimeout`. XPC runs one helper process per app, so after a timeout or a
-/// cancellation the next request waits until that helper has answered everything sent to it,
-/// or has exited and a fresh one starts. A cancelled `optimize` also asks the helper to end its
+/// `DecoderHelper.watchdogTimeout`. A search with no budget (#172) gets hang guards instead:
+/// `searchTimeout` and `DecoderHelper.searchWatchdogTimeout`. XPC runs one helper process per
+/// app, so after a timeout or a cancellation the next request waits until that helper has
+/// answered everything sent to it, or has exited and a fresh one starts. A cancelled `optimize` also asks the helper to end its
 /// search, which the helper answers at once, so that wait is short (#28, #42). The search's last
 /// step may run on in the helper after that answer; the helper keeps it from delaying the next
 /// first tier, and holds the next `optimize` until it ends. launchd relaunches a service no
@@ -28,6 +29,8 @@ public final class XPCEngine: Engine, @unchecked Sendable {
 
     private let timeout: Duration
     private let helperWatchdog: Duration
+    private let searchTimeout: Duration
+    private let searchWatchdog: Duration
     private let makeConnection: @Sendable () -> NSXPCConnection
     private let lock = NSLock()
     private var current: NSXPCConnection?
@@ -62,18 +65,24 @@ public final class XPCEngine: Engine, @unchecked Sendable {
 
     /// - Parameters:
     ///   - helperWatchdog: how long a request may run before the helper exits.
+    ///   - searchTimeout, searchWatchdog: `timeout` and `helperWatchdog` for an `optimize`
+    ///     with no budget (#172): hang guards, far past the longest valid search.
     ///   - idleTimeout: how long the engine sends no request before it asks the helper to exit.
     ///   - idleClock: times `idleTimeout`. Tests pass a clock they move themselves.
     ///   - makeConnection: opens a new, not yet resumed, connection to a helper.
     public init(
         timeout: Duration = defaultTimeout,
         helperWatchdog: Duration = DecoderHelper.watchdogTimeout,
+        searchTimeout: Duration = DecoderHelper.searchTimeout,
+        searchWatchdog: Duration = DecoderHelper.searchWatchdogTimeout,
         idleTimeout: Duration = DecoderHelper.idleTimeout,
         idleClock: any Clock<Duration> = ContinuousClock(),
         makeConnection: @escaping @Sendable () -> NSXPCConnection
     ) {
         self.timeout = timeout
         self.helperWatchdog = helperWatchdog
+        self.searchTimeout = searchTimeout
+        self.searchWatchdog = searchWatchdog
         self.idleTimeout = idleTimeout
         self.idleClock = idleClock
         self.makeConnection = makeConnection
@@ -88,9 +97,11 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     public func optimize(
         _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?
     ) async throws(EngineFailure) -> OptimizeOutcome {
-        let milliseconds = Int((budget ?? DecoderHelper.optimizerBudget) / .milliseconds(1))
+        let milliseconds = budget.map { Int($0 / .milliseconds(1)) } ?? DecoderHelper.noBudget
         let id = UUID()
-        return try await call(endsSearchWhenCancelled: id) { helper, finish in
+        // A search with no budget runs to its end (#172): only the search's hang guard ends it.
+        let limits = budget == nil ? (searchTimeout, searchWatchdog) : (timeout, helperWatchdog)
+        return try await call(endsSearchWhenCancelled: id, timeout: limits.0, watchdog: limits.1) { helper, finish in
             helper.optimize(
                 image, id: id, quality: quality.rawValue, budgetMilliseconds: milliseconds,
                 removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther
@@ -203,13 +214,17 @@ public final class XPCEngine: Engine, @unchecked Sendable {
 
     /// Sends one request and waits for its reply, a connection error, the timeout or the
     /// cancellation of the calling task, whichever comes first.
-    /// - Parameter endsSearchWhenCancelled: the ID of the `optimize` request sent; on
-    ///   cancellation, also ask the helper to end that search, so it answers at once rather
-    ///   than when the budget runs out (#28, #42).
+    /// - Parameters:
+    ///   - endsSearchWhenCancelled: the ID of the `optimize` request sent; on cancellation, also
+    ///     ask the helper to end that search, so it answers at once rather than when the search
+    ///     ends (#28, #42).
+    ///   - timeout, watchdog: the request's timeout and the helper's watchdog for it;
+    ///     `timeout` and `helperWatchdog` unless given.
     private func call<T: Sendable>(
-        endsSearchWhenCancelled search: UUID? = nil,
+        endsSearchWhenCancelled search: UUID? = nil, timeout: Duration? = nil, watchdog: Duration? = nil,
         _ send: (DecoderXPC, @escaping Finish<T>) -> Void
     ) async throws(EngineFailure) -> T {
+        let (timeout, watchdog) = (timeout ?? self.timeout, watchdog ?? helperWatchdog)
         let connection = try await connection()
         let id = ObjectIdentifier(connection)
         let start = ContinuousClock.now
@@ -233,13 +248,13 @@ public final class XPCEngine: Engine, @unchecked Sendable {
                 // Retired before the caller resumes, so its next request cannot reach the busy
                 // helper first (#30).
                 DispatchQueue.global().asyncAfter(deadline: .now() + timeout.timeInterval) { [weak self] in
-                    once.resume(.failure(.timedOut)) { self?.retire(id, requestStart: start) }
+                    once.resume(.failure(.timedOut)) { self?.retire(id, requestStart: start, watchdog: watchdog) }
                 }
                 send(helper, finish)
             }
         } onCancel: { [weak self] in
             once.resume(.failure(.cancelled)) {
-                self?.retire(id, requestStart: start)
+                self?.retire(id, requestStart: start, watchdog: watchdog)
                 if let search { self?.cancelSearch(search) }
             }
         }
@@ -313,12 +328,12 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     /// When the helper answers every request on the connection first, the next request goes
     /// ahead, as it no longer queues behind them. A cancelled `optimize` is answered before its
     /// last step ends; the helper keeps that step from delaying what comes next (#42).
-    private func retire(_ id: ObjectIdentifier, requestStart: ContinuousClock.Instant) {
+    private func retire(_ id: ObjectIdentifier, requestStart: ContinuousClock.Instant, watchdog: Duration) {
         let replaced: Stuck? = lock.withLock {
             guard let current, ObjectIdentifier(current) == id, unanswered[id] != nil else { return nil }
             self.current = nil
             defer {
-                stuck = Stuck(connection: current, idle: Signal(), watchdogDeadline: requestStart + helperWatchdog + .seconds(1))
+                stuck = Stuck(connection: current, idle: Signal(), watchdogDeadline: requestStart + watchdog + .seconds(1))
             }
             return stuck
         }
