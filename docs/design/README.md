@@ -187,6 +187,23 @@ When the menu bar icon is hidden (#23), the capsule shows at the top-right of th
 menu bar, just below the menu bar, where the icon would be. The "Show result capsule" setting still
 turns off the capsules for shrink results.
 
+### Drop zone (#104)
+
+While the user drags files anywhere on screen, a small glass target shows near the pointer, a
+short distance below and to the right, so it does not cover the drop point. It stays where it
+showed. A drop on it does what a drop on the menu bar icon does (#103). It goes away when the drag
+ends, dropped on it or not. A drag with no files (text, a window, a selection) shows nothing.
+
+- Native glass (`.glassEffect`), corner radius 20, 132 × 96: the Scrunch glyph in the accent
+  color and one label, "Drop to shrink". No buttons.
+- With "Show drop zone while dragging files" off, nothing shows until the user presses Option
+  during a file drag; then it shows at the pointer. With the setting on, Option moves it to the
+  pointer.
+- It works with the menu bar icon hidden (#23).
+- No permission prompt: a global mouse-drag monitor and the drag pasteboard's change count find a
+  drag, and Option is read from the current modifier flags. No key-event monitor. Nothing polls
+  while no mouse button is down.
+
 ### Compare
 
 A window with the original and the optimized image in one frame and a divider at 50%. Tags in the
@@ -225,7 +242,9 @@ A window that lists past results, newest first. Open it from the menu ("History�
 A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped rows. Six panes in this order: General, Quality, Formats, Apps, Advanced, About. Presets come first; every other behavior is a setting in Advanced ([ADR-0002](../adr/0002-performance-and-configurability.md), #17).
 
 - **General.** Launch at login (on). Automatic mode (on). Optimize Clipboard hotkey recorder (⌃⇧C)
-  with Restore Default. Shrink copied image files (on). Show result capsule (on), for shrink
+  with Restore Default. Shrink copied image files (on). Show drop zone while dragging files (on,
+  #104): "Drop files on it to shrink them. Press Option while dragging to show it at the
+  pointer." Show result capsule (on), for shrink
   results only: "Shows the result of each shrink. Restore Original always says what it did." Show
   in menu bar (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset. Quit
   Scrunch, last, so a user whose menu bar panel does not open can still quit (#77).
@@ -317,7 +336,9 @@ The approved mockups came before these changes. Build from this note, not from t
 - **Menu bar glyph.** The pinched-rectangle outline from `icon/menubar-glyph.svg`. It is a template image (`isTemplate = true`, or "Render As: Template Image" in the asset catalog). macOS colors it. Do not add color.
 - An 18 pt canvas. The SVG draws the pane on a 36-unit grid with a 2.8-unit stroke (1.4 pt at 18 pt). The app scales the pane to 14 pt across, stroke included, the optical size of the system menu bar symbols. It redraws the glyph for each backing scale and snaps the stroke and the straight edges to whole pixels: 1 px at 1x, 3 px at 2x. A 1.4 pt stroke falls between pixels and blurs at 1x; 2 px at 1x is too heavy and closes the pinch.
 - States: normal; highlighted while the menu is open (system draws this); dimmed when automatic mode
-  is paused; working, which fills from the bottom, during a run (#64, #72). `MenuBarExtra` gives
+  is paused; working, which fills from the bottom, during a run (#64, #72); full while a file
+  drag is over the icon (#104), with the default animation, or at once with Reduce Motion. A drag
+  with no files leaves it as it is. `MenuBarExtra` gives
   no status bar button, so `appearsDisabled` is not available: the glyph is drawn at 50% opacity,
   or 70% with Increase Contrast, and redrawn when that setting changes. The fill is drawn into the
   image, clipped to the pane's outline, in whole pixel rows inside the stroke. It is a state the
