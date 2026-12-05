@@ -50,8 +50,8 @@ _Avoid_: Wide-range image
 ### Files
 
 **User file**:
-A file of the user's that Scrunch writes a shrunk image over, in place: from a drop, a watched
-folder or an output folder. A file copied to the clipboard is not a user file: Scrunch never
+A file of the user's that Scrunch writes a shrunk image over, in place: from a drop or a watched
+folder, with "Save shrunk files" in place. A file copied to the clipboard is not a user file: Scrunch never
 writes over it.
 _Avoid_: Source file, input file
 
@@ -61,3 +61,9 @@ file, with a bookmark to the file and its size and modification date as Scrunch 
 writes the original back into the file only while the file is unchanged; otherwise it puts the
 original on the clipboard as a new file. A backup goes with its History entry.
 _Avoid_: Undo copy, snapshot
+
+**Output folder**:
+The folder the user chooses in Settings > General > Save shrunk files (#109). A shrunk file is
+written there as a new file under its original's name, with " 2", " 3" and so on when the name is
+taken; the original is not touched, so it needs no **Backup**. Restore deletes the new file.
+_Avoid_: Destination folder, export folder

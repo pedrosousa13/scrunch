@@ -230,6 +230,8 @@ capsule"). That setting does not cover Restored (#87).
   since Scrunch wrote it, "File changed since: original on the clipboard", or, when the backup is
   gone, "Backup is gone: original on the clipboard". When writing the file fails, a warning
   symbol and "Could not restore the file: original on the clipboard".
+  For a shrunk file Scrunch wrote in the output folder (#109), Restore deletes that file, while it
+  is unchanged, and says "Original restored": the original was never changed.
 - **HDR lost.** The same form as Skipped, with a warning symbol: "HDR image: metadata removed, HDR
   lost", then Undo. Removing the metadata also removed what makes the image HDR (#10). Undo is the
   same action as in Shrunk: the original, with its HDR, goes back on the clipboard (#13). The
@@ -283,7 +285,11 @@ A window that lists past results, newest first. Open it from the menu ("History�
 A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped rows. Six panes in this order: General, Quality, Formats, Apps, Advanced, About. Presets come first; every other behavior is a setting in Advanced ([ADR-0002](../adr/0002-performance-and-configurability.md), #17).
 
 - **General.** Launch at login (on). Automatic mode (on). Optimize Clipboard hotkey recorder (⌃⇧C)
-  with Restore Default. Shrink copied image files (on). Show result capsule (on), for shrink
+  with Restore Default. Shrink copied image files (on). Save shrunk files (#109): "In place
+  (original backed up)" (default) or "In a folder you choose…", which opens a folder picker; the
+  folder's name shows below the choice with "Change…". When the folder cannot be found, a warning
+  row "Output folder not found" says files are skipped, and the button reads "Choose…"; a drop
+  then shows "Skipped: output folder not found". Show result capsule (on), for shrink
   results only: "Shows the result of each shrink. Restore Original always says what it did." Show
   in menu bar (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset. Quit
   Scrunch, last, so a user whose menu bar panel does not open can still quit (#77).

@@ -83,11 +83,26 @@ private struct WindowReader: NSViewRepresentable {
     }
 }
 
-/// Settings > General: launch at login (#68), automatic mode (#77), the hotkey, the result
-/// capsule, the menu bar and Dock icons (#23), clipboard access (#22), the totals and Quit (#77),
+/// Settings > General: launch at login (#68), automatic mode (#77), the hotkey, where shrunk
+/// files go (#109), the result capsule, the menu bar and Dock icons (#23), clipboard access (#22), the totals and Quit (#77),
 /// for now.
 struct GeneralPane: View {
     @Bindable var model: AppModel
+
+    /// The two Save shrunk files choices (#109). Picking the folder opens the folder picker;
+    /// Cancel there keeps the current choice.
+    private enum SaveChoice { case inPlace, folder }
+
+    private var saveChoice: Binding<SaveChoice> {
+        Binding {
+            model.destination == .inPlace ? .inPlace : .folder
+        } set: { choice in
+            switch choice {
+            case .inPlace: model.destination = .inPlace
+            case .folder: model.chooseOutputFolder()
+            }
+        }
+    }
 
     var body: some View {
         Form {
@@ -115,6 +130,28 @@ struct GeneralPane: View {
                 Toggle(isOn: $model.shrinkCopiedFiles) {
                     Text("Shrink copied image files")
                     Text("A copied PNG or JPEG file is shrunk into a new copy. The original file stays as it is.")
+                }
+                Picker(selection: saveChoice) {
+                    Text("In place (original backed up)").tag(SaveChoice.inPlace)
+                    Text("In a folder you choose…").tag(SaveChoice.folder)
+                } label: {
+                    Text("Save shrunk files")
+                }
+                if model.outputFolderMissing {
+                    WarningRow(
+                        title: "Output folder not found",
+                        detail: "Shrunk files are skipped. Choose the folder again, or save in place."
+                    )
+                }
+                if model.destination != .inPlace {
+                    LabeledContent("Folder") {
+                        HStack {
+                            if let name = model.outputFolderName {
+                                Label(name, systemImage: "folder")
+                            }
+                            Button(model.outputFolderMissing ? "Choose…" : "Change…") { model.chooseOutputFolder() }
+                        }
+                    }
                 }
                 Toggle(isOn: $model.showResultCapsule) {
                     Text("Show result capsule")
@@ -160,6 +197,7 @@ struct GeneralPane: View {
         .formStyle(.grouped)
         .navigationTitle("General")
         .onAppear {
+            model.refreshOutputFolder()
             model.refreshPasteAccess()
             model.hotkey.dismissRefusal()
             model.launchAtLogin.refresh()

@@ -177,6 +177,19 @@ final class AppModel {
     var shrinkCopiedFiles: Bool {
         didSet { settings.shrinkCopiedFiles = shrinkCopiedFiles }
     }
+    /// Settings > General: Save shrunk files (#109): in place, or in a folder the user chose.
+    /// Applies from the next drop.
+    var destination: ShrunkFileDestination {
+        didSet {
+            settings.destination = destination
+            refreshOutputFolder()
+        }
+    }
+    /// The chosen output folder's name; nil when files are saved in place, or when the folder's
+    /// bookmark no longer resolves.
+    private(set) var outputFolderName: String?
+    /// A folder is chosen but cannot be found: drops are skipped, and Settings warns.
+    var outputFolderMissing: Bool { destination != .inPlace && outputFolderName == nil }
     /// Onboarding's "Open Scrunch at login": checked unless the user unchecks it. Applies when the
     /// onboarding window closes, by any route.
     var onboardingOpensAtLogin = Onboarding.defaultOpenAtLogin
@@ -298,6 +311,7 @@ final class AppModel {
         appRules = settings.appRules
         showResultCapsule = settings.showResultCapsule
         shrinkCopiedFiles = settings.shrinkCopiedFiles
+        destination = settings.destination
         // Copies left from an earlier run.
         copies.removeAll()
         // One login item, for onboarding and Settings.
@@ -565,6 +579,40 @@ final class AppModel {
         }
     }
 
+    /// Settings > General > "In a folder you choose…" (#109): a folder picker with read-write
+    /// access; the folder is kept as an app-scoped bookmark. Cancel keeps the current choice.
+    func chooseOutputFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose"
+        panel.message = "Shrunk files are saved in this folder. The originals stay as they are."
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url,
+              let bookmark = try? SecurityScopedFileAccess().bookmark(for: url) else { return }
+        destination = .folder(bookmark: bookmark)
+    }
+
+    /// Reads the output folder's name again from its bookmark: when Settings opens, after a
+    /// choice, and after a drop found the folder gone.
+    func refreshOutputFolder() {
+        guard case let .folder(bookmark) = destination else {
+            outputFolderName = nil
+            return
+        }
+        let access = SecurityScopedFileAccess()
+        outputFolderName = access.resolve(bookmark).flatMap { url in
+            access.withAccess(to: url) {
+                var isFolder: ObjCBool = false
+                let path = url.path(percentEncoded: false)
+                guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue else { return nil }
+                return FileManager.default.displayName(atPath: path)
+            }
+        }
+    }
+
     /// Makes the menu bar icon accept file drags (#103).
     func acceptDrops() {
         statusItemDrop.attach()
@@ -576,12 +624,14 @@ final class AppModel {
     private func shrinkDroppedFiles(_ urls: [URL]) {
         runStarted()
         let run = dropShrinker.enqueue(
-            urls, quality: quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages
+            urls, quality: quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
+            destination: destination
         )
         Task { [weak self] in
             let result = await run.value
             guard let self else { return }
             finish(result.outcome, userFileRuns: result.userFileRuns)
+            if result.outcome == .skipped(.outputFolderNotFound) { refreshOutputFolder() }
             runEnded()
         }
     }

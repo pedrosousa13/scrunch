@@ -46,9 +46,10 @@ public struct SecurityScopedFileAccess: BackupFileAccess {
     }
 }
 
-/// The backups of user files Scrunch writes over (#105): before a drop, a watched folder or an
-/// output folder (#103, #108, #109) writes a shrunk file in place, the file's original bytes and
-/// a bookmark to it are saved here, so Restore can put the original back in that file. Each
+/// The backups of user files Scrunch writes over (#105): before a drop or a watched folder (#103,
+/// #108) writes a shrunk file in place, the file's original bytes and a bookmark to it are saved
+/// here, so Restore can put the original back in that file. A new file in the output folder
+/// (#109) gets a record here too, with no original, so Restore can delete it (`recordCopy`). Each
 /// backup has a folder of its own, mode 0700, named by its id; nothing is written outside
 /// `directory`. The bookmark is never decoded except to restore.
 ///
@@ -95,7 +96,7 @@ public final class BackupStore: Sendable {
     }
 
     /// Backs `file` up, then runs `write`, then records the file as Scrunch left it: what
-    /// #103, #108 and #109 call to write over a user file. `write` gets `file` and runs only once
+    /// #103 and #108 call to write over a user file. `write` gets `file` and runs only once
     /// the backup is on disk; it must write over the file in place, keeping the file (same
     /// inode). A file replaced by a new one, as an atomic write does, is a different file: its
     /// bookmark goes stale, and Restore treats it as gone (`RestoreResult.fileGone`).

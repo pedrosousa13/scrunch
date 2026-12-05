@@ -5,6 +5,14 @@ import SwiftUI
 struct WarningRow: View {
     let notice: PasteAccessNotice
 
+    init(notice: PasteAccessNotice) {
+        self.notice = notice
+    }
+
+    init(title: String, detail: String) {
+        notice = PasteAccessNotice(title: title, detail: detail)
+    }
+
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
