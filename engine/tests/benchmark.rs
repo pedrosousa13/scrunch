@@ -146,6 +146,7 @@ fn fixture_set_benchmark() {
                     metadata: Default::default(),
                     shrink_hdr: true,
                     pure_rust_png: false,
+                    own_png_quantizer: false,
                 },
             )
             .unwrap();
@@ -187,6 +188,7 @@ fn screenshot_calibration() {
                         metadata: Default::default(),
                         shrink_hdr: true,
                         pure_rust_png: false,
+                        own_png_quantizer: false,
                     },
                 )
                 .unwrap()
@@ -237,6 +239,7 @@ fn screenshot_calibration() {
                         metadata: Default::default(),
                         shrink_hdr: true,
                         pure_rust_png: false,
+                        own_png_quantizer: false,
                     },
                 )
                 .unwrap()
@@ -294,6 +297,7 @@ fn lossy_png_search() {
                         metadata: Default::default(),
                         shrink_hdr: true,
                         pure_rust_png: false,
+                        own_png_quantizer: false,
                     },
                 )
                 .unwrap();
@@ -354,6 +358,7 @@ fn webp_avif_benchmark() {
                 metadata: Default::default(),
                 shrink_hdr: true,
                 pure_rust_png: false,
+                own_png_quantizer: false,
             };
             let content = optimize(input.clone(), options.clone())
                 .unwrap()
@@ -409,6 +414,7 @@ fn hdr_photo_12mp() -> Vec<u8> {
         metadata: Default::default(),
         shrink_hdr: true,
         pure_rust_png: false,
+        own_png_quantizer: false,
     };
     let gain_map = convert(png, ImageFormat::Jpeg, options).unwrap();
     common::ultra_hdr(&photo, &common::camera_jpeg_segments(), &gain_map)
@@ -445,6 +451,7 @@ fn hdr_jpeg_final_tier_benchmark() {
             metadata: Default::default(),
             shrink_hdr: true,
             pure_rust_png: false,
+            own_png_quantizer: false,
         };
         let median = |name: &str, input: &[u8]| {
             let mut runs: Vec<_> = (0..3)

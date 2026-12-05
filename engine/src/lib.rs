@@ -125,6 +125,12 @@ pub struct OptimizeOptions {
     /// Advanced setting of that name, off by default. [`optimize_fast`] takes it as an argument.
     /// No default in the bindings, so every Swift caller passes the setting.
     pub pure_rust_png: bool,
+    /// Lossy PNG palettes come from the engine's own quantizer (#184) instead of libimagequant.
+    /// quantette still runs on opaque images, as with libimagequant. Off by default: a later
+    /// change turns it on and removes libimagequant
+    /// (docs/benchmarks/2026-12-05-own-quantizer.md). The Advanced setting "Own PNG quantizer".
+    /// No default in the bindings, so every Swift caller passes the setting.
+    pub own_png_quantizer: bool,
 }
 
 impl Default for OptimizeOptions {
@@ -135,6 +141,7 @@ impl Default for OptimizeOptions {
             metadata: MetadataPolicy::default(),
             shrink_hdr: true,
             pure_rust_png: false,
+            own_png_quantizer: false,
         }
     }
 }
@@ -461,6 +468,7 @@ pub fn optimize_cancellable(
             source,
             target.filter(|_| !hdr),
             options.pure_rust_png,
+            options.own_png_quantizer,
             &deadline,
         )?,
         _ => jpeg::optimize(source, target, &deadline)?,

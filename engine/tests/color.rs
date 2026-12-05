@@ -25,6 +25,7 @@ fn options(quality: Quality) -> OptimizeOptions {
         metadata: MetadataPolicy::default(),
         shrink_hdr: true,
         pure_rust_png: false,
+        own_png_quantizer: false,
     }
 }
 

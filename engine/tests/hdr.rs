@@ -18,6 +18,7 @@ fn options(quality: Quality, metadata: MetadataPolicy) -> OptimizeOptions {
         metadata,
         shrink_hdr: true,
         pure_rust_png: false,
+        own_png_quantizer: false,
     }
 }
 
@@ -319,6 +320,7 @@ fn with_hdr_shrinking_off_the_final_tier_blanks_in_place() {
     let options = OptimizeOptions {
         shrink_hdr: false,
         pure_rust_png: false,
+        own_png_quantizer: false,
         ..options(Quality::Balanced, MetadataPolicy::default())
     };
 
@@ -370,6 +372,7 @@ fn with_hdr_shrinking_off_a_cancelled_search_blanks_in_place() {
     let options = OptimizeOptions {
         shrink_hdr: false,
         pure_rust_png: false,
+        own_png_quantizer: false,
         ..options(Quality::Balanced, MetadataPolicy::default())
     };
 
