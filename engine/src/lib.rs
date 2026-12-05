@@ -463,10 +463,10 @@ fn input_format(input: &[u8]) -> Result<ImageFormat, EngineError> {
 }
 
 /// An HDR JPEG stays as it is ([`UnchangedReason::Hdr`]): the fast tier, and the final tier when
-/// [`hdr::shrink`] finds nothing smaller or HDR shrinking is off. The metadata the policy removes is blanked where it
-/// is ([`metadata::blank_metadata`]): the location, and with other metadata off, as by default,
-/// the other metadata but XMP, which can hold the gain map's own. Then the report says the
-/// output changed, at the same size, and whether the image is still HDR
+/// [`hdr::shrink`] finds nothing smaller or HDR shrinking is off. The metadata the policy
+/// removes is blanked where it is ([`metadata::blank_metadata`]): the location, and with other
+/// metadata off, as by default, the other metadata but XMP, which can hold the gain map's own.
+/// Then the report says the output changed, at the same size, and whether the image is still HDR
 /// ([`UnchangedReason::HdrFlattened`]).
 fn hdr_jpeg(input: Vec<u8>, policy: MetadataPolicy) -> OptimizeResult {
     let input_size = input.len() as u64;
