@@ -110,13 +110,33 @@ Tried on the @1x fixtures and dropped, because they changed nothing or made thin
 3. A variance-based median cut, then at most 8 k-means rounds, until a round gains under 0.5%.
 4. Each pixel goes to the nearest entry, or, when the search asks for dithering, Floyd–Steinberg
    in the six-dimensional space, in serpentine order. Fully transparent pixels keep entry 0 and
-   pass no error on.
-5. It checks `stop` (the engine's `Deadline`: the cancel and the time budget) after the
-   histogram, after each k-means round and every 32 dithered rows, and returns None.
+   pass no error on. A pixel takes at most 0.1 of error per axis from its neighbors (Oklab
+   lightness runs 0 to 1), so a color that no entry comes near does not build up an error that
+   streaks into the next area.
+5. It checks `stop` (the engine's `Deadline`: the cancel and the time budget) every 32 rows of
+   each pass over the pixels (masking, histogram, mapping, dithering), after each k-means round,
+   and returns None. An image with no pixels also returns None.
 
 It is the engine's own code, written for #184. Oklab is Björn Ottosson's published color space;
 the median cut, k-means and Floyd–Steinberg are the textbook algorithms. No code is copied from
 libimagequant or any other quantizer.
+
+### The dithering limit
+
+The limit on the carried error (step 4) came after the runs above. A rerun of the harness with it
+on the rig gives the same output sizes, to the byte, at both presets: the shadow totals 395.2 KB
+(−7%) and 347.6 KB (−8%), the opaque totals 341.0 KB and 314.2 KB, `screenshot.png` 327.8 KB and
+244.8 KB, and no shadow fixture more than 10% larger (largest +4% at Balanced). No own-quantizer
+winner on these fixtures is dithered, so the limit does not change them. The search takes 0.81
+to 0.90 times as long as libimagequant's per group.
+
+## Other permissive approaches
+
+The #179 survey ([png-quant table](2026-12-05-own-encoders-survey.md)) measured the permissive
+quantizers that the engine could use instead of writing its own. NeuQuant (MIT) was 7% larger
+than libimagequant on the screenshots with a shadow and has no dithering, so `screenshot.png`
+fell back to lossless. exoquant (MIT) was 38% larger. Neither meets the 2% bar, which is why
+#184 writes its own quantizer; the own quantizer is 7% to 8% smaller there.
 
 ## Apple Silicon
 
