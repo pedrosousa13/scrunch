@@ -2,8 +2,8 @@
 
 The own RGBA quantizer of #184 (`engine/src/quantize.rs`) against libimagequant 4.4.1, through
 the engine's palette search, measured with the encoder survey harness (`bench/survey`, #179).
-Scrunch only; no competitor runs. Every number is from the rig machine. Apple Silicon numbers
-come later, on the Mac.
+Scrunch only; no competitor runs. The numbers are from the rig machine, then from an M3 Pro
+([Apple Silicon](#apple-silicon)).
 
 ## Headline
 
@@ -23,8 +23,11 @@ from a different sum. `photo.png`, which libimagequant cannot bring to Balanced 
 the lossless 4725 KB), gets a 256-color palette at 1541.5 KB; quantette's 1429.8 KB still wins
 there in the engine.
 
+The bar holds on Apple Silicon too: the sizes are the same to the byte, and the search takes
+0.85 to 0.95 times as long as libimagequant's.
+
 The setting stays off by default, as #184 says: turning it on and removing libimagequant is a
-later change, after the Apple Silicon numbers.
+later change.
 
 ## Setup
 
@@ -115,10 +118,36 @@ It is the engine's own code, written for #184. Oklab is Björn Ottosson's publis
 the median cut, k-means and Floyd–Steinberg are the textbook algorithms. No code is copied from
 libimagequant or any other quantizer.
 
+## Apple Silicon
+
+The same harness on the Mac, on the branch with the app wiring:
+
+- Machine: Apple M3 Pro (12 cores), macOS 27.2.1 (arm64). Other work ran on the machine at the
+  same time (load average 7.8), so the times are high on both sides; the ratios compare runs
+  made side by side.
+- Build: release profile, rustc 1.100.0.
+
+Every output size, score and palette size is the same as on the rig, so the size points of the
+bar hold as above. Only the times differ:
+
+| Bar (from #184) | Balanced (80) | Smallest (70) |
+|---|---|---|
+| Shadow screenshots: total within 2% | 395.2 against 424.9 (−7%) | 347.6 against 376.2 (−8%) |
+| No shadow fixture more than 10% larger | largest +4% (`code@1x`) | largest −1% (`settings@1x`) |
+| Opaque, with quantette: no larger than today | 341.0 against 354.3 | 314.2 against 317.0 |
+| `screenshot.png` passes with a palette | 327.8, 256 colors (−24%) | 244.8, 128 colors (−25%) |
+| Search at most 1.5 times as long, per group | 0.85 to 0.95 times | 0.83 to 0.93 times |
+
+Search times per group, libimagequant against the own quantizer, in ms:
+
+| Group | Balanced | Smallest |
+|---|---|---|
+| Opaque screenshots | 3484 against 2967 (0.85) | 3055 against 2630 (0.86) |
+| Screenshots with shadow | 5879 against 5612 (0.95) | 5859 against 5447 (0.93) |
+| Other | 2434 against 2261 (0.93) | 3064 against 2536 (0.83) |
+
 ## Gaps
 
-- **Apple Silicon.** Every time here is x86-64. The bar must hold on the Mac before the default
-  changes.
 - **Memory.** A quantization keeps about 12 bytes per pixel of its own (each pixel's color slot
   and importance), on top of the decoded pixels. libimagequant's own use is not measured here.
 - **Each trial rebuilds the histogram.** The search times are below libimagequant's anyway; a
