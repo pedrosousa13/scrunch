@@ -130,7 +130,7 @@ final class AppModel {
     var isOptimizing: Bool { gate.isRunning }
     /// True during any run: the hotkey's, automatic mode's or a drop's. The menu shows Cancel
     /// Shrinking while it is (#172).
-    private(set) var isShrinking = false
+    var isShrinking: Bool { activeRuns > 0 }
     /// Dimmed while automatic mode is paused; filled from the bottom during any run (#72).
     var glyphAppearance: MenuBarGlyph.Appearance {
         MenuBarGlyph.Appearance(automaticMode: automaticMode, fill: glyphFillFraction)
@@ -257,8 +257,8 @@ final class AppModel {
     /// The drag destination on the menu bar icon.
     @ObservationIgnored private lazy var statusItemDrop = StatusItemDrop { [weak self] in self?.shrinkDroppedFiles($0) }
     /// Runs in progress: the gate's, and each drop queued or running. The glyph fills while any
-    /// is.
-    @ObservationIgnored private var activeRuns = 0
+    /// is, and the menu shows Cancel Shrinking.
+    private var activeRuns = 0
     /// While a shrunk copy is on disk, checks the change count, even with automatic mode paused,
     /// so the copy is deleted soon after the clipboard changes to something that does not refer
     /// to it. Reads only a clipboard that Scrunch wrote (`ShrunkCopyStore.prune(on:)`).
@@ -579,7 +579,6 @@ final class AppModel {
     private func runStarted() {
         activeRuns += 1
         guard activeRuns == 1 else { return }
-        isShrinking = true
         if icons.showsMenuBarIcon {
             glyphFill.start { [weak self] in self?.glyphFillFraction = $0 }
         }
@@ -591,7 +590,6 @@ final class AppModel {
     private func runEnded() {
         activeRuns -= 1
         guard activeRuns == 0 else { return }
-        isShrinking = false
         glyphFill.stop()
         glyphFillFraction = 0
         capsule.runEnded()
