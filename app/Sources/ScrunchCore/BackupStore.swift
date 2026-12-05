@@ -170,7 +170,8 @@ public final class BackupStore: Sendable {
     }
 
     /// Writes the backup's original bytes back into its file, keeping the file (same inode), when
-    /// the file is still as Scrunch left it (`backUp`).
+    /// the file is still as Scrunch left it (`backUp`). With "Keep file dates and tags" on, the file
+    /// keeps its Finder tags and dates, and gets the original's modification date back (#110).
     public func restore(_ id: ID) -> RestoreResult {
         guard let original = try? Data(contentsOf: originalFile(id)) else { return .backupMissing }
         guard let bookmark = try? Data(contentsOf: bookmarkFile(id)), let file = access.resolve(bookmark) else {
@@ -184,8 +185,13 @@ public final class BackupStore: Sendable {
             guard let written = try? Data(contentsOf: fingerprintFile(id)), Self.fingerprint(of: file) == written else {
                 return .fileChanged(original: original)
             }
+            // The file's tags and dates, with the original's modification date, which the
+            // backup's clone kept (#110).
+            var attributes = keepsFileAttributes() ? FileAttributes.capture(file) : nil
+            if let saved = FileAttributes.capture(originalFile(id))?.modificationDate { attributes?.modificationDate = saved }
             do {
                 try access.write(original, into: file)
+                attributes?.apply(to: file)
                 return .restored
             } catch {
                 return .writeFailed(original: original)

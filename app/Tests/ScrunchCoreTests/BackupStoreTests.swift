@@ -36,6 +36,22 @@ func inode(of url: URL) -> UInt64? {
         }
     }
 
+    /// A restored original keeps its Finder tags, creation date, modification date and Date
+    /// Added (#110).
+    @Test func aRestoredOriginalKeepsItsTagsAndDates() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            try tagAndBackDate(file)
+            let before = try FinderAttributes(of: file)
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            let backup = try store.backUp(file) { try FileHandle(forWritingTo: $0).truncateAndWrite(shrunk) }
+
+            #expect(store.restore(backup) == .restored)
+
+            #expect(try FinderAttributes(of: file) == before)
+        }
+    }
+
     @Test func aMovedFileIsNotWrittenAndItsOriginalComesBack() async throws {
         try await withTemporaryFolder { folder in
             let file = try userFile(in: folder)
