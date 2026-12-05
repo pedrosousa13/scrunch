@@ -692,8 +692,8 @@ final class AppModel {
         updateHistory { await $0.apply(limits) }
     }
 
-    /// History > Restore, Recent > Restore and Compare > Restore Original: the entry's original
-    /// goes on the clipboard, and a capsule says so, or says the original is gone (#79).
+    /// History > Restore, Recent's Restore Original and Compare > Restore Original: the entry's
+    /// original goes on the clipboard, and a capsule says so, or says the original is gone (#79).
     func restoreFromHistory(_ entry: HistoryEntry) {
         capsule.hide()
         Task {
@@ -706,7 +706,7 @@ final class AppModel {
         }
     }
 
-    /// History > Copy Again: the entry's optimized image goes on the clipboard.
+    /// History > Copy Again and Recent > Copy: the entry's optimized image goes on the clipboard.
     func copyAgain(_ entry: HistoryEntry) {
         Task {
             _ = await history.copyOptimized(of: entry, to: pasteboard)
@@ -841,7 +841,8 @@ struct MenuView: View {
             .padding(.horizontal, 10)
     }
 
-    /// The last three results, each with Restore.
+    /// The last three results, each with Copy, which puts the shrunk image on the clipboard
+    /// again, and Restore Original in its right-click menu (#173).
     private var recent: some View {
         VStack(alignment: .leading, spacing: 2) {
             sectionHeader(Text("Recent"))
@@ -850,15 +851,20 @@ struct MenuView: View {
                     EntryRowLabel(entry: entry, model: model, showsFormat: false)
                     Spacer(minLength: 4)
                     // Plain tint text: the menu panel is the only glass (docs/design/README.md).
-                    Button("Restore") { model.restoreFromHistory(entry) }
+                    Button("Copy") { model.copyAgain(entry) }
                         .font(.callout.weight(.medium))
                         .buttonStyle(.borderless)
                         .foregroundStyle(.tint)
                         .controlSize(.small)
-                        .accessibilityLabel("Restore original, \(entry.accessibilityLabel)")
+                        .accessibilityLabel("Copy shrunk image, \(entry.accessibilityLabel)")
                 }
                 .padding(4)
                 .padding(.horizontal, 6)
+                .contentShape(.rect)
+                .contextMenu {
+                    Button("Restore Original") { model.restoreFromHistory(entry) }
+                }
+                .accessibilityAction(named: "Restore Original") { model.restoreFromHistory(entry) }
             }
         }
     }

@@ -454,7 +454,8 @@ public actor HistoryStore {
         return .restoredAsNewFile
     }
 
-    /// History > Copy Again: the entry's optimized image goes on the clipboard, with Scrunch's marker type.
+    /// History > Copy Again and Recent > Copy: the entry's optimized image goes on the clipboard,
+    /// with Scrunch's marker type, so Scrunch does not shrink it again.
     public func copyOptimized(of entry: HistoryEntry, to pasteboard: any Pasteboard) async -> Bool {
         guard let data = optimizedData(of: entry) else { return false }
         return await write(data, type: entry.optimizedType, to: pasteboard)
