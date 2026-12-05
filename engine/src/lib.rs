@@ -113,7 +113,7 @@ pub struct OptimizeOptions {
     pub metadata: MetadataPolicy,
     /// Shrinks an HDR JPEG and keeps it HDR ([`UnchangedReason::HdrShrunk`], #171). False, an
     /// HDR JPEG only has the metadata the policy removes blanked where it is, as before #171.
-    /// [`convert`] does not read it.
+    /// [`convert()`] does not read it.
     #[uniffi(default = true)]
     pub shrink_hdr: bool,
 }
