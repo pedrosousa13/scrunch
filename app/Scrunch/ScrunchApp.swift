@@ -14,6 +14,7 @@ struct ScrunchApp: App {
             isInserted: Binding(get: { model.icons.showsMenuBarIcon }, set: { model.setIcon(\.showInMenuBar, to: $0, draggedOut: true) })
         ) {
             MenuView(model: model)
+                .scrunchTint()
         } label: {
             MenuBarLabel(model: model)
         }
@@ -21,15 +22,18 @@ struct ScrunchApp: App {
 
         Settings {
             SettingsView(model: model)
+                .scrunchTint()
         }
 
         Window("History", id: HistoryView.windowID) {
             HistoryView(model: model)
+                .scrunchTint()
         }
         .defaultSize(width: 560, height: 520)
 
         WindowGroup("Compare", id: CompareView.windowID, for: HistoryEntry.ID.self) { $id in
             CompareView(model: model, entryID: id)
+                .scrunchTint()
         }
         .windowResizability(.contentSize)
     }
@@ -700,8 +704,8 @@ final class AppModel {
         updateHistory { await $0.apply(limits) }
     }
 
-    /// History > Restore, Recent > Restore and Compare > Restore Original: the entry's original
-    /// goes on the clipboard, and a capsule says so, or says the original is gone (#79).
+    /// History > Restore, Recent's Restore Original and Compare > Restore Original: the entry's
+    /// original goes on the clipboard, and a capsule says so, or says the original is gone (#79).
     func restoreFromHistory(_ entry: HistoryEntry) {
         capsule.hide()
         Task {
@@ -714,7 +718,7 @@ final class AppModel {
         }
     }
 
-    /// History > Copy Again: the entry's optimized image goes on the clipboard.
+    /// History > Copy Again and Recent > Copy: the entry's optimized image goes on the clipboard.
     func copyAgain(_ entry: HistoryEntry) {
         Task {
             _ = await history.copyOptimized(of: entry, to: pasteboard)
@@ -852,7 +856,8 @@ struct MenuView: View {
             .padding(.horizontal, 10)
     }
 
-    /// The last three results, each with Restore.
+    /// The last three results, each with Copy, which puts the shrunk image on the clipboard
+    /// again, and Restore Original in its right-click menu (#173).
     private var recent: some View {
         VStack(alignment: .leading, spacing: 2) {
             sectionHeader(Text("Recent"))
@@ -860,16 +865,24 @@ struct MenuView: View {
                 HStack(spacing: 10) {
                     EntryRowLabel(entry: entry, model: model, showsFormat: false)
                     Spacer(minLength: 4)
-                    // Plain accent text: the menu panel is the only glass (docs/design/README.md).
-                    Button("Restore") { model.restoreFromHistory(entry) }
+                    // Plain tint text: the menu panel is the only glass (docs/design/README.md).
+                    Button("Copy") { model.copyAgain(entry) }
                         .font(.callout.weight(.medium))
                         .buttonStyle(.borderless)
                         .foregroundStyle(.tint)
                         .controlSize(.small)
-                        .accessibilityLabel("Restore original, \(entry.accessibilityLabel)")
+                        .accessibilityLabel("Copy shrunk image, \(entry.accessibilityLabel)")
                 }
                 .padding(4)
                 .padding(.horizontal, 6)
+                .contentShape(.rect)
+                .contextMenu {
+                    Button("Restore Original") { model.restoreFromHistory(entry) }
+                }
+                // One container element carries the action; its children stay separate, so Copy
+                // keeps its own label and is still activatable on its own.
+                .accessibilityElement(children: .contain)
+                .accessibilityAction(named: "Restore Original") { model.restoreFromHistory(entry) }
             }
         }
     }

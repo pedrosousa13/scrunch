@@ -83,6 +83,9 @@ targets:
         SCRUNCH_DISPLAY_NAME: Scrunch
         # Scrunch/Assets.xcassets, rendered by scripts/render-app-icon.sh (#52).
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # The marigold tint for native controls SwiftUI's .tint does not reach (#173). Its values
+        # mirror ScrunchTint; ScrunchTintTests checks they match.
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"
         ENABLE_HARDENED_RUNTIME: YES

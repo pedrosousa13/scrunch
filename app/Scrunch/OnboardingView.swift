@@ -57,7 +57,7 @@ struct OnboardingView: View {
         window.backgroundColor = .clear
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
-        let controller = NSHostingController(rootView: OnboardingView(model: model) { [weak window] in window?.close() })
+        let controller = NSHostingController(rootView: OnboardingView(model: model) { [weak window] in window?.close() }.scrunchTint())
         controller.sizingOptions = .preferredContentSize
         window.contentViewController = controller
         window.center()
@@ -135,10 +135,12 @@ struct OnboardingView: View {
             if let next = step.next {
                 Button("Continue") { go(to: next) }
                     .buttonStyle(.glassProminent)
+                    .foregroundStyle(.labelOnTint)
                     .keyboardShortcut(.defaultAction)
             } else {
                 Button("Done", action: close)
                     .buttonStyle(.glassProminent)
+                    .foregroundStyle(.labelOnTint)
                     .keyboardShortcut(.defaultAction)
             }
         }
@@ -272,7 +274,7 @@ struct OnboardingView: View {
     private func promise(_ symbol: String, _ name: String, _ detail: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: symbol)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(.tint)
                 .frame(width: 20)
                 .accessibilityHidden(true)
             Text("\(Text(name).fontWeight(.semibold)) \(Text(detail).foregroundStyle(.secondary))")

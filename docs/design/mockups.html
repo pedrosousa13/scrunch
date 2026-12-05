@@ -158,7 +158,7 @@ h3 {
   --mb: rgba(255,255,255,.26); --sep: rgba(0,0,0,.10);
   --sw: rgba(120,120,128,.26); --ichl: rgba(255,255,255,.45);
   --sheen: .55; --chip: rgba(255,255,255,.5);
-  --acc: #007AFF; --on-acc: #FFFFFF; --acc-soft: rgba(0,122,255,.12);
+  --acc: #754C00; --on-acc: #FFFFFF; --acc-soft: rgba(117,76,0,.12);
   --warn: #FF9500;
   --win: rgba(242,242,246,.84); --group: rgba(255,255,255,.78); --grpbrd: rgba(0,0,0,.07);
   --ctl: rgba(255,255,255,.95); --ctlbrd: rgba(0,0,0,.12); --field: rgba(255,255,255,.92);
@@ -179,7 +179,7 @@ h3 {
   --mb: rgba(0,0,0,.22); --sep: rgba(255,255,255,.12);
   --sw: rgba(120,120,128,.4); --ichl: rgba(255,255,255,.2);
   --sheen: .22; --chip: rgba(255,255,255,.12);
-  --acc: #0A84FF; --on-acc: #FFFFFF; --acc-soft: rgba(10,132,255,.2);
+  --acc: #FFC531; --on-acc: #000000; --acc-soft: rgba(255,197,49,.2);
   --warn: #FF9F0A;
   --win: rgba(32,32,36,.84); --group: rgba(255,255,255,.055); --grpbrd: rgba(255,255,255,.08);
   --ctl: rgba(255,255,255,.14); --ctlbrd: rgba(255,255,255,.1); --field: rgba(0,0,0,.26);
@@ -797,11 +797,11 @@ footer p { margin: 0; max-width: 80ch; }
 <template id="inc-recent">
   <div class="mh">Recent</div>
   <div class="rr"><span class="th"><svg viewBox="0 0 32 24"><use href="#th-shot"/></svg></span>
-    <span class="rr-t"><span class="rr-n"><span class="from">2.4 MB →</span> <b>380 KB</b></span><span class="rr-s">−84%, just now</span></span><span class="rbtn">Restore</span></div>
+    <span class="rr-t"><span class="rr-n"><span class="from">2.4 MB →</span> <b>380 KB</b></span><span class="rr-s">−84%, just now</span></span><span class="rbtn">Copy</span></div>
   <div class="rr"><span class="th"><svg viewBox="0 0 32 24"><use href="#th-photo"/></svg></span>
-    <span class="rr-t"><span class="rr-n"><span class="from">5.1 MB →</span> <b>610 KB</b></span><span class="rr-s">−88%, 12 min ago</span></span><span class="rbtn">Restore</span></div>
+    <span class="rr-t"><span class="rr-n"><span class="from">5.1 MB →</span> <b>610 KB</b></span><span class="rr-s">−88%, 12 min ago</span></span><span class="rbtn">Copy</span></div>
   <div class="rr"><span class="th"><svg viewBox="0 0 32 24"><use href="#th-ui"/></svg></span>
-    <span class="rr-t"><span class="rr-n"><span class="from">820 KB →</span> <b>214 KB</b></span><span class="rr-s">−74%, 1 hr ago</span></span><span class="rbtn">Restore</span></div>
+    <span class="rr-t"><span class="rr-n"><span class="from">820 KB →</span> <b>214 KB</b></span><span class="rr-s">−74%, 1 hr ago</span></span><span class="rbtn">Copy</span></div>
 </template>
 <template id="inc-menu-foot">
   <div class="sep"></div>
@@ -1059,9 +1059,9 @@ footer p { margin: 0; max-width: 80ch; }
     <h1>Scrunch<small>Mockups for approval</small></h1>
     <p class="lede">Every screen for the first release in mood A1 with icon B1. Each mock shows macOS light and dark appearance side by side. Approve, or comment on a screen by its number.</p>
     <ul class="legend">
-      <li><b>Mood A1</b> clear glass, system accent (blue here), size numbers lead</li>
+      <li><b>Mood A1</b> clear glass, marigold tint (#173), size numbers lead</li>
       <li><b>Icon B1</b> pinched glass pane on a marigold tile</li>
-      <li><b>Accent</b> #007AFF light, #0A84FF dark; follows the user's macOS setting</li>
+      <li><b>Tint</b> #754C00 light, #FFC531 dark; replaces the system accent (#173)</li>
       <li><b>Motion</b> system defaults only</li>
     </ul>
     <ul class="toc">
@@ -1079,7 +1079,7 @@ footer p { margin: 0; max-width: 80ch; }
 
     <article class="opt">
       <h3>Open</h3>
-      <p class="states"><b>States:</b> automatic mode on, pointer on Optimize Clipboard (accent highlight), last result in the status line, three recent results each with Restore.</p>
+      <p class="states"><b>States:</b> automatic mode on, pointer on Optimize Clipboard (tint highlight), last result in the status line, three recent results each with Copy.</p>
       <div class="pair" data-tpl="tpl-menu-open" data-scene="menu-scene" data-label="menu open"></div>
     </article>
 

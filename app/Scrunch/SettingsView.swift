@@ -492,12 +492,12 @@ struct PresetCard: View {
             .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
             .padding(11)
             .background(
-                isSelected ? Color.accentColor.opacity(0.12) : Color.clear,
+                isSelected ? AnyShapeStyle(.tint.opacity(0.12)) : AnyShapeStyle(.clear),
                 in: .rect(cornerRadius: 12)
             )
             .overlay {
                 RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(isSelected ? Color.accentColor : Color(nsColor: .separatorColor),
+                    .strokeBorder(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(Color(nsColor: .separatorColor)),
                                   lineWidth: isSelected ? 2 : 1)
             }
             .contentShape(.rect(cornerRadius: 12))
