@@ -5,12 +5,14 @@ import SwiftUI
 /// The drop zone (#104): a small glass target that shows near the pointer while the user drags
 /// files anywhere on screen. Thin glue around `DropZone`, which decides where it shows.
 ///
-/// No permission prompt: a global monitor for mouse drags notices a new drag when the drag
-/// pasteboard's change count moves, and Option is read from the current modifier flags. No
-/// key-event monitor, which needs Input Monitoring. Idle costs nothing: the monitor gets events
-/// only while a mouse button is down, and reads the change count at most once per check
-/// interval, and not again in a press once a drag started in it. The short timer that notices
-/// Option and the drag's end runs only during a file drag (ADR-0002).
+/// No permission prompt: a mouse-drag monitor starts a short poll of the drag pasteboard's
+/// change count, and a new count is a new drag; Option is read from the current modifier flags.
+/// No key-event monitor, which needs Input Monitoring. Idle costs nothing: the monitors get
+/// events only while a mouse button is down, and the poll runs only from a press's first drag
+/// event until a drag starts in it or the button goes up. The poll reads the pasteboard on the
+/// pasteboard's queue, never on the main thread; only a new count or the button going up hops
+/// back. The short timer that notices Option and the drag's end runs only during a file drag
+/// (ADR-0002).
 ///
 /// A drop on the zone takes the menu bar icon's path (#103): `StatusItemDrop`.
 @MainActor
@@ -20,24 +22,33 @@ final class DropZonePresenter {
     private static let pointerGap: CGFloat = 28
     /// How often a file drag checks Option and whether the mouse button is still down.
     private static let dragCheckInterval = DispatchTimeInterval.milliseconds(50)
-    /// The shortest time between two reads of the drag pasteboard's change count in one press.
-    private static let pasteboardCheckInterval: TimeInterval = 0.05
+    /// How often a press polls the drag pasteboard's change count until a drag starts in it.
+    private static let pasteboardCheckInterval = DispatchTimeInterval.milliseconds(50)
     /// `NSEvent.pressedMouseButtons` bit for the left mouse button.
     private static let leftMouseButtonMask = 1 << 0
 
     private var zone: DropZone
     private let drop: StatusItemDrop
     private let iconHighlight: @MainActor (Bool) -> Void
-    private let dragPasteboard = NSPasteboard(name: .drag)
+    /// Read only on its own queue (ADR-0002).
+    private let dragPasteboard = SystemPasteboard(name: .drag)
     /// The drag pasteboard's change count when the last drag started: a new count is a new drag.
-    private var dragChangeCount: Int
-    /// The mouse press a drag started in: its other drag events do not read the pasteboard.
+    /// Nil until `start()` reads it; no drag is noticed before then.
+    private var dragChangeCount: Int?
+    /// The mouse press being polled for a drag, from its first drag event until a drag starts in
+    /// it or the button goes up.
+    private var polledPress: Int?
+    /// The mouse press a drag started in: its other drag events start no poll.
     private var dragPress: Int?
-    /// When the drag pasteboard's change count was last read.
-    private var lastPasteboardCheck: TimeInterval = 0
+    /// Changes at each poll's start and end, so a tick from an earlier poll is ignored.
+    private var pollGeneration = 0
+    /// Ticks on the pasteboard's queue, so no tick reads the pasteboard on the main thread.
+    private lazy var pasteboardCheck = DispatchPollTimer(
+        interval: Self.pasteboardCheckInterval, leeway: .milliseconds(10), queue: dragPasteboard.queue
+    )
     private var wasOptionDown = false
     private let dragCheck = DispatchPollTimer(interval: dragCheckInterval, leeway: .milliseconds(10))
-    private var monitor: Any?
+    private var monitors: [Any] = []
     private lazy var panel = makePanel()
 
     /// - Parameter showsWhileDragging: the "Show drop zone while dragging files" setting.
@@ -45,8 +56,6 @@ final class DropZonePresenter {
         zone = DropZone(showsWhileDragging: showsWhileDragging)
         self.drop = drop
         self.iconHighlight = iconHighlight
-        dragChangeCount = dragPasteboard.changeCount
-        drop.onIconDrag = { [weak self] in self?.iconDrag($0) }
     }
 
     /// The setting changed: applies from the next drag.
@@ -57,26 +66,38 @@ final class DropZonePresenter {
 
     /// Starts watching for drags. The panel is made now, so the first drag shows it at once.
     func start() {
-        guard monitor == nil else { return }
+        guard monitors.isEmpty else { return }
         drop.register(panel)
-        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
-            // For mouse events, the event number is the press's: each drag event repeats it.
-            let (type, press, time) = (event.type, event.eventNumber, event.timestamp)
-            MainActor.assumeIsolated { self?.mouseEvent(type, press: press, time: time) }
+        let events: NSEvent.EventTypeMask = [.leftMouseDragged, .leftMouseUp]
+        // Global: drags in other apps. Local: drags that start in Scrunch's own windows, which a
+        // global monitor does not see.
+        monitors = [
+            NSEvent.addGlobalMonitorForEvents(matching: events) { [weak self] event in
+                MainActor.assumeIsolated { self?.mouseEvent(event) }
+            },
+            NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
+                MainActor.assumeIsolated { self?.mouseEvent(event) }
+                return event
+            },
+        ].compactMap { $0 }
+        let pasteboard = dragPasteboard
+        pasteboard.queue.async {
+            let count = pasteboard.changeCountOnQueue()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { [weak self] in
+                    if self?.dragChangeCount == nil { self?.dragChangeCount = count }
+                }
+            }
         }
     }
 
-    private func mouseEvent(_ type: NSEvent.EventType, press: Int, time: TimeInterval) {
-        switch type {
+    private func mouseEvent(_ event: NSEvent) {
+        // For mouse events, the event number is the press's: each drag event repeats it.
+        let press = event.eventNumber
+        switch event.type {
         case .leftMouseDragged:
-            // Cheap guards first: the change count is a call to the pasteboard server.
-            guard press != dragPress, time - lastPasteboardCheck >= Self.pasteboardCheckInterval else { return }
-            lastPasteboardCheck = time
-            let count = dragPasteboard.changeCount
-            guard count != dragChangeCount else { return }
-            dragChangeCount = count
-            dragPress = press
-            dragStarted()
+            guard press != dragPress, press != polledPress, let known = dragChangeCount else { return }
+            startPolling(press: press, known: known)
         case .leftMouseUp:
             dragEnded()
         default:
@@ -84,8 +105,47 @@ final class DropZonePresenter {
         }
     }
 
-    private func dragStarted() {
-        let carriesFiles = dragPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+    /// Polls the drag pasteboard's change count on its queue while the left button is down:
+    /// once another app's drag session starts, a global monitor may get no more of its events.
+    /// Only a new count, or the button going up, hops to the main actor.
+    private func startPolling(press: Int, known: Int) {
+        polledPress = press
+        pollGeneration += 1
+        let generation = pollGeneration
+        let pasteboard = dragPasteboard
+        pasteboardCheck.start { [weak self] in
+            let count = pasteboard.changeCountOnQueue()
+            let isButtonDown = CGEventSource.buttonState(.combinedSessionState, button: .left)
+            guard count != known || !isButtonDown else { return }
+            let carriesFiles = count != known && pasteboard.assumeIsolated { $0.hasFileURLs() }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.pasteboardChanged(count, carriesFiles: carriesFiles, isButtonDown: isButtonDown, generation: generation)
+                }
+            }
+        }
+    }
+
+    private func stopPolling() {
+        pasteboardCheck.stop()
+        polledPress = nil
+        pollGeneration += 1
+    }
+
+    /// A poll saw a new change count, or the button go up.
+    private func pasteboardChanged(_ count: Int, carriesFiles: Bool, isButtonDown: Bool, generation: Int) {
+        // A tick from a poll that already ended: the press is over, or a drag started in it.
+        guard generation == pollGeneration, let press = polledPress else { return }
+        stopPolling()
+        guard count != dragChangeCount else { return }
+        dragChangeCount = count
+        // The button went up before the new count was seen: the drag is over.
+        guard isButtonDown else { return }
+        dragPress = press
+        dragStarted(carriesFiles: carriesFiles)
+    }
+
+    private func dragStarted(carriesFiles: Bool) {
         wasOptionDown = NSEvent.modifierFlags.contains(.option)
         update { $0.dragStarted(carriesFiles: carriesFiles) }
         guard carriesFiles else { return }
@@ -109,11 +169,13 @@ final class DropZonePresenter {
 
     private func dragEnded() {
         dragCheck.stop()
+        stopPolling()
         dragPress = nil
         update { $0.dragEnded() }
     }
 
-    private func iconDrag(_ drag: StatusItemDrop.IconDrag) {
+    /// A drag over the menu bar icon, from `StatusItemDrop`.
+    func iconDrag(_ drag: StatusItemDrop.IconDrag) {
         switch drag {
         case let .entered(carriesFiles): update { $0.dragEnteredIcon(carriesFiles: carriesFiles) }
         case .exited: update { $0.dragExitedIcon() }

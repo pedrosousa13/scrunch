@@ -46,6 +46,12 @@ public actor SystemPasteboard: Pasteboard {
         assumeIsolated { $0.pasteboard.changeCount }
     }
 
+    /// Whether the pasteboard holds at least one file URL. Checks the types only: reads no item,
+    /// so it runs no data provider. For the drag pasteboard during a drag (#104).
+    public func hasFileURLs() -> Bool {
+        pasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+    }
+
     /// Whether macOS asks, allows or denies reading this pasteboard. Reading it never alerts.
     /// Read on this actor's queue, like `changeCount`.
     public var accessBehavior: NSPasteboard.AccessBehavior { pasteboard.accessBehavior }

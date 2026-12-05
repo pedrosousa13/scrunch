@@ -201,10 +201,12 @@ ends, dropped on it or not. A drag with no files (text, a window, a selection) s
   during a file drag; then it shows at the pointer. With the setting on, Option moves it to the
   pointer.
 - It works with the menu bar icon hidden (#23).
-- No permission prompt: a global mouse-drag monitor and the drag pasteboard's change count find a
-  drag, and Option is read from the current modifier flags. No key-event monitor. Nothing polls
-  while no mouse button is down. The change count is read at most every 50 ms during a press,
-  and not again in a press once a drag started in it.
+- No permission prompt: mouse-drag monitors (global, and local for Scrunch's own windows) and
+  the drag pasteboard's change count find a drag, and Option is read from the current modifier
+  flags. No key-event monitor. Nothing polls while no mouse button is down. A press's first drag
+  event starts a poll of the change count every 50 ms on the pasteboard's queue, never the main
+  thread, until a drag starts in the press or the button goes up: once another app's drag session
+  starts, the monitor may get no more of its events.
 
 ### Compare
 
