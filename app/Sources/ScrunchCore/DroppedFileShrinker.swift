@@ -25,13 +25,19 @@ public final class DroppedFileShrinker: Sendable {
         public var metadata: MetadataPolicy
         /// "Shrink HDR images" (#171): when off, an HDR image is not written, as before #171.
         public var shrinkHDR: Bool
+        /// "Pure-Rust PNG compression" (#183), for every engine request of the drop.
+        public var pureRustPNG: Bool
         /// Save shrunk files (#109): where each shrunk file goes.
         public var destination: ShrunkFileDestination
 
-        public init(quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, destination: ShrunkFileDestination) {
+        public init(
+            quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, pureRustPNG: Bool,
+            destination: ShrunkFileDestination
+        ) {
             self.quality = quality
             self.metadata = metadata
             self.shrinkHDR = shrinkHDR
+            self.pureRustPNG = pureRustPNG
             self.destination = destination
         }
     }
@@ -211,13 +217,16 @@ public final class DroppedFileShrinker: Sendable {
         var best: Data?
         if ShrinkTiers.runsFast(type, metadata: metadata),
             case let .changed(fast, _) = await ShrinkTiers.outcome(of: { () async throws(EngineFailure) in
-                try await engine.optimizeFast(input, metadata: metadata)
+                try await engine.optimizeFast(input, metadata: metadata, pureRustPNG: options.pureRustPNG)
             }),
             fast.count < input.count {
             best = fast
         }
         let final = await ShrinkTiers.outcome { () async throws(EngineFailure) in
-            try await engine.optimize(input, quality: quality, metadata: metadata, budget: nil, shrinkHDR: options.shrinkHDR)
+            try await engine.optimize(
+                input, quality: quality, metadata: metadata, budget: nil, shrinkHDR: options.shrinkHDR,
+                pureRustPNG: options.pureRustPNG
+            )
         }
         var hdr: HistoryEntry.HDR?
         switch final {

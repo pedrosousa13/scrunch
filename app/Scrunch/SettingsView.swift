@@ -469,8 +469,8 @@ struct AboutPane: View {
     }
 }
 
-/// Settings > Advanced: the metadata switches (#10), Shrink HDR images (#171) and History limits
-/// (#24); the other rows come in later issues.
+/// Settings > Advanced: the metadata switches (#10), Shrink HDR images (#171), Pure-Rust PNG
+/// compression (#183) and History limits (#24); the other rows come in later issues.
 struct AdvancedPane: View {
     @Bindable var model: AppModel
     @Environment(\.openWindow) private var openWindow
@@ -490,6 +490,14 @@ struct AdvancedPane: View {
                 }
             } header: {
                 Text("HDR")
+            }
+            Section {
+                Toggle(isOn: $model.pureRustPNGCompression) {
+                    Text("Pure-Rust PNG compression")
+                    Text("The same PNGs, compressed by code written in Rust. A little slower.")
+                }
+            } header: {
+                Text("PNG")
             }
             Section {
                 Picker(selection: $model.historyRetention) {

@@ -4,7 +4,7 @@ import Testing
 
 @Suite struct EngineBindingTests {
     @Test func compressiblePNGComesBackSmallerThroughTheBinding() throws {
-        let result = try optimize(input: Fixture.compressible, options: OptimizeOptions(quality: .lossless, timeBudgetMs: nil))
+        let result = try optimize(input: Fixture.compressible, options: OptimizeOptions(quality: .lossless, timeBudgetMs: nil, pureRustPng: false))
 
         #expect(result.bytes.count < Fixture.compressible.count)
         #expect(result.report.changed)
@@ -14,14 +14,14 @@ import Testing
 
     /// Callers that leave out the metadata policy get the engine's default: no location, no other metadata.
     @Test func optionsRemoveLocationAndOtherMetadataByDefault() {
-        let options = OptimizeOptions(quality: .balanced)
+        let options = OptimizeOptions(quality: .balanced, pureRustPng: false)
 
         #expect(options.metadata == MetadataPolicy(removeLocation: true, keepOther: false))
     }
 
     @Test func invalidInputThrowsAnEngineError() {
         #expect(throws: EngineError.self) {
-            try optimize(input: Data("not a png".utf8), options: OptimizeOptions(quality: .lossless, timeBudgetMs: nil))
+            try optimize(input: Data("not a png".utf8), options: OptimizeOptions(quality: .lossless, timeBudgetMs: nil, pureRustPng: false))
         }
     }
 }

@@ -63,7 +63,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     public func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, pureRustPNG: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         guard let preset = QualityPreset(rawValue: quality) else {
             return reply(nil, false, nil, "unknown quality preset \(quality)")
@@ -86,7 +86,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 let budget = unlimited ? nil : UInt64(max(min(budgetMilliseconds, most) - waitedMilliseconds, 0))
                 let options = OptimizeOptions(
                     quality: preset.engineQuality, timeBudgetMs: budget,
-                    metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata), shrinkHdr: shrinkHDR
+                    metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata), shrinkHdr: shrinkHDR,
+                    pureRustPng: pureRustPNG
                 )
                 Self.reply(try search(image, options, cancellation), reply.send)
             } catch {
@@ -104,12 +105,13 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         watched {
             do {
                 let metadata = Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
-                Self.reply(try ScrunchEngine.optimizeFast(input: image, metadata: metadata), reply)
+                Self.reply(try ScrunchEngine.optimizeFast(input: image, metadata: metadata, pureRustPng: pureRustPNG), reply)
             } catch {
                 reply(nil, false, nil, Self.message(error))
             }
@@ -133,7 +135,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func convert(
-        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
+        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         watched {
@@ -153,7 +155,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 let budget = UInt64(DecoderHelper.optimizerBudget / .milliseconds(1))
                 let options = OptimizeOptions(
                     quality: preset.engineQuality, timeBudgetMs: budget,
-                    metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
+                    metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata),
+                    pureRustPng: pureRustPNG
                 )
                 reply(try ScrunchEngine.convert(input: image, format: target, options: options), nil)
             } catch {

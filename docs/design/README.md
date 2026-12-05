@@ -380,12 +380,17 @@ behavior is a setting in Advanced ([ADR-0002](../adr/0002-performance-and-config
     - Each image type that is not ready yet can make a reading app wait up to 300 ms. Scrunch starts the likely formats before it writes the clipboard, so most reads do not wait.
 - **Apps.** Per-app rules: Optimize, Skip, or another preset. Add and remove buttons. Note: "Password managers and content marked private are always skipped."
 - **Advanced.** Visual target (80), Maximum size (No limit), Remove location (on), Keep other
-  metadata (off), Shrink HDR images (on), Keep history, Maximum stored, Check for updates (off).
+  metadata (off), Shrink HDR images (on), Pure-Rust PNG compression (off), Keep history, Maximum
+  stored, Check for updates (off).
   Technical names, such as SSIMULACRA2, appear only here.
   - Shrink HDR images, in its own HDR section after Metadata: it is not about metadata. An HDR
     image gets smaller and stays HDR (#171). Off, it behaves as before
     #171: its metadata is blanked in place, at the same size, and a copied or dropped HDR file is
     left as it is.
+  - Pure-Rust PNG compression, in its own PNG section after HDR (#183). On, every PNG Scrunch
+    writes is compressed by zenflate, in Rust, in place of the C library libdeflate. The PNG is
+    byte-identical; the final result can take a little longer. Off by default until a later issue
+    turns it on.
   - Keep history: 1 day, 7 days (default), 30 days, Until I clear it, Off. One control for History and Restore (#24).
   - Maximum stored: 100 MB, 500 MB (default), 1 GB, 5 GB. The oldest entries go first.
 - **About.** Icon, name with the Beta badge after it, version, the privacy promise in two rows,

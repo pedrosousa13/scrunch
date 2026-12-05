@@ -96,6 +96,24 @@ import Testing
         }
     }
 
+    /// "Pure-Rust PNG compression" (#183) reaches both tiers' engine requests, on or off.
+    @Test(arguments: [true, false])
+    func pureRustPNGCompressionReachesBothTiers(pureRustPNG: Bool) async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Screenshot.png", Fixture.compressible)
+            let smaller = Fixture.compressible.prefix(Fixture.compressible.count / 2)
+            let engine = TwoTierEngine(fast: .changed(smaller, transparent: false), final: .changed(smaller, transparent: false))
+
+            _ = await setup.shrinker(engine: engine)
+                .enqueue([file], options: DroppedFileShrinker.Options(
+                    quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: pureRustPNG, destination: .inPlace
+                )).value
+
+            #expect(await engine.pureRustPNG == [pureRustPNG, pureRustPNG])
+        }
+    }
+
     /// With "Shrink HDR images" off (#171), an HDR image that would get smaller is not written,
     /// as before #171.
     @Test func withShrinkHDRImagesOffASmallerHDRImageLeavesTheFileAsItIs() async throws {
@@ -406,7 +424,7 @@ import Testing
     }
 
     private func drop(_ urls: [URL], on shrinker: DroppedFileShrinker, to destination: ShrunkFileDestination) async -> DroppedFileShrinker.Result {
-        let options = DroppedFileShrinker.Options(quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, destination: destination)
+        let options = DroppedFileShrinker.Options(quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, destination: destination)
         return await shrinker.enqueue(urls, options: options).value
     }
 
@@ -554,7 +572,7 @@ import Testing
 
             let firstRun = shrinker.enqueue([first], quality: .balanced, metadata: MetadataPolicy())
             let queuedRun = shrinker.enqueue([queued], options: DroppedFileShrinker.Options(
-                quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, destination: destination
+                quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, destination: destination
             ))
             await engine.firstCallStarted()
             shrinker.cancel()
@@ -775,21 +793,23 @@ private final class RecordingEngine: Engine, Sendable {
     }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool, pureRustPNG: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
         calls.withLock { $0.append(image) }
         await waitIfHeld()
-        return try await engine.optimize(image, quality: quality, metadata: metadata, budget: budget)
+        return try await engine.optimize(
+            image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG
+        )
     }
 
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
-        try await engine.optimizeFast(image, metadata: metadata)
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
+        try await engine.optimizeFast(image, metadata: metadata, pureRustPNG: pureRustPNG)
     }
 
     func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool
     ) async throws(EngineFailure) -> Data {
-        try await engine.convert(image, to: format, quality: quality, metadata: metadata)
+        try await engine.convert(image, to: format, quality: quality, metadata: metadata, pureRustPNG: pureRustPNG)
     }
 
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
