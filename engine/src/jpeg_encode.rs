@@ -145,6 +145,14 @@ pub(crate) fn encode_at(
     }
 }
 
+/// zenjpeg's chroma subsampling, chosen from measurements on the parity fixtures (#186): 4:2:0
+/// is 1.1% smaller than jpegli at Balanced and 0.3% larger at Smallest, and one encode takes at
+/// most 1.28 times jpegli's; 4:4:4 is 4.0% and 10.3% larger and takes up to 1.73 times as long.
+/// Searching both and keeping the smaller would save 0.6% at Balanced, nothing at Smallest, for
+/// twice the trials (docs/benchmarks/2026-12-05-pure-rust-jpeg.md).
+const ZENJPEG_SUBSAMPLING: zenjpeg::encoder::ChromaSubsampling =
+    zenjpeg::encoder::ChromaSubsampling::Quarter;
+
 /// Stops a zenjpeg encode once the search is cancelled, but not when the budget runs out.
 struct UntilCancelled<'a>(&'a Deadline);
 
@@ -178,11 +186,11 @@ fn zenjpeg_encode(
     {
         return Err(EncodeFailed);
     }
-    use zenjpeg::encoder::{ChromaSubsampling, EncoderConfig, HuffmanStrategy, PixelLayout};
+    use zenjpeg::encoder::{EncoderConfig, HuffmanStrategy, PixelLayout};
     let (config, layout) = if image.gray {
         (EncoderConfig::grayscale(quality), PixelLayout::Gray8Srgb)
     } else {
-        let config = EncoderConfig::ycbcr(quality, ChromaSubsampling::None);
+        let config = EncoderConfig::ycbcr(quality, ZENJPEG_SUBSAMPLING);
         (config, PixelLayout::Rgb8Srgb)
     };
     // No restart markers, as jpegli writes none: they only add bytes here.
@@ -634,7 +642,13 @@ mod tests {
         .unwrap();
 
         assert_eq!(frame_marker(&bytes), Some(0xC2));
-        let jpegli = encode(&image, 80, &markers, JpegEncoder::Jpegli, &Deadline::new(None));
+        let jpegli = encode(
+            &image,
+            80,
+            &markers,
+            JpegEncoder::Jpegli,
+            &Deadline::new(None),
+        );
         assert_eq!(app_segments(&bytes), app_segments(&jpegli.unwrap()));
         assert!(app_segments(&bytes).ends_with(&markers));
         let decoded = crate::jpeg::decode_jpeg(&bytes).unwrap();

@@ -439,8 +439,9 @@ fn first_tier_blanks_an_hdr_jpegs_metadata_within_150_ms() {
 }
 
 /// #171: the final tier of an HDR JPEG, against the same photo as a plain JPEG. The gain map's
-/// encode and the container rebuild add at most 15% to the time of the primary's search. Prints
-/// sizes, scores and the median time of 3 runs per preset. No time budget.
+/// encode and the container rebuild add at most 15% to the time of the primary's search, with
+/// the "Pure-Rust JPEG encoder" setting off and on (#186). Prints sizes, scores and the median
+/// time of 3 runs per preset. No time budget.
 ///
 ///     cargo test --release -p scrunch-engine --test benchmark hdr_jpeg -- --ignored --nocapture
 #[test]
@@ -448,9 +449,14 @@ fn first_tier_blanks_an_hdr_jpegs_metadata_within_150_ms() {
 fn hdr_jpeg_final_tier_benchmark() {
     let sdr = fixture("photo-12mp.jpg");
     let hdr = hdr_photo_12mp();
-    println!("| Input | Preset | Input size | Output | Score | Time |");
-    println!("|---|---|---:|---:|---:|---:|");
-    for quality in [Quality::Balanced, Quality::Smallest] {
+    println!("| Input | Encoder | Preset | Input size | Output | Score | Time |");
+    println!("|---|---|---|---:|---:|---:|---:|");
+    let presets = [Quality::Balanced, Quality::Smallest];
+    for (pure_rust_jpeg, quality) in [false, true]
+        .into_iter()
+        .flat_map(|p| presets.map(|q| (p, q)))
+    {
+        let encoder = if pure_rust_jpeg { "zenjpeg" } else { "jpegli" };
         let options = OptimizeOptions {
             quality,
             time_budget_ms: None,
@@ -458,7 +464,7 @@ fn hdr_jpeg_final_tier_benchmark() {
             shrink_hdr: true,
             pure_rust_png: false,
             pure_rust_webp: false,
-            pure_rust_jpeg: false,
+            pure_rust_jpeg,
         };
         let median = |name: &str, input: &[u8]| {
             let mut runs: Vec<_> = (0..3)
@@ -472,7 +478,7 @@ fn hdr_jpeg_final_tier_benchmark() {
             let (time, result) = runs.swap_remove(1);
             assert!(result.report.changed);
             println!(
-                "| {name} | {quality:?} | {} KB | {} KB | {:.1} | {} ms |",
+                "| {name} | {encoder} | {quality:?} | {} KB | {} KB | {:.1} | {} ms |",
                 input.len() / 1000,
                 result.bytes.len() / 1000,
                 result.report.score,
@@ -485,7 +491,7 @@ fn hdr_jpeg_final_tier_benchmark() {
 
         assert!(
             hdr_time.as_secs_f64() <= sdr_time.as_secs_f64() * 1.15,
-            "{quality:?}: HDR took {hdr_time:?}, SDR {sdr_time:?}"
+            "{encoder} {quality:?}: HDR took {hdr_time:?}, SDR {sdr_time:?}"
         );
     }
 }
@@ -741,4 +747,123 @@ fn pure_rust_webp_lossless_benchmark() {
         );
     }
     println!("{row}");
+}
+
+/// The fixtures of the JPEG parity bar (#186): the 7 of the pure-Rust encoder survey (#179).
+const JPEG_PARITY_FIXTURES: [&str; 7] = [
+    "photo.png",
+    "photo-12mp.jpg",
+    "photos/sky.jpg",
+    "photos/beach.jpg",
+    "mixed/card-over-photo.png",
+    "screenshots/code@2x.png",
+    "screenshots/article@2x.png",
+];
+
+/// `convert` to JPEG with the "Pure-Rust JPEG encoder" setting as `pure_rust_jpeg` (#186).
+fn convert_to_jpeg(png: &[u8], quality: Quality, pure_rust_jpeg: bool) -> Vec<u8> {
+    let options = OptimizeOptions {
+        quality,
+        time_budget_ms: None,
+        metadata: Default::default(),
+        shrink_hdr: true,
+        pure_rust_png: false,
+        pure_rust_webp: false,
+        pure_rust_jpeg,
+    };
+    convert(png.to_vec(), ImageFormat::Jpeg, options).unwrap()
+}
+
+/// The parity bar of the "Pure-Rust JPEG encoder" setting (#186, from the #179 survey): on the
+/// survey's 7 fixtures, each decoded to a PNG as the survey does, `convert` to JPEG with the
+/// setting off (jpegli) and on (zenjpeg). At Balanced and Smallest the total size is within 1%
+/// of jpegli's; one encode (`convert` at Lossless: one encode at quality 95, median of 3) takes
+/// at most 1.5 times as long. Scores are rust-av's SSIMULACRA2 on the output decoded with
+/// zune-jpeg. No time budget.
+///
+///     cargo test --release -p scrunch-engine --test benchmark pure_rust_jpeg \
+///       -- --ignored --nocapture
+#[test]
+#[ignore = "benchmark; run in release mode with --ignored --nocapture"]
+fn pure_rust_jpeg_benchmark() {
+    let inputs: Vec<_> = JPEG_PARITY_FIXTURES
+        .iter()
+        .map(|name| {
+            let rgb = decode_rgb(&fixture(name));
+            let rgba: Vec<u8> = rgb
+                .pixels
+                .chunks(3)
+                .flat_map(|p| [p[0], p[1], p[2], 255])
+                .collect();
+            let png = common::encode_rgba(rgb.width as u32, rgb.height as u32, &rgba);
+            (*name, rgb, png)
+        })
+        .collect();
+    let mut fails = Vec::new();
+    for quality in [Quality::Balanced, Quality::Smallest] {
+        println!("\n{quality:?}\n");
+        println!("| Fixture | jpegli (setting off) | zenjpeg (setting on) |");
+        println!("|---|---:|---:|");
+        let mut totals = [(0usize, Duration::ZERO); 2];
+        for (name, rgb, png) in &inputs {
+            let cells: Vec<String> = [false, true]
+                .into_iter()
+                .zip(&mut totals)
+                .map(|(pure_rust_jpeg, total)| {
+                    let start = Instant::now();
+                    let output = convert_to_jpeg(png, quality, pure_rust_jpeg);
+                    let time = start.elapsed();
+                    let score = ssimulacra2(rgb, &decode_rgb(&output));
+                    *total = (total.0 + output.len(), total.1 + time);
+                    format!(
+                        "{:.1} KB, {score:.1}, {} ms",
+                        output.len() as f64 / 1000.0,
+                        time.as_millis()
+                    )
+                })
+                .collect();
+            println!("| `{name}` | {} |", cells.join(" | "));
+        }
+        let [(jpegli_size, jpegli_time), (zen_size, zen_time)] = totals;
+        let size = zen_size as f64 / jpegli_size as f64 - 1.0;
+        println!(
+            "| **All** | **{:.1} KB, {} ms** | **{:.1} KB ({:+.1}%), {} ms ({:.2}x)** |",
+            jpegli_size as f64 / 1000.0,
+            jpegli_time.as_millis(),
+            zen_size as f64 / 1000.0,
+            size * 100.0,
+            zen_time.as_millis(),
+            zen_time.as_secs_f64() / jpegli_time.as_secs_f64(),
+        );
+        if size > 0.01 {
+            fails.push(format!("{quality:?}: size {:+.1}%", size * 100.0));
+        }
+    }
+
+    println!("\nOne encode at quality 95 (median of 3)\n");
+    println!("| Fixture | jpegli | zenjpeg | Ratio |");
+    println!("|---|---:|---:|---:|");
+    for (name, _, png) in &inputs {
+        let [jpegli, zen] = [false, true].map(|pure_rust_jpeg| {
+            let mut times: Vec<_> = (0..3)
+                .map(|_| {
+                    let start = Instant::now();
+                    convert_to_jpeg(png, Quality::Lossless, pure_rust_jpeg);
+                    start.elapsed()
+                })
+                .collect();
+            times.sort();
+            times[1]
+        });
+        let ratio = zen.as_secs_f64() / jpegli.as_secs_f64();
+        println!(
+            "| `{name}` | {} ms | {} ms | {ratio:.2}x |",
+            jpegli.as_millis(),
+            zen.as_millis()
+        );
+        if ratio > 1.5 {
+            fails.push(format!("{name}: one encode {ratio:.2}x"));
+        }
+    }
+    assert!(fails.is_empty(), "misses the parity bar: {fails:?}");
 }

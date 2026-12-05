@@ -33,7 +33,7 @@ zenwebp = "=0.4.6"
 # "pure-Rust JPEG encoder" Advanced setting (#186). Without default features: the engine only
 # encodes with it (zune-jpeg decodes). Pinned exactly: a new release changes output sizes and
 # scores.
-zenjpeg = { version = "=0.8.4", default-features = false }
+zenjpeg = { version = "=0.8.4", default-features = false, features = ["yuv"] }
 # Builds libjpeg (mozjpeg) for the fallback encoder and the lossless JPEG rewrite (#30). Rust
 # never calls it: csrc/mozjpeg_shim.c does. No unwinding: the shim handles errors with
 # setjmp/longjmp.

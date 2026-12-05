@@ -13,8 +13,11 @@ use crate::quality_search;
 use crate::score::{Layout, Scorer};
 use crate::{Candidate, EngineError, MAX_DIMENSION, Search, check_size, content};
 
-/// The quality settings the search covers (libjpeg scale). Above 95 the files grow fast for
-/// little gain.
+/// The quality settings the search covers (libjpeg scale), for every encoder. Above 95 the files
+/// grow fast for little gain. On the screenshots at Smallest, zenjpeg's output scores about 2
+/// above the target, a sign that the search stops at 30; but a floor of 20 or 10 made its totals
+/// larger on the parity fixtures (+1.4% and +0.4% against jpegli at Balanced, -1.1% at 30): the
+/// screenshots get smaller, the photos larger (#186, docs/benchmarks/2026-12-05-pure-rust-jpeg.md).
 const QUALITY_MIN: u8 = 30;
 pub(crate) const QUALITY_MAX: u8 = 95;
 
