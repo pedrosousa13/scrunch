@@ -17,7 +17,9 @@ crate-type = ["lib", "staticlib", "cdylib"]
 avif-parse = "=2.1.0"
 # Cooperative cancellation for the quality metric, so the time budget can stop it, and for
 # zenflate, so a cancel or the end of the budget stops an oxipng compression (#183).
-enough = "0.4.5"
+# Pinned exactly, like zenflate: its stop token is part of the zenflate back end, and a new
+# release is a deliberate update.
+enough = "=0.4.5"
 fast-ssim2 = { version = "0.9.1", features = ["rayon"] }
 # Pure-Rust WebP decoder, to score the engine's own WebP output (never input).
 image-webp = "=0.2.4"
