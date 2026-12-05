@@ -160,7 +160,8 @@ fn lossless(
 /// Runs oxipng through `run` at its level 2. With no budget, once. Under a budget, up the
 /// deflate ladder while the next level is expected to fit, keeping the smallest output: the
 /// first level by `first` ([`Deadline::allows_first`]), each later one from the time the last
-/// took. With Pure-Rust PNG compression on, a cancel also stops the compression that runs.
+/// took. With Pure-Rust PNG compression on, a cancel, or under a budget the budget's end plus
+/// the slack ([`Deadline::compression_stop`]), also stops the compression that runs.
 /// Ok(None) when the budget allowed no run; Err when a run failed and none succeeded.
 fn compress(
     pure_rust_png: bool,
@@ -173,11 +174,13 @@ fn compress(
         run(opts)
     };
     let mut opts = oxipng::Options::from_preset(OXIPNG_LEVEL);
+    // Only zenflate gets the stop token: oxipng gives it to no other deflater, as C libdeflate
+    // has no check to stop at and always runs a compression to its end.
     if pure_rust_png {
         if let oxipng::Deflater::Libdeflater { compression } = opts.deflater {
             opts.deflater = deflater(true, compression);
         }
-        opts.stop = Some(oxipng::StopToken::new(deadline.cancellation()));
+        opts.stop = Some(oxipng::StopToken::new(deadline.compression_stop()));
     }
     if deadline.remaining().is_none() {
         return run(&opts).map(Some).ok_or(EncodeFailed);
@@ -197,6 +200,14 @@ fn compress(
         opts.timeout = deadline.remaining();
         let (output, elapsed) = timed(|| run(&opts));
         last = Some(elapsed);
+        // A compression the stop token ended is out of time, even on the ladder's last level.
+        if opts
+            .stop
+            .as_ref()
+            .is_some_and(oxipng::StopToken::should_stop)
+        {
+            deadline.allows(Duration::ZERO);
+        }
         match output {
             Some(output) if best.as_ref().is_none_or(|b| output.len() < b.len()) => {
                 best = Some(output)
@@ -693,8 +704,8 @@ mod tests {
     use std::sync::MutexGuard;
     use std::time::Duration;
 
-    use super::{Quantizer, hooks, lossy};
-    use crate::budget::Deadline;
+    use super::{OXIPNG_LEVEL, Quantizer, deflater, hooks, lossy};
+    use crate::budget::{Deadline, LAST_STEP_SLACK};
     use crate::decode_png;
     use crate::test_common as common;
 
@@ -873,5 +884,35 @@ mod tests {
         assert!(libimagequant > 0);
         assert_eq!(quantette, 0);
         assert_eq!(found.unwrap().bytes, alone.unwrap().bytes);
+    }
+
+    /// oxipng on `input` at the final search's preset and level 11, with zenflate and the stop
+    /// token of `deadline`, as `compress` runs it.
+    fn zenflate_level_11(input: &[u8], deadline: &Deadline) -> Vec<u8> {
+        let mut opts = oxipng::Options::from_preset(OXIPNG_LEVEL);
+        opts.deflater = deflater(true, 11);
+        opts.stop = Some(oxipng::StopToken::new(deadline.compression_stop()));
+        oxipng::optimize_from_memory(input, &opts).unwrap()
+    }
+
+    /// Under a budget, zenflate stops a compression that runs past the budget's end plus the
+    /// slack, as it stops one on a cancel (#183). The stop comes 100 ms into a level 11
+    /// compression of `screenshot.png`, which takes about 3 s (M3 Pro, release build): oxipng
+    /// finds nothing, and writes what it writes when cancelled before it starts.
+    #[test]
+    fn a_pure_rust_compression_stops_at_the_budgets_end_plus_the_slack() {
+        let input = common::fixture("screenshot.png");
+        let stopped_in_the_run = Deadline::overrun_by(LAST_STEP_SLACK - Duration::from_millis(100));
+        let stopped = zenflate_level_11(&input, &stopped_in_the_run);
+        let cancellation = crate::Cancellation::new();
+        cancellation.cancel();
+        let cancelled = Deadline::cancellable(None, cancellation);
+        let nothing_found = zenflate_level_11(&input, &cancelled);
+        assert!(
+            stopped == nothing_found,
+            "{} bytes, where a stopped compression writes {}",
+            stopped.len(),
+            nothing_found.len()
+        );
     }
 }

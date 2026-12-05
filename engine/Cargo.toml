@@ -16,8 +16,8 @@ crate-type = ["lib", "staticlib", "cdylib"]
 # AVIF container parsing, to decode the engine's own AVIF output for scoring (never input).
 avif-parse = "=2.1.0"
 # Cooperative cancellation for the quality metric, so the time budget can stop it, and for
-# zenflate, so a cancel stops an oxipng compression (#183). alloc: an Arc<Cancellation> is a stop.
-enough = { version = "0.4.5", features = ["alloc"] }
+# zenflate, so a cancel or the end of the budget stops an oxipng compression (#183).
+enough = "0.4.5"
 fast-ssim2 = { version = "0.9.1", features = ["rayon"] }
 # Pure-Rust WebP decoder, to score the engine's own WebP output (never input).
 image-webp = "=0.2.4"
