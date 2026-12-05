@@ -25,7 +25,7 @@ final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
     }
 
     private static func fileURLs(_ sender: any NSDraggingInfo) -> [URL] {
-        DroppedFileShrinker.fileURLs(on: sender.draggingPasteboard)
+        FileURLPasteboard.fileURLs(on: sender.draggingPasteboard)
     }
 
     func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {

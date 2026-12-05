@@ -426,7 +426,7 @@ import Testing
             pasteboard.writeObjects([jpeg, text, png] as [NSURL])
             let engine = RecordingEngine()
 
-            let urls = DroppedFileShrinker.fileURLs(on: pasteboard)
+            let urls = FileURLPasteboard.fileURLs(on: pasteboard)
             let result = await drop(urls, on: setup.shrinker(engine: engine))
 
             #expect(urls.map(\.lastPathComponent) == ["Photo.jpg", "Notes.txt", "Shot.png"])
@@ -447,7 +447,7 @@ import Testing
             pasteboard.clearContents()
             pasteboard.writeObjects([text as NSURL, URL(string: "https://example.com/a.png")! as NSURL])
 
-            let urls = DroppedFileShrinker.fileURLs(on: pasteboard)
+            let urls = FileURLPasteboard.fileURLs(on: pasteboard)
             let result = await drop(urls, on: setup.shrinker())
 
             #expect(urls == [text])

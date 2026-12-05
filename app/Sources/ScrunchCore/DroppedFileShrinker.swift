@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import ScrunchDecoderProtocol
 import Synchronization
 
@@ -43,14 +43,6 @@ public final class DroppedFileShrinker: Sendable {
         self.backups = backups
         self.history = history
         self.write = write
-    }
-
-    /// The file URLs on a drag's pasteboard (#103) or a Service's (#107), in order; every other
-    /// item is left out. On a Service's pasteboard, reading them gives the sandboxed app access
-    /// to the files, as a drop does.
-    public static func fileURLs(on pasteboard: NSPasteboard) -> [URL] {
-        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
-        return pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
     }
 
     /// Writes `data` over `file` in the same file: truncates it and writes, so the file keeps its

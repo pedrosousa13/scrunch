@@ -22,7 +22,7 @@ final class ShrinkService: NSObject {
             error.pointee = "Shrink with Scrunch is off in Scrunch Settings."
             return
         }
-        let urls = DroppedFileShrinker.fileURLs(on: pasteboard)
+        let urls = FileURLPasteboard.fileURLs(on: pasteboard)
         guard !urls.isEmpty else {
             error.pointee = "No files to shrink."
             return
