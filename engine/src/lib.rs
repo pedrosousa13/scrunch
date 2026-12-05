@@ -402,7 +402,8 @@ pub fn optimize(input: Vec<u8>, options: OptimizeOptions) -> Result<OptimizeResu
 
 /// Like [`optimize`], but `cancellation` can end the search early from another thread (#28).
 /// A cancelled search returns the input unchanged, out of time, whatever it found so far: the
-/// caller no longer wants it.
+/// caller no longer wants it. An HDR JPEG with [`OptimizeOptions::shrink_hdr`] off has no search
+/// to cancel and is blanked in place as [`optimize`] says.
 #[uniffi::export]
 pub fn optimize_cancellable(
     input: Vec<u8>,
@@ -422,7 +423,8 @@ pub fn optimize_cancellable(
             .then(|| hdr::shrink(&input, target, options.metadata, &deadline))
             .flatten();
         let Some(shrunk) = shrunk else {
-            if deadline.cancelled() {
+            // With HDR shrinking off, a cancel changes nothing, as before #171.
+            if options.shrink_hdr && deadline.cancelled() {
                 return Ok(cancelled(input, format));
             }
             return Ok(hdr_jpeg(input, options.metadata));

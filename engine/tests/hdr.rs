@@ -358,6 +358,26 @@ fn a_cancelled_search_returns_the_input_unchanged() {
     );
 }
 
+/// With HDR shrinking off, a cancelled search blanks the metadata in place, as before #171: a
+/// cancel has nothing to end.
+#[test]
+fn with_hdr_shrinking_off_a_cancelled_search_blanks_in_place() {
+    let input = ultra_hdr();
+    let cancellation = Cancellation::new();
+    cancellation.cancel();
+    let options = OptimizeOptions {
+        shrink_hdr: false,
+        ..options(Quality::Balanced, MetadataPolicy::default())
+    };
+
+    let result = optimize_cancellable(input.clone(), options, cancellation).unwrap();
+
+    assert_eq!(result.bytes.len(), input.len());
+    assert!(result.report.changed);
+    assert_eq!(result.report.unchanged_reason, Some(UnchangedReason::Hdr));
+    assert!(!common::has_gps_exif(&result.bytes));
+}
+
 /// The primary's ICC profile comes through byte for byte, lossy or lossless: it states the
 /// colors of the SDR base image.
 #[test]
