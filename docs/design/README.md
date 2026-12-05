@@ -190,23 +190,31 @@ turns off the capsules for shrink results.
 
 ### Drop zone (#104)
 
-While the user drags files anywhere on screen, a small glass target shows near the pointer, a
-short distance below and to the right, so it does not cover the drop point. It stays where it
-showed. A drop on it does what a drop on the menu bar icon does (#103). It goes away when the drag
-ends, dropped on it or not. A drag with no files (text, a window, a selection) shows nothing.
+While the user drags files Scrunch can shrink, shaking the pointer shows a small glass target near
+it, a short distance below and to the right, so it does not cover the drop point. A drag alone shows
+nothing. A shake is three quick left-right turns of the pointer, each at least 30 pt, within half a
+second; a normal drag, a slow wiggle and small jitter do not count. The zone stays where it showed.
+A drop on it does what a drop on the menu bar icon does (#103). It goes away when the drag ends,
+dropped on it or not.
 
+- Only a drag whose files include an image Scrunch can shrink counts: today a PNG or a JPEG, as
+  `ClipboardPolicy.decideFile` decides, so the list grows with the formats. The type comes from each
+  dragged URL's extension, and a URL that ends in a slash is a folder; no file is read. A drag of
+  PDFs, documents, folders, videos, other images, text or a window shows nothing on a shake or on
+  Option, and the menu bar icon does not highlight for it.
 - Native glass (`.glassEffect`), corner radius 20, 132 × 96: the Scrunch glyph in the accent
   color and one label, "Drop to shrink". No buttons.
-- With "Show drop zone while dragging files" off, nothing shows until the user presses Option
-  during a file drag; then it shows at the pointer. With the setting on, Option moves it to the
-  pointer.
+- Option during such a drag shows the zone at the pointer, or moves it there, with "Shake while
+  dragging to show drop zone" on or off. With the setting off, a shake does nothing.
 - It works with the menu bar icon hidden (#23).
 - No permission prompt: mouse-drag monitors (global, and local for Scrunch's own windows) and
   the drag pasteboard's change count find a drag, and Option is read from the current modifier
   flags. No key-event monitor. Nothing polls while no mouse button is down. A press's first drag
   event starts a poll of the change count every 50 ms on the pasteboard's queue, never the main
   thread, until a drag starts in the press or the button goes up: once another app's drag session
-  starts, the monitor may get no more of its events.
+  starts, the monitor may get no more of its events. The poll also decides there whether the drag
+  is eligible. During an eligible drag only, a timer samples the pointer about every 16 ms for a
+  shake, and checks Option and the button.
 
 ### Compare
 
@@ -246,8 +254,8 @@ A window that lists past results, newest first. Open it from the menu ("History�
 A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped rows. Six panes in this order: General, Quality, Formats, Apps, Advanced, About. Presets come first; every other behavior is a setting in Advanced ([ADR-0002](../adr/0002-performance-and-configurability.md), #17).
 
 - **General.** Launch at login (on). Automatic mode (on). Optimize Clipboard hotkey recorder (⌃⇧C)
-  with Restore Default. Shrink copied image files (on). Show drop zone while dragging files (on,
-  #104): "Drop files on it to shrink them. Press Option while dragging to show it at the
+  with Restore Default. Shrink copied image files (on). Shake while dragging to show drop zone
+  (on, #104): "Drop images on it to shrink them. Press Option while dragging to show it at the
   pointer." Show result capsule (on), for shrink
   results only: "Shows the result of each shrink. Restore Original always says what it did." Show
   in menu bar (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset. Quit
@@ -340,12 +348,12 @@ The approved mockups came before these changes. Build from this note, not from t
 - **Menu bar glyph.** The pinched-rectangle outline from `icon/menubar-glyph.svg`. It is a template image (`isTemplate = true`, or "Render As: Template Image" in the asset catalog). macOS colors it. Do not add color.
 - An 18 pt canvas. The SVG draws the pane on a 36-unit grid with a 2.8-unit stroke (1.4 pt at 18 pt). The app scales the pane to 14 pt across, stroke included, the optical size of the system menu bar symbols. It redraws the glyph for each backing scale and snaps the stroke and the straight edges to whole pixels: 1 px at 1x, 3 px at 2x. A 1.4 pt stroke falls between pixels and blurs at 1x; 2 px at 1x is too heavy and closes the pinch.
 - States: normal; highlighted while the menu is open (system draws this); dimmed when automatic mode
-  is paused; working, which fills from the bottom, during a run (#64, #72); full while a file
-  drag is over the icon (#104). The drag-over highlight crossfades in and out with system
+  is paused; working, which fills from the bottom, during a run (#64, #72); full while a drag of files
+  Scrunch can shrink is over the icon (#104). The drag-over highlight crossfades in and out with system
   motion: a Core Animation fade on the icon's window at the default duration. With Reduce
-  Motion it changes at once. While a file drag is over the icon, the highlight replaces a
+  Motion it changes at once. While such a drag is over the icon, the highlight replaces a
   running run's fill progress; the progress shows again when the drag leaves. A drag with no
-  files leaves the glyph as it is. `MenuBarExtra` gives
+  file Scrunch can shrink (text, a PDF, a folder) leaves the glyph as it is. `MenuBarExtra` gives
   no status bar button, so `appearsDisabled` is not available: the glyph is drawn at 50% opacity,
   or 70% with Increase Contrast, and redrawn when that setting changes. The fill is drawn into the
   image, clipped to the pane's outline, in whole pixel rows inside the stroke. The run's fill
