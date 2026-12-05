@@ -18,6 +18,8 @@ image-webp = "=0.2.4"
 libwebp-sys = "=0.14.4"
 oxipng = { version = "10.2.1", default-features = false, features = ["parallel", "zopfli"] }
 miniz_oxide = "0.8.9"
+# oxipng's deflate back end (C), to time it against zenflate on the same scanlines.
+libdeflater = "1.26.1"
 imagequant = "=4.4.1"
 quantette = { version = "=0.6.0", default-features = false, features = ["kmeans", "threads"] }
 # Candidates.

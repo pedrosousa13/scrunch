@@ -2,7 +2,7 @@
 //!
 //! oxipng itself is pure Rust (MIT); the C part is libdeflate, its deflate back end. The
 //! candidates keep oxipng's reductions and filter choice and change only the deflate stream:
-//! oxipng's own zopfli back end, and the current output's image data recompressed with zenflate
+//! oxipng's own zopfli back end, and the current output's scanlines deflated again with zenflate
 //! and with miniz_oxide. The png crate's encoder is the from-scratch baseline: no reductions,
 //! adaptive filter, its best compression.
 
@@ -40,21 +40,28 @@ pub fn oxipng_zopfli(png: &[u8]) -> Option<Output> {
     })
 }
 
-/// The time of the current encode plus the recompression of its image data with `deflate`.
-/// `deflate` takes the raw (filtered) scanlines and returns a zlib stream.
-pub fn recompressed(png: &[u8], deflate: impl Fn(&[u8]) -> Option<Vec<u8>>) -> Option<Output> {
-    let (current, first) =
-        timed(|| oxipng::optimize_from_memory(png, &oxipng::Options::from_preset(2)).ok());
-    let current = current?;
-    let (out, second) = timed(|| recompress_only(&current, deflate));
-    let out = out?;
-    // The smaller of the two, as an encoder with this back end would keep.
-    Some(Output {
-        bytes: out.len().min(current.len()),
-        time: first + second,
-    })
+/// The current output, with its image data: the zlib stream as written and the raw (filtered)
+/// scanlines it inflates to. The deflate back ends are compared on these scanlines, so the
+/// reductions and the filter choice stay oxipng's.
+pub struct Current {
+    pub png: Vec<u8>,
+    pub zlib: Vec<u8>,
+    pub raw: Vec<u8>,
 }
 
+pub fn current(png: &[u8]) -> Option<Current> {
+    let png = oxipng::optimize_from_memory(png, &oxipng::Options::from_preset(2)).ok()?;
+    let (_, zlib, _) = split_idat(&png)?;
+    let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&zlib).ok()?;
+    Some(Current { png, zlib, raw })
+}
+
+/// The size of `current.png` with its image data replaced by `zlib`.
+pub fn size_with(current: &Current, zlib: &[u8]) -> usize {
+    current.png.len() - current.zlib.len() + zlib.len()
+}
+
+#[cfg(test)]
 /// `png` with its image data inflated and deflated again by `deflate`, chunks unchanged.
 pub fn recompress_only(png: &[u8], deflate: impl Fn(&[u8]) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
     let (before, data, after) = split_idat(png)?;
@@ -63,8 +70,31 @@ pub fn recompress_only(png: &[u8], deflate: impl Fn(&[u8]) -> Option<Vec<u8>>) -
     Some(join_idat(before, &zlib, after))
 }
 
+/// libdeflate (C, through libdeflater) at `level`: oxipng's back end. oxipng's level 2 uses
+/// level 11.
+pub fn libdeflate(raw: &[u8], level: i32) -> Option<Vec<u8>> {
+    let level = libdeflater::CompressionLvl::new(level).ok()?;
+    let mut compressor = libdeflater::Compressor::new(level);
+    let mut out = vec![0; compressor.zlib_compress_bound(raw.len())];
+    let n = compressor.zlib_compress(raw, &mut out).ok()?;
+    out.truncate(n);
+    Some(out)
+}
+
+/// zenflate in its libdeflate mode, which its documentation says is byte-identical to C
+/// libdeflate at the same level.
+pub fn zenflate_libdeflate(raw: &[u8], level: u32) -> Option<Vec<u8>> {
+    zenflate::zlib_compress(raw, zenflate::CompressionLevel::libdeflate(level)).ok()
+}
+
+/// zenflate at an effort (0 to 200): 30 is its near-optimal parser, 31 and up its zopfli-style
+/// full-optimal parser.
+pub fn zenflate_effort(raw: &[u8], effort: u32) -> Option<Vec<u8>> {
+    crate::zen::zenflate_zlib(raw, effort)
+}
+
 pub fn zenflate_max(raw: &[u8]) -> Option<Vec<u8>> {
-    crate::zen::zenflate_zlib(raw, 12)
+    zenflate_effort(raw, 30)
 }
 
 pub fn miniz_max(raw: &[u8]) -> Option<Vec<u8>> {
@@ -121,6 +151,7 @@ fn split_idat(png: &[u8]) -> Option<(&[u8], Vec<u8>, &[u8])> {
     Some((&png[..first], data, &png[end..]))
 }
 
+#[cfg(test)]
 fn join_idat(before: &[u8], zlib: &[u8], after: &[u8]) -> Vec<u8> {
     let mut out = before.to_vec();
     out.extend_from_slice(&(zlib.len() as u32).to_be_bytes());
@@ -133,6 +164,7 @@ fn join_idat(before: &[u8], zlib: &[u8], after: &[u8]) -> Vec<u8> {
     out
 }
 
+#[cfg(test)]
 fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = !0u32;
     for &b in bytes {

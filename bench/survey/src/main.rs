@@ -173,44 +173,79 @@ fn png_lossless_table() {
         fixtures.push(fixture(name));
     }
     println!("\n### PNG lossless\n");
+    println!(
+        "Deflate times are the image data alone (median of 3); oxipng and png crate times are \
+         the whole encode.\n"
+    );
     header(&[
         "Fixture",
-        "oxipng + libdeflate (current)",
-        "oxipng + zopfli",
-        "oxipng filters + zenflate",
-        "oxipng filters + miniz_oxide",
+        "oxipng + libdeflate 11 (current)",
+        "libdeflate 11, deflate only",
+        "zenflate libdeflate(11)",
+        "zenflate effort 30",
+        "miniz_oxide 10",
+        "oxipng + zopfli (5 it.)",
         "png crate",
     ]);
-    let mut totals = vec![Total::default(); 5];
+    let mut totals = vec![Total::default(); 7];
     for f in &fixtures {
         let png = f.image.to_png();
-        let outputs = [
-            png_lossless::oxipng_libdeflate(&png),
-            png_lossless::oxipng_zopfli(&png),
-            png_lossless::recompressed(&png, png_lossless::zenflate_max),
-            png_lossless::recompressed(&png, png_lossless::miniz_max),
-            png_lossless::png_crate(&f.image),
+        let (current, time) = timed(|| png_lossless::current(&png));
+        let current = current.expect("oxipng");
+        let base = current.png.len();
+        let deflate = |run: &dyn Fn(&[u8]) -> Option<Vec<u8>>| {
+            let zlib = run(&current.raw).expect("deflates");
+            let t = median_time(3, || {
+                run(&current.raw);
+            });
+            (zlib, t)
+        };
+        let (c_zlib, c_time) = deflate(&|raw| png_lossless::libdeflate(raw, 11));
+        let (z_zlib, z_time) = deflate(&|raw| png_lossless::zenflate_libdeflate(raw, 11));
+        let (z30, z30_time) = deflate(&png_lossless::zenflate_max);
+        let (mz, mz_time) = deflate(&png_lossless::miniz_max);
+        let zopfli = png_lossless::oxipng_zopfli(&png).expect("zopfli");
+        let png_crate = png_lossless::png_crate(&f.image).expect("png crate");
+        let identical = if z_zlib == c_zlib {
+            "identical"
+        } else {
+            "differs"
+        };
+        let sized =
+            |bytes: usize, ms: u128| format!("{}, {ms} ms ({})", kb(bytes), change(bytes, base));
+        let cells = [
+            sized(base, time.as_millis()),
+            sized(
+                png_lossless::size_with(&current, &c_zlib),
+                c_time.as_millis(),
+            ),
+            format!(
+                "{}, {identical}",
+                sized(
+                    png_lossless::size_with(&current, &z_zlib),
+                    z_time.as_millis()
+                )
+            ),
+            sized(
+                png_lossless::size_with(&current, &z30),
+                z30_time.as_millis(),
+            ),
+            sized(png_lossless::size_with(&current, &mz), mz_time.as_millis()),
+            sized(zopfli.bytes, zopfli.time.as_millis()),
+            sized(png_crate.bytes, png_crate.time.as_millis()),
         ];
-        let current = outputs[0].as_ref().map_or(0, |o| o.bytes);
-        let cells: Vec<String> = outputs
-            .iter()
-            .zip(&mut totals)
-            .map(|(o, total)| match o {
-                Some(o) => {
-                    total.bytes += o.bytes;
-                    format!(
-                        "{}, {} ms ({})",
-                        kb(o.bytes),
-                        o.time.as_millis(),
-                        change(o.bytes, current)
-                    )
-                }
-                None => {
-                    total.missing += 1;
-                    "failed".into()
-                }
-            })
-            .collect();
+        let sizes = [
+            base,
+            png_lossless::size_with(&current, &c_zlib),
+            png_lossless::size_with(&current, &z_zlib),
+            png_lossless::size_with(&current, &z30),
+            png_lossless::size_with(&current, &mz),
+            zopfli.bytes,
+            png_crate.bytes,
+        ];
+        for (total, bytes) in totals.iter_mut().zip(sizes) {
+            total.bytes += bytes;
+        }
         println!("| {} | {} |", f.name, cells.join(" | "));
     }
     let current = totals[0].bytes;
@@ -467,6 +502,12 @@ mod tests {
         assert!(png_lossless::oxipng_libdeflate(&png).is_some());
         assert!(png_lossless::oxipng_zopfli(&png).is_some());
         assert!(png_lossless::png_crate(&image).is_some());
+        let current = png_lossless::current(&png).expect("oxipng");
+        assert_eq!(
+            png_lossless::zenflate_libdeflate(&current.raw, 11),
+            png_lossless::libdeflate(&current.raw, 11),
+            "zenflate's libdeflate mode is byte-identical"
+        );
         for deflate in [png_lossless::zenflate_max, png_lossless::miniz_max] {
             let out = png_lossless::recompress_only(&png, deflate).expect("recompresses");
             let decoded = decode(&out).expect("decodes");

@@ -1660,6 +1660,7 @@ dependencies = [
  "image-webp",
  "imagequant",
  "jpeg-encoder",
+ "libdeflater",
  "libwebp-sys",
  "miniz_oxide 0.8.9",
  "mozjpeg-rs",
