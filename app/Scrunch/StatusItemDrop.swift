@@ -1,4 +1,5 @@
 import AppKit
+import ScrunchCore
 
 /// Makes the menu bar icon accept file drags (#103). Thin glue: it reads the dropped file URLs
 /// and hands them to `onDrop`, which returns at once; `DroppedFileShrinker` does the rest.
@@ -24,8 +25,7 @@ final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
     }
 
     private static func fileURLs(_ sender: any NSDraggingInfo) -> [URL] {
-        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
-        return sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
+        DroppedFileShrinker.fileURLs(on: sender.draggingPasteboard)
     }
 
     func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
