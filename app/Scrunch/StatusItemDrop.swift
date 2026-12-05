@@ -94,8 +94,7 @@ final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
     }
 
     private static func fileURLs(_ sender: any NSDraggingInfo) -> [URL] {
-        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
-        return sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
+        FileURLPasteboard.fileURLs(on: sender.draggingPasteboard)
     }
 
     private static func isIcon(_ sender: any NSDraggingInfo) -> Bool {

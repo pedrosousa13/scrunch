@@ -65,6 +65,11 @@ private struct MenuBarLabel: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
     private var quitRequestObserver: NSObjectProtocol?
+    private lazy var shrinkService = ShrinkService(
+        title: ShrinkService.title(),
+        isOn: { [model] in model.shrinkWithScrunchService },
+        shrinkFiles: { [model] in model.shrinkFiles($0) }
+    )
 
     /// Only one Scrunch runs at a time (#91), settled before the menu bar item is set up: listen
     /// for quit requests first, so a newer Scrunch that misses this one's list still reaches it.
@@ -104,6 +109,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         model.icons.applyActivationPolicy()
+        // Shrink with Scrunch (#107). Set here, so a launch that macOS makes to run the
+        // Service gets its request. AppKit registers the provider under the bundle ID, the
+        // only name the App Sandbox lets it register, so Info.plist's NSPortName is the bundle
+        // ID too.
+        NSApp.servicesProvider = shrinkService
         model.watchDrags()
         // The open-application event is the current one while launching finishes.
         let atLogin = AppPresence.launchedAtLogin(NSAppleEventManager.shared().currentAppleEvent)
@@ -181,8 +191,12 @@ final class AppModel {
     var shrinkCopiedFiles: Bool {
         didSet { settings.shrinkCopiedFiles = shrinkCopiedFiles }
     }
+    /// Settings > General: the "Shrink with Scrunch" Service shrinks the Finder selection (#107).
+    var shrinkWithScrunchService: Bool {
+        didSet { settings.shrinkWithScrunchService = shrinkWithScrunchService }
+    }
     /// Settings > General: Save shrunk files (#109): in place, or in a folder the user chose.
-    /// Applies from the next drop.
+    /// Applies from the next drop or Shrink with Scrunch.
     var destination: ShrunkFileDestination {
         didSet {
             settings.destination = destination
@@ -312,13 +326,14 @@ final class AppModel {
     /// The last run's user files it wrote over (#105), every file of a drop (#103): the
     /// capsule's Undo restores them. Empty after a clipboard run.
     @ObservationIgnored private var lastUserFileRuns: [HistoryStore.UserFileRun] = []
-    /// Shrinks files dropped on the menu bar icon or the drop zone, one drop after another (#103,
-    /// #104), in place or into the output folder (#109).
-    @ObservationIgnored private lazy var dropShrinker = DroppedFileShrinker(engine: engine, backups: backups, history: history)
+    /// Shrinks the files the user sent, by a drop on the menu bar icon or the drop zone (#103,
+    /// #104) or Shrink with Scrunch (#107), one request after another, in place or into the
+    /// output folder (#109).
+    @ObservationIgnored private lazy var sentFileShrinker = DroppedFileShrinker(engine: engine, backups: backups, history: history)
     /// The drag destination on the menu bar icon.
     @ObservationIgnored private lazy var statusItemDrop: StatusItemDrop = {
         let drop = StatusItemDrop(
-            onDrop: { [weak self] in self?.shrinkDroppedFiles($0) }, onIconDrag: { [weak self] in self?.dropZone.iconDrag($0) }
+            onDrop: { [weak self] in self?.shrinkFiles($0) }, onIconDrag: { [weak self] in self?.dropZone.iconDrag($0) }
         )
         drop.acceptsIconDrops = shrinkFilesDroppedOnIcon
         return drop
@@ -364,6 +379,7 @@ final class AppModel {
         appRules = settings.appRules
         showResultCapsule = settings.showResultCapsule
         shrinkCopiedFiles = settings.shrinkCopiedFiles
+        shrinkWithScrunchService = settings.shrinkWithScrunchService
         destination = settings.destination
         shakeToShowDropZone = settings.shakeToShowDropZone
         optionShowsDropZone = settings.optionShowsDropZone
@@ -690,16 +706,14 @@ final class AppModel {
         isIconDragHighlighted = isOn
     }
 
-    /// Files dropped on the menu bar icon: queued behind any earlier drop, at the current preset
-    /// and metadata policy. Paused automatic mode does not stop a drop: it is the user's own
-    /// action. Returns at once; the engine and the file writes run off the main actor.
-    private func shrinkDroppedFiles(_ urls: [URL]) {
+    /// Files the user sent Scrunch, by a drop on the menu bar icon (#103) or Shrink with Scrunch
+    /// (#107): queued behind any earlier such request, at the same settings for both
+    /// (`DroppedFileShrinker.enqueue(_:settings:)`). Paused automatic mode does not stop them:
+    /// it is the user's own action. Returns at once; the engine and the file writes run off the
+    /// main actor.
+    func shrinkFiles(_ urls: [URL]) {
         runStarted()
-        let run = dropShrinker.enqueue(urls, options: DroppedFileShrinker.Options(
-            quality: quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
-            pureRustPNG: settings.pureRustPNGCompression, keepFileAttributes: settings.keepFileDatesAndTags,
-            destination: destination
-        ))
+        let run = sentFileShrinker.enqueue(urls, settings: settings)
         Task { [weak self] in
             let result = await run.value
             guard let self else { return }
@@ -735,7 +749,7 @@ final class AppModel {
     /// usual, and the glyph and the capsule go back to idle.
     func cancelShrinking() {
         gate.cancel()
-        dropShrinker.cancel()
+        sentFileShrinker.cancel()
     }
 
     /// A run from the hotkey, automatic mode or a drop ended: show it, count it, and offer

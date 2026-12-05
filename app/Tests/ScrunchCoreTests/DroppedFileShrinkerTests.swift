@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import ScrunchCore
 import Synchronization
@@ -147,6 +148,47 @@ import Testing
                 )).value
 
             #expect(await engine.pureRustPNG == [pureRustPNG, pureRustPNG])
+        }
+    }
+
+    /// A drop and Shrink with Scrunch (#107) both enqueue with `Settings`: each request gets
+    /// its preset, metadata policy, "Shrink HDR images" and "Pure-Rust PNG compression", and the
+    /// file goes where Save shrunk files says, with "Keep file dates and tags".
+    @Test func settingsReachEveryEngineRequest() async throws {
+        let name = "scrunch-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = Settings(defaults: defaults)
+        settings.quality = .smallest
+        settings.keepOtherMetadata = true
+        settings.removeLocation = false
+        settings.shrinkHDRImages = false
+        settings.pureRustPNGCompression = true
+        settings.keepFileDatesAndTags = true
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Screenshot.png", Fixture.compressible)
+            let modified = Date(timeIntervalSince1970: 1_000_000_000)
+            try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: file.path)
+            let (output, destination) = try outputFolder("Out", in: folder)
+            settings.destination = destination
+            let smaller = Fixture.compressible.prefix(Fixture.compressible.count / 2)
+            let engine = TwoTierEngine(fast: .changed(smaller, transparent: false), final: .changed(smaller, transparent: false))
+
+            _ = await setup.shrinker(engine: engine).enqueue([file], settings: settings).value
+
+            let metadata = MetadataPolicy(removeLocation: false, keepOther: true)
+            #expect(await engine.finalQuality == [.smallest])
+            #expect(await engine.finalShrinkHDR == [false])
+            #expect(await engine.metadata == [metadata, metadata])
+            #expect(await engine.pureRustPNG == [true, true])
+            // Save shrunk files and "Keep file dates and tags" (#109, #110): the new file is in
+            // the output folder, with its original's modification date.
+            let written = output.appending(path: "Screenshot.png")
+            #expect(try Data(contentsOf: written) == smaller)
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+            let writtenDate = try written.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            #expect(writtenDate == modified)
         }
     }
 
@@ -829,6 +871,51 @@ import Testing
             #expect(result.userFileRuns.count == 50)
             #expect(result.outcome.isFilesReplaced(shrunk: 50, files: 50))
             for file in files { #expect(try Data(contentsOf: file).count < Fixture.compressible.count) }
+        }
+    }
+
+    /// "Shrink with Scrunch" (#107): the Finder selection arrives on the Service's pasteboard as
+    /// file URLs, and goes the way of a drop. The images shrink in selection order; a text file
+    /// between them is skipped.
+    @Test func filesOnAServicePasteboardShrinkInSelectionOrder() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let jpeg = try setup.file("Photo.jpg", Fixture.photoJPEG)
+            let text = try setup.file("Notes.txt", Data("hello".utf8))
+            let png = try setup.file("Shot.png", Fixture.compressible)
+            let pasteboard = NSPasteboard(name: NSPasteboard.Name("ScrunchTests.\(UUID().uuidString)"))
+            defer { pasteboard.releaseGlobally() }
+            pasteboard.clearContents()
+            pasteboard.writeObjects([jpeg, text, png] as [NSURL])
+            let engine = RecordingEngine()
+
+            let urls = FileURLPasteboard.fileURLs(on: pasteboard)
+            let result = await drop(urls, on: setup.shrinker(engine: engine))
+
+            #expect(urls.map(\.lastPathComponent) == ["Photo.jpg", "Notes.txt", "Shot.png"])
+            #expect(engine.optimized == [Fixture.photoJPEG, Fixture.compressible])
+            #expect(try Data(contentsOf: text) == Data("hello".utf8))
+            #expect(result.outcome.isFilesReplaced(shrunk: result.userFileRuns.count, files: 3))
+            #expect(try Data(contentsOf: png).count < Fixture.compressible.count)
+        }
+    }
+
+    /// A Service pasteboard with no image file: nothing shrinks, and the outcome says why.
+    @Test func aServicePasteboardWithNoImageFileIsSkippedWithItsReason() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let text = try setup.file("Notes.txt", Data("hello".utf8))
+            let pasteboard = NSPasteboard(name: NSPasteboard.Name("ScrunchTests.\(UUID().uuidString)"))
+            defer { pasteboard.releaseGlobally() }
+            pasteboard.clearContents()
+            pasteboard.writeObjects([text as NSURL, URL(string: "https://example.com/a.png")! as NSURL])
+
+            let urls = FileURLPasteboard.fileURLs(on: pasteboard)
+            let result = await drop(urls, on: setup.shrinker())
+
+            #expect(urls == [text])
+            #expect(result.outcome == .skipped(.notImageFile))
+            #expect(result.userFileRuns.isEmpty)
         }
     }
 }

@@ -19,6 +19,7 @@ public struct Settings: @unchecked Sendable {
     private static let historyRetentionKey = "historyRetention"
     private static let historyMaximumSizeKey = "historyMaximumSize"
     private static let shrinkCopiedFilesKey = "shrinkCopiedFiles"
+    private static let shrinkWithScrunchServiceKey = "shrinkWithScrunchService"
     private static let destinationKey = "destination"
     private static let shakeToShowDropZoneKey = "shakeToShowDropZone"
     private static let optionShowsDropZoneKey = "optionShowsDropZone"
@@ -69,6 +70,14 @@ public struct Settings: @unchecked Sendable {
     public var shrinkCopiedFiles: Bool {
         get { defaults.object(forKey: Self.shrinkCopiedFilesKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.shrinkCopiedFilesKey) }
+    }
+
+    /// Settings > General: "Shrink with Scrunch" in Finder's right-click menu and the Services
+    /// menu shrinks the selected files, saved where Save shrunk files says (#107). On unless the
+    /// user turned it off.
+    public var shrinkWithScrunchService: Bool {
+        get { defaults.object(forKey: Self.shrinkWithScrunchServiceKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.shrinkWithScrunchServiceKey) }
     }
 
     /// Settings > General: Save shrunk files (#109). In place unless the user chose a folder; the

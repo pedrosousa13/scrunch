@@ -143,6 +143,10 @@ struct GeneralPane: View {
                     Text("Option shows the drop zone while dragging")
                     Text("Press Option while dragging images to show the drop zone at the pointer.")
                 }
+                Toggle(isOn: $model.shrinkWithScrunchService) {
+                    Text("\(ShrinkService.title()) in Finder")
+                    Text("Right-click PNG or JPEG files, or press ⌘⇧J, to shrink them. Change the shortcut, or hide the menu item, in System Settings > Keyboard > Keyboard Shortcuts > Services.")
+                }
                 Picker(selection: saveChoice) {
                     Text("In place (original backed up)").tag(SaveChoice.inPlace)
                     Text("In a folder you choose…").tag(SaveChoice.folder)
