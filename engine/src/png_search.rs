@@ -161,7 +161,8 @@ fn lossless(
 /// deflate ladder while the next level is expected to fit, keeping the smallest output: the
 /// first level by `first` ([`Deadline::allows_first`]), each later one from the time the last
 /// took. With Pure-Rust PNG compression on, a cancel, or under a budget the budget's end plus
-/// the slack ([`Deadline::compression_stop`]), also stops the compression that runs.
+/// the slack ([`Deadline::compression_stop`]), also stops the compression that runs: a run it
+/// stopped is out of time, not failed, though oxipng may then return no output.
 /// Ok(None) when the budget allowed no run; Err when a run failed and none succeeded.
 fn compress(
     pure_rust_png: bool,
@@ -182,8 +183,18 @@ fn compress(
         }
         opts.stop = Some(oxipng::StopToken::new(deadline.compression_stop()));
     }
+    let stopped = |opts: &oxipng::Options| {
+        opts.stop
+            .as_ref()
+            .is_some_and(oxipng::StopToken::should_stop)
+    };
     if deadline.remaining().is_none() {
-        return run(&opts).map(Some).ok_or(EncodeFailed);
+        // With no budget, only a cancel stops the run, and a cancelled search is out of time.
+        return match run(&opts) {
+            Some(output) => Ok(Some(output)),
+            None if stopped(&opts) => Ok(None),
+            None => Err(EncodeFailed),
+        };
     }
     let mut best: Option<Vec<u8>> = None;
     let mut failed = false;
@@ -201,11 +212,8 @@ fn compress(
         let (output, elapsed) = timed(|| run(&opts));
         last = Some(elapsed);
         // A compression the stop token ended is out of time, even on the ladder's last level.
-        if opts
-            .stop
-            .as_ref()
-            .is_some_and(oxipng::StopToken::should_stop)
-        {
+        let stopped = stopped(&opts);
+        if stopped {
             deadline.allows(Duration::ZERO);
         }
         match output {
@@ -213,6 +221,7 @@ fn compress(
                 best = Some(output)
             }
             Some(_) => {}
+            None if stopped => {}
             None => failed = true,
         }
     }
@@ -705,7 +714,7 @@ mod tests {
     use std::sync::MutexGuard;
     use std::time::Duration;
 
-    use super::{OXIPNG_LEVEL, Quantizer, deflater, hooks, lossy};
+    use super::{OXIPNG_LEVEL, Quantized, Quantizer, deflater, encode, hooks, lossy};
     use crate::budget::{Deadline, LAST_STEP_SLACK};
     use crate::decode_png;
     use crate::test_common as common;
@@ -915,5 +924,56 @@ mod tests {
             stopped.len(),
             nothing_found.len()
         );
+    }
+
+    /// A palette compression that a cancel stops mid-run leaves the input unchanged out of time,
+    /// not as an encode failure (#183): oxipng returns no output for it, as for a failed run.
+    /// With no budget and under one, where `compress` runs the deflate ladder.
+    #[test]
+    fn a_stopped_palette_compression_is_out_of_time() {
+        let input = common::fixture("screenshot.png");
+        let (decoded, _) = decode_png(&input).unwrap();
+        for budget in [None, Some(HOUR)] {
+            let quantized = Quantized {
+                palette: (0..=255)
+                    .map(|v| imagequant::RGBA::new(v, v, v, 255))
+                    .collect(),
+                indices: decoded.rgba.chunks_exact(4).map(|p| p[1]).collect(),
+            };
+            let cancellation = crate::Cancellation::new();
+            let deadline = Deadline::cancellable(budget, std::sync::Arc::clone(&cancellation));
+            let encoded = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    while super::compressions_running() == 0 {
+                        std::thread::yield_now();
+                    }
+                    cancellation.cancel();
+                });
+                encode(
+                    &input,
+                    decoded.width,
+                    decoded.height,
+                    quantized,
+                    true,
+                    &deadline,
+                )
+            });
+            let search = crate::Search {
+                encode_failed: encoded.is_err(),
+                ..crate::Search::default()
+            };
+            let result = crate::smallest(
+                input.clone(),
+                None,
+                crate::ImageFormat::Png,
+                search,
+                &deadline,
+            );
+            assert_eq!(
+                result.report.unchanged_reason,
+                Some(crate::UnchangedReason::OutOfTime),
+                "budget {budget:?}"
+            );
+        }
     }
 }
