@@ -59,19 +59,35 @@ public final class DroppedFileShrinker: Sendable {
     }
 
     /// Writes `data` as a new file named `name` in `folder` (#109), and returns it. When the name
-    /// is taken, " 2", " 3" and so on go before the extension; nothing is overwritten.
-    public static func writeNew(_ data: Data, named name: String, in folder: URL) throws -> URL {
+    /// is taken, " 2", " 3" and so on go before the extension; nothing is overwritten. Only a
+    /// taken name moves on to the next one: any other failure deletes the file this call created,
+    /// maybe part written, and throws. `writeBytes` writes into the new file; tests inject it.
+    public static func writeNew(
+        _ data: Data, named name: String, in folder: URL,
+        writeBytes: (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
+    ) throws -> URL {
         let stem = (name as NSString).deletingPathExtension
         let suffix = (name as NSString).pathExtension
         for number in 1...10_000 {
             let base = number == 1 ? stem : "\(stem) \(number)"
             let file = folder.appending(path: suffix.isEmpty ? base : "\(base).\(suffix)", directoryHint: .notDirectory)
-            do {
-                try data.write(to: file, options: .withoutOverwriting)
-                return file
-            } catch where FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {
-                continue
+            let path = file.path(percentEncoded: false)
+            // Creates the file only when nothing is at the path, a symbolic link included.
+            let descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o666)
+            guard descriptor >= 0 else {
+                if errno == EEXIST { continue }
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
+            let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+            do {
+                try writeBytes(handle, data)
+                try handle.close()
+            } catch {
+                try? handle.close()
+                unlink(path)
+                throw error
+            }
+            return file
         }
         throw CocoaError(.fileWriteFileExists)
     }

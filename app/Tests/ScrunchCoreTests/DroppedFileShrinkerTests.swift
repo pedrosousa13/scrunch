@@ -447,6 +447,26 @@ import Testing
         }
     }
 
+    /// A write that fails part way, as when the disk fills, is not a taken name: the part-written
+    /// file is deleted and no next name is tried.
+    @Test func aFailedWriteInTheFolderLeavesNoFileAndTriesNoOtherName() async throws {
+        try await withTemporaryFolder { folder in
+            struct DiskFull: Error {}
+            let attempts = Mutex(0)
+
+            #expect(throws: DiskFull.self) {
+                try DroppedFileShrinker.writeNew(Fixture.compressible, named: "Photo.png", in: folder) { handle, data in
+                    attempts.withLock { $0 += 1 }
+                    try handle.write(contentsOf: data.prefix(data.count / 2))
+                    throw DiskFull()
+                }
+            }
+
+            #expect(attempts.withLock { $0 } == 1)
+            #expect(folders(in: folder).isEmpty)
+        }
+    }
+
     @Test func aMissingFolderSkipsEveryFileAndWritesNothingInPlace() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)
