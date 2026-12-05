@@ -12,14 +12,23 @@ import Testing
         var value: Int { count.withLock { $0 } }
     }
 
-    /// Runs `optimize` on `service` with the whole budget, and returns its reply.
+    /// Runs `optimize` on `service` with `budget`, 1 s unless given; nil for no budget (#172).
+    /// Returns its reply.
     static func optimize(
         _ image: Data, id: UUID = UUID(), quality: QualityPreset = .smallest,
-        budget: Duration = DecoderHelper.optimizerBudget, on service: DecoderService
+        budget: Duration? = DecoderHelper.optimizerBudget, on service: DecoderService
+    ) async -> (Data?, String?, String?) {
+        let budget = budget.map { Int($0 / .milliseconds(1)) } ?? DecoderHelper.noBudget
+        return await optimize(image, id: id, quality: quality, budgetMilliseconds: budget, on: service)
+    }
+
+    /// Runs `optimize` on `service` with `budgetMilliseconds` as sent over XPC. Returns its reply.
+    static func optimize(
+        _ image: Data, id: UUID = UUID(), quality: QualityPreset = .smallest, budgetMilliseconds budget: Int,
+        on service: DecoderService
     ) async -> (Data?, String?, String?) {
         await withCheckedContinuation { done in
             DispatchQueue.global().async {
-                let budget = Int(budget / .milliseconds(1))
                 service.optimize(
                     image, id: id, quality: quality.rawValue, budgetMilliseconds: budget,
                     removeLocation: true, keepOtherMetadata: false
@@ -129,15 +138,17 @@ import Testing
     final class HeldEngine: @unchecked Sendable {
         private let lock = NSLock()
         private var gates: [Data: DispatchSemaphore] = [:]
-        private var budgets: [Data: UInt64] = [:]
+        /// Each search's budget, nil for none, by image; no entry until one entered.
+        private var budgets: [Data: UInt64?] = [:]
 
         /// Searches of `image` stay in the engine until `release(image)`.
         func hold(_ image: Data) { lock.withLock { gates[image] = DispatchSemaphore(value: 0) } }
 
         func release(_ image: Data) { lock.withLock { gates[image] }?.signal() }
 
-        /// The budget a search of `image` entered the engine with; nil until one entered.
-        func budget(of image: Data) -> UInt64? { lock.withLock { budgets[image] } }
+        /// The budget a search of `image` entered the engine with, `.some(nil)` for none; nil
+        /// until one entered.
+        func budget(of image: Data) -> UInt64?? { lock.withLock { budgets[image] } }
 
         func search(_ image: Data, _ options: OptimizeOptions, _: Cancellation) -> OptimizeResult {
             let gate = lock.withLock {
@@ -229,6 +240,28 @@ import Testing
         #expect(!enteredEarly)
     }
 
+    /// A search with no budget (#172) runs in the engine with no time limit, however long the
+    /// limit on budgeted searches.
+    @Test func aSearchWithNoBudgetHasNoTimeLimitInTheEngine() async {
+        let engine = HeldEngine()
+        let image = Self.image("no budget")
+
+        _ = await Self.optimize(image, budget: nil, on: Self.service(over: engine))
+
+        #expect(engine.budget(of: image) == .some(nil))
+    }
+
+    /// Only `DecoderHelper.noBudget` means no time limit (#172). Any other negative budget is no
+    /// time: the engine searches nothing.
+    @Test func aNegativeBudgetOtherThanNoBudgetIsNoTime() async {
+        let engine = HeldEngine()
+        let image = Self.image("negative budget")
+
+        _ = await Self.optimize(image, budgetMilliseconds: DecoderHelper.noBudget - 1, on: Self.service(over: engine))
+
+        #expect(engine.budget(of: image) == .some(0))
+    }
+
     /// The engine lets the first step of a kind end up to its slack past the budget (#40); the
     /// app's margin past the budget must be longer, or such a step would time out.
     @Test func theLastStepMarginIsLongerThanTheEnginesSlack() {
@@ -316,6 +349,38 @@ import Testing
         #expect(overruns.value == 0)
     }
 
+    /// A search with no budget (#172) may run longer than any other request: the request
+    /// watchdog does not end it, only the search's own hang guard does.
+    @Test func aSearchWithNoBudgetRunsPastTheRequestWatchdog() async throws {
+        let (overruns, engine) = (Overruns(), DecoderServiceTests.HeldEngine())
+        let service = DecoderService(
+            watchdog: .milliseconds(50), searchWatchdog: .seconds(60), onOverrun: overruns.record, search: engine.search)
+        let image = DecoderServiceTests.image("long search")
+        engine.hold(image)
+        async let search = DecoderServiceTests.optimize(image, budget: nil, on: service)
+        try #require(try await engine.untilEntered(image))
+        try await Task.sleep(for: .milliseconds(300))
+
+        engine.release(image)
+        _ = await search
+        #expect(overruns.value == 0)
+    }
+
+    @Test func theSearchHangGuardFiresWhenASearchWithNoBudgetRunsPastIt() async throws {
+        let (overruns, engine) = (Overruns(), DecoderServiceTests.HeldEngine())
+        let service = DecoderService(
+            watchdog: .seconds(60), searchWatchdog: .milliseconds(50), onOverrun: overruns.record, search: engine.search)
+        let image = DecoderServiceTests.image("hung search")
+        engine.hold(image)
+        async let search = DecoderServiceTests.optimize(image, budget: nil, on: service)
+        try #require(try await engine.untilEntered(image))
+        try await Task.sleep(for: .milliseconds(300))
+
+        #expect(overruns.value == 1)
+        engine.release(image)
+        _ = await search
+    }
+
     /// A cancelled search is answered at once, but its last step runs on in the helper; the
     /// watchdog still ends the helper if that step runs too long (#42).
     @Test func theWatchdogStillWatchesACancelledSearchUntilItsStepEnds() async throws {
@@ -383,7 +448,7 @@ import Testing
     @Test func theWaitForACancelledSearchComesOffTheBudget() async throws {
         let (engine, third, _) = try await DecoderServiceTests.searchWhileTwoCancelledSearchesDrain(
             budget: .seconds(1), waiting: .milliseconds(300))
-        let budget = try #require(engine.budget(of: third))
+        let budget = try #require(engine.budget(of: third) ?? nil)
         #expect(budget <= 700)
     }
 

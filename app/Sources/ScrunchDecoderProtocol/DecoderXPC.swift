@@ -9,9 +9,11 @@ import Foundation
     /// `Bool` is true when the image has a pixel that is not fully opaque (never for a JPEG).
     /// `quality` is a `QualityPreset` raw value. The search stops after `budgetMilliseconds`, at
     /// most `DecoderHelper.optimizerBudget`, from when the request reaches the helper: a wait for
-    /// a cancelled search to end comes off it (#42). `removeLocation` and `keepOtherMetadata` are the
-    /// two halves of a `MetadataPolicy`, here and in `optimizeFast` and `convert`. `id` names
-    /// the request for `cancelOptimize`; send a new one with each request.
+    /// a cancelled search to end comes off it (#42). With `DecoderHelper.noBudget` it has no time
+    /// limit and runs to its end (#172); any other negative value is no time. `removeLocation` and
+    /// `keepOtherMetadata` are the two halves of a `MetadataPolicy`, here and in `optimizeFast`
+    /// and `convert`. `id` names the request for `cancelOptimize`; send a new one with each
+    /// request.
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
@@ -66,15 +68,14 @@ public enum DecoderHelper {
     public static func serviceName(appBundleID: String?) -> String {
         "\(appBundleID ?? "me.pedrosousa.scrunch").decoder"
     }
-    /// The engine's time budget for one optimization or conversion, and the most an optimization
-    /// may ask for: ADR-0002's 1 s to the final result. An optimization after a fast first result
-    /// gets only what is left of it since the run started (#28). The budget starts when the
-    /// helper passes the request to the engine, and covers validating the input as well as the
-    /// search. When the budget runs out, the engine returns the best result so far, or the input
-    /// unchanged. On an M3 Pro, in
-    /// release builds, a 2880 × 1800 screenshot takes 0.2 s (Lossless) to 0.9 s (Smallest), and
-    /// a 12 MP JPEG 0.65 s (#5). The 150 ms to the first result is `optimizeFast`, which has no
-    /// budget: it is one fast step.
+    /// The engine's time budget for one conversion (#7), and the most an optimization with a budget
+    /// may ask for. The app's own optimizations have no budget since #172: the full search runs to
+    /// its end (`noBudget`, ADR-0002's amendment of 2026-12-05). The budget starts when the helper
+    /// passes the request to the engine, and covers validating the input as well as the search.
+    /// When the budget runs out, the engine returns the best result so far, or the input unchanged.
+    /// On an M3 Pro, in release builds, a 2880 × 1800 screenshot takes 0.2 s (Lossless) to 0.9 s
+    /// (Smallest), and a 12 MP JPEG 0.65 s (#5). The 150 ms to the first result is `optimizeFast`,
+    /// which has no budget: it is one fast step.
     public static let optimizerBudget: Duration = .seconds(1)
     /// How far past `optimizerBudget` a request may run: the step the engine cannot interrupt
     /// once started (one oxipng compression, quantization or JPEG encode), and for a conversion
@@ -88,12 +89,23 @@ public enum DecoderHelper {
     /// fallback that could end past the slack uses the encoder's faster settings: at 100 MP
     /// about 0.7 s instead of 2 s on noise (#10).
     public static let lastStepMargin: Duration = .seconds(4)
+    /// The `budgetMilliseconds` of an `optimize` request with no time limit: the full search
+    /// runs to its end, however long it takes (#172). Only this value means it: any other
+    /// negative value is no time, so the engine searches nothing.
+    public static let noBudget = -1
     /// How long the app waits for a reply before it fails the request.
     public static let requestTimeout: Duration = optimizerBudget + lastStepMargin
     /// How long a request may run in the helper before the helper exits, so stuck work never
     /// outlives it. Longer than `requestTimeout`, so the app reports the timeout first, and so
     /// longer than the budget plus the last step: no valid image up to 6K reaches it.
     public static let watchdogTimeout: Duration = requestTimeout + .seconds(1)
+    /// How long the app waits for the reply to an `optimize` request with no budget (#172)
+    /// before it fails the request. Not a time limit: a hang guard, far past the longest valid
+    /// search, measured on a 100 MP PNG of noise at Smallest (ADR-0002, amendment of 2026-12-05).
+    public static let searchTimeout: Duration = .seconds(10 * 60)
+    /// The helper's watchdog for an `optimize` request with no budget: as `watchdogTimeout`,
+    /// past `searchTimeout`, so the app reports the timeout first.
+    public static let searchWatchdogTimeout: Duration = searchTimeout + .seconds(1)
     /// How long the app sends no request before it asks the helper to exit, to free the memory
     /// the helper keeps after a run (#75). The first copy after that pays the helper's launch:
     /// see ADR-0002's amendment of 2026-12-04.

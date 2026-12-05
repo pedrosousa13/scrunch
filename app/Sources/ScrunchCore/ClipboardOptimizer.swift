@@ -24,7 +24,9 @@ public enum ClipboardOutcome: Equatable, Sendable {
     case noImage
     /// Automatic mode left the clipboard alone because of the clipboard policy.
     case skipped(SkipReason)
-    /// The run was cancelled (automatic mode was paused); the pasteboard is untouched.
+    /// The run was cancelled: automatic mode was paused, or the user chose Cancel (#172). The
+    /// pasteboard is untouched. Only the user's Cancel is reported: a run that pausing stops
+    /// writes nothing more and reports nothing.
     case cancelled
     /// The clipboard changed while the engine was running; the new contents are kept.
     case clipboardChanged
@@ -64,7 +66,7 @@ public struct ClipboardOptimizer: Sendable {
     ///     sandboxed decoder helper.
     ///   - pasteContext: when set, every format is promised instead of written, made for
     ///     the app that pastes them (`PromisedFormats`).
-    ///   - clock: times the run's budget and the checks for a new copy.
+    ///   - clock: times the checks for a new copy.
     ///   - original: when set, keeps the original of each image this run shrinks, for Restore Original.
     ///   - metadata: what every image this run writes keeps of the original's metadata, the
     ///     promised formats included.
@@ -103,8 +105,8 @@ public struct ClipboardOptimizer: Sendable {
 
     /// Optimizes the image on the pasteboard in two tiers (#28). First a fast lossless result
     /// goes on the clipboard, when one is smaller or has metadata removed. Then the full search for `quality` runs on the
-    /// original with what is left of `DecoderHelper.optimizerBudget` since the run started, and
-    /// its result replaces the fast one only when it is smaller. A new copy cancels the search.
+    /// original to its end, with no time limit (#172), and its result replaces the fast one only
+    /// when it is smaller. A new copy cancels the search.
     /// The outcome counts the run once, from the original to what the clipboard holds at the
     /// end. When the calling task is cancelled, nothing more is written.
     /// With "Shrink copied image files" on, copied files take the same path as in automatic
@@ -147,14 +149,13 @@ public struct ClipboardOptimizer: Sendable {
 
     /// - Parameter expected: the change count the policy checked; a newer copy is left alone.
     private func run(quality: QualityPreset, ifChangeCountIs expected: Int?) async -> ClipboardOutcome {
-        let start = clock.elapsed()
         guard let image = await pasteboard.readImage() else { return .noImage }
         if let expected, image.changeCount != expected { return .clipboardChanged }
-        return await optimize(image, into: .clipboardImage, quality: quality, start: start)
+        return await optimize(image, into: .clipboardImage, quality: quality)
     }
 
     /// The copied files, one item each: shrinks each PNG or JPEG into a new copy, one after
-    /// another, each as `run` shrinks an image, with its own budget (#65, #73). Every other file
+    /// another, each as `run` shrinks an image (#65, #73). Every other file
     /// stays on the clipboard as it is, in its place. A new copy stops the run.
     private func runFiles(quality: QualityPreset, items: Int, ifChangeCountIs expected: Int) async -> ClipboardOutcome {
         guard let copies else { return .skipped(.fileURL) }
@@ -162,11 +163,11 @@ public struct ClipboardOptimizer: Sendable {
         guard changeCount == expected else { return .clipboardChanged }
         guard !urls.isEmpty, urls.count == items else { return .skipped(.fileNotAvailable) }
         let run = FileRun(files: urls, store: copies, changeCount: changeCount)
-        return await CopiedFile.shrinkEach(urls, clock: clock) {
+        return await CopiedFile.shrinkEach(urls) {
             await pasteboard.changeCount != run.changeCount ? .clipboardChanged : nil
-        } shrink: { index, data, type, start in
+        } shrink: { index, data, type in
             let image = ClipboardImage(data: data, type: type, changeCount: run.changeCount)
-            return await optimize(image, into: .copy(at: index, of: run), quality: quality, start: start)
+            return await optimize(image, into: .copy(at: index, of: run), quality: quality)
         }
     }
 
@@ -195,9 +196,7 @@ public struct ClipboardOptimizer: Sendable {
         return .unchanged(size: unchanged.map(\.size).reduce(0, +), reason: reason)
     }
 
-    private func optimize(
-        _ image: ClipboardImage, into target: Target, quality: QualityPreset, start: Duration
-    ) async -> ClipboardOutcome {
+    private func optimize(_ image: ClipboardImage, into target: Target, quality: QualityPreset) async -> ClipboardOutcome {
         let input = image.data
         // Over several copied files, a file that does not get smaller is not shrunk: it keeps
         // its original item, so an HDR result or a same-size result is not written (#73).
@@ -297,7 +296,7 @@ public struct ClipboardOptimizer: Sendable {
 
         // Tier 1: what the clipboard holds after it, and the change count to write over. A JPEG
         // has no fast lossless step, but when the policy removes metadata the fast step removes
-        // it, so the copy does not keep it if the final search fails or has no time. A failed
+        // it, so the copy does not keep it if the final search fails or is cancelled. A failed
         // fast step leaves the final search to try.
         var current = (size: input.count, changeCount: image.changeCount)
         // What the run ends with when tier 1's write is the last; evaluated only then, so History
@@ -326,15 +325,12 @@ public struct ClipboardOptimizer: Sendable {
             }
         }
 
-        // Tier 2: the full search, on the original, with the time left since the run started.
-        // Its result replaces tier 1's only when it is smaller; when tier 1 wrote nothing, any
-        // changed image goes on the clipboard, even at the same size (metadata blanked
-        // where it is). A new copy cancels the search.
-        guard let left = ShrinkTiers.budgetLeft(since: start, clock: clock) else {
-            return firstWrite?() ?? .unchanged(size: input.count, reason: .outOfTime)
-        }
+        // Tier 2: the full search, on the original, to its end (#172). Its result replaces tier
+        // 1's only when it is smaller; when tier 1 wrote nothing, any changed image goes on the
+        // clipboard, even at the same size (metadata blanked where it is). A new copy or a
+        // cancelled run cancels the search; what tier 1 wrote stays.
         let final = await cancellingOnNewCopy(since: current.changeCount) { () async throws(EngineFailure) in
-            try await engine.optimize(input, quality: quality, metadata: metadata, budget: left)
+            try await engine.optimize(input, quality: quality, metadata: metadata, budget: nil)
         }
         switch final {
         case let .changed(optimized, transparent)? where (firstWrite == nil || optimized.count < current.size)
@@ -390,13 +386,9 @@ public struct ClipboardOptimizer: Sendable {
 
 /// The parts of a `Clock` a run uses, so any clock can be injected.
 struct RunClock: Sendable {
-    /// Time since the clock was injected.
-    let elapsed: @Sendable () -> Duration
     let sleep: @Sendable (Duration) async throws -> Void
 
     init<C: Clock<Duration>>(_ clock: C) {
-        let origin = clock.now
-        elapsed = { origin.duration(to: clock.now) }
         sleep = { try await clock.sleep(for: $0) }
     }
 }
@@ -412,21 +404,13 @@ enum RequestOutcome {
 }
 
 /// The two tiers of a shrink (#28), for the clipboard, copied files and dropped files (#103):
-/// a fast lossless result first, then the full search with what is left of
-/// `DecoderHelper.optimizerBudget`. Each caller decides what it writes, and when.
+/// a fast lossless result first, then the full search, with no time limit (#172). Each caller
+/// decides what it writes, and when.
 enum ShrinkTiers {
     /// Whether the fast tier runs. A JPEG has no fast lossless step, but when the policy removes
     /// metadata the fast step removes it.
     static func runsFast(_ type: ImageType, metadata: MetadataPolicy) -> Bool {
         type == .png || !metadata.keepsEverything
-    }
-
-    /// The full search's budget: what is left of `DecoderHelper.optimizerBudget` since `start`.
-    /// Nil when no time is left: the helper takes whole milliseconds, so less than 1 ms left is
-    /// no time left.
-    static func budgetLeft(since start: Duration, clock: RunClock) -> Duration? {
-        let left = DecoderHelper.optimizerBudget - (clock.elapsed() - start)
-        return left >= .milliseconds(1) ? left : nil
     }
 
     static func outcome(of request: () async throws(EngineFailure) -> OptimizeOutcome) async -> RequestOutcome {

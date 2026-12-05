@@ -107,6 +107,7 @@ Values come from the mock CSS. 1 CSS px = 1 pt. Use native control sizes; do not
 | Capsule button | height 28, padding 11, capsule shape |
 | Skipped capsule | height 28, padding 10 leading / 12 trailing, icon 14 |
 | HDR lost capsule | as Skipped, with Undo: height 38, padding 10 leading / 5 trailing |
+| Shrinking capsule | as Capsule, with Cancel: height 38, padding 14 leading / 5 trailing |
 | Windows | corner radius 16 (system default on macOS 26) |
 | Settings window | width 640, sidebar 178, sidebar item height 28 |
 | Settings toolbar | height 50, pane padding 22 |
@@ -124,17 +125,24 @@ Settings uses `Form` with `.formStyle(.grouped)`. That gives these groups, radii
 
 ### Menu bar menu
 
-Opens from the menu bar glyph. Items, top to bottom: Optimize Clipboard (⌃⇧C), status line, Pause Automatic Mode (switch), Restore Original (disabled when there is nothing to restore), totals status line ("12 images optimized, 48 MB saved"), Recent, History… (⌘Y), Settings… (⌘,), Quit Scrunch (⌘Q).
+Opens from the menu bar glyph. Items, top to bottom: Optimize Clipboard (⌃⇧C), status line,
+Cancel Shrinking (only during a run), Pause Automatic Mode (switch), Restore Original (disabled
+when there is nothing to restore), totals status line ("12 images optimized, 48 MB saved"),
+Recent, History… (⌘Y), Settings… (⌘,), Quit Scrunch (⌘Q).
 
 - **Open.** The status line shows the last result: "Shrunk 2.4 MB → **380 KB** (−84%)".
 - **Working (#64, #72).** While a run is in progress, automatic, from the hotkey or from files
   dropped on the icon (#103), the glyph fills from the bottom up, like a progress bar. The fill
-  follows the time since the run started against the 1 s budget (ADR-0002), not the engine's
-  progress. It stops one pixel row short of full while the run lasts past the budget. When the
-  run ends, is cancelled or skips, the glyph goes back to its idle look. It always shows, even
+  follows the time since the run started over a 1 s scale, not the engine's progress. The
+  scale is not a time limit: the full search has none (#172, ADR-0002). The fill stops one pixel
+  row short of full while the run lasts past 1 s. When the run ends, is cancelled or skips, the
+  glyph goes back to its idle look. It always shows, even
   with the result capsule off, because it is the quiet signal.
   With Reduce Motion, the glyph is half filled for the whole run. The dimmed look stays as it is.
   When the menu bar icon is hidden (#23), there is nothing to fill.
+- **Cancel Shrinking (#172).** During a run, an item right after the status line stops it. It
+  is the same action as Cancel in the Shrinking capsule. It shows only while a run is in
+  progress.
 - **Paused.** The glyph is dimmed. The status line becomes "Automatic mode paused" with "Copied images stay as they are. Press ⌃⇧C to shrink one." The switch is on. The hotkey still works.
 - **Hotkey unavailable.** Optimize Clipboard loses its shortcut. A warning row says "Hotkey ⌃⇧C unavailable" and who uses the shortcut: "Another app uses this shortcut.", "macOS uses this shortcut." or "Every app uses this shortcut." The next item is "Choose Another Hotkey…". The glyph stays normal.
 - **Clipboard access (#22).** When automatic mode needs "Always Allow", or macOS denies access, use the same warning row form, with a button to the Paste from Other Apps pane.
@@ -158,10 +166,19 @@ capsule"). That setting does not cover Restored (#87).
 
 - **Shrinking (#64).** When a run is still going after 150 ms (the first-result budget,
   [ADR-0002](../adr/0002-performance-and-configurability.md)), a capsule drops with a system
-  `ProgressView` and "Shrinking…", the same size as Skipped. When the run ends, the same capsule
-  turns into the result, with no second drop. A run that ends within 150 ms shows only its result. A
-  cancelled run or a quiet skip takes the Shrinking capsule away. "Show result capsule" off turns it
-  off too.
+  `ProgressView` and "Shrinking…", then Cancel (#172). It is as tall as Shrunk, so the button
+  fits. When the run ends, the same capsule turns into the result, with no second drop. A run that
+  ends within 150 ms shows only its result. A cancelled run or a quiet skip takes the Shrinking
+  capsule away. "Show result capsule" off turns it off too.
+- **Cancel (#172).** The full search has no time limit, so a large image can take minutes.
+  Cancel, in the Shrinking capsule or the menu, stops the run, and the capsule and the glyph go
+  back to idle. What is on the clipboard stays: the original, or the fast result. When the fast
+  result is on the clipboard, the run ends with it, as when the full search finds nothing
+  smaller: the capsule, Recent, History and the totals show it, and Undo works. For dropped
+  files, the file in progress is not written, and the files after it, queued drops included,
+  are not shrunk. A file whose write already started is written whole first. Files already
+  written stay written, with their backups, and the capsule shows them. A new copy still cancels
+  a run too.
 - **Shrunk.** "2.4 MB → **380 KB** −84%", then Undo and Compare. Undo puts the original back on the clipboard.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
@@ -179,8 +196,8 @@ capsule"). That setting does not cover Restored (#87).
   too large to be an image Scrunch takes). With "Shrink copied image files" off, a copied file
   shows "Skipped: copied file", as before.
 - **Several copied files (#73).** Each PNG or JPEG file is shrunk into a new copy, one after
-  another, each with its own budget. The clipboard keeps one item per file, in the same order: a
-  shrunk file's item holds its copy as above, and every other file (a PDF, a folder, an
+  another, each with its own full search. The clipboard keeps one item per file, in the same
+  order: a shrunk file's item holds its copy as above, and every other file (a PDF, a folder, an
   unsupported image, a file Scrunch cannot read) keeps its item as it was. The capsule shows the
   total: "Shrunk 3 of 5", "**3.7 MB** saved", then Undo. No Compare; each shrunk file is its own
   entry in Recent and History, and each counts in the totals. Undo puts every original file URL
