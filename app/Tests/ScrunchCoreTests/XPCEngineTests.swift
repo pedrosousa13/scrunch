@@ -43,7 +43,7 @@ final class InProcessHelper: NSObject, NSXPCListenerDelegate, @unchecked Sendabl
     @Test func convertsAJPEGToAPNGWithTheSamePixels() async throws {
         let engine = InProcessHelper().engine()
 
-        let png = try await engine.convert(Fixture.photoJPEG, to: .png, quality: .lossless, metadata: MetadataPolicy(), pureRustWebP: false)
+        let png = try await engine.convert(Fixture.photoJPEG, to: .png, quality: .lossless, metadata: MetadataPolicy())
 
         #expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47]))
         #expect(try await engine.decode(png) == engine.decode(Fixture.photoJPEG))
@@ -70,7 +70,7 @@ final class InProcessHelper: NSObject, NSXPCListenerDelegate, @unchecked Sendabl
     @Test func aConversionTheEngineRefusesFails() async {
         await #expect(throws: EngineFailure.self) {
             try await InProcessHelper().engine().convert(
-                Data("not an image".utf8), to: .jpeg, quality: .balanced, metadata: MetadataPolicy(), pureRustWebP: false
+                Data("not an image".utf8), to: .jpeg, quality: .balanced, metadata: MetadataPolicy()
             )
         }
     }
@@ -110,12 +110,12 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, pureRustPNG: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         answer {
             self.real.optimize(
                 image, id: id, quality: quality, budgetMilliseconds: budgetMilliseconds, removeLocation: removeLocation,
-                keepOtherMetadata: keepOtherMetadata, shrinkHDR: shrinkHDR, reply: reply
+                keepOtherMetadata: keepOtherMetadata, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG, reply: reply
             )
         }
     }
@@ -125,21 +125,24 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         answer {
-            self.real.optimizeFast(image, removeLocation: removeLocation, keepOtherMetadata: keepOtherMetadata, reply: reply)
+            self.real.optimizeFast(
+                image, removeLocation: removeLocation, keepOtherMetadata: keepOtherMetadata, pureRustPNG: pureRustPNG, reply: reply
+            )
         }
     }
 
     func convert(
-        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustWebP: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        pureRustWebP: Bool, reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         answer {
             self.real.convert(
                 image, format: format, quality: quality, removeLocation: removeLocation,
-                keepOtherMetadata: keepOtherMetadata, pureRustWebP: pureRustWebP, reply: reply
+                keepOtherMetadata: keepOtherMetadata, pureRustPNG: pureRustPNG, pureRustWebP: pureRustWebP, reply: reply
             )
         }
     }
@@ -225,8 +228,8 @@ extension XPCEngineTests {
             Issue.record("expected the EXIF to go")
             return
         }
-        let png = try await engine.convert(Fixture.photoJPEG, to: .png, quality: .lossless, metadata: MetadataPolicy(), pureRustWebP: false)
-        let kept = try await engine.convert(Fixture.photoJPEG, to: .png, quality: .lossless, metadata: Self.keepAll, pureRustWebP: false)
+        let png = try await engine.convert(Fixture.photoJPEG, to: .png, quality: .lossless, metadata: MetadataPolicy())
+        let kept = try await engine.convert(Fixture.photoJPEG, to: .png, quality: .lossless, metadata: Self.keepAll)
 
         for image in [fast, final, png] {
             #expect(Self.cameraMake(image) == nil)
@@ -505,7 +508,7 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, pureRustPNG: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         lock.withLock {
             searched.append(id)
@@ -523,14 +526,15 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         reply(nil, false, UnchangedReason.alreadyOptimal.rawValue, nil)
     }
 
     func convert(
-        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustWebP: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        pureRustWebP: Bool, reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         reply(nil, "unused")
     }
@@ -608,8 +612,8 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func convert(
-        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustWebP: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        pureRustWebP: Bool, reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         let connection = arrive()
         lock.withLock { stalling[connection, default: 0] += 1 }
@@ -622,7 +626,7 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, pureRustPNG: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         _ = arrive()
         reply(nil, false, UnchangedReason.alreadyOptimal.rawValue, nil)
@@ -633,7 +637,8 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         _ = arrive()
         reply(nil, false, UnchangedReason.alreadyOptimal.rawValue, nil)
@@ -669,7 +674,7 @@ extension XPCEngineTests {
                 group.addTask {
                     for round in 0..<4 {
                         if (worker + round) % 3 == 0 {
-                            _ = try? await engine.convert(Fixture.minimal, to: .png, quality: .balanced, metadata: MetadataPolicy(), pureRustWebP: false)
+                            _ = try? await engine.convert(Fixture.minimal, to: .png, quality: .balanced, metadata: MetadataPolicy())
                         } else {
                             _ = try? await engine.optimize(Fixture.minimal, quality: .balanced, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget)
                         }
@@ -763,15 +768,16 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, pureRustPNG: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {}
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) { reply() }
     func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {}
     func convert(
-        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustWebP: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        pureRustWebP: Bool, reply: @escaping @Sendable (Data?, String?) -> Void
     ) {}
 
     #if DEBUG

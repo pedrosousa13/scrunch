@@ -181,6 +181,22 @@ final class AppModel {
     var shrinkCopiedFiles: Bool {
         didSet { settings.shrinkCopiedFiles = shrinkCopiedFiles }
     }
+    /// Settings > General: Save shrunk files (#109): in place, or in a folder the user chose.
+    /// Applies from the next drop.
+    var destination: ShrunkFileDestination {
+        didSet {
+            settings.destination = destination
+            if !savingRefreshedBookmark { refreshOutputFolder() }
+        }
+    }
+    /// Set while `refreshOutputFolder` saves a new bookmark for a stale one, so the save does not
+    /// look the folder up again.
+    @ObservationIgnored private var savingRefreshedBookmark = false
+    /// The chosen output folder's name; nil when files are saved in place, or when the folder
+    /// cannot be found (`OutputFolder.find`).
+    private(set) var outputFolderName: String?
+    /// A folder is chosen but cannot be found: drops are skipped, and Settings warns.
+    var outputFolderMissing: Bool { destination != .inPlace && outputFolderName == nil }
     /// Settings > General: shake while dragging to show the drop zone (#104). Applies at once.
     var shakeToShowDropZone: Bool {
         didSet {
@@ -231,6 +247,16 @@ final class AppModel {
     /// Settings > Advanced: shrink an HDR image and keep it HDR (#171). Applies from the next copy.
     var shrinkHDRImages: Bool {
         didSet { settings.shrinkHDRImages = shrinkHDRImages }
+    }
+    /// Settings > Advanced: compress PNGs with zenflate, in Rust, in place of libdeflate (#183).
+    /// Applies from the next copy or drop.
+    var pureRustPNGCompression: Bool {
+        didSet { settings.pureRustPNGCompression = pureRustPNGCompression }
+    }
+    /// Settings > Advanced: a file Scrunch writes keeps its Finder tags and dates (#110). Applies
+    /// from the next write.
+    var keepFileDatesAndTags: Bool {
+        didSet { settings.keepFileDatesAndTags = keepFileDatesAndTags }
     }
     /// Settings > Advanced: encode lossy WebP with zenwebp (#185). Applies from the next copy.
     var pureRustWebP: Bool {
@@ -290,7 +316,8 @@ final class AppModel {
     /// The last run's user files it wrote over (#105), every file of a drop (#103): the
     /// capsule's Undo restores them. Empty after a clipboard run.
     @ObservationIgnored private var lastUserFileRuns: [HistoryStore.UserFileRun] = []
-    /// Shrinks files dropped on the menu bar icon in place, one drop after another (#103).
+    /// Shrinks files dropped on the menu bar icon or the drop zone, one drop after another (#103,
+    /// #104), in place or into the output folder (#109).
     @ObservationIgnored private lazy var dropShrinker = DroppedFileShrinker(engine: engine, backups: backups, history: history)
     /// The drag destination on the menu bar icon.
     @ObservationIgnored private lazy var statusItemDrop: StatusItemDrop = {
@@ -341,6 +368,7 @@ final class AppModel {
         appRules = settings.appRules
         showResultCapsule = settings.showResultCapsule
         shrinkCopiedFiles = settings.shrinkCopiedFiles
+        destination = settings.destination
         shakeToShowDropZone = settings.shakeToShowDropZone
         optionShowsDropZone = settings.optionShowsDropZone
         shrinkFilesDroppedOnIcon = settings.shrinkFilesDroppedOnIcon
@@ -361,6 +389,8 @@ final class AppModel {
         removeLocation = settings.removeLocation
         keepOtherMetadata = settings.keepOtherMetadata
         shrinkHDRImages = settings.shrinkHDRImages
+        pureRustPNGCompression = settings.pureRustPNGCompression
+        keepFileDatesAndTags = settings.keepFileDatesAndTags
         pureRustWebP = settings.pureRustWebP
         historyRetention = settings.historyRetention
         historyMaximumSize = settings.historyMaximumSize
@@ -440,6 +470,8 @@ final class AppModel {
         // The first look at History applies retention: expired entries go at launch.
         refreshHistory()
         historyPruneTimer.startOnMainActor { [weak self] in self?.refreshHistory() }
+        // A stale bookmark to the output folder is made again at launch (#109).
+        refreshOutputFolder()
     }
 
     /// Shows or hides one icon. Hiding the last one waits for the confirmation in Settings,
@@ -592,7 +624,7 @@ final class AppModel {
         return ClipboardOptimizer(
             pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil, original: original,
             metadata: settings.metadata, history: history, copies: settings.shrinkCopiedFiles ? copies : nil,
-            shrinkHDR: settings.shrinkHDRImages
+            shrinkHDR: settings.shrinkHDRImages, pureRustPNG: settings.pureRustPNGCompression
         )
     }
 
@@ -611,6 +643,39 @@ final class AppModel {
             }
             let outcome = await optimizer.run(quality: quality)
             finish(outcome)
+        }
+    }
+
+    /// Settings > General > "In a folder you choose…" (#109): a folder picker with read-write
+    /// access; the folder is kept as an app-scoped bookmark. Cancel keeps the current choice.
+    func chooseOutputFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose"
+        panel.message = "Shrunk files are saved in this folder. The originals stay as they are."
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url,
+              let bookmark = try? SecurityScopedFileAccess().bookmark(for: url) else { return }
+        destination = .folder(bookmark: bookmark)
+    }
+
+    /// Finds the output folder again from its bookmark: at launch, when Settings opens, after a
+    /// choice, and after a drop found the folder gone. A stale bookmark to a folder that is
+    /// still there is made again and saved.
+    func refreshOutputFolder() {
+        guard case let .folder(bookmark) = destination else {
+            outputFolderName = nil
+            return
+        }
+        let found = OutputFolder.find(bookmark)
+        outputFolderName = found?.name
+        if let fresh = found?.refreshedBookmark {
+            savingRefreshedBookmark = true
+            destination = .folder(bookmark: fresh)
+            savingRefreshedBookmark = false
         }
     }
 
@@ -637,13 +702,16 @@ final class AppModel {
     /// action. Returns at once; the engine and the file writes run off the main actor.
     private func shrinkDroppedFiles(_ urls: [URL]) {
         runStarted()
-        let run = dropShrinker.enqueue(
-            urls, quality: quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages
-        )
+        let run = dropShrinker.enqueue(urls, options: DroppedFileShrinker.Options(
+            quality: quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
+            pureRustPNG: settings.pureRustPNGCompression, keepFileAttributes: settings.keepFileDatesAndTags,
+            destination: destination
+        ))
         Task { [weak self] in
             let result = await run.value
             guard let self else { return }
             finish(result.outcome, userFileRuns: result.userFileRuns)
+            if result.outcome == .skipped(.outputFolderNotFound) { refreshOutputFolder() }
             runEnded()
         }
     }
@@ -739,8 +807,11 @@ final class AppModel {
         capsule.hide()
         let runs = lastUserFileRuns
         lastUserFileRuns = []
+        let keepFileAttributes = settings.keepFileDatesAndTags
         Task { [original] in
-            let result = await history.undo(runs, to: pasteboard) { await original.restore() }
+            let result = await history.undo(runs, keepFileAttributes: keepFileAttributes, to: pasteboard) {
+                await original.restore()
+            }
             canRestore = false
             if result == .restored || result.putsNewFile { lastOutcome = nil }
             if result.putsNewFile { pruneCopies() }
@@ -778,8 +849,9 @@ final class AppModel {
     /// original goes on the clipboard, and a capsule says so, or says the original is gone (#79).
     func restoreFromHistory(_ entry: HistoryEntry) {
         capsule.hide()
+        let keepFileAttributes = settings.keepFileDatesAndTags
         Task {
-            let result = await history.copyOriginal(of: entry, to: pasteboard)
+            let result = await history.copyOriginal(of: entry, keepFileAttributes: keepFileAttributes, to: pasteboard)
             if result == .restored || result.putsNewFile { lastOutcome = nil }
             // A user file's original put on the clipboard as a new file is a shrunk copy (#105).
             if result.putsNewFile { pruneCopies() }

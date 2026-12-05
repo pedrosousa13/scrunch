@@ -134,6 +134,20 @@ import Testing
         }
     }
 
+    @Test func keepingFileDatesAndTagsIsOnByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).keepFileDatesAndTags)
+        }
+    }
+
+    @Test func turningKeepingFileDatesAndTagsOffIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).keepFileDatesAndTags = false
+
+            #expect(!Settings(defaults: defaults).keepFileDatesAndTags)
+        }
+    }
+
     @Test func shakingToShowTheDropZoneIsOnByDefault() {
         withPrivateDefaults { defaults in
             #expect(Settings(defaults: defaults).shakeToShowDropZone)
@@ -187,6 +201,20 @@ import Testing
             Settings(defaults: defaults).shrinkHDRImages = false
 
             #expect(!Settings(defaults: defaults).shrinkHDRImages)
+        }
+    }
+
+    @Test func pureRustPNGCompressionIsOffByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(!Settings(defaults: defaults).pureRustPNGCompression)
+        }
+    }
+
+    @Test func turningPureRustPNGCompressionOnIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).pureRustPNGCompression = true
+
+            #expect(Settings(defaults: defaults).pureRustPNGCompression)
         }
     }
 
@@ -283,6 +311,25 @@ import Testing
 
             #expect(Settings(defaults: defaults).historyRetention == .sevenDays)
             #expect(Settings(defaults: defaults).historyMaximumSize == .megabytes500)
+        }
+    }
+
+    @Test func shrunkFilesAreSavedInPlaceByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).destination == .inPlace)
+        }
+    }
+
+    @Test func theChosenOutputFolderIsRemembered() {
+        withPrivateDefaults { defaults in
+            let bookmark = Data([1, 2, 3])
+            Settings(defaults: defaults).destination = .folder(bookmark: bookmark)
+
+            #expect(Settings(defaults: defaults).destination == .folder(bookmark: bookmark))
+
+            Settings(defaults: defaults).destination = .inPlace
+
+            #expect(Settings(defaults: defaults).destination == .inPlace)
         }
     }
 }

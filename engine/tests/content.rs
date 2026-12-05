@@ -27,6 +27,7 @@ fn content(input: Vec<u8>) -> Option<ContentKind> {
         time_budget_ms: Some(0),
         metadata: Default::default(),
         shrink_hdr: true,
+        pure_rust_png: false,
         pure_rust_webp: false,
     };
     optimize(input, options).unwrap().report.content
@@ -72,6 +73,7 @@ fn a_screenshot_saved_as_jpeg_is_a_graphic() {
             time_budget_ms: None,
             metadata: Default::default(),
             shrink_hdr: true,
+            pure_rust_png: false,
             pure_rust_webp: false,
         };
         let jpeg = convert(png, ImageFormat::Jpeg, options).unwrap();

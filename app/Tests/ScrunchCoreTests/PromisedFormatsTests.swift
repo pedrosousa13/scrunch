@@ -29,7 +29,7 @@ final class FakeConverter: Engine, Sendable {
     }
 
     func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustWebP: Bool
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool, pureRustWebP: Bool
     ) async throws(EngineFailure) -> Data {
         requests.withLock { $0.append("\(format.rawValue) \(quality.rawValue)") }
         pureRustWebPs.withLock { $0.append(pureRustWebP) }
@@ -39,12 +39,12 @@ final class FakeConverter: Engine, Sendable {
     }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool, pureRustPNG: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
         fatalError("not used")
     }
 
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
         fatalError("not used")
     }
 
@@ -357,7 +357,7 @@ final class Frontmost: Sendable {
             let original = Fixture.withLocation(image, as: copied == .png ? .png : .jpeg)
             #expect(Fixture.hasLocation(original))
             let engine = InProcessHelper().engine()
-            let optimized = try await engine.convert(original, to: copied, quality: .balanced, metadata: MetadataPolicy(), pureRustWebP: false)
+            let optimized = try await engine.convert(original, to: copied, quality: .balanced, metadata: MetadataPolicy())
             for metadata in [MetadataPolicy(), MetadataPolicy(removeLocation: true, keepOther: true)] {
                 for target in [nil, Self.figma, "com.tinyspeck.slackmacgap"] {
                     frontmost.set(target)

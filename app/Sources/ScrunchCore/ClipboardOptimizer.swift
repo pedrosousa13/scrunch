@@ -64,6 +64,7 @@ public struct ClipboardOptimizer: Sendable {
     private let original: OriginalKeeper?
     private let metadata: MetadataPolicy
     private let shrinkHDR: Bool
+    private let pureRustPNG: Bool
     private let history: HistoryStore?
     private let copies: ShrunkCopyStore?
 
@@ -87,10 +88,13 @@ public struct ClipboardOptimizer: Sendable {
     ///     only read.
     ///   - shrinkHDR: "Shrink HDR images" (#171). Off, an HDR image only has its metadata
     ///     blanked in place, as before #171.
+    ///   - pureRustPNG: "Pure-Rust PNG compression" (#183), for every engine request this run
+    ///     makes, the promised formats' conversions included.
     public init(
         pasteboard: any Pasteboard, engine: any Engine, pasteContext: PasteContext? = nil,
         clock: some Clock<Duration> = ContinuousClock(), original: OriginalKeeper? = nil,
-        metadata: MetadataPolicy, history: HistoryStore? = nil, copies: ShrunkCopyStore? = nil, shrinkHDR: Bool
+        metadata: MetadataPolicy, history: HistoryStore? = nil, copies: ShrunkCopyStore? = nil, shrinkHDR: Bool,
+        pureRustPNG: Bool
     ) {
         self.pasteboard = pasteboard
         self.engine = engine
@@ -101,6 +105,7 @@ public struct ClipboardOptimizer: Sendable {
         self.history = history
         self.copies = copies
         self.shrinkHDR = shrinkHDR
+        self.pureRustPNG = pureRustPNG
     }
 
     /// Automatic mode: optimizes only when `ClipboardPolicy` allows it, with the source app's
@@ -218,7 +223,10 @@ public struct ClipboardOptimizer: Sendable {
         // Shared by both writes' promised formats, so a conversion started for the fast tier
         // serves the final result too (#5). Made for this copy only.
         let conversions = pasteContext.map {
-            CopyConversions(original: input, metadata: metadata, pureRustWebP: $0.pureRustWebP, engine: engine)
+            CopyConversions(
+                original: input, metadata: metadata, pureRustPNG: pureRustPNG, pureRustWebP: $0.pureRustWebP,
+                engine: engine
+            )
         }
         // The copied file the run shrinks, so History's Restore puts it back (#79).
         let originalFile = if case let .copy(index, run) = target { run.files[index] } else { URL?.none }
@@ -317,7 +325,7 @@ public struct ClipboardOptimizer: Sendable {
         // records the run once.
         var firstWrite: (() -> ClipboardOutcome)?
         if ShrinkTiers.runsFast(image.type, metadata: metadata) {
-            switch await ShrinkTiers.outcome(of: { () async throws(EngineFailure) in try await engine.optimizeFast(input, metadata: metadata) }) {
+            switch await ShrinkTiers.outcome(of: { () async throws(EngineFailure) in try await engine.optimizeFast(input, metadata: metadata, pureRustPNG: pureRustPNG) }) {
             case .cancelled: return .cancelled
             // `optimizeFast` only blanks an HDR image's metadata: it never shrinks one.
             case .failed, .unchanged, .hdrShrunk: break
@@ -345,7 +353,9 @@ public struct ClipboardOptimizer: Sendable {
         // clipboard, even at the same size (metadata blanked where it is). A new copy or a
         // cancelled run cancels the search; what tier 1 wrote stays.
         let final = await cancellingOnNewCopy(since: current.changeCount) { () async throws(EngineFailure) in
-            try await engine.optimize(input, quality: quality, metadata: metadata, budget: nil, shrinkHDR: shrinkHDR)
+            try await engine.optimize(
+                input, quality: quality, metadata: metadata, budget: nil, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG
+            )
         }
         switch final {
         case let .changed(optimized, transparent)? where (firstWrite == nil || optimized.count < current.size)

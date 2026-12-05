@@ -69,7 +69,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     public func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, pureRustPNG: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         guard let preset = QualityPreset(rawValue: quality) else {
             return reply(nil, false, nil, "unknown quality preset \(quality)")
@@ -93,6 +93,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 let options = OptimizeOptions(
                     quality: preset.engineQuality, timeBudgetMs: budget,
                     metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata), shrinkHdr: shrinkHDR,
+                    pureRustPng: pureRustPNG,
                     pureRustWebp: false
                 )
                 Self.reply(try search(image, options, cancellation), reply.send)
@@ -111,12 +112,13 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         watched {
             do {
                 let metadata = Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
-                Self.reply(try ScrunchEngine.optimizeFast(input: image, metadata: metadata), reply)
+                Self.reply(try ScrunchEngine.optimizeFast(input: image, metadata: metadata, pureRustPng: pureRustPNG), reply)
             } catch {
                 reply(nil, false, nil, Self.message(error))
             }
@@ -140,8 +142,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func convert(
-        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustWebP: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        pureRustWebP: Bool, reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         watched {
             guard let preset = QualityPreset(rawValue: quality) else {
@@ -161,6 +163,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 let options = OptimizeOptions(
                     quality: preset.engineQuality, timeBudgetMs: budget,
                     metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata),
+                    pureRustPng: pureRustPNG,
                     pureRustWebp: pureRustWebP
                 )
                 reply(try conversion(image, target, options), nil)

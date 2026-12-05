@@ -308,6 +308,18 @@ private struct ResultCapsuleView: View {
                     quiet(content, symbol: "checkmark", symbolStyle: .secondary, text: ResultCapsule.restoredText)
                 case .restoredInFile:
                     quiet(content, symbol: "checkmark", symbolStyle: .secondary, text: ResultCapsule.restoredInFileText)
+                case .restoredCopyKept:
+                    quiet(content, symbol: "checkmark", symbolStyle: .secondary, text: ResultCapsule.restoredCopyKeptText)
+                case .copyNotDeleted:
+                    quiet(
+                        content, symbol: "exclamationmark.triangle.fill", symbolStyle: .orange,
+                        text: ResultCapsule.copyNotDeletedText
+                    )
+                case let .copiesNotDeleted(count):
+                    quiet(
+                        content, symbol: "exclamationmark.triangle.fill", symbolStyle: .orange,
+                        text: ResultCapsule.copiesNotDeletedText(count: count)
+                    )
                 case .restoredAsNewFile:
                     quiet(content, symbol: "checkmark", symbolStyle: .secondary, text: ResultCapsule.restoredAsNewFileText)
                 case let .restoredFiles(inFile, onClipboard):

@@ -14,12 +14,12 @@ fuzz_target!(|data: &[u8]| {
     let options = OptimizeOptions {
         quality: Quality::Smallest,
         time_budget_ms: Some(1000),
-        metadata: MetadataPolicy::default(), shrink_hdr: true, pure_rust_webp: false,
+        metadata: MetadataPolicy::default(), shrink_hdr: true, pure_rust_png: false, pure_rust_webp: false,
     };
     let _ = optimize(data.to_vec(), options.clone());
     // Each metadata setting reads the EXIF differently: rebuilt, or with the GPS data blanked.
     for (remove_location, keep_other) in [(false, false), (true, true)] {
-        let _ = optimize_fast(data.to_vec(), MetadataPolicy { remove_location, keep_other });
+        let _ = optimize_fast(data.to_vec(), MetadataPolicy { remove_location, keep_other }, false);
     }
     // Converting reaches the other formats' encoders (WebP and AVIF too) and the metadata
     // carried across.

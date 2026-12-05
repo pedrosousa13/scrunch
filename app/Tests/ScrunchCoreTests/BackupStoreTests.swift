@@ -1,5 +1,6 @@
 import Foundation
 import ScrunchCore
+import Synchronization
 import Testing
 
 /// The file's inode, to tell that a restore kept the same file.
@@ -33,6 +34,39 @@ func inode(of url: URL) -> UInt64? {
 
             #expect(try Data(contentsOf: file) == original)
             #expect(inode(of: file) == before)
+        }
+    }
+
+    /// A restored original keeps its Finder tags, creation date, modification date and Date
+    /// Added (#110).
+    @Test func aRestoredOriginalKeepsItsTagsAndDates() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            try tagAndBackDate(file)
+            let before = try FinderAttributes(of: file)
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            let backup = try store.backUp(file) { try FileHandle(forWritingTo: $0).truncateAndWrite(shrunk) }
+
+            #expect(store.restore(backup) == .restored)
+
+            #expect(try FinderAttributes(of: file) == before)
+        }
+    }
+
+    /// With "Keep file dates and tags" off, a restore gives the file the restore's time as its
+    /// modification date, not the original's (#110).
+    @Test func withKeepingDatesOffARestoreGetsTheRestoreTime() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            try tagAndBackDate(file)
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            let backup = try store.backUp(file, keepFileAttributes: false) { try FileHandle(forWritingTo: $0).truncateAndWrite(shrunk) }
+            let start = Date()
+
+            #expect(store.restore(backup, keepFileAttributes: false) == .restored)
+
+            let modified = try #require(try FinderAttributes(of: file).modified)
+            #expect(modified >= start.addingTimeInterval(-1))
         }
     }
 
@@ -77,6 +111,66 @@ func inode(of url: URL) -> UInt64? {
             #expect(inode(of: target) == before)
             #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path(percentEncoded: false))
                 == target.path(percentEncoded: false))
+        }
+    }
+
+    /// Through a symbolic link, the file it points to keeps its Finder Tags and dates (#110), as
+    /// `save` backs up that file.
+    @Test func aSymbolicLinksTargetKeepsItsTagsAndDates() async throws {
+        try await withTemporaryFolder { folder in
+            let target = try userFile(in: folder)
+            try tagAndBackDate(target)
+            let link = folder.appending(path: "Link.png")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+            let before = try FinderAttributes(of: target)
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+
+            let backup = try store.backUp(link) { try FileHandle(forWritingTo: $0).truncateAndWrite(shrunk) }
+            #expect(try FinderAttributes(of: target) == before)
+
+            #expect(store.restore(backup) == .restored)
+            #expect(try FinderAttributes(of: target) == before)
+        }
+    }
+
+    /// An edit that keeps the file's size and modification date, as an app that keeps dates can
+    /// make, is still a change (#110): the restore does not write over it.
+    @Test func anEditThatKeepsTheSizeAndDateIsStillAChange() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            let backup = try store.backUp(file) { try FileHandle(forWritingTo: $0).truncateAndWrite(shrunk) }
+            var left = stat()
+            #expect(stat(file.path(percentEncoded: false), &left) == 0)
+            let edited = Data(repeating: 9, count: shrunk.count)
+            try FileHandle(forWritingTo: file).truncateAndWrite(edited)
+            var times = [left.st_atimespec, left.st_mtimespec]
+            #expect(utimensat(AT_FDCWD, file.path(percentEncoded: false), &times, 0) == 0)
+            var now = stat()
+            #expect(stat(file.path(percentEncoded: false), &now) == 0)
+            #expect(now.st_size == left.st_size)
+            #expect(now.st_mtimespec.tv_sec == left.st_mtimespec.tv_sec && now.st_mtimespec.tv_nsec == left.st_mtimespec.tv_nsec)
+
+            #expect(store.restore(backup) == .fileChanged(original: original))
+            #expect(try Data(contentsOf: file) == edited)
+        }
+    }
+
+    /// A backup made before #110 recorded only the size and modification date: an unchanged file
+    /// still restores.
+    @Test func aBackupWithTheOldFingerprintStillRestores() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            let backups = folder.appending(path: "Backups")
+            let store = BackupStore(directory: backups)
+            let backup = try store.backUp(file) { try FileHandle(forWritingTo: $0).truncateAndWrite(shrunk) }
+            var info = stat()
+            #expect(stat(file.path(percentEncoded: false), &info) == 0)
+            let old = "\(info.st_size) \(info.st_mtimespec.tv_sec) \(info.st_mtimespec.tv_nsec)"
+            try Data(old.utf8).write(to: backups.appending(path: backup.uuidString).appending(path: "fingerprint"))
+
+            #expect(store.restore(backup) == .restored)
+            #expect(try Data(contentsOf: file) == original)
         }
     }
 
@@ -237,6 +331,90 @@ func inode(of url: URL) -> UInt64? {
             #expect(folders(in: store.directory).isEmpty)
         }
     }
+
+    // MARK: New files in the output folder (#109)
+
+    /// A shrunk copy in `folder/Out`, recorded with the folder's bookmark.
+    private func recordedCopy(in folder: URL, store: BackupStore) throws -> (output: URL, copy: URL, id: BackupStore.ID) {
+        let output = folder.appending(path: "Out", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+        let copy = output.appending(path: "Photo.png")
+        try shrunk.write(to: copy)
+        let id = try store.recordCopy(copy, in: SecurityScopedFileAccess().bookmark(for: output))
+        return (output, copy, id)
+    }
+
+    /// The sandbox lets Scrunch remove a file only with access to its folder: the delete runs
+    /// inside the output folder's access, and the copy's own access inside that.
+    @Test func aCopyIsDeletedWithAccessToItsFolder() async throws {
+        try await withTemporaryFolder { folder in
+            let access = AccessRecorder()
+            let store = BackupStore(directory: folder.appending(path: "Backups"), access: access)
+            let (output, copy, id) = try recordedCopy(in: folder, store: store)
+            access.clear()
+
+            #expect(store.restore(id) == .restored)
+
+            #expect(!FileManager.default.fileExists(atPath: copy.path(percentEncoded: false)))
+            // By name: the deleted copy's path no longer resolves /private/var to /var.
+            #expect(access.accessed.map(\.lastPathComponent) == [output.lastPathComponent, copy.lastPathComponent])
+        }
+    }
+
+    @Test func aCopyEditedSinceIsKept() async throws {
+        try await withTemporaryFolder { folder in
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            let (_, copy, id) = try recordedCopy(in: folder, store: store)
+            try Data("edited".utf8).write(to: copy)
+
+            #expect(store.restore(id) == .copyKept)
+            #expect(try Data(contentsOf: copy) == Data("edited".utf8))
+        }
+    }
+
+    @Test func aCopyThatCannotBeDeletedIsReported() async throws {
+        try await withTemporaryFolder { folder in
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            let (output, copy, id) = try recordedCopy(in: folder, store: store)
+            let path = output.path(percentEncoded: false)
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path) }
+
+            #expect(store.restore(id) == .copyNotDeleted)
+            #expect(try Data(contentsOf: copy) == shrunk)
+        }
+    }
+
+    /// A copy its bookmark no longer finds, as when the user renamed or moved it, is the user's
+    /// now: Restore keeps it, as an edited one.
+    @Test func aCopyTheUserMovedIsKept() async throws {
+        try await withTemporaryFolder { folder in
+            let store = BackupStore(directory: folder.appending(path: "Backups"))
+            let (output, copy, id) = try recordedCopy(in: folder, store: store)
+            let moved = output.appending(path: "Renamed.png")
+            try FileManager.default.moveItem(at: copy, to: moved)
+
+            #expect(store.restore(id) == .copyKept)
+            #expect(try Data(contentsOf: moved) == shrunk)
+        }
+    }
+}
+
+/// Real bookmarks; records each file or folder access is asked for, in order.
+final class AccessRecorder: BackupFileAccess, Sendable {
+    private let real = SecurityScopedFileAccess()
+    private let log = Mutex<[URL]>([])
+
+    var accessed: [URL] { log.withLock { $0 } }
+    func clear() { log.withLock { $0.removeAll() } }
+
+    func bookmark(for file: URL) throws -> Data { try real.bookmark(for: file) }
+    func resolve(_ bookmark: Data) -> URL? { real.resolve(bookmark) }
+    func resolveAllowingStale(_ bookmark: Data) -> (url: URL, isStale: Bool)? { real.resolveAllowingStale(bookmark) }
+    func withAccess<T>(to file: URL, _ body: () throws -> T) rethrows -> T {
+        log.withLock { $0.append(file) }
+        return try body()
+    }
 }
 
 /// The budgets of ADR-0002's #105 amendment. A Swift timing test lives in a suite whose name ends
@@ -250,11 +428,18 @@ func inode(of url: URL) -> UInt64? {
             let store = BackupStore(directory: folder.appending(path: "Backups"))
             let clock = ContinuousClock()
 
+            // A large output that does not repeat, so the hash of the file as Scrunch left it
+            // (#110) is inside both times: the save hashes it, and the restore hashes it again.
+            let output = Data((0..<10_000_000).map { UInt8(truncatingIfNeeded: ($0 &* 2_654_435_761) >> 13) })
+
+            // The producer's write of the output is not the backup's cost: it is taken out.
             var backup: BackupStore.ID?
-            // The write of one byte costs next to nothing next to the backup.
+            var writing = Duration.zero
             let saving = try clock.measure {
-                backup = try store.backUp(file) { try FileHandle(forWritingTo: $0).truncateAndWrite(Data([1])) }
-            }
+                backup = try store.backUp(file) { written in
+                    writing = try clock.measure { try FileHandle(forWritingTo: written).truncateAndWrite(output) }
+                }
+            } - writing
             var result: BackupStore.RestoreResult?
             let restoring = clock.measure { result = store.restore(backup!) }
 

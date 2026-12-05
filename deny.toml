@@ -48,6 +48,9 @@ exceptions = [
     # binary distributions must say the software is based in part on the work of the
     # Independent JPEG Group (see ACKNOWLEDGEMENTS.md). Allowed for this crate only.
     { crate = "mozjpeg-sys", allow = ["IJG"] },
+    # jpeg-encoder, a candidate in the pure-Rust encoder survey (#179), bench/survey only: never
+    # in the engine or the app. Its IJG part is the same notice as mozjpeg's.
+    { crate = "jpeg-encoder", allow = ["IJG"] },
     # libFuzzer, under NCSA (permissive and GPL-compatible). rav1e depends on it only when built
     # for fuzzing (cfg(fuzzing)), so it is never in the app. Allowed for this crate only.
     { crate = "libfuzzer-sys", allow = ["NCSA"] },

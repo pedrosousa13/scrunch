@@ -261,7 +261,7 @@ import UniformTypeIdentifiers
         }
         for quality in QualityPreset.allCases {
             try await measure("optimize \(quality)") { _ = try await engine.optimize(png, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: DecoderHelper.optimizerBudget) }
-            try await measure("convert to JPEG \(quality)") { _ = try await engine.convert(png, to: .jpeg, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy(), pureRustWebP: false) }
+            try await measure("convert to JPEG \(quality)") { _ = try await engine.convert(png, to: .jpeg, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy()) }
         }
         try await measure("decode") { _ = try await engine.decode(png) }
 
@@ -311,10 +311,10 @@ import UniformTypeIdentifiers
         for quality in QualityPreset.allCases {
             let outcome = try await measure("optimize \(quality)") { try await engine.optimize(png, quality: quality, metadata: keepAll, budget: DecoderHelper.optimizerBudget) }
             #expect(outcome == .unchanged(.outOfTime), "optimize \(quality)")
-            conversions.append(try await measure("convert to JPEG \(quality)") { try await engine.convert(png, to: .jpeg, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy(), pureRustWebP: false) })
+            conversions.append(try await measure("convert to JPEG \(quality)") { try await engine.convert(png, to: .jpeg, quality: quality, metadata: ScrunchDecoderProtocol.MetadataPolicy()) })
         }
         // Lossless asks for no search, so its conversion is the fallback.
-        let fallback = try await engine.convert(png, to: .jpeg, quality: .lossless, metadata: ScrunchDecoderProtocol.MetadataPolicy(), pureRustWebP: false)
+        let fallback = try await engine.convert(png, to: .jpeg, quality: .lossless, metadata: ScrunchDecoderProtocol.MetadataPolicy())
         #expect(fallback.starts(with: [0xFF, 0xD8, 0xFF]))
         for (quality, output) in zip(QualityPreset.allCases, conversions) {
             #expect(output == fallback, "convert to JPEG \(quality)")
@@ -513,11 +513,23 @@ private func failure<T>(of body: () async throws -> T) async -> EngineFailure? {
     }
 }
 
+// The app always passes the user's settings; these leave "Shrink HDR images" (#171) on and
+// "Pure-Rust PNG compression" (#183) and "Pure-Rust WebP encoder" (#185) off, their defaults.
 extension XPCEngine {
-    /// `optimize` with "Shrink HDR images" on (#171): the app always passes the user's setting.
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: ScrunchDecoderProtocol.MetadataPolicy, budget: Duration?
+        _ image: Data, quality: QualityPreset, metadata: ScrunchDecoderProtocol.MetadataPolicy, budget: Duration?,
+        shrinkHDR: Bool = true
     ) async throws(EngineFailure) -> OptimizeOutcome {
-        try await optimize(image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: true)
+        try await optimize(image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: false)
+    }
+
+    func optimizeFast(_ image: Data, metadata: ScrunchDecoderProtocol.MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
+        try await optimizeFast(image, metadata: metadata, pureRustPNG: false)
+    }
+
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: ScrunchDecoderProtocol.MetadataPolicy
+    ) async throws(EngineFailure) -> Data {
+        try await convert(image, to: format, quality: quality, metadata: metadata, pureRustPNG: false, pureRustWebP: false)
     }
 }

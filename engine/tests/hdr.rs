@@ -17,6 +17,7 @@ fn options(quality: Quality, metadata: MetadataPolicy) -> OptimizeOptions {
         time_budget_ms: None,
         metadata,
         shrink_hdr: true,
+        pure_rust_png: false,
         pure_rust_webp: false,
     }
 }
@@ -318,6 +319,7 @@ fn with_hdr_shrinking_off_the_final_tier_blanks_in_place() {
     let input = ultra_hdr();
     let options = OptimizeOptions {
         shrink_hdr: false,
+        pure_rust_png: false,
         pure_rust_webp: false,
         ..options(Quality::Balanced, MetadataPolicy::default())
     };
@@ -335,7 +337,7 @@ fn with_hdr_shrinking_off_the_final_tier_blanks_in_place() {
 fn the_fast_tier_still_blanks_in_place() {
     let input = ultra_hdr();
 
-    let result = optimize_fast(input.clone(), MetadataPolicy::default()).unwrap();
+    let result = optimize_fast(input.clone(), MetadataPolicy::default(), false).unwrap();
 
     assert_eq!(result.bytes.len(), input.len());
     assert_eq!(result.report.unchanged_reason, Some(UnchangedReason::Hdr));
@@ -369,6 +371,7 @@ fn with_hdr_shrinking_off_a_cancelled_search_blanks_in_place() {
     cancellation.cancel();
     let options = OptimizeOptions {
         shrink_hdr: false,
+        pure_rust_png: false,
         pure_rust_webp: false,
         ..options(Quality::Balanced, MetadataPolicy::default())
     };

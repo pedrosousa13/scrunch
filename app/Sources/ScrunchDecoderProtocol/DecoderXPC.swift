@@ -15,11 +15,12 @@ import Foundation
     /// a cancelled search to end comes off it (#42). With `DecoderHelper.noBudget` it has no time
     /// limit and runs to its end (#172); any other negative value is no time. `removeLocation` and
     /// `keepOtherMetadata` are the two halves of a `MetadataPolicy`, here and in `optimizeFast`
-    /// and `convert`. `id` names the request for `cancelOptimize`; send a new one with each
-    /// request.
+    /// and `convert`. `pureRustPNG` is "Pure-Rust PNG compression" (#183): oxipng deflates with
+    /// zenflate in place of libdeflate, here and in `optimizeFast` and `convert`. `id` names the
+    /// request for `cancelOptimize`; send a new one with each request.
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, pureRustPNG: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     )
     /// Ends the `optimize` request with this `id`, as if its budget ran out, then replies. The
     /// request returns at once, unchanged, even in a step the engine cannot interrupt (#42). That
@@ -30,14 +31,15 @@ import Foundation
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void)
     /// Like `optimize`, for the first tier (#28): one fast lossless step, with no quality search.
     func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     )
     /// Replies with the smallest image in `format` (an `ImageType` raw value) that meets
     /// `quality`, converting when the input is in the other format; or with an error alone.
     /// `pureRustWebP` is "Pure-Rust WebP encoder" (#185): lossy WebP comes from zenwebp.
     func convert(
-        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustWebP: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        pureRustWebP: Bool, reply: @escaping @Sendable (Data?, String?) -> Void
     )
     /// Exits the helper when it has no request in flight, and otherwise does nothing; there is
     /// no reply. The app sends it after `DecoderHelper.idleTimeout` with no request, and sends

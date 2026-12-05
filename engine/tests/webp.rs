@@ -11,6 +11,7 @@ fn options(quality: Quality) -> OptimizeOptions {
         time_budget_ms: None,
         metadata: Default::default(),
         shrink_hdr: true,
+        pure_rust_png: false,
         pure_rust_webp: false,
     }
 }

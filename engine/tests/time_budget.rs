@@ -68,6 +68,7 @@ fn timing_every_preset_returns_within_the_budget_on_the_fixture_set() {
                     time_budget_ms: Some(budget.as_millis() as u64),
                     metadata: Default::default(),
                     shrink_hdr: true,
+                    pure_rust_png: false,
                     pure_rust_webp: false,
                 },
             )
@@ -137,6 +138,7 @@ fn timing_webp_and_avif_conversions_return_within_the_budget_up_to_6k() {
                         time_budget_ms: Some(BUDGET.as_millis() as u64),
                         metadata: Default::default(),
                         shrink_hdr: true,
+                        pure_rust_png: false,
                         pure_rust_webp,
                     },
                 )
@@ -171,6 +173,7 @@ fn with_no_time_left_the_input_comes_back_out_of_time() {
                 keep_other: true,
             },
             shrink_hdr: true,
+            pure_rust_png: false,
             pure_rust_webp: false,
         },
     )

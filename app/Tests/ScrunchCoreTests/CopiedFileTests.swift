@@ -656,21 +656,23 @@ struct HDRFileEngine: Engine {
     var fast: OptimizeOutcome?
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool, pureRustPNG: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
         // Off, the engine blanks an HDR image in place, as its fast tier does (#171).
         guard image == hdr else {
-            return try await LocalEngine().optimize(image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR)
+            return try await LocalEngine().optimize(
+                image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG
+            )
         }
         return shrinkHDR ? answer : fast ?? answer
     }
 
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
-        image == hdr ? fast ?? answer : try await LocalEngine().optimizeFast(image, metadata: metadata)
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
+        image == hdr ? fast ?? answer : try await LocalEngine().optimizeFast(image, metadata: metadata, pureRustPNG: pureRustPNG)
     }
 
     func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustWebP: Bool
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool, pureRustWebP: Bool
     ) async throws(EngineFailure) -> Data {
         fatalError("not used")
     }

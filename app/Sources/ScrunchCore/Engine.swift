@@ -76,19 +76,23 @@ public protocol Engine: Sendable {
     /// Shrinks a PNG or JPEG as far as `quality` allows within `budget`, keeping its format and
     /// the metadata `metadata` keeps. With no budget the full search runs to its end (#172).
     /// With `shrinkHDR` off ("Shrink HDR images", #171), an HDR JPEG only has its metadata
-    /// blanked in place, as before #171: never `hdrShrunk`.
+    /// blanked in place, as before #171: never `hdrShrunk`. With `pureRustPNG` on ("Pure-Rust PNG
+    /// compression", #183), oxipng deflates with zenflate in place of libdeflate, here and in
+    /// `optimizeFast` and `convert`: the same bytes, by another back end.
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
+        pureRustPNG: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome
     /// The first tier (#28): a fast, lossless result, whatever the preset, with no quality search.
     /// A JPEG only loses the metadata `metadata` removes.
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome
     /// The smallest image in `format` that meets `quality`, converted from the other format when
     /// needed, with the metadata `metadata` keeps. Unlike `optimize`, the result may be larger
     /// than the input. With `pureRustWebP` on ("Pure-Rust WebP encoder", #185), lossy WebP is
     /// encoded by zenwebp instead of libwebp.
     func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustWebP: Bool
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
+        pureRustWebP: Bool
     ) async throws(EngineFailure) -> Data
     /// Decodes the first frame of an image to RGBA8.
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage

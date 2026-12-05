@@ -83,11 +83,26 @@ private struct WindowReader: NSViewRepresentable {
     }
 }
 
-/// Settings > General: launch at login (#68), automatic mode (#77), the hotkey, the result
-/// capsule, the menu bar and Dock icons (#23), clipboard access (#22), the totals and Quit (#77),
-/// for now.
+/// Settings > General: launch at login (#68), automatic mode (#77), the hotkey, where shrunk
+/// files go (#109), the result capsule, the menu bar and Dock icons (#23), clipboard access (#22),
+/// the totals and Quit (#77), for now.
 struct GeneralPane: View {
     @Bindable var model: AppModel
+
+    /// The two Save shrunk files choices (#109). Picking the folder opens the folder picker;
+    /// Cancel there keeps the current choice.
+    private enum SaveChoice { case inPlace, folder }
+
+    private var saveChoice: Binding<SaveChoice> {
+        Binding {
+            model.destination == .inPlace ? .inPlace : .folder
+        } set: { choice in
+            switch choice {
+            case .inPlace: model.destination = .inPlace
+            case .folder: model.chooseOutputFolder()
+            }
+        }
+    }
 
     var body: some View {
         Form {
@@ -118,7 +133,7 @@ struct GeneralPane: View {
                 }
                 Toggle(isOn: $model.shrinkFilesDroppedOnIcon) {
                     Text("Shrink files dropped on the menu bar icon")
-                    Text("Image files dropped on the icon shrink in place.")
+                    Text("Image files dropped on the icon shrink.")
                 }
                 Toggle(isOn: $model.shakeToShowDropZone) {
                     Text("Shake while dragging to show drop zone")
@@ -127,6 +142,25 @@ struct GeneralPane: View {
                 Toggle(isOn: $model.optionShowsDropZone) {
                     Text("Option shows the drop zone while dragging")
                     Text("Press Option while dragging images to show the drop zone at the pointer.")
+                }
+                Picker(selection: saveChoice) {
+                    Text("In place (original backed up)").tag(SaveChoice.inPlace)
+                    Text("In a folder you choose…").tag(SaveChoice.folder)
+                } label: {
+                    Text("Save shrunk files")
+                }
+                if model.outputFolderMissing {
+                    WarningRow(notice: OutputFolder.notFoundNotice)
+                }
+                if model.destination != .inPlace {
+                    LabeledContent("Folder") {
+                        HStack {
+                            if let name = model.outputFolderName {
+                                Label(name, systemImage: "folder")
+                            }
+                            Button(model.outputFolderMissing ? "Choose…" : "Change…") { model.chooseOutputFolder() }
+                        }
+                    }
                 }
                 Toggle(isOn: $model.showResultCapsule) {
                     Text("Show result capsule")
@@ -172,6 +206,7 @@ struct GeneralPane: View {
         .formStyle(.grouped)
         .navigationTitle("General")
         .onAppear {
+            model.refreshOutputFolder()
             model.refreshPasteAccess()
             model.hotkey.dismissRefusal()
             model.launchAtLogin.refresh()
@@ -434,8 +469,9 @@ struct AboutPane: View {
     }
 }
 
-/// Settings > Advanced: the metadata switches (#10), Shrink HDR images (#171), Pure-Rust WebP
-/// encoder (#185) and History limits (#24); the other rows come in later issues.
+/// Settings > Advanced: the metadata switches (#10), Shrink HDR images (#171), Pure-Rust PNG
+/// compression (#183), Pure-Rust WebP encoder (#185), Keep file dates and tags (#110) and History
+/// limits (#24); the other rows come in later issues.
 struct AdvancedPane: View {
     @Bindable var model: AppModel
     @Environment(\.openWindow) private var openWindow
@@ -457,12 +493,28 @@ struct AdvancedPane: View {
                 Text("HDR")
             }
             Section {
+                Toggle(isOn: $model.pureRustPNGCompression) {
+                    Text("Pure-Rust PNG compression")
+                    Text("The same PNGs, compressed by code written in Rust. A little slower.")
+                }
+            } header: {
+                Text("PNG")
+            }
+            Section {
                 Toggle(isOn: $model.pureRustWebP) {
                     Text("Pure-Rust WebP encoder")
                     Text("Encodes photos converted to WebP with zenwebp instead of libwebp.")
                 }
             } header: {
                 Text("WebP")
+            }
+            Section {
+                Toggle(isOn: $model.keepFileDatesAndTags) {
+                    Text("Keep file dates and tags")
+                    Text("A shrunk file keeps its Finder tags and its created, modified and added dates.")
+                }
+            } header: {
+                Text("Files")
             }
             Section {
                 Picker(selection: $model.historyRetention) {

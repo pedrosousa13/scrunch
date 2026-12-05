@@ -100,7 +100,8 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     }
 
     public func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
+        pureRustPNG: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
         let milliseconds = budget.map { Int($0 / .milliseconds(1)) } ?? DecoderHelper.noBudget
         let id = UUID()
@@ -108,14 +109,19 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         return try await call(endsSearchWhenCancelled: id, limits: budget == nil ? searchLimits : limits) { helper, finish in
             helper.optimize(
                 image, id: id, quality: quality.rawValue, budgetMilliseconds: milliseconds,
-                removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther, shrinkHDR: shrinkHDR
+                removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther, shrinkHDR: shrinkHDR,
+                pureRustPNG: pureRustPNG
             ) { Self.finish(finish, $0, $1, $2, $3) }
         }
     }
 
-    public func optimizeFast(_ image: Data, metadata: MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
+    public func optimizeFast(
+        _ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool
+    ) async throws(EngineFailure) -> OptimizeOutcome {
         try await call { helper, finish in
-            helper.optimizeFast(image, removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther) {
+            helper.optimizeFast(
+                image, removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther, pureRustPNG: pureRustPNG
+            ) {
                 Self.finish(finish, $0, $1, $2, $3)
             }
         }
@@ -143,12 +149,14 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     }
 
     public func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustWebP: Bool
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
+        pureRustWebP: Bool
     ) async throws(EngineFailure) -> Data {
         try await call { helper, finish in
             helper.convert(
                 image, format: format.rawValue, quality: quality.rawValue,
-                removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther, pureRustWebP: pureRustWebP
+                removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther, pureRustPNG: pureRustPNG,
+                pureRustWebP: pureRustWebP
             ) { data, error in
                 if let data, error == nil {
                     finish(.success(data))
