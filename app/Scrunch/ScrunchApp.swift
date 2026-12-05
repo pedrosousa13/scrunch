@@ -195,6 +195,10 @@ final class AppModel {
     var keepOtherMetadata: Bool {
         didSet { settings.keepOtherMetadata = keepOtherMetadata }
     }
+    /// Settings > Advanced: shrink an HDR image and keep it HDR (#171). Applies from the next copy.
+    var shrinkHDRImages: Bool {
+        didSet { settings.shrinkHDRImages = shrinkHDRImages }
+    }
     /// Whether Restore Original can put the last original back: only until the next copy.
     /// Checked after each run and when the menu opens.
     private(set) var canRestore = false
@@ -302,6 +306,7 @@ final class AppModel {
         }
         removeLocation = settings.removeLocation
         keepOtherMetadata = settings.keepOtherMetadata
+        shrinkHDRImages = settings.shrinkHDRImages
         historyRetention = settings.historyRetention
         historyMaximumSize = settings.historyMaximumSize
         history = HistoryStore(
@@ -529,7 +534,8 @@ final class AppModel {
         let context = PasteContext { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
         return ClipboardOptimizer(
             pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil, original: original,
-            metadata: settings.metadata, history: history, copies: settings.shrinkCopiedFiles ? copies : nil
+            metadata: settings.metadata, history: history, copies: settings.shrinkCopiedFiles ? copies : nil,
+            shrinkHDR: settings.shrinkHDRImages
         )
     }
 
@@ -561,7 +567,9 @@ final class AppModel {
     /// action. Returns at once; the engine and the file writes run off the main actor.
     private func shrinkDroppedFiles(_ urls: [URL]) {
         runStarted()
-        let run = dropShrinker.enqueue(urls, quality: quality, metadata: settings.metadata)
+        let run = dropShrinker.enqueue(
+            urls, quality: quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages
+        )
         Task { [weak self] in
             let result = await run.value
             guard let self else { return }

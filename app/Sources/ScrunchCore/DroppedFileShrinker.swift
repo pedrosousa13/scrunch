@@ -54,26 +54,31 @@ public final class DroppedFileShrinker: Sendable {
     }
 
     /// Adds a drop to the end of the queue and returns at once. Its run starts once every earlier
-    /// drop's run has ended; it never cancels one.
+    /// drop's run has ended; it never cancels one. With `shrinkHDR` off ("Shrink HDR images",
+    /// #171), an HDR image is not written, as before #171.
     @discardableResult
-    public func enqueue(_ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy) -> Task<Result, Never> {
+    public func enqueue(
+        _ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool = true
+    ) -> Task<Result, Never> {
         queue.withLock { last in
             let previous = last
             let run = Task {
                 await previous?.value
-                return await self.run(urls, quality: quality, metadata: metadata)
+                return await self.run(urls, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR)
             }
             last = Task { _ = await run.value }
             return run
         }
     }
 
-    private func run(_ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy) async -> Result {
+    private func run(_ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool) async -> Result {
         let runID = HistoryStore.RunID()
         defer { history?.endRunLater(runID) }
         var runs: [HistoryStore.UserFileRun] = []
         let outcome = await CopiedFile.shrinkEach(urls, clock: clock) { index, data, type, start in
-            let (outcome, run) = await shrink(urls[index], data, type, start: start, quality: quality, metadata: metadata, run: runID)
+            let (outcome, run) = await shrink(
+                urls[index], data, type, start: start, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, run: runID
+            )
             if let run { runs.append(run) }
             return outcome
         }
@@ -86,7 +91,7 @@ public final class DroppedFileShrinker: Sendable {
     /// stays HDR is (#171).
     private func shrink(
         _ file: URL, _ input: Data, _ type: ImageType, start: Duration, quality: QualityPreset, metadata: MetadataPolicy,
-        run runID: HistoryStore.RunID
+        shrinkHDR: Bool, run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
         var best: Data?
         if ShrinkTiers.runsFast(type, metadata: metadata),
@@ -99,7 +104,7 @@ public final class DroppedFileShrinker: Sendable {
         var final = RequestOutcome.unchanged(.outOfTime)
         if let left = ShrinkTiers.budgetLeft(since: start, clock: clock) {
             final = await ShrinkTiers.outcome { () async throws(EngineFailure) in
-                try await engine.optimize(input, quality: quality, metadata: metadata, budget: left)
+                try await engine.optimize(input, quality: quality, metadata: metadata, budget: left, shrinkHDR: shrinkHDR)
             }
         }
         var hdrKept = false

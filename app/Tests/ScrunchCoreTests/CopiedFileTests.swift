@@ -198,6 +198,31 @@ import Testing
         }
     }
 
+    /// With "Shrink HDR images" off (#171), an HDR file that would get smaller keeps its item,
+    /// as every HDR file did before #171.
+    @Test func withShrinkHDRImagesOffAnHDRFileThatWouldGetSmallerIsLeftAsItIs() async throws {
+        try await withTemporaryFolder { folder in
+            let files = [
+                try write(Fixture.photoJPEG, named: "a.jpg", in: folder),
+                try write(Fixture.photoJPEG, named: "b.jpg", in: folder),
+            ]
+            let pasteboard = FakePasteboard(files: files)
+            let blanked = Data(repeating: 7, count: Fixture.photoJPEG.count)
+            let shrunk = Fixture.photoJPEG.prefix(Fixture.photoJPEG.count / 2)
+            let engine = HDRFileEngine(hdr: Fixture.photoJPEG, answer: .hdrShrunk(shrunk), fast: .hdrMetadataRemoved(blanked))
+            let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+
+            let outcome = await automatic(ClipboardOptimizer(
+                pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy(), copies: copies,
+                shrinkHDR: false
+            ))
+
+            #expect(outcome == .unchanged(size: 2 * Fixture.photoJPEG.count, reason: .hdr))
+            #expect(await pasteboard.writeCount == 0)
+            #expect(!copies.hasCopies)
+        }
+    }
+
     @Test func whenEveryFileIsHDRTheClipboardIsLeftAsItIs() async throws {
         try await withTemporaryFolder { folder in
             let files = [

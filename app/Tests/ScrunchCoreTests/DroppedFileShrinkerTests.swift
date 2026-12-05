@@ -95,6 +95,25 @@ import Testing
         }
     }
 
+    /// With "Shrink HDR images" off (#171), an HDR image that would get smaller is not written,
+    /// as before #171.
+    @Test func withShrinkHDRImagesOffASmallerHDRImageLeavesTheFileAsItIs() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("HDR.jpg", Fixture.photoJPEG)
+            let blanked = Data(repeating: 7, count: Fixture.photoJPEG.count)
+            let shrunk = Fixture.photoJPEG.prefix(Fixture.photoJPEG.count / 2)
+            let engine = HDRFileEngine(hdr: Fixture.photoJPEG, answer: .hdrShrunk(shrunk), fast: .hdrMetadataRemoved(blanked))
+
+            let result = await setup.shrinker(engine: engine)
+                .enqueue([file], quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: false).value
+
+            #expect(try Data(contentsOf: file) == Fixture.photoJPEG)
+            #expect(result.outcome == .unchanged(size: Fixture.photoJPEG.count, reason: .hdr))
+            #expect(result.userFileRuns.isEmpty)
+        }
+    }
+
     @Test func aFileThatDoesNotGetSmallerKeepsItsBytesAndModificationDate() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)

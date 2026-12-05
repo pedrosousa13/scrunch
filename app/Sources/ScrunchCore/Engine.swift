@@ -99,3 +99,15 @@ extension Engine {
         try await optimize(image, quality: quality, metadata: metadata, budget: DecoderHelper.optimizerBudget)
     }
 }
+
+extension Engine {
+    /// `optimize`, with "Shrink HDR images" (#171). Off, a smaller HDR result is not used: the
+    /// request gives what the final tier gave before #171, the fast tier's blanking in place.
+    func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration, shrinkHDR: Bool
+    ) async throws(EngineFailure) -> OptimizeOutcome {
+        let outcome = try await optimize(image, quality: quality, metadata: metadata, budget: budget)
+        guard !shrinkHDR, case .hdrShrunk = outcome else { return outcome }
+        return try await optimizeFast(image, metadata: metadata)
+    }
+}

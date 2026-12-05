@@ -61,6 +61,7 @@ public struct ClipboardOptimizer: Sendable {
     private let clock: RunClock
     private let original: OriginalKeeper?
     private let metadata: MetadataPolicy
+    private let shrinkHDR: Bool
     private let history: HistoryStore?
     private let copies: ShrunkCopyStore?
 
@@ -82,10 +83,12 @@ public struct ClipboardOptimizer: Sendable {
     ///   - copies: when set, "Shrink copied image files" is on (#65): a copied PNG or JPEG file
     ///     is shrunk into a new copy here, and the clipboard gets that copy. The original file is
     ///     only read.
+    ///   - shrinkHDR: "Shrink HDR images" (#171). Off, an HDR image only has its metadata
+    ///     blanked in place, as before #171.
     public init(
         pasteboard: any Pasteboard, engine: any Engine, pasteContext: PasteContext? = nil,
         clock: some Clock<Duration> = ContinuousClock(), original: OriginalKeeper? = nil,
-        metadata: MetadataPolicy, history: HistoryStore? = nil, copies: ShrunkCopyStore? = nil
+        metadata: MetadataPolicy, history: HistoryStore? = nil, copies: ShrunkCopyStore? = nil, shrinkHDR: Bool = true
     ) {
         self.pasteboard = pasteboard
         self.engine = engine
@@ -95,6 +98,7 @@ public struct ClipboardOptimizer: Sendable {
         self.metadata = metadata
         self.history = history
         self.copies = copies
+        self.shrinkHDR = shrinkHDR
     }
 
     /// Automatic mode: optimizes only when `ClipboardPolicy` allows it, with the source app's
@@ -346,7 +350,7 @@ public struct ClipboardOptimizer: Sendable {
             return firstWrite?() ?? .unchanged(size: input.count, reason: .outOfTime)
         }
         let final = await cancellingOnNewCopy(since: current.changeCount) { () async throws(EngineFailure) in
-            try await engine.optimize(input, quality: quality, metadata: metadata, budget: left)
+            try await engine.optimize(input, quality: quality, metadata: metadata, budget: left, shrinkHDR: shrinkHDR)
         }
         switch final {
         case let .changed(optimized, transparent)? where (firstWrite == nil || optimized.count < current.size)

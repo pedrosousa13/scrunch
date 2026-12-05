@@ -788,6 +788,23 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         #expect(await history.optimizedData(of: entry) == shrunk)
     }
 
+    /// With "Shrink HDR images" off (#171), a smaller HDR result from the final search is not
+    /// used: the run ends as before #171, with the HDR image's metadata blanked in place.
+    @Test func withShrinkHDRImagesOffASmallerHDRImageKeepsItsMetadataBlankedInPlace() async {
+        let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
+        var blanked = Fixture.photoJPEG
+        blanked[blanked.count - 3] ^= 0xFF
+        let shrunk = Fixture.photoJPEG.prefix(Fixture.photoJPEG.count / 2)
+        let engine = TwoTierEngine(fast: .hdrMetadataRemoved(blanked), final: .hdrShrunk(shrunk))
+
+        let outcome = await ClipboardOptimizer(
+            pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy(), shrinkHDR: false
+        ).run(quality: .balanced)
+
+        #expect(outcome == .hdrMetadataRemoved(size: Fixture.photoJPEG.count))
+        #expect(await pasteboard.writes == [blanked])
+    }
+
     @Test(arguments: [true, false], [true, false])
     func anHDRRunRecordsNothingWithHistoryOff(lost: Bool, inFastTier: Bool) async {
         let directory = FileManager.default.temporaryDirectory.appending(path: "scrunch-history-\(UUID().uuidString)")
