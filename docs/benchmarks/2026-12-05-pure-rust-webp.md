@@ -4,7 +4,8 @@ The parity bar of #185 for zenwebp 0.4.6 against libwebp 1.6.0, from the
 [encoder survey](2026-12-05-own-encoders-survey.md) (#179). Scrunch only; no other apps.
 
 - Machine: the rig, AMD Ryzen 5 7600 (6 cores, 12 threads), Linux x86-64, rustc 1.100.0.
-  Release profile (`cargo test --release`). Apple Silicon numbers come later, on the Mac.
+  Release profile (`cargo test --release`). Apple Silicon numbers are in
+  [their own section](#apple-silicon).
 - Commands:
 
   ```sh
@@ -125,3 +126,55 @@ This benchmark does not check zenwebp's pixels; the survey found them exact at e
 The "All" row gives the total size change and the slowest encode against libwebp. A run
 earlier the same day, with the machine under load from other jobs, gave the same sizes and the
 same verdicts.
+
+## Apple Silicon
+
+Apple M3 Pro (12 cores), macOS, rustc 1.100.0, the same commands. The Mac was never idle: other
+checkouts ran their test suites on it, and the load average was 5 to 15 during every run. The
+lossy benchmark ran three times; the lossless one once. Sizes are the same as on the rig in
+every run.
+
+| Run | Load average | Balanced | Smallest | Verdict |
+|---|---|---|---|---|
+| 1 | 6 to 8 | −3.0%, 1.47× | −2.4%, 1.49× | meets |
+| 2 | 8 to 15 | −3.0%, 1.36× | −2.4%, 1.50× | Smallest misses |
+| 3 | 5 | −3.0%, 1.49× | −2.4%, 1.59× | Smallest misses |
+
+- **Lossy:** the size bar holds. The time bar is at its limit: zenwebp at method 2 takes 1.36
+  to 1.59 times libwebp's time, against 1.32 to 1.33 times on the rig, and Smallest misses in two
+  of the three runs. The load makes the times swing by up to 10% between runs, so a run on an
+  idle Mac is still needed before the setting is turned on by default.
+- **Lossless:** misses, as on the rig. Method 4 at effort 75 is 0.4% larger and its slowest
+  encode takes 1.5 times libwebp's time; method 4 at effort 100 is 3.0% smaller and up to 5.4
+  times slower; method 6 is 12.8% smaller and up to 48.8 times slower.
+
+### Lossy, run 3
+
+| Fixture | Balanced, libwebp m2 (off) | Balanced, zenwebp m2 (on) |
+|---|---:|---:|
+| `photo.png` | 551.4 KB, 81.5, 1061 ms | 490.2 KB, 80.4, 1694 ms |
+| `photo-12mp.jpg` | 2524.6 KB, 81.0, 4753 ms | 2502.8 KB, 82.0, 7027 ms |
+| `photos/sky.jpg` | 329.7 KB, 81.3, 639 ms | 290.5 KB, 80.8, 946 ms |
+| `photos/beach.jpg` | 89.8 KB, 80.7, 332 ms | 88.9 KB, 82.0, 541 ms |
+| `mixed/card-over-photo.png` | 598.5 KB, 100.0, 227 ms | 598.5 KB, 100.0, 223 ms |
+| **All** | **4094.1 KB, 7014 ms** | **3970.9 KB (−3.0%), 10433 ms (1.49×)** |
+
+| Fixture | Smallest, libwebp m2 (off) | Smallest, zenwebp m2 (on) |
+|---|---:|---:|
+| `photo.png` | 288.7 KB, 70.7, 995 ms | 277.8 KB, 70.1, 1594 ms |
+| `photo-12mp.jpg` | 1658.0 KB, 70.9, 4752 ms | 1616.8 KB, 71.2, 7978 ms |
+| `photos/sky.jpg` | 186.1 KB, 71.4, 790 ms | 172.0 KB, 70.9, 980 ms |
+| `photos/beach.jpg` | 54.6 KB, 70.9, 319 ms | 54.9 KB, 72.0, 511 ms |
+| `mixed/card-over-photo.png` | 598.5 KB, 100.0, 255 ms | 598.5 KB, 100.0, 233 ms |
+| **All** | **2786.0 KB, 7112 ms** | **2720.1 KB (−2.4%), 11298 ms (1.59×)** |
+
+### Lossless (totals)
+
+| Setting | Size | Slowest encode |
+|---|---|---|
+| m0 q100 | +10.1% | 7.1× |
+| m2 q75 | +0.0% | 7.1× |
+| m4 q75 | +0.4% | 1.5× |
+| m4 q100 | −3.0% | 5.4× |
+| m5 q90 | −2.6% | 2.1× |
+| m6 q100 | −12.8% | 48.8× |
