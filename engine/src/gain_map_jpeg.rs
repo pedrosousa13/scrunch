@@ -7,8 +7,8 @@
 //! [`crate::metadata`], so it reads JPEG structure the one way the rest of the engine does.
 
 use super::{
-    APPLE_GAIN_MAP_NAMESPACE, HDRGM_NAMESPACE, Jpeg, MPF_TAG, MpfEntry, Piece, Segment, Tiff,
-    contains, mpf_entries, walk_jpeg,
+    APPLE_GAIN_MAP_NAMESPACE, EXIF_TAG, HDRGM_NAMESPACE, Jpeg, MPF_TAG, MpfEntry, PHOTOSHOP_TAG,
+    Piece, Segment, Tiff, contains, mpf_entries, walk_jpeg,
 };
 
 /// Which gain map metadata a file carries, as [`crate::metadata`] detects it.
@@ -113,14 +113,20 @@ fn variant(primary: &Jpeg<'_>, gain_map: &Jpeg<'_>) -> Option<Variant> {
     }
 }
 
-/// The segments to copy into an image's re-encode ([`GainMapJpeg::base_markers`]).
+/// The segments to copy into an image's re-encode ([`GainMapJpeg::base_markers`]). A segment
+/// that [`super::blank_metadata`] zeroed whole is left out too: EXIF, Photoshop resources, a
+/// comment or an application segment that is not read, with nothing but zeros after its tag.
 fn markers(jpeg: &Jpeg<'_>) -> Vec<(u8, Vec<u8>)> {
     jpeg.segments()
         .filter(|&(marker, data)| {
-            !matches!(
-                Segment::of(marker, data),
-                Segment::Jfif | Segment::Adobe | Segment::NotMetadata
-            )
+            let zeroed = |tag: &[u8]| data[tag.len()..].iter().all(|&b| b == 0);
+            match Segment::of(marker, data) {
+                Segment::Jfif | Segment::Adobe | Segment::NotMetadata => false,
+                Segment::Exif => !zeroed(EXIF_TAG),
+                Segment::Photoshop => !zeroed(PHOTOSHOP_TAG),
+                Segment::Comment | Segment::Unread => !zeroed(&[]),
+                _ => true,
+            }
         })
         .map(|(marker, data)| (marker, data.to_vec()))
         .collect()
@@ -287,20 +293,9 @@ mod tests {
         crate::jpeg_encode::encode(&image, 90, markers).unwrap()
     }
 
-    /// Ultra HDR's primary XMP: hdrgm settings and the container directory, which gives the
-    /// gain map's length.
-    fn container_xmp(gain_map_length: usize) -> Vec<u8> {
-        let xmp = format!(
-            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" xmlns:Container="http://ns.google.com/photos/1.0/container/" xmlns:Item="http://ns.google.com/photos/1.0/container/item/" hdrgm:Version="1.0"><Container:Directory><rdf:Seq><rdf:li rdf:parseType="Resource"><Container:Item Item:Semantic="Primary" Item:Mime="image/jpeg"/></rdf:li><rdf:li rdf:parseType="Resource"><Container:Item Item:Semantic="GainMap" Item:Mime="image/jpeg" Item:Length="{gain_map_length}"/></rdf:li></rdf:Seq></Container:Directory></rdf:Description></rdf:RDF></x:xmpmeta>"#
-        );
-        [XMP_TAG, xmp.as_bytes()].concat()
-    }
-
-    /// The gain map image's XMP as Ultra HDR writes it: the gain map's settings.
-    fn gain_map_hdrgm_xmp() -> Vec<u8> {
-        let xmp = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0" hdrgm:GainMapMax="2.0" hdrgm:HDRCapacityMax="2.0"/></rdf:RDF></x:xmpmeta>"#;
-        [XMP_TAG, xmp.as_slice()].concat()
-    }
+    use common::{
+        ultra_hdr_container_xmp as container_xmp, ultra_hdr_gain_map_xmp as gain_map_hdrgm_xmp,
+    };
 
     /// A gray Ultra HDR gain map image, `width` × `height`.
     fn ultra_hdr_gain_map(width: u32, height: u32) -> Vec<u8> {
@@ -501,6 +496,33 @@ mod tests {
         assert_eq!(split.variant, Variant::Apple);
         assert!(split.base_markers.contains(&(0xE1, exif)));
         assert!(rebuild(split.base, split.gain_map, &split).unwrap() == input);
+    }
+
+    /// What the metadata policy zeroed whole is not copied into a re-encode: a comment and an
+    /// application segment that is not read. EXIF that is not all zeros stays.
+    #[test]
+    fn segments_zeroed_whole_are_left_out_of_the_markers() {
+        let exif = [b"Exif\0\0".as_slice(), &common::camera_exif(Some(6))].concat();
+        let segments = [
+            common::jpeg_segment(0xFE, &[0; 40]),
+            common::jpeg_segment(0xEB, &[0; 40]),
+            common::jpeg_segment(0xE1, &[b"Exif\0\0".as_slice(), &[0; 40]].concat()),
+            common::jpeg_segment(0xE1, &exif),
+        ];
+        let gain_map = ultra_hdr_gain_map(16, 16);
+        let primary = jpeg(32, 32, false, &[]);
+        let xmp = common::jpeg_segment(0xE1, &container_xmp(gain_map.len()));
+        let input = common::with_mpf(
+            &common::jpeg_with_segments(&primary, &segments),
+            &[xmp],
+            &[&gain_map],
+        );
+
+        let split = split(&input).unwrap();
+
+        let markers: Vec<&[u8]> = split.base_markers.iter().map(|(_, d)| &d[..]).collect();
+        assert!(markers.contains(&exif.as_slice()));
+        assert_eq!(markers.len(), 3, "the EXIF, the XMP and the index");
     }
 
     /// The markers to copy into a re-encode leave out JFIF, which the encoder writes; the
