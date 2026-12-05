@@ -168,7 +168,11 @@ is not running. In the Debug build it is "Shrink with Scrunch Debug" (#7).
 - **Shortcut: ⌘⇧J.** Finder and macOS do not use ⌘⇧J. Users change it in System Settings >
   Keyboard > Keyboard Shortcuts > Services. An app's own menu shortcut wins over it in that app.
 - **Off.** With Settings > General > "Shrink with Scrunch in Finder" off, macOS still lists the
-  item (a Service is declared in Info.plist), but it shrinks nothing.
+  item (a Service is declared in Info.plist), but it shrinks nothing, and macOS gets the reason:
+  "Shrink with Scrunch is off in Settings." The app cannot hide the item itself, so the
+  switch's caption tells people where they can: System Settings > Keyboard > Keyboard
+  Shortcuts > Services. The maintainer decided (2026-12-05) to keep the switch, because it
+  blocks the action.
 
 ### Result capsule
 
@@ -294,15 +298,19 @@ A window that lists past results, newest first. Open it from the menu ("History�
 
 ### Settings
 
-A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped rows. Six panes in this order: General, Quality, Formats, Apps, Advanced, About. Presets come first; every other behavior is a setting in Advanced ([ADR-0002](../adr/0002-performance-and-configurability.md), #17).
+A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped rows. Six panes in
+this order: General, Quality, Formats, Apps, Advanced, About. Presets come first. The switches in
+General say when and where Scrunch works; every other behavior is a setting in Advanced
+([ADR-0002](../adr/0002-performance-and-configurability.md), #17).
 
 - **General.** Launch at login (on). Automatic mode (on). Optimize Clipboard hotkey recorder (⌃⇧C)
   with Restore Default. Shrink copied image files (on). Shrink with Scrunch in Finder (on, #107):
-  "Right-click PNG or JPEG files, or press ⌘⇧J, to shrink them in place. Change the shortcut in
-  System Settings > Keyboard > Keyboard Shortcuts > Services." Show result capsule (on), for shrink
-  results only: "Shows the result of each shrink. Restore Original always says what it did." Show
-  in menu bar (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset. Quit
-  Scrunch, last, so a user whose menu bar panel does not open can still quit (#77).
+  "Right-click PNG or JPEG files, or press ⌘⇧J, to shrink them in place. Change the shortcut, or
+  hide the menu item, in System Settings > Keyboard > Keyboard Shortcuts > Services." In the
+  Debug build the label says "Shrink with Scrunch Debug in Finder". Show result capsule (on),
+  for shrink results only: "Shows the result of each shrink. Restore Original always says what
+  it did." Show in menu bar (on). Show in Dock (off). Totals "Since you installed Scrunch" with
+  Reset. Quit Scrunch, last, so a user whose menu bar panel does not open can still quit (#77).
   - Next to Show in menu bar, say how to get back: "When the icon is hidden, open Scrunch again to
     see Settings." Opening the app again (Finder, Spotlight, Launchpad, `open -a`) opens Settings
     with any icons, menu bar only too, so a user whose panel does not open can still get in (#23,

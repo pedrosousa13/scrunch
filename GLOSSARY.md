@@ -55,6 +55,13 @@ Scrunch (the Finder Service), a watched folder or an output folder. A file copie
 clipboard is not a user file: Scrunch never writes over it.
 _Avoid_: Source file, input file
 
+**Shrink with Scrunch**:
+The Finder Service that shrinks the selected PNG and JPEG files in place, as a drop on the menu
+bar icon does, from Finder's right-click menu, the Services menu or ⌘⇧J. Settings > General can
+turn it off; macOS still lists it then, and it shrinks nothing. "Shrink with Scrunch Debug" in
+the Debug build.
+_Avoid_: Quick Action, Finder extension
+
 **Backup**:
 The original bytes of a **User file**, saved in the app's container before Scrunch writes over the
 file, with a bookmark to the file and its size and modification date as Scrunch left it. Restore

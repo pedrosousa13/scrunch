@@ -6,7 +6,8 @@ maker note; amended (2026-12-01): opt-in Sparkle update checks are built; amende
 decoder helper exits after 5 minutes idle; amended (2026-12-04): a backup keeps a bookmark to the
 user file it came from; amended (2026-12-05): the final result has no time limit, and the user can
 cancel a run; amended (2026-12-05): an HDR JPEG's final result re-encodes its base image and gain
-map
+map; amended (2026-12-05): AppKit callbacks that must answer on the main thread may read file URLs
+from their pasteboard, and General's switches are not in Advanced
 
 ## Context
 
@@ -35,6 +36,13 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   fast result. A new copy still cancels a run.
 - **Idle uses about 0% CPU.** The clipboard check compares only the pasteboard change count, every 300 ms. It reads nothing else unless the count changed.
 - **No engine work or pasteboard I/O on the main thread.** The one exception is a paste that asks for a promised format (#7). That paste waits at most 300 ms, then gets the best result already made, or the original.
+- Amendment (2026-12-05): a second exception is reading **file URLs**, and only file URLs, in
+  AppKit callbacks that get a pasteboard on the main thread and that must read it before they
+  return. The Shrink with Scrunch Service handler (#107) is one: the Service's pasteboard is
+  valid only during the callback, and the read is what gives the sandboxed app access to the
+  files. AppKit's drag-destination callbacks (#103, #104) are the other: AppKit calls them on
+  the main thread and waits for their answer. The read is `FileURLPasteboard.fileURLs(on:)`; it
+  reads no image data. The engine work and the file writes still run off the main thread.
 - **Each feature brief states its own budget.** A brief without a budget is not ready for an agent.
 - **The benchmark reports speed.** The #11 benchmark reports time, together with size and SSIMULACRA2 score.
 - Amendment (2026-12-05): the maintainer decided (#172): "We don't need a 1 second limit. Take as
@@ -72,6 +80,10 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
 
 - Every behavior has a sensible default and is a setting.
 - Settings show a few presets first. Everything else is in the Advanced pane.
+- Amendment (2026-12-05): the exceptions are the switches in Settings > General, which say
+  when and where Scrunch works: Launch at login, Automatic mode, the Optimize Clipboard hotkey,
+  Shrink copied image files, Shrink with Scrunch in Finder (#107), Show result capsule, Show in
+  menu bar and Show in Dock. Every other behavior is in the Advanced pane.
 - Agents never hard-code a policy that a user could want to change. Examples are quality targets, formats, per-app rules, history limits and time budgets. Put the value behind a setting with a default.
 
 ### Privacy

@@ -118,7 +118,7 @@ struct GeneralPane: View {
                 }
                 Toggle(isOn: $model.shrinkWithScrunchService) {
                     Text("\(ShrinkService.title()) in Finder")
-                    Text("Right-click PNG or JPEG files, or press ⌘⇧J, to shrink them in place. Change the shortcut in System Settings > Keyboard > Keyboard Shortcuts > Services.")
+                    Text("Right-click PNG or JPEG files, or press ⌘⇧J, to shrink them in place. Change the shortcut, or hide the menu item, in System Settings > Keyboard > Keyboard Shortcuts > Services.")
                 }
                 Toggle(isOn: $model.showResultCapsule) {
                     Text("Show result capsule")
