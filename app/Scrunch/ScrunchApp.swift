@@ -648,15 +648,13 @@ final class AppModel {
     }
 
     /// Files the user sent Scrunch, by a drop on the menu bar icon (#103) or Shrink with Scrunch
-    /// (#107): queued behind any earlier such request, at the current preset and metadata
-    /// policy. Paused automatic mode does not stop them: it is the user's own action. Returns at
-    /// once; the engine and the file writes run off the main actor.
+    /// (#107): queued behind any earlier such request, at the same settings for both
+    /// (`DroppedFileShrinker.enqueue(_:settings:)`). Paused automatic mode does not stop them:
+    /// it is the user's own action. Returns at once; the engine and the file writes run off the
+    /// main actor.
     func shrinkFiles(_ urls: [URL]) {
         runStarted()
-        let run = sentFileShrinker.enqueue(
-            urls, quality: quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
-            pureRustPNG: settings.pureRustPNGCompression
-        )
+        let run = sentFileShrinker.enqueue(urls, settings: settings)
         Task { [weak self] in
             let result = await run.value
             guard let self else { return }

@@ -253,6 +253,8 @@ actor TwoTierEngine: Engine {
     private(set) var finalBudgets: [Duration?] = []
     /// The "Shrink HDR images" flag of every final request (#171).
     private(set) var finalShrinkHDR: [Bool] = []
+    /// The preset of every final request.
+    private(set) var finalQuality: [QualityPreset] = []
     private(set) var finalSawCancellation = false
     /// Conversions started, and those that ended cancelled.
     private(set) var conversions = 0
@@ -292,6 +294,7 @@ actor TwoTierEngine: Engine {
         finalInputs.append(image)
         finalBudgets.append(budget)
         finalShrinkHDR.append(shrinkHDR)
+        finalQuality.append(quality)
         self.metadata.append(metadata)
         self.pureRustPNG.append(pureRustPNG)
         await beforeFinal()

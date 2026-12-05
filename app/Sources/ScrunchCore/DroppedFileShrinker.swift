@@ -79,6 +79,17 @@ public final class DroppedFileShrinker: Sendable {
         }
     }
 
+    /// Adds files the user sent, by a drop on the menu bar icon (#103) or Shrink with Scrunch
+    /// (#107), at the settings both use: Settings' preset, metadata policy, "Shrink HDR images"
+    /// and "Pure-Rust PNG compression", read now. One place, so both sources stay the same.
+    @discardableResult
+    public func enqueue(_ urls: [URL], settings: Settings) -> Task<Result, Never> {
+        enqueue(
+            urls, quality: settings.quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
+            pureRustPNG: settings.pureRustPNGCompression
+        )
+    }
+
     /// The user's Cancel (#172): the file in progress is not written, and no later file of its
     /// drop or of a queued drop is shrunk. Files already written stay written, with their
     /// backups. A file being written when it comes is written whole first; once this returns,

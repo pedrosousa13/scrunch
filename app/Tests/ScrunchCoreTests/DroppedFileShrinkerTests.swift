@@ -112,6 +112,34 @@ import Testing
         }
     }
 
+    /// A drop and Shrink with Scrunch (#107) both enqueue with `Settings`: each request gets
+    /// its preset, metadata policy, "Shrink HDR images" and "Pure-Rust PNG compression".
+    @Test func settingsReachEveryEngineRequest() async throws {
+        let name = "scrunch-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = Settings(defaults: defaults)
+        settings.quality = .smallest
+        settings.keepOtherMetadata = true
+        settings.removeLocation = false
+        settings.shrinkHDRImages = false
+        settings.pureRustPNGCompression = true
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Screenshot.png", Fixture.compressible)
+            let smaller = Fixture.compressible.prefix(Fixture.compressible.count / 2)
+            let engine = TwoTierEngine(fast: .changed(smaller, transparent: false), final: .changed(smaller, transparent: false))
+
+            _ = await setup.shrinker(engine: engine).enqueue([file], settings: settings).value
+
+            let metadata = MetadataPolicy(removeLocation: false, keepOther: true)
+            #expect(await engine.finalQuality == [.smallest])
+            #expect(await engine.finalShrinkHDR == [false])
+            #expect(await engine.metadata == [metadata, metadata])
+            #expect(await engine.pureRustPNG == [true, true])
+        }
+    }
+
     /// With "Shrink HDR images" off (#171), an HDR image that would get smaller is not written,
     /// as before #171.
     @Test func withShrinkHDRImagesOffASmallerHDRImageLeavesTheFileAsItIs() async throws {
