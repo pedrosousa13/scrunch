@@ -156,6 +156,9 @@ version = "0.8.53"
 [dependencies.rustc-hash]
 version = "2.1.2"
 
+# Pinned exactly (Scrunch, #183): its libdeflate-compatible mode must keep writing the same
+# bytes as libdeflate, which engine/tests/pure_rust_png.rs checks; a new release is a deliberate
+# update.
 [dependencies.zenflate]
 version = "=0.5.0"
 features = [
