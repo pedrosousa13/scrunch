@@ -85,13 +85,24 @@ pub(crate) fn optimize(
     target: Option<f64>,
     deadline: &Deadline,
 ) -> Result<Search, EngineError> {
+    let segments = crate::metadata::jpeg_metadata_segments(input);
+    optimize_with(input, &segments, target, deadline)
+}
+
+/// Like [`optimize`], with `segments` (APPn or COM) copied into every candidate instead of the
+/// input's metadata: the primary image of an HDR JPEG keeps its own, its index among them (#171).
+pub(crate) fn optimize_with(
+    input: &[u8],
+    segments: &[(u8, Vec<u8>)],
+    target: Option<f64>,
+    deadline: &Deadline,
+) -> Result<Search, EngineError> {
     let jpeg = decode_jpeg(input)?;
     let content = Some(content::classify(&jpeg.rgb, 3, jpeg.width, jpeg.height));
-    let segments = crate::metadata::jpeg_metadata_segments(input);
     let pixels = u64::from(jpeg.width) * u64::from(jpeg.height);
     let rewrite = deadline
         .allows_first(estimate(Step::JpegRewrite, pixels))
-        .then(|| transcode(input, &segments))
+        .then(|| transcode(input, segments))
         .and_then(Result::ok)
         .map(|bytes| Candidate {
             bytes,
@@ -104,7 +115,7 @@ pub(crate) fn optimize(
     };
     let mut found = match (gray, target) {
         (Some(gray), Some(target)) => {
-            let profile = icc_profile(&segments);
+            let profile = icc_profile(segments);
             // A lossy output no smaller than the rewrite is of no use.
             let size_limit = rewrite.as_ref().map_or(input.len(), |c| c.bytes.len());
             search(
@@ -112,7 +123,7 @@ pub(crate) fn optimize(
                 jpeg.width,
                 jpeg.height,
                 gray,
-                &segments,
+                segments,
                 profile.as_deref(),
                 target,
                 size_limit,

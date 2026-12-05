@@ -15,6 +15,7 @@ mod budget;
 mod color;
 mod content;
 mod convert;
+mod hdr;
 mod jpeg;
 mod jpeg_encode;
 mod metadata;
@@ -153,9 +154,10 @@ pub enum UnchangedReason {
     /// The encoder failed (for JPEG, jpegli and the mozjpeg fallback both) before anything
     /// smaller was found.
     EncodeFailed,
-    /// An HDR JPEG: it carries a gain map after the image, which re-encoding would drop, and
-    /// offsets to it, which removing segments would break. Only its location can go, blanked
-    /// where it is.
+    /// An HDR JPEG, and the output is still HDR. Set with `changed` false when the input
+    /// stays; with `changed` true when the final tier re-encoded its primary image and gain map
+    /// into a smaller file (#171), or when the metadata the policy removes was blanked where it
+    /// is, at the same size: the fast tier, or a file the final tier cannot split and rebuild.
     Hdr,
     /// An HDR JPEG whose metadata the policy removes took with it what makes the image HDR: a
     /// gain map that cannot be read, which was zeroed whole, or gain map metadata in a block
@@ -176,8 +178,9 @@ pub struct OptimizeReport {
     /// False when the output is the input, byte for byte.
     pub changed: bool,
     /// Why the output is not a smaller image: set when `changed` is false. [`UnchangedReason::Hdr`]
-    /// is set even when `changed` is true: the HDR JPEG's metadata was blanked, at the same size.
-    /// [`UnchangedReason::HdrFlattened`] is set only then: the blanking also took the HDR.
+    /// is set even when `changed` is true: the output is an HDR JPEG, smaller or at the same size
+    /// with its metadata blanked. [`UnchangedReason::HdrFlattened`] is set only with `changed`
+    /// true: the blanking also took the HDR.
     pub unchanged_reason: Option<UnchangedReason>,
     /// What the input shows. Set by [`optimize`]; the fast tier does not classify.
     pub content: Option<ContentKind>,
@@ -378,9 +381,10 @@ pub(crate) fn decode_png(input: &[u8]) -> Result<(DecodedImage, PngFacts), Engin
 /// smaller passes, the output is the input, without the metadata the policy removes, and when
 /// the policy removes nothing either, the report says why the input stays.
 ///
-/// An HDR PNG gets lossless compression only. An HDR JPEG stays as it is, but for its location
-/// when the policy removes it ([`UnchangedReason::Hdr`]). An error when the policy removes
-/// metadata and the file's structure cannot be read to remove it.
+/// An HDR PNG gets lossless compression only. An HDR JPEG has its primary image and gain map
+/// re-encoded and stays HDR ([`UnchangedReason::Hdr`]); when that is not possible or not
+/// smaller, it stays as it is, but for the metadata the policy removes, blanked where it is. An
+/// error when the policy removes metadata and the file's structure cannot be read to remove it.
 #[uniffi::export]
 pub fn optimize(input: Vec<u8>, options: OptimizeOptions) -> Result<OptimizeResult, EngineError> {
     optimize_cancellable(input, options, Cancellation::new())
@@ -403,7 +407,22 @@ pub fn optimize_cancellable(
     let format = input_format(&input)?;
     let hdr = metadata::is_hdr(format, &input);
     if hdr && format == ImageFormat::Jpeg {
-        return Ok(hdr_jpeg(input, options.metadata));
+        let Some(shrunk) = hdr::shrink(&input, target, options.metadata, &deadline) else {
+            return Ok(hdr_jpeg(input, options.metadata));
+        };
+        let search = Search {
+            content: shrunk.content,
+            ..Search::default()
+        };
+        return Ok(result(
+            input.len() as u64,
+            shrunk.bytes,
+            format,
+            shrunk.score,
+            true,
+            Some(UnchangedReason::Hdr),
+            &search,
+        ));
     }
     let stripped = metadata::strip(format, &input, options.metadata)?;
     let source = stripped.as_deref().unwrap_or(&input);
@@ -426,11 +445,12 @@ fn input_format(input: &[u8]) -> Result<ImageFormat, EngineError> {
     }
 }
 
-/// An HDR JPEG stays as it is ([`UnchangedReason::Hdr`]), except that the metadata the policy
-/// removes is blanked where it is ([`metadata::blank_metadata`]): the location, and with other
-/// metadata off, as by default, the other metadata but XMP, which can hold the gain map's own.
-/// Then the report says the output changed, at the same size, and whether the image is still
-/// HDR ([`UnchangedReason::HdrFlattened`]).
+/// An HDR JPEG stays as it is ([`UnchangedReason::Hdr`]): the fast tier, and the final tier when
+/// [`hdr::shrink`] finds nothing smaller. The metadata the policy removes is blanked where it
+/// is ([`metadata::blank_metadata`]): the location, and with other metadata off, as by default,
+/// the other metadata but XMP, which can hold the gain map's own. Then the report says the
+/// output changed, at the same size, and whether the image is still HDR
+/// ([`UnchangedReason::HdrFlattened`]).
 fn hdr_jpeg(input: Vec<u8>, policy: MetadataPolicy) -> OptimizeResult {
     let input_size = input.len() as u64;
     let (bytes, changed, reason) = match metadata::blank_metadata(&input, policy) {
