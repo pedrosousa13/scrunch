@@ -16,7 +16,8 @@
 //! The palette comes from a variance-based median cut, refined with weighted k-means. Palette
 //! entries are means in premultiplied sRGB values, where both composites are linear, so the mean
 //! of a cluster is a real RGBA color. When the image has fully transparent pixels, one palette
-//! entry is fully transparent, and only those pixels and the faintest ones use it.
+//! entry is fully transparent. Those pixels use it, and so does any other pixel whose nearest
+//! entry it is (a faint one, for example).
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -61,8 +62,8 @@ const KMEANS_MIN_GAIN: f64 = 0.005;
 
 /// Quantizes 8-bit straight-alpha RGBA pixels (`width` × `height`, row by row) to a palette of
 /// at most `size` colors (2 to 256, clamped). Fully transparent pixels stay fully transparent.
-/// `dither` turns on Floyd–Steinberg dithering. None when `stop` stopped it: it is checked
-/// between the stages and every few rows.
+/// `dither` turns on Floyd–Steinberg dithering. None when `stop` stopped it (it is checked
+/// between the stages and every few rows of each pass), and when the image has no pixels.
 pub fn quantize(
     rgba: &[u8],
     width: u32,
@@ -71,6 +72,9 @@ pub fn quantize(
     dither: bool,
     stop: &impl enough::Stop,
 ) -> Option<Quantized> {
+    if width == 0 || height == 0 {
+        return None;
+    }
     let pixels = rgba.as_chunks::<4>().0;
     let width = width as usize;
     assert_eq!(
@@ -79,14 +83,13 @@ pub fn quantize(
         "pixels and size match"
     );
     let size = usize::from(size.clamp(2, 256));
-    let histogram = Histogram::new(pixels, width);
-    stop.check().ok()?;
+    let histogram = Histogram::new(pixels, width, stop)?;
     let palette = palette(&histogram, size, stop)?;
     let nearest = Nearest::new(&palette);
     let indices = if dither {
         dithered(pixels, width, &histogram, &nearest, stop)?
     } else {
-        plain(&histogram, &nearest)
+        plain(&histogram, &nearest, width, stop)?
     };
     Some(Quantized {
         palette: palette.iter().map(|e| e.rgba).collect(),
@@ -142,15 +145,19 @@ struct Histogram {
 const CLEAR: u32 = u32::MAX;
 
 impl Histogram {
-    fn new(pixels: &[[u8; 4]], width: usize) -> Self {
+    /// None when `stop` stopped it.
+    fn new(pixels: &[[u8; 4]], width: usize, stop: &impl enough::Stop) -> Option<Self> {
         let mut index: ColorMap<u32> = ColorMap::default();
         let mut found: Vec<([u8; 4], f64)> = Vec::new();
         let mut has_clear = false;
-        let weights = importance(pixels, width);
-        let slots = pixels
-            .iter()
-            .zip(weights)
-            .map(|(&p, weight)| {
+        let weights = importance(pixels, width, stop)?;
+        let mut slots = Vec::with_capacity(pixels.len());
+        let rows = pixels.chunks(width).zip(weights.chunks(width));
+        for (y, (row, row_weights)) in rows.enumerate() {
+            if y % STOP_ROWS == 0 {
+                stop.check().ok()?;
+            }
+            slots.extend(row.iter().zip(row_weights).map(|(&p, &weight)| {
                 if p[3] == 0 {
                     has_clear = true;
                     return CLEAR;
@@ -161,8 +168,8 @@ impl Histogram {
                 });
                 found[slot as usize].1 += f64::from(weight);
                 slot
-            })
-            .collect();
+            }));
+        }
         let colors = found
             .into_par_iter()
             .map(|(rgba, weight)| Color {
@@ -175,18 +182,18 @@ impl Histogram {
                 point: point(rgba),
             })
             .collect();
-        Self {
+        Some(Self {
             colors,
             slots,
             has_clear,
-        }
+        })
     }
 }
 
 /// How much each pixel's error shows, 0 to 1: 1 in a flat area, less where its 3 × 3
 /// neighborhood has an edge ([`MASKING`]). Lightness here is a quick luma of the color over a
-/// mid gray, 0 to 1.
-fn importance(pixels: &[[u8; 4]], width: usize) -> Vec<f32> {
+/// mid gray, 0 to 1. None when `stop` stopped it.
+fn importance(pixels: &[[u8; 4]], width: usize, stop: &impl enough::Stop) -> Option<Vec<f32>> {
     let lightness: Vec<f32> = pixels
         .iter()
         .map(|p| {
@@ -200,7 +207,10 @@ fn importance(pixels: &[[u8; 4]], width: usize) -> Vec<f32> {
     weights
         .par_chunks_mut(width)
         .enumerate()
-        .for_each(|(y, row)| {
+        .try_for_each(|(y, row)| {
+            if y % STOP_ROWS == 0 {
+                stop.check().ok()?;
+            }
             let rows = y.saturating_sub(1)..(y + 2).min(height);
             for (x, weight) in row.iter_mut().enumerate() {
                 let here = lightness[y * width + x];
@@ -213,8 +223,9 @@ fn importance(pixels: &[[u8; 4]], width: usize) -> Vec<f32> {
                 }
                 *weight = 1.0 / (1.0 + MASKING * step);
             }
-        });
-    weights
+            Some(())
+        })?;
+    Some(weights)
 }
 
 /// sRGB transfer function: an encoded value (0 to 1) to linear light.
@@ -579,24 +590,46 @@ impl Nearest {
 /// The index of the fully transparent entry, which is first when there is one.
 const CLEAR_INDEX: u8 = 0;
 
-/// Every pixel mapped to the entry nearest its color.
-fn plain(histogram: &Histogram, nearest: &Nearest) -> Vec<u8> {
+/// Every pixel mapped to the entry nearest its color. None when `stop` stopped it: it is
+/// checked every [`STOP_ROWS`] rows, and as often while the colors are mapped.
+fn plain(
+    histogram: &Histogram,
+    nearest: &Nearest,
+    width: usize,
+    stop: &impl enough::Stop,
+) -> Option<Vec<u8>> {
+    let between_checks = width * STOP_ROWS;
     let of_color: Vec<u8> = histogram
         .colors
-        .par_iter()
-        .map(|c| nearest.find(&c.point, 0).0 as u8)
-        .collect();
-    histogram
-        .slots
-        .par_iter()
-        .map(|&slot| match slot {
-            CLEAR => CLEAR_INDEX,
-            slot => of_color[slot as usize],
+        .par_chunks(between_checks)
+        .map(|chunk| {
+            stop.check().ok()?;
+            Some(chunk.iter().map(|c| nearest.find(&c.point, 0).0 as u8))
         })
-        .collect()
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
+        .flatten()
+        .collect();
+    let rows = histogram
+        .slots
+        .par_chunks(between_checks)
+        .map(|chunk| {
+            stop.check().ok()?;
+            Some(
+                chunk
+                    .iter()
+                    .map(|&slot| match slot {
+                        CLEAR => CLEAR_INDEX,
+                        slot => of_color[slot as usize],
+                    })
+                    .collect::<Vec<u8>>(),
+            )
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(rows.concat())
 }
 
-/// Rows dithered between two checks of `stop`.
+/// Rows of a pass over the pixels between two checks of `stop`.
 const STOP_ROWS: usize = 32;
 
 /// Floyd–Steinberg error diffusion in the metric's space, in serpentine order. Fully
@@ -804,6 +837,46 @@ mod tests {
         for dither in [false, true] {
             let rgba = many_colors(true);
             assert_eq!(quantize(&rgba, 64, 64, 16, dither, &Stopped), None);
+        }
+    }
+
+    /// Counts its checks and never stops.
+    struct Counting(std::sync::atomic::AtomicUsize);
+
+    impl enough::Stop for Counting {
+        fn check(&self) -> Result<(), enough::StopReason> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    /// A cancel on a large image does not wait for a whole pass: the masking, the histogram
+    /// and the plain mapping each check `stop` every few rows.
+    #[test]
+    fn every_pass_over_the_pixels_checks_the_stop_every_few_rows() {
+        let height = 32 * STOP_ROWS;
+        // One color: no palette to cluster, so only the passes over the pixels check.
+        let rgba = image(&vec![RED; 8 * height]);
+        let checks = Counting(std::sync::atomic::AtomicUsize::new(0));
+
+        quantize(&rgba, 8, height as u32, 16, false, &checks).unwrap();
+
+        assert!(
+            checks.0.into_inner() >= 3 * 32,
+            "checks in each of the 3 passes"
+        );
+    }
+
+    #[test]
+    fn an_empty_image_returns_nothing() {
+        for (width, height) in [(0, 0), (0, 5), (5, 0)] {
+            for dither in [false, true] {
+                assert_eq!(
+                    quantize(&[], width, height, 16, dither, &enough::Unstoppable),
+                    None,
+                    "{width} × {height}"
+                );
+            }
         }
     }
 
