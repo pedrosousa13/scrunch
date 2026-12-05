@@ -12,18 +12,18 @@ import ScrunchDecoderProtocol
 /// it keeps after a run (#75). It sends nothing more to that helper: the next request waits
 /// until the helper is gone, then launches a fresh one, so no request races the exit.
 ///
-/// macOS gives XPC services no reliable hard memory limit. Instead the engine rejects images
-/// over `MAX_PIXELS` or `MAX_DIMENSION` before it allocates their pixels, every request here
-/// fails after `timeout`, and the helper exits when a request runs past
-/// `DecoderHelper.watchdogTimeout`. A search with no budget (#172) gets hang guards instead:
-/// `searchTimeout` and `DecoderHelper.searchWatchdogTimeout`. XPC runs one helper process per
-/// app, so after a timeout or a cancellation the next request waits until that helper has
-/// answered everything sent to it, or has exited and a fresh one starts. A cancelled `optimize` also asks the helper to end its
+/// macOS gives XPC services no reliable hard memory limit. Instead the engine rejects images over
+/// `MAX_PIXELS` or `MAX_DIMENSION` before it allocates their pixels, every request here fails after
+/// `timeout`, and the helper exits when a request runs past `DecoderHelper.watchdogTimeout`. A
+/// search with no budget (#172) gets hang guards instead: `searchTimeout` and
+/// `DecoderHelper.searchWatchdogTimeout`. XPC runs one helper process per app, so after a timeout
+/// or a cancellation the next request waits until that helper has answered everything sent to it,
+/// or has exited and a fresh one starts. A cancelled `optimize` also asks the helper to end its
 /// search, which the helper answers at once, so that wait is short (#28, #42). The search's last
 /// step may run on in the helper after that answer; the helper keeps it from delaying the next
-/// first tier, and holds the next `optimize` until it ends. launchd relaunches a service no
-/// sooner than 10 s after its previous launch, so that can add a few seconds when the helper got
-/// stuck soon after it started.
+/// first tier, and holds the next `optimize` until it ends. launchd relaunches a service no sooner
+/// than 10 s after its previous launch, so that can add a few seconds when the helper got stuck
+/// soon after it started.
 public final class XPCEngine: Engine, @unchecked Sendable {
     public static let defaultTimeout = DecoderHelper.requestTimeout
 
