@@ -1,8 +1,10 @@
 import Foundation
 import UniformTypeIdentifiers
 
-/// The drop zone that shows while the user drags files (#104). No AppKit: the app feeds it the
-/// drag's events and shows the panel where `placement` says.
+/// The drop zone that shows while the user drags files Scrunch can shrink (#104). No AppKit: the
+/// app feeds it the drag's events and shows the panel where `placement` says. A drag shows
+/// nothing by itself: a shake shows the zone near the pointer, and Option shows it at the
+/// pointer.
 public struct DropZone: Equatable {
     /// Where the drop zone shows.
     public enum Placement: Equatable, Sendable {
@@ -14,15 +16,21 @@ public struct DropZone: Equatable {
     }
 
     public private(set) var placement = Placement.hidden
-    /// A file drag is over the menu bar icon: the icon shows a highlight.
+    /// An eligible drag is over the menu bar icon: the icon shows a highlight.
     public private(set) var isIconHighlighted = false
-    /// Settings > General: "Show drop zone while dragging files". Off, only Option shows it.
-    public var showsWhileDragging: Bool
-    /// The drag in progress carries at least one file URL.
-    private var isFileDrag = false
+    /// Settings > General: "Shake while dragging to show drop zone". Off, only Option shows it.
+    public var shakeToShow: Bool
+    /// The drag in progress carries a file Scrunch can shrink (`isEligible(fileURLs:)`).
+    private var isEligibleDrag = false
 
-    public init(showsWhileDragging: Bool) {
-        self.showsWhileDragging = showsWhileDragging
+    public init(shakeToShow: Bool) {
+        self.shakeToShow = shakeToShow
+    }
+
+    /// Whether the app must look for a shake now: during an eligible drag, with the setting on,
+    /// until the zone shows.
+    public var watchesForShake: Bool {
+        isEligibleDrag && shakeToShow && placement == .hidden
     }
 
     /// Whether a drag of `fileURLs` may show the drop zone and highlight the icon: at least one
@@ -36,32 +44,38 @@ public struct DropZone: Equatable {
         }
     }
 
-    /// A drag started anywhere on screen.
-    public mutating func dragStarted(carriesFiles: Bool) {
-        isFileDrag = carriesFiles
-        placement = carriesFiles && showsWhileDragging ? .nearPointer : .hidden
+    /// A drag started anywhere on screen. It shows nothing yet.
+    public mutating func dragStarted(isEligible: Bool) {
+        isEligibleDrag = isEligible
+        placement = .hidden
     }
 
-    /// The user tapped Option during the drag: a file drag's drop zone shows at the pointer.
+    /// The user shook the pointer during the drag: an eligible drag's zone shows near it.
+    public mutating func shaken() {
+        guard watchesForShake else { return }
+        placement = .nearPointer
+    }
+
+    /// The user tapped Option during the drag: an eligible drag's drop zone shows at the pointer.
     /// Returns true when the zone must move to the pointer: each tap brings it there, also when
     /// it shows at the pointer already, so `placement` alone does not change.
     @discardableResult
     public mutating func optionTapped() -> Bool {
-        guard isFileDrag else { return false }
+        guard isEligibleDrag else { return false }
         placement = .atPointer
         return true
     }
 
     /// The drag ended, dropped here, elsewhere or nowhere: the drop zone goes away.
     public mutating func dragEnded() {
-        isFileDrag = false
+        isEligibleDrag = false
         placement = .hidden
         isIconHighlighted = false
     }
 
-    /// A drag entered the menu bar icon.
-    public mutating func dragEnteredIcon(carriesFiles: Bool) {
-        isIconHighlighted = carriesFiles
+    /// A drag entered the menu bar icon: only an eligible drag highlights it.
+    public mutating func dragEnteredIcon(isEligible: Bool) {
+        isIconHighlighted = isEligible
     }
 
     /// The drag left the menu bar icon.

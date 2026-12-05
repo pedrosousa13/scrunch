@@ -1,4 +1,5 @@
 import AppKit
+import ScrunchCore
 
 /// Makes the menu bar icon accept file drags (#103), and the drop zone (#104) too. Thin glue: it
 /// reads the dropped file URLs and hands them to `onDrop`, which returns at once;
@@ -10,7 +11,8 @@ import AppKit
 final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
     /// A drag over the menu bar icon.
     enum IconDrag {
-        case entered(carriesFiles: Bool)
+        /// `isEligible`: the drag carries a file Scrunch can shrink (`DropZone.isEligible`).
+        case entered(isEligible: Bool)
         case exited
         case ended
     }
@@ -67,9 +69,9 @@ final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
     }
 
     func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        let carriesFiles = !Self.fileURLs(sender).isEmpty
-        if Self.isIcon(sender) { onIconDrag(.entered(carriesFiles: carriesFiles)) }
-        return carriesFiles ? .generic : []
+        let urls = Self.fileURLs(sender)
+        if Self.isIcon(sender) { onIconDrag(.entered(isEligible: DropZone.isEligible(fileURLs: urls))) }
+        return urls.isEmpty ? [] : .generic
     }
 
     func draggingExited(_ sender: (any NSDraggingInfo)?) {

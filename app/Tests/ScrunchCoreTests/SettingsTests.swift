@@ -134,17 +134,17 @@ import Testing
         }
     }
 
-    @Test func theDropZoneShowsWhileDraggingFilesByDefault() {
+    @Test func shakingToShowTheDropZoneIsOnByDefault() {
         withPrivateDefaults { defaults in
-            #expect(Settings(defaults: defaults).showDropZone)
+            #expect(Settings(defaults: defaults).shakeToShowDropZone)
         }
     }
 
-    @Test func turningTheDropZoneOffIsRemembered() {
+    @Test func turningShakeToShowTheDropZoneOffIsRemembered() {
         withPrivateDefaults { defaults in
-            Settings(defaults: defaults).showDropZone = false
+            Settings(defaults: defaults).shakeToShowDropZone = false
 
-            #expect(!Settings(defaults: defaults).showDropZone)
+            #expect(!Settings(defaults: defaults).shakeToShowDropZone)
         }
     }
 

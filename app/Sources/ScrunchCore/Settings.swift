@@ -16,7 +16,7 @@ public struct Settings: @unchecked Sendable {
     private static let historyRetentionKey = "historyRetention"
     private static let historyMaximumSizeKey = "historyMaximumSize"
     private static let shrinkCopiedFilesKey = "shrinkCopiedFiles"
-    private static let showDropZoneKey = "showDropZone"
+    private static let shakeToShowDropZoneKey = "shakeToShowDropZone"
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
@@ -65,11 +65,11 @@ public struct Settings: @unchecked Sendable {
         nonmutating set { defaults.set(newValue, forKey: Self.shrinkCopiedFilesKey) }
     }
 
-    /// Settings > General: "Show drop zone while dragging files" (#104). On unless the user
-    /// turned it off; off, Option during a file drag still shows it.
-    public var showDropZone: Bool {
-        get { defaults.object(forKey: Self.showDropZoneKey) as? Bool ?? true }
-        nonmutating set { defaults.set(newValue, forKey: Self.showDropZoneKey) }
+    /// Settings > General: "Shake while dragging to show drop zone" (#104). On unless the user
+    /// turned it off; off, Option during a drag of files Scrunch can shrink still shows it.
+    public var shakeToShowDropZone: Bool {
+        get { defaults.object(forKey: Self.shakeToShowDropZoneKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.shakeToShowDropZoneKey) }
     }
 
     /// Settings > Advanced: remove where a photo was taken (GPS data). On unless the user turned it off.

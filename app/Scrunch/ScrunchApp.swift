@@ -174,12 +174,12 @@ final class AppModel {
     var shrinkCopiedFiles: Bool {
         didSet { settings.shrinkCopiedFiles = shrinkCopiedFiles }
     }
-    /// Settings > General: show the drop zone while dragging files (#104). Applies from the next
-    /// drag.
-    var showDropZone: Bool {
+    /// Settings > General: shake while dragging to show the drop zone (#104). Applies from the
+    /// next drag.
+    var shakeToShowDropZone: Bool {
         didSet {
-            settings.showDropZone = showDropZone
-            dropZone.showsWhileDragging = showDropZone
+            settings.shakeToShowDropZone = shakeToShowDropZone
+            dropZone.shakeToShow = shakeToShowDropZone
         }
     }
     /// Onboarding's "Open Scrunch at login": checked unless the user unchecks it. Applies when the
@@ -267,10 +267,10 @@ final class AppModel {
     @ObservationIgnored private lazy var statusItemDrop: StatusItemDrop = StatusItemDrop(
         onDrop: { [weak self] in self?.shrinkDroppedFiles($0) }, onIconDrag: { [weak self] in self?.dropZone.iconDrag($0) }
     )
-    /// The drop zone that shows while the user drags files (#104). A drop on it takes the
-    /// icon's path.
+    /// The drop zone that shows when the user shakes a drag of files Scrunch can shrink, or taps
+    /// Option (#104). A drop on it takes the icon's path.
     @ObservationIgnored private lazy var dropZone: DropZonePresenter = DropZonePresenter(
-        drop: statusItemDrop, showsWhileDragging: showDropZone, iconHighlight: { [weak self] in self?.highlightIcon($0) }
+        drop: statusItemDrop, shakeToShow: shakeToShowDropZone, iconHighlight: { [weak self] in self?.highlightIcon($0) }
     )
     /// Runs in progress: the gate's, and each drop queued or running. The glyph fills while any
     /// is.
@@ -305,7 +305,7 @@ final class AppModel {
         appRules = settings.appRules
         showResultCapsule = settings.showResultCapsule
         shrinkCopiedFiles = settings.shrinkCopiedFiles
-        showDropZone = settings.showDropZone
+        shakeToShowDropZone = settings.shakeToShowDropZone
         // Copies left from an earlier run.
         copies.removeAll()
         // One login item, for onboarding and Settings.

@@ -1,39 +1,81 @@
 import ScrunchCore
 import Testing
 
-/// #104: while the user drags files, a drop zone shows near the pointer, and the menu bar icon
-/// highlights while a file drag is over it.
+/// #104: while the user drags files Scrunch can shrink, shaking the pointer shows a drop zone near
+/// it and Option shows it at the pointer; the menu bar icon highlights while such a drag is over
+/// it.
 @Suite struct DropZoneTests {
-    @Test func aFileDragShowsTheDropZoneNearThePointer() {
-        var zone = DropZone(showsWhileDragging: true)
-        zone.dragStarted(carriesFiles: true)
+    @Test func anEligibleDragAloneShowsNothing() {
+        var zone = DropZone(shakeToShow: true)
+        zone.dragStarted(isEligible: true)
+        #expect(zone.placement == .hidden)
+    }
+
+    @Test func shakingAnEligibleDragShowsTheDropZoneNearThePointer() {
+        var zone = DropZone(shakeToShow: true)
+        zone.dragStarted(isEligible: true)
+        zone.shaken()
         #expect(zone.placement == .nearPointer)
     }
 
-    @Test func aDragWithNoFilesShowsNothing() {
-        var zone = DropZone(showsWhileDragging: true)
-        zone.dragStarted(carriesFiles: false)
+    @Test func shakingAnIneligibleDragShowsNothing() {
+        var zone = DropZone(shakeToShow: true)
+        zone.dragStarted(isEligible: false)
+        zone.shaken()
         #expect(zone.placement == .hidden)
     }
 
-    @Test func withTheSettingOffNothingShowsUntilOptionIsTapped() {
-        var zone = DropZone(showsWhileDragging: false)
-        zone.dragStarted(carriesFiles: true)
+    @Test func withTheSettingOffShakingShowsNothing() {
+        var zone = DropZone(shakeToShow: false)
+        zone.dragStarted(isEligible: true)
+        zone.shaken()
         #expect(zone.placement == .hidden)
+    }
+
+    @Test func onlyAnEligibleDragWithTheSettingOnWatchesForAShake() {
+        var on = DropZone(shakeToShow: true)
+        #expect(!on.watchesForShake)
+        on.dragStarted(isEligible: true)
+        #expect(on.watchesForShake)
+        on.dragStarted(isEligible: false)
+        #expect(!on.watchesForShake)
+        var off = DropZone(shakeToShow: false)
+        off.dragStarted(isEligible: true)
+        #expect(!off.watchesForShake)
+    }
+
+    @Test func onceShownTheDropZoneWatchesForNoMoreShakes() {
+        var zone = DropZone(shakeToShow: true)
+        zone.dragStarted(isEligible: true)
+        zone.shaken()
+        #expect(!zone.watchesForShake)
+    }
+
+    @Test func optionShowsTheDropZoneAtThePointer() {
+        var zone = DropZone(shakeToShow: true)
+        zone.dragStarted(isEligible: true)
         zone.optionTapped()
         #expect(zone.placement == .atPointer)
     }
 
-    @Test func withTheSettingOnOptionMovesTheDropZoneToThePointer() {
-        var zone = DropZone(showsWhileDragging: true)
-        zone.dragStarted(carriesFiles: true)
+    @Test func withTheSettingOffOptionStillShowsTheDropZone() {
+        var zone = DropZone(shakeToShow: false)
+        zone.dragStarted(isEligible: true)
+        zone.optionTapped()
+        #expect(zone.placement == .atPointer)
+    }
+
+    @Test func optionMovesAShakenDropZoneToThePointer() {
+        var zone = DropZone(shakeToShow: true)
+        zone.dragStarted(isEligible: true)
+        zone.shaken()
         zone.optionTapped()
         #expect(zone.placement == .atPointer)
     }
 
     @Test func eachOptionTapBringsTheDropZoneToThePointer() {
-        var zone = DropZone(showsWhileDragging: true)
-        zone.dragStarted(carriesFiles: true)
+        var zone = DropZone(shakeToShow: true)
+        zone.dragStarted(isEligible: true)
         let firstTapMoves = zone.optionTapped()
         // At the pointer already: a second tap moves it to where the pointer is now.
         let secondTapMoves = zone.optionTapped()
@@ -42,54 +84,49 @@ import Testing
         #expect(zone.placement == .atPointer)
     }
 
-    @Test func optionDuringADragWithNoFilesDoesNotMoveTheDropZone() {
-        var zone = DropZone(showsWhileDragging: true)
-        zone.dragStarted(carriesFiles: false)
+    @Test func optionDuringAnIneligibleDragShowsNothing() {
+        var zone = DropZone(shakeToShow: true)
+        zone.dragStarted(isEligible: false)
         let moves = zone.optionTapped()
         #expect(!moves)
-    }
-
-    @Test func optionDuringADragWithNoFilesShowsNothing() {
-        var zone = DropZone(showsWhileDragging: false)
-        zone.dragStarted(carriesFiles: false)
-        zone.optionTapped()
         #expect(zone.placement == .hidden)
     }
 
     @Test func theDragEndingHidesTheDropZone() {
-        var zone = DropZone(showsWhileDragging: true)
-        zone.dragStarted(carriesFiles: true)
-        zone.optionTapped()
+        var zone = DropZone(shakeToShow: true)
+        zone.dragStarted(isEligible: true)
+        zone.shaken()
         zone.dragEnded()
         #expect(zone.placement == .hidden)
+        #expect(!zone.watchesForShake)
     }
 
-    // The menu bar icon's highlight while a file drag is over it.
+    // The menu bar icon's highlight while an eligible drag is over it.
 
-    @Test func aFileDragOverTheIconHighlightsIt() {
-        var zone = DropZone(showsWhileDragging: true)
+    @Test func anEligibleDragOverTheIconHighlightsIt() {
+        var zone = DropZone(shakeToShow: true)
         #expect(!zone.isIconHighlighted)
-        zone.dragEnteredIcon(carriesFiles: true)
+        zone.dragEnteredIcon(isEligible: true)
         #expect(zone.isIconHighlighted)
     }
 
-    @Test func aDragWithNoFilesOverTheIconDoesNotHighlightIt() {
-        var zone = DropZone(showsWhileDragging: true)
-        zone.dragEnteredIcon(carriesFiles: false)
+    @Test func anIneligibleDragOverTheIconDoesNotHighlightIt() {
+        var zone = DropZone(shakeToShow: true)
+        zone.dragEnteredIcon(isEligible: false)
         #expect(!zone.isIconHighlighted)
     }
 
     @Test func theDragLeavingTheIconClearsTheHighlight() {
-        var zone = DropZone(showsWhileDragging: true)
-        zone.dragEnteredIcon(carriesFiles: true)
+        var zone = DropZone(shakeToShow: true)
+        zone.dragEnteredIcon(isEligible: true)
         zone.dragExitedIcon()
         #expect(!zone.isIconHighlighted)
     }
 
     @Test func theDragEndingOnTheIconClearsTheHighlight() {
-        var zone = DropZone(showsWhileDragging: true)
-        zone.dragStarted(carriesFiles: true)
-        zone.dragEnteredIcon(carriesFiles: true)
+        var zone = DropZone(shakeToShow: true)
+        zone.dragStarted(isEligible: true)
+        zone.dragEnteredIcon(isEligible: true)
         zone.dragEnded()
         #expect(!zone.isIconHighlighted)
     }
