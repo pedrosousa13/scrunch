@@ -236,8 +236,10 @@ capsule"). That setting does not cover Restored (#87).
   symbol and "Could not restore the file: original on the clipboard".
   For a shrunk file Scrunch wrote in the output folder (#109), Restore deletes that file, while it
   is unchanged, and says "Original restored": the original was never changed. When the user
-  edited that file since, it stays, and the capsule says "Original restored: your edited copy was
-  kept". When deleting it fails, a warning symbol and "Could not delete the shrunk file".
+  edited, renamed or moved that file since, it stays, and the capsule says "Original restored: the
+  shrunk file was kept". When deleting it fails, a warning symbol and "Could not delete the shrunk
+  file". When Undo of several files cannot delete some of them, a warning symbol and how many:
+  "Original restored; 1 shrunk file could not be deleted".
 - **HDR lost.** The same form as Skipped, with a warning symbol: "HDR image: metadata removed, HDR
   lost", then Undo. Removing the metadata also removed what makes the image HDR (#10). Undo is the
   same action as in Shrunk: the original, with its HDR, goes back on the clipboard (#13). The

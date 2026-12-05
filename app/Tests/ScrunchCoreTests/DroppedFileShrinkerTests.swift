@@ -653,6 +653,49 @@ import Testing
         }
     }
 
+    /// Undo of a drop of several files, one copy moved since: it is kept, the rest deleted.
+    @Test func undoOfSeveralKeepsAMovedCopy() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let files = try [setup.file("A.png", Fixture.compressible), setup.file("B.jpg", Fixture.photoJPEG)]
+            let (output, destination) = try outputFolder("Out", in: folder)
+            let result = await drop(files, on: setup.shrinker(), to: destination)
+            await setup.history.finishWrites()
+            try FileManager.default.moveItem(at: output.appending(path: "A.png"), to: output.appending(path: "Mine.png"))
+
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+
+            #expect(undo == .restoredCopyKept)
+            #expect(folders(in: output) == ["Mine.png"])
+        }
+    }
+
+    /// Undo of a drop of several files where one copy is deleted and one cannot be: the result
+    /// says how many could not be deleted.
+    @Test func undoOfSeveralSaysHowManyCopiesCouldNotBeDeleted() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let files = try [setup.file("A.png", Fixture.compressible), setup.file("B.jpg", Fixture.photoJPEG)]
+            let (output, destination) = try outputFolder("Out", in: folder)
+            let locked = folder.appending(path: "Locked", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: false)
+            let lockedDestination = ShrunkFileDestination.folder(bookmark: try SecurityScopedFileAccess().bookmark(for: locked))
+            let first = await drop([files[0]], on: setup.shrinker(), to: destination)
+            let second = await drop([files[1]], on: setup.shrinker(), to: lockedDestination)
+            await setup.history.finishWrites()
+            let path = locked.path(percentEncoded: false)
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path) }
+
+            let runs = first.userFileRuns + second.userFileRuns
+            let undo = await setup.history.undo(runs, to: FakePasteboard(png: Fixture.minimal)) { false }
+
+            #expect(undo == .copiesNotDeleted(count: 1))
+            #expect(folders(in: output).isEmpty)
+            #expect(folders(in: locked) == ["B.jpg"])
+        }
+    }
+
     /// A copy that cannot be deleted stays, and Restore does not say it went.
     @Test func undoSaysWhenACopyCouldNotBeDeleted() async throws {
         try await withTemporaryFolder { folder in

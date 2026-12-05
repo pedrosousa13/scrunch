@@ -313,12 +313,16 @@ public actor HistoryStore {
         /// The original is back in the user file the run wrote over (#105); or, for a shrunk file
         /// written in the output folder (#109), that file is deleted: the original never changed.
         case restoredInFile
-        /// The shrunk file written in the output folder (#109) changed since Scrunch wrote it, so
-        /// it was kept: it is the user's now. The original never changed.
+        /// The shrunk file written in the output folder (#109) changed since Scrunch wrote it, or
+        /// was moved, so it was kept: it is the user's now. The original never changed.
         case restoredCopyKept
         /// Deleting the shrunk file written in the output folder (#109) failed: it is still
         /// there. The original never changed.
         case copyNotDeleted
+        /// Undo of several shrunk files written in the output folder (#109): `count` of them
+        /// could not be deleted and are still there; the rest were deleted or kept. The originals
+        /// never changed.
+        case copiesNotDeleted(count: Int)
         /// The user file the run wrote over is moved or gone: its original is on the clipboard as
         /// a new file (#105).
         case restoredAsNewFile
@@ -364,7 +368,8 @@ public actor HistoryStore {
     /// clipboard with `restoreClipboard` (#79), which says whether it wrote. Over several files,
     /// the originals that cannot go back in their files go on the clipboard together, as new
     /// files, in one write; the result is `.restoredInFile` when every file got its original
-    /// back, else `.restoredFiles` with how many went each way.
+    /// back, else `.restoredFiles` with how many went each way. Over several shrunk files in the
+    /// output folder (#109), `.copiesNotDeleted` says how many could not be deleted.
     public func undo(
         _ runs: [UserFileRun], to pasteboard: any Pasteboard, orElse restoreClipboard: @Sendable () async -> Bool
     ) async -> RestoreResult {
@@ -385,7 +390,7 @@ public actor HistoryStore {
             }
         }
         // The files of one drop all went one way: in place, or in the output folder (#109).
-        if copiesNotDeleted > 0, originals.isEmpty { return .copyNotDeleted }
+        if copiesNotDeleted > 0, originals.isEmpty { return .copiesNotDeleted(count: copiesNotDeleted) }
         if inFile == runs.count { return copiesKept > 0 ? .restoredCopyKept : .restoredInFile }
         if originals.isEmpty { return inFile == 0 ? .originalMissing : .restoredFiles(inFile: inFile, onClipboard: 0) }
         let written = await writeNewFiles(originals, to: pasteboard) != .clipboardChanged

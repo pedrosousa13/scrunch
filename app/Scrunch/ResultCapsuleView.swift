@@ -315,6 +315,11 @@ private struct ResultCapsuleView: View {
                         content, symbol: "exclamationmark.triangle.fill", symbolStyle: .orange,
                         text: ResultCapsule.copyNotDeletedText
                     )
+                case let .copiesNotDeleted(count):
+                    quiet(
+                        content, symbol: "exclamationmark.triangle.fill", symbolStyle: .orange,
+                        text: ResultCapsule.copiesNotDeletedText(count: count)
+                    )
                 case .restoredAsNewFile:
                     quiet(content, symbol: "checkmark", symbolStyle: .secondary, text: ResultCapsule.restoredAsNewFileText)
                 case let .restoredFiles(inFile, onClipboard):

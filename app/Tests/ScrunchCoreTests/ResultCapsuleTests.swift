@@ -52,16 +52,20 @@ import Testing
         #expect(inFile?.hasButtons == false && newFile?.hasButtons == false)
     }
 
-    /// Restore of a shrunk file in the output folder (#109): an edited copy is kept, and a copy
-    /// that could not be deleted is a warning.
+    /// Restore of a shrunk file in the output folder (#109): an edited or moved copy is kept, and
+    /// a copy that could not be deleted is a warning, with how many over several files.
     @Test func aRestoreOfACopyInTheOutputFolderSaysWhatHappenedToIt() {
         let kept = ResultCapsule(HistoryStore.RestoreResult.restoredCopyKept)
         let notDeleted = ResultCapsule(HistoryStore.RestoreResult.copyNotDeleted)
+        let one = ResultCapsule(HistoryStore.RestoreResult.copiesNotDeleted(count: 1))
+        let two = ResultCapsule(HistoryStore.RestoreResult.copiesNotDeleted(count: 2))
 
-        #expect(kept?.accessibilityLabel == "Original restored: your edited copy was kept")
+        #expect(kept?.accessibilityLabel == "Original restored: the shrunk file was kept")
         #expect(notDeleted?.accessibilityLabel == "Could not delete the shrunk file")
-        #expect(kept?.isCompact == true && notDeleted?.isCompact == true)
-        #expect(kept?.hasButtons == false && notDeleted?.hasButtons == false)
+        #expect(one?.accessibilityLabel == "Original restored; 1 shrunk file could not be deleted")
+        #expect(two?.accessibilityLabel == "Original restored; 2 shrunk files could not be deleted")
+        #expect(kept?.isCompact == true && notDeleted?.isCompact == true && one?.isCompact == true)
+        #expect(kept?.hasButtons == false && notDeleted?.hasButtons == false && one?.hasButtons == false)
     }
 
     /// Undo of a drop (#103) where some files could not get their original back: how many did,
