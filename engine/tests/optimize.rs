@@ -11,6 +11,7 @@ fn lossless() -> OptimizeOptions {
         time_budget_ms: None,
         metadata: Default::default(),
         shrink_hdr: true,
+        own_png_quantizer: false,
     }
 }
 

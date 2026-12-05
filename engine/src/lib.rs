@@ -119,6 +119,12 @@ pub struct OptimizeOptions {
     /// [`convert()`] does not read it.
     #[uniffi(default = true)]
     pub shrink_hdr: bool,
+    /// Lossy PNG palettes come from the engine's own quantizer (#184) instead of libimagequant.
+    /// quantette still runs on opaque images, as with libimagequant. Off by default: a later
+    /// change turns it on and removes libimagequant
+    /// (docs/benchmarks/2026-12-05-own-quantizer.md).
+    #[uniffi(default = false)]
+    pub own_png_quantizer: bool,
 }
 
 impl Default for OptimizeOptions {
@@ -128,6 +134,7 @@ impl Default for OptimizeOptions {
             time_budget_ms: None,
             metadata: MetadataPolicy::default(),
             shrink_hdr: true,
+            own_png_quantizer: false,
         }
     }
 }
@@ -450,7 +457,12 @@ pub fn optimize_cancellable(
     let source = stripped.as_deref().unwrap_or(&input);
     let search = match format {
         // Palettes are 8-bit: an HDR PNG is only compressed losslessly.
-        ImageFormat::Png => png_search::optimize(source, target.filter(|_| !hdr), &deadline)?,
+        ImageFormat::Png => png_search::optimize(
+            source,
+            target.filter(|_| !hdr),
+            options.own_png_quantizer,
+            &deadline,
+        )?,
         _ => jpeg::optimize(source, target, &deadline)?,
     };
     Ok(smallest(input, stripped, format, search, &deadline))

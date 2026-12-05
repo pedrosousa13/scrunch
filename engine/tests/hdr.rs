@@ -17,6 +17,7 @@ fn options(quality: Quality, metadata: MetadataPolicy) -> OptimizeOptions {
         time_budget_ms: None,
         metadata,
         shrink_hdr: true,
+        own_png_quantizer: false,
     }
 }
 
@@ -317,6 +318,7 @@ fn with_hdr_shrinking_off_the_final_tier_blanks_in_place() {
     let input = ultra_hdr();
     let options = OptimizeOptions {
         shrink_hdr: false,
+        own_png_quantizer: false,
         ..options(Quality::Balanced, MetadataPolicy::default())
     };
 
@@ -367,6 +369,7 @@ fn with_hdr_shrinking_off_a_cancelled_search_blanks_in_place() {
     cancellation.cancel();
     let options = OptimizeOptions {
         shrink_hdr: false,
+        own_png_quantizer: false,
         ..options(Quality::Balanced, MetadataPolicy::default())
     };
 

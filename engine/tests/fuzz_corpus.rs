@@ -19,6 +19,7 @@ fn every_fuzz_corpus_input_returns_without_panicking() {
                 time_budget_ms: Some(1000),
                 metadata: Default::default(),
                 shrink_hdr: true,
+                own_png_quantizer: false,
             };
             let _ = decode(input.clone());
             let _ = optimize(input.clone(), options.clone());

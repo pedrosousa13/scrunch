@@ -14,6 +14,7 @@ fn options(quality: Quality, metadata: MetadataPolicy) -> OptimizeOptions {
         time_budget_ms: None,
         metadata,
         shrink_hdr: true,
+        own_png_quantizer: false,
     }
 }
 

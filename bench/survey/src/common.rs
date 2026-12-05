@@ -360,6 +360,7 @@ pub fn engine_convert(
         time_budget_ms: None,
         metadata: Default::default(),
         shrink_hdr: true,
+        own_png_quantizer: false,
     };
     let (bytes, search) = timed(|| scrunch_engine::convert(input, format, options));
     let bytes = bytes.ok()?;

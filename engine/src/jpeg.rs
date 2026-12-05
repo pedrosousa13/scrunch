@@ -243,6 +243,7 @@ mod tests {
             time_budget_ms: None,
             metadata: KEEP_ALL,
             shrink_hdr: true,
+            own_png_quantizer: false,
         };
         let result = optimize(photo(), options);
         let counts = (
@@ -286,6 +287,7 @@ mod tests {
             time_budget_ms: None,
             metadata: KEEP_ALL,
             shrink_hdr: true,
+            own_png_quantizer: false,
         };
 
         let result = optimize(photo(), options).unwrap();
@@ -313,6 +315,7 @@ mod tests {
             time_budget_ms: None,
             metadata: KEEP_ALL,
             shrink_hdr: true,
+            own_png_quantizer: false,
         };
         optimize(photo(), options).unwrap()
     }
@@ -398,6 +401,7 @@ mod tests {
                 time_budget_ms: None,
                 metadata: KEEP_ALL,
                 shrink_hdr: true,
+                own_png_quantizer: false,
             };
             let result = optimize(input.clone(), options).unwrap();
 
