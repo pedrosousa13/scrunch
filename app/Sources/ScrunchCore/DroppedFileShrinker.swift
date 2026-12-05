@@ -117,12 +117,12 @@ public final class DroppedFileShrinker: Sendable {
         let final = await ShrinkTiers.outcome { () async throws(EngineFailure) in
             try await engine.optimize(input, quality: quality, metadata: metadata, budget: nil, shrinkHDR: shrinkHDR)
         }
-        var hdrKept = false
+        var hdr: HistoryEntry.HDR?
         switch final {
         case let .changed(optimized, _) where optimized.count < (best?.count ?? input.count): best = optimized
         case let .hdrShrunk(optimized) where optimized.count < (best?.count ?? input.count):
             best = optimized
-            hdrKept = true
+            hdr = .kept
         default: break
         }
         // Cancelled: nothing is written, not even a smaller fast result (#172).
@@ -147,11 +147,11 @@ public final class DroppedFileShrinker: Sendable {
         case .failure?: return (.failed(reason: "could not write the file"), nil)
         }
         let entry = history?.recordLater(
-            original: input, originalType: type, optimized: best, optimizedType: type, preset: quality, hdr: hdrKept ? .kept : nil,
+            original: input, originalType: type, optimized: best, optimizedType: type, preset: quality, hdr: hdr,
             backup: backup, run: runID
         )
         return (
-            .replaced(before: input.count, after: best.count, historyEntry: entry, hdrKept: hdrKept),
+            .replaced(before: input.count, after: best.count, historyEntry: entry, hdr: hdr),
             HistoryStore.UserFileRun(backup: backup, originalType: type)
         )
     }

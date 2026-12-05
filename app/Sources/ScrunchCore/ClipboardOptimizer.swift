@@ -6,10 +6,10 @@ public enum ClipboardOutcome: Equatable, Sendable {
     /// The clipboard holds a changed image: smaller, or the same size with metadata blanked.
     /// `before` is the size of the original copy and `after` the size at the end of the run:
     /// with two tiers (#28), the final result, never both. `historyEntry` is the id of the
-    /// History entry the run records; nil without History or with History Off. `hdrKept` when
-    /// the image is a smaller HDR image that is still HDR (#171): no Compare, which cannot show
-    /// HDR.
-    case replaced(before: Int, after: Int, historyEntry: HistoryEntry.ID? = nil, hdrKept: Bool = false)
+    /// History entry the run records; nil without History or with History Off. `hdr` is `kept`
+    /// when the image is a smaller HDR image that is still HDR (#171): no Compare, which cannot
+    /// show HDR.
+    case replaced(before: Int, after: Int, historyEntry: HistoryEntry.ID? = nil, hdr: HistoryEntry.HDR? = nil)
     /// Several copied files (#73): `shrunk` of the `files` copied got smaller and went on the
     /// clipboard as new copies, each recorded in History on its own. `before` and `after` add
     /// up the sizes of those files only.
@@ -50,7 +50,7 @@ extension ClipboardOutcome {
     /// Whether the run's capsule offers Compare (#51): a shrink History records. Not a smaller HDR
     /// image (#171): Compare shows decoded pixels, which do not show the HDR.
     public var offersCompare: Bool {
-        if case .replaced(_, _, _?, hdrKept: false) = self { true } else { false }
+        if case .replaced(_, _, _?, hdr: nil) = self { true } else { false }
     }
 }
 
@@ -229,13 +229,13 @@ public struct ClipboardOptimizer: Sendable {
             )
         }
         /// The run ends with `written` on the clipboard: records it in History, without waiting
-        /// for the disk. `hdrKept` for a smaller HDR image that is still HDR (#171).
-        func replaced(by written: Data, hdrKept: Bool = false) -> ClipboardOutcome {
+        /// for the disk. `hdr` is `kept` for a smaller HDR image that is still HDR (#171).
+        func replaced(by written: Data, hdr: HistoryEntry.HDR? = nil) -> ClipboardOutcome {
             let entry = history?.recordLater(
                 original: input, originalType: image.type, optimized: written, optimizedType: image.type, preset: quality,
-                hdr: hdrKept ? .kept : nil, originalFile: originalFile
+                hdr: hdr, originalFile: originalFile
             )
-            return .replaced(before: input.count, after: written.count, historyEntry: entry, hdrKept: hdrKept)
+            return .replaced(before: input.count, after: written.count, historyEntry: entry, hdr: hdr)
         }
         /// The run ends with the HDR image `blanked` on the clipboard, the same size as the
         /// original: records it in History with what happened to its HDR.
@@ -329,7 +329,7 @@ public struct ClipboardOptimizer: Sendable {
             case let .hdrShrunk(fast):
                 guard let written = await write(fast, over: current.changeCount) else { return notWritten() }
                 current = (fast.count, written)
-                firstWrite = { replaced(by: fast, hdrKept: true) }
+                firstWrite = { replaced(by: fast, hdr: .kept) }
             case let .hdrMetadataRemoved(blanked):
                 guard let written = await write(blanked, over: current.changeCount) else { return notWritten() }
                 current = (blanked.count, written)
@@ -358,7 +358,7 @@ public struct ClipboardOptimizer: Sendable {
         // Smaller than the original, so written over several files too (#171).
         case let .hdrShrunk(optimized)? where firstWrite == nil || optimized.count < current.size:
             guard await write(optimized, over: current.changeCount) != nil else { return firstWrite?() ?? notWritten() }
-            return replaced(by: optimized, hdrKept: true)
+            return replaced(by: optimized, hdr: .kept)
         case let .hdrMetadataRemoved(blanked)? where firstWrite == nil && !onlySmaller:
             guard await write(blanked, over: current.changeCount) != nil else { return notWritten() }
             return hdr(blanked, .kept)

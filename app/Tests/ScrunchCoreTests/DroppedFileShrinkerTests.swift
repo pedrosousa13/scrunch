@@ -87,7 +87,7 @@ import Testing
 
             #expect(try Data(contentsOf: file) == shrunk)
             let entry = try #require(result.outcome.historyEntry, "expected an entry, got \(result.outcome)")
-            #expect(result.outcome == .replaced(before: Fixture.photoJPEG.count, after: shrunk.count, historyEntry: entry, hdrKept: true))
+            #expect(result.outcome == .replaced(before: Fixture.photoJPEG.count, after: shrunk.count, historyEntry: entry, hdr: .kept))
             #expect(result.userFileRuns.count == 1)
             let recorded = try #require(await setup.history.entry(entry))
             #expect(recorded.hdr == .kept)

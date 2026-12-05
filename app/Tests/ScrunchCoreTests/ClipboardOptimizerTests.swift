@@ -766,7 +766,7 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         ).run(quality: .balanced)
 
         let id = try #require(outcome.historyEntry, "expected an entry, got \(outcome)")
-        #expect(outcome == .replaced(before: Fixture.photoJPEG.count, after: shrunk.count, historyEntry: id, hdrKept: true))
+        #expect(outcome == .replaced(before: Fixture.photoJPEG.count, after: shrunk.count, historyEntry: id, hdr: .kept))
         #expect(await pasteboard.writes.last == shrunk)
         let entry = try #require(await history.entry(id))
         #expect(entry.originalSize == Fixture.photoJPEG.count)

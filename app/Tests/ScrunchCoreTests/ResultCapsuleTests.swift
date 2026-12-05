@@ -207,7 +207,7 @@ import Testing
     @Test func aSmallerHDRImageShowsShrunkWithNoCompare() async throws {
         try await withHistory { history in
             let run = try #require(recordRun(history))
-            let outcome = ClipboardOutcome.replaced(before: 2_400_000, after: 380_000, historyEntry: run, hdrKept: true)
+            let outcome = ClipboardOutcome.replaced(before: 2_400_000, after: 380_000, historyEntry: run, hdr: .kept)
 
             #expect(ResultCapsule(outcome) == .shrunk(before: "2.4 MB", after: "380 KB", change: "−84%"))
             #expect(!outcome.offersCompare)
