@@ -1,13 +1,23 @@
 import AppKit
 
-/// Makes the menu bar icon accept file drags (#103). Thin glue: it reads the dropped file URLs
-/// and hands them to `onDrop`, which returns at once; `DroppedFileShrinker` does the rest.
-/// MenuBarExtra gives no status item, so the icon's windows are found by class, one per
-/// display's menu bar (#97), and each gets this as its delegate, which NSWindow sends the
-/// dragging messages to.
+/// Makes the menu bar icon accept file drags (#103), and the drop zone (#104) too. Thin glue: it
+/// reads the dropped file URLs and hands them to `onDrop`, which returns at once;
+/// `DroppedFileShrinker` does the rest. MenuBarExtra gives no status item, so the icon's windows
+/// are found by class, one per display's menu bar (#97), and each gets this as its delegate,
+/// which NSWindow sends the dragging messages to. While a drag is over an icon, `onIconDrag`
+/// gets its events, for the icon's highlight (#104).
 @MainActor
 final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
+    /// A drag over the menu bar icon.
+    enum IconDrag {
+        case entered(carriesFiles: Bool)
+        case exited
+        case ended
+    }
+
+    private static let statusBarWindowClass = "NSStatusBarWindow"
     private let onDrop: @MainActor ([URL]) -> Void
+    var onIconDrag: @MainActor (IconDrag) -> Void = { _ in }
 
     init(onDrop: @escaping @MainActor ([URL]) -> Void) {
         self.onDrop = onDrop
@@ -16,11 +26,16 @@ final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
     /// Registers every menu bar icon window not yet registered. A window with a delegate of its
     /// own is left alone.
     func attach() {
-        for window in NSApp.windows where window.className == "NSStatusBarWindow" {
+        for window in NSApp.windows where window.className == Self.statusBarWindowClass {
             guard window.delegate == nil || window.delegate === self else { continue }
-            window.delegate = self
-            window.registerForDraggedTypes([.fileURL])
+            register(window)
         }
+    }
+
+    /// Makes `window` take file drops the way the menu bar icon does.
+    func register(_ window: NSWindow) {
+        window.delegate = self
+        window.registerForDraggedTypes([.fileURL])
     }
 
     private static func fileURLs(_ sender: any NSDraggingInfo) -> [URL] {
@@ -28,8 +43,24 @@ final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
         return sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
     }
 
+    private static func isIcon(_ sender: any NSDraggingInfo) -> Bool {
+        sender.draggingDestinationWindow?.className == statusBarWindowClass
+    }
+
     func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        Self.fileURLs(sender).isEmpty ? [] : .generic
+        let carriesFiles = !Self.fileURLs(sender).isEmpty
+        if Self.isIcon(sender) { onIconDrag(.entered(carriesFiles: carriesFiles)) }
+        return carriesFiles ? .generic : []
+    }
+
+    func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        guard let sender, Self.isIcon(sender) else { return }
+        onIconDrag(.exited)
+    }
+
+    func draggingEnded(_ sender: any NSDraggingInfo) {
+        guard Self.isIcon(sender) else { return }
+        onIconDrag(.ended)
     }
 
     func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {

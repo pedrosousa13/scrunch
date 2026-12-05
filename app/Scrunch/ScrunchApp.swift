@@ -100,6 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         model.icons.applyActivationPolicy()
+        model.watchDrags()
         // The open-application event is the current one while launching finishes.
         let atLogin = AppPresence.launchedAtLogin(NSAppleEventManager.shared().currentAppleEvent)
         if model.shouldShowOnboarding {
@@ -128,10 +129,13 @@ final class AppModel {
     private(set) var lastOutcome: ClipboardOutcome?
     /// True during any run, from the hotkey or automatic mode.
     var isOptimizing: Bool { gate.isRunning }
-    /// Dimmed while automatic mode is paused; filled from the bottom during any run (#72).
+    /// Dimmed while automatic mode is paused; filled from the bottom during any run (#72), and
+    /// full while a file drag is over the icon (#104).
     var glyphAppearance: MenuBarGlyph.Appearance {
-        MenuBarGlyph.Appearance(automaticMode: automaticMode, fill: glyphFillFraction)
+        MenuBarGlyph.Appearance(automaticMode: automaticMode, fill: isIconDragHighlighted ? 1 : glyphFillFraction)
     }
+    /// A file drag is over the menu bar icon (#104).
+    private var isIconDragHighlighted = false
     /// How much of the glyph is filled: 0 when no run is in progress.
     private var glyphFillFraction: CGFloat = 0
     /// The Optimize Clipboard hotkey, from Settings > General.
@@ -169,6 +173,14 @@ final class AppModel {
     /// next copy.
     var shrinkCopiedFiles: Bool {
         didSet { settings.shrinkCopiedFiles = shrinkCopiedFiles }
+    }
+    /// Settings > General: show the drop zone while dragging files (#104). Applies from the next
+    /// drag.
+    var showDropZone: Bool {
+        didSet {
+            settings.showDropZone = showDropZone
+            dropZone.showsWhileDragging = showDropZone
+        }
     }
     /// Onboarding's "Open Scrunch at login": checked unless the user unchecks it. Applies when the
     /// onboarding window closes, by any route.
@@ -253,6 +265,11 @@ final class AppModel {
     @ObservationIgnored private lazy var dropShrinker = DroppedFileShrinker(engine: engine, backups: backups, history: history)
     /// The drag destination on the menu bar icon.
     @ObservationIgnored private lazy var statusItemDrop = StatusItemDrop { [weak self] in self?.shrinkDroppedFiles($0) }
+    /// The drop zone that shows while the user drags files (#104). A drop on it takes the
+    /// icon's path.
+    @ObservationIgnored private lazy var dropZone = DropZonePresenter(
+        drop: statusItemDrop, showsWhileDragging: showDropZone, iconHighlight: { [weak self] in self?.highlightIcon($0) }
+    )
     /// Runs in progress: the gate's, and each drop queued or running. The glyph fills while any
     /// is.
     @ObservationIgnored private var activeRuns = 0
@@ -286,6 +303,7 @@ final class AppModel {
         appRules = settings.appRules
         showResultCapsule = settings.showResultCapsule
         shrinkCopiedFiles = settings.shrinkCopiedFiles
+        showDropZone = settings.showDropZone
         // Copies left from an earlier run.
         copies.removeAll()
         // One login item, for onboarding and Settings.
@@ -554,6 +572,21 @@ final class AppModel {
     /// Makes the menu bar icon accept file drags (#103).
     func acceptDrops() {
         statusItemDrop.attach()
+    }
+
+    /// Shows the drop zone while the user drags files (#104), with the menu bar icon hidden too.
+    func watchDrags() {
+        dropZone.start()
+    }
+
+    /// The icon's highlight while a file drag is over it (#104): the glyph fills, with the
+    /// system's default animation; with Reduce Motion, at once.
+    private func highlightIcon(_ isOn: Bool) {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            isIconDragHighlighted = isOn
+        } else {
+            withAnimation { isIconDragHighlighted = isOn }
+        }
     }
 
     /// Files dropped on the menu bar icon: queued behind any earlier drop, at the current preset

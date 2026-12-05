@@ -116,6 +116,10 @@ struct GeneralPane: View {
                     Text("Shrink copied image files")
                     Text("A copied PNG or JPEG file is shrunk into a new copy. The original file stays as it is.")
                 }
+                Toggle(isOn: $model.showDropZone) {
+                    Text("Show drop zone while dragging files")
+                    Text("Drop files on it to shrink them. Press Option while dragging to show it at the pointer.")
+                }
                 Toggle(isOn: $model.showResultCapsule) {
                     Text("Show result capsule")
                     Text("Shows the result of each shrink. Restore Original always says what it did.")
