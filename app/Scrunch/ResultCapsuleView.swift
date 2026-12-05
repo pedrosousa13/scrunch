@@ -155,6 +155,7 @@ final class ResultCapsulePresenter {
                 state: state, undo: undo, dismiss: { [weak self] in self?.hide() },
                 hover: { [weak self] in self?.hover($0) }, focus: { [weak self] in self?.focus($0) }
             )
+            .scrunchTint()
         )
         return panel
     }

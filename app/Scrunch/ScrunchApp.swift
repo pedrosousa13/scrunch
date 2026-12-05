@@ -14,6 +14,7 @@ struct ScrunchApp: App {
             isInserted: Binding(get: { model.icons.showsMenuBarIcon }, set: { model.setIcon(\.showInMenuBar, to: $0, draggedOut: true) })
         ) {
             MenuView(model: model)
+                .scrunchTint()
         } label: {
             MenuBarLabel(model: model)
         }
@@ -21,15 +22,18 @@ struct ScrunchApp: App {
 
         Settings {
             SettingsView(model: model)
+                .scrunchTint()
         }
 
         Window("History", id: HistoryView.windowID) {
             HistoryView(model: model)
+                .scrunchTint()
         }
         .defaultSize(width: 560, height: 520)
 
         WindowGroup("Compare", id: CompareView.windowID, for: HistoryEntry.ID.self) { $id in
             CompareView(model: model, entryID: id)
+                .scrunchTint()
         }
         .windowResizability(.contentSize)
     }
@@ -845,7 +849,7 @@ struct MenuView: View {
                 HStack(spacing: 10) {
                     EntryRowLabel(entry: entry, model: model, showsFormat: false)
                     Spacer(minLength: 4)
-                    // Plain accent text: the menu panel is the only glass (docs/design/README.md).
+                    // Plain tint text: the menu panel is the only glass (docs/design/README.md).
                     Button("Restore") { model.restoreFromHistory(entry) }
                         .font(.callout.weight(.medium))
                         .buttonStyle(.borderless)
