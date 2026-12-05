@@ -4,7 +4,8 @@ Status: accepted (2026-11-28), amended (2026-11-29): a JPEG gets a fast tier to 
 amended (2026-11-30): HDR JPEG XMP keeps all but its location, and an Apple gain map JPEG keeps its
 maker note; amended (2026-12-01): opt-in Sparkle update checks are built; amended (2026-12-04): the
 decoder helper exits after 5 minutes idle; amended (2026-12-04): a backup keeps a bookmark to the
-user file it came from
+user file it came from; amended (2026-12-05): an HDR JPEG's final result re-encodes its base image
+and gain map
 
 ## Context
 
@@ -27,6 +28,16 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   first copy after such an exit pays the helper's launch: about 270 ms to the first result on the
   reference fixture (M3 Pro, Debug build), instead of about 140 ms. That copy alone misses the
   150 ms budget; copies within 5 minutes of each other keep a warm helper.
+- Amendment (2026-12-05): the maintainer decided (#171) that the final result of an **HDR image**
+  JPEG is a real shrink that stays HDR. The base image goes through the JPEG quality search at
+  the preset, as an SDR JPEG does; the gain map is re-encoded once at a fixed quality (85,
+  measured in `engine/src/hdr.rs`), or rewritten losslessly when that is smaller; the container
+  is rebuilt with the new sizes and offsets. Each image keeps its own metadata but what the
+  **Metadata policy** removes, under the 2026-11-30 amendments below. A file that cannot be
+  split and rebuilt, or that does not get smaller, falls back to the first result's blanking in
+  place. The first result does not change. Budget: the gain map's encode and the rebuild add at
+  most 15% to the final search of the same base image as a plain JPEG, and the split and
+  rebuild alone take under 5 ms on a 12 MP file (`engine/tests/benchmark.rs`).
 
 ### Configurability
 
