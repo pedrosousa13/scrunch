@@ -10,6 +10,7 @@ public struct Settings: @unchecked Sendable {
     private static let showResultCapsuleKey = "showResultCapsule"
     private static let removeLocationKey = "removeLocation"
     private static let keepOtherMetadataKey = "keepOtherMetadata"
+    private static let shrinkHDRImagesKey = "shrinkHDRImages"
     private static let hotkeyKey = "hotkey"
     private static let showInMenuBarKey = "showInMenuBar"
     private static let showInDockKey = "showInDock"
@@ -75,6 +76,13 @@ public struct Settings: @unchecked Sendable {
     public var keepOtherMetadata: Bool {
         get { defaults.object(forKey: Self.keepOtherMetadataKey) as? Bool ?? false }
         nonmutating set { defaults.set(newValue, forKey: Self.keepOtherMetadataKey) }
+    }
+
+    /// Settings > Advanced: shrink an HDR image and keep it HDR (#171). Off, an HDR image only
+    /// has its metadata blanked in place, as before #171. On unless the user turned it off.
+    public var shrinkHDRImages: Bool {
+        get { defaults.object(forKey: Self.shrinkHDRImagesKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.shrinkHDRImagesKey) }
     }
 
     /// The two metadata settings, as every engine request takes them.

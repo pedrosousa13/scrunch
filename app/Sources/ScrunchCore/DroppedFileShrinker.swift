@@ -55,9 +55,12 @@ public final class DroppedFileShrinker: Sendable {
     }
 
     /// Adds a drop to the end of the queue and returns at once. Its run starts once every earlier
-    /// drop's run has ended; it never cancels one.
+    /// drop's run has ended; it never cancels one. With `shrinkHDR` off ("Shrink HDR images",
+    /// #171), an HDR image is not written, as before #171.
     @discardableResult
-    public func enqueue(_ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy) -> Task<Result, Never> {
+    public func enqueue(
+        _ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool
+    ) -> Task<Result, Never> {
         queue.withLock { queue in
             let (previous, number) = (queue.last, queue.next)
             queue.next += 1
@@ -65,7 +68,7 @@ public final class DroppedFileShrinker: Sendable {
                 await previous?.value
                 defer { _ = self.queue.withLock { $0.runs.removeValue(forKey: number) } }
                 guard !Task.isCancelled else { return Result(outcome: .cancelled, userFileRuns: []) }
-                return await self.run(urls, quality: quality, metadata: metadata)
+                return await self.run(urls, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR)
             }
             queue.runs[number] = run
             queue.last = Task { _ = await run.value }
@@ -81,12 +84,14 @@ public final class DroppedFileShrinker: Sendable {
         writing.withLock { _ in queue.withLock { $0.runs.values }.forEach { $0.cancel() } }
     }
 
-    private func run(_ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy) async -> Result {
+    private func run(_ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool) async -> Result {
         let runID = HistoryStore.RunID()
         defer { history?.endRunLater(runID) }
         var runs: [HistoryStore.UserFileRun] = []
         let outcome = await CopiedFile.shrinkEach(urls) { index, data, type in
-            let (outcome, run) = await shrink(urls[index], data, type, quality: quality, metadata: metadata, run: runID)
+            let (outcome, run) = await shrink(
+                urls[index], data, type, quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, run: runID
+            )
             if let run { runs.append(run) }
             return outcome
         }
@@ -95,10 +100,11 @@ public final class DroppedFileShrinker: Sendable {
 
     /// Shrinks one file in the two tiers a copied file gets (`ShrinkTiers`). The smallest result
     /// smaller than the original is written, once. An HDR image whose only change is blanked
-    /// metadata is not written, as over several copied files (#73).
+    /// metadata is not written, as over several copied files (#73); one that gets smaller and
+    /// stays HDR is (#171).
     private func shrink(
         _ file: URL, _ input: Data, _ type: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
-        run runID: HistoryStore.RunID
+        shrinkHDR: Bool, run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
         var best: Data?
         if ShrinkTiers.runsFast(type, metadata: metadata),
@@ -109,9 +115,16 @@ public final class DroppedFileShrinker: Sendable {
             best = fast
         }
         let final = await ShrinkTiers.outcome { () async throws(EngineFailure) in
-            try await engine.optimize(input, quality: quality, metadata: metadata, budget: nil)
+            try await engine.optimize(input, quality: quality, metadata: metadata, budget: nil, shrinkHDR: shrinkHDR)
         }
-        if case let .changed(optimized, _) = final, optimized.count < (best?.count ?? input.count) { best = optimized }
+        var hdr: HistoryEntry.HDR?
+        switch final {
+        case let .changed(optimized, _) where optimized.count < (best?.count ?? input.count): best = optimized
+        case let .hdrShrunk(optimized) where optimized.count < (best?.count ?? input.count):
+            best = optimized
+            hdr = .kept
+        default: break
+        }
         // Cancelled: nothing is written, not even a smaller fast result (#172).
         if Task.isCancelled { return (.cancelled, nil) }
         guard let best else {
@@ -119,7 +132,7 @@ public final class DroppedFileShrinker: Sendable {
             case .cancelled: return (.cancelled, nil)
             case let .failed(reason): return (.failed(reason: reason), nil)
             case let .unchanged(reason): return (.unchanged(size: input.count, reason: reason), nil)
-            case .hdrMetadataRemoved, .hdrFlattened: return (.unchanged(size: input.count, reason: .hdr), nil)
+            case .hdrMetadataRemoved, .hdrShrunk, .hdrFlattened: return (.unchanged(size: input.count, reason: .hdr), nil)
             case .changed: return (.unchanged(size: input.count, reason: .alreadyOptimal), nil)
             }
         }
@@ -134,8 +147,12 @@ public final class DroppedFileShrinker: Sendable {
         case .failure?: return (.failed(reason: "could not write the file"), nil)
         }
         let entry = history?.recordLater(
-            original: input, originalType: type, optimized: best, optimizedType: type, preset: quality, backup: backup, run: runID
+            original: input, originalType: type, optimized: best, optimizedType: type, preset: quality, hdr: hdr,
+            backup: backup, run: runID
         )
-        return (.replaced(before: input.count, after: best.count, historyEntry: entry), HistoryStore.UserFileRun(backup: backup, originalType: type))
+        return (
+            .replaced(before: input.count, after: best.count, historyEntry: entry, hdr: hdr),
+            HistoryStore.UserFileRun(backup: backup, originalType: type)
+        )
     }
 }

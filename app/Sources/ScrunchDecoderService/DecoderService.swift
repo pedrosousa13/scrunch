@@ -63,7 +63,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     public func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         guard let preset = QualityPreset(rawValue: quality) else {
             return reply(nil, false, nil, "unknown quality preset \(quality)")
@@ -86,7 +86,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 let budget = unlimited ? nil : UInt64(max(min(budgetMilliseconds, most) - waitedMilliseconds, 0))
                 let options = OptimizeOptions(
                     quality: preset.engineQuality, timeBudgetMs: budget,
-                    metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
+                    metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata), shrinkHdr: shrinkHDR
                 )
                 Self.reply(try search(image, options, cancellation), reply.send)
             } catch {
@@ -121,12 +121,12 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     /// Replies with the changed image and whether it has transparent pixels, or with why the
-    /// image stays as it is (and `false`, as on errors: no image goes out). An HDR JPEG whose
-    /// metadata was blanked comes with both: the image and the `hdr` or `hdrFlattened` reason.
+    /// image stays as it is (and `false`, as on errors: no image goes out). A changed HDR JPEG
+    /// comes with both: the image and the `hdr`, `hdrShrunk` or `hdrFlattened` reason.
     private static func reply(_ result: OptimizeResult, _ reply: @Sendable (Data?, Bool, String?, String?) -> Void) {
         let reason = ScrunchDecoderProtocol.UnchangedReason(result.report.unchangedReason)
         if result.report.changed {
-            reply(result.bytes, result.transparent, [.hdr, .hdrFlattened].contains(reason) ? reason.rawValue : nil, nil)
+            reply(result.bytes, result.transparent, [.hdr, .hdrShrunk, .hdrFlattened].contains(reason) ? reason.rawValue : nil, nil)
         } else {
             reply(nil, false, reason.rawValue, nil)
         }
@@ -367,6 +367,7 @@ extension ScrunchDecoderProtocol.UnchangedReason {
         case .outOfTime: self = .outOfTime
         case .encodeFailed: self = .encodeFailed
         case .hdr: self = .hdr
+        case .hdrShrunk: self = .hdrShrunk
         case .hdrFlattened: self = .hdrFlattened
         case .alreadyOptimal, nil: self = .alreadyOptimal
         }

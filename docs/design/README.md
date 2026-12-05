@@ -179,7 +179,8 @@ capsule"). That setting does not cover Restored (#87).
   are not shrunk. A file whose write already started is written whole first. Files already
   written stay written, with their backups, and the capsule shows them. A new copy still cancels
   a run too.
-- **Shrunk.** "2.4 MB → **380 KB** −84%", then Undo and Compare. Undo puts the original back on the clipboard.
+- **Shrunk.** "2.4 MB → **380 KB** −84%", then Undo and Compare. Undo puts the original back on the
+  clipboard. An HDR image that gets smaller and stays HDR (#171) shows Shrunk too, without Compare.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
 - **Copied file (#65).** A PNG or JPEG file copied in Finder is shrunk into a new copy, in a
@@ -202,7 +203,8 @@ capsule"). That setting does not cover Restored (#87).
   total: "Shrunk 3 of 5", "**3.7 MB** saved", then Undo. No Compare; each shrunk file is its own
   entry in Recent and History, and each counts in the totals. Undo puts every original file URL
   back. A file that does not get smaller, an HDR image whose metadata would be removed
-  included, keeps its item as it was and counts nowhere. When no file gets smaller, the capsule
+  included, keeps its item as it was and counts nowhere. An HDR image that gets smaller (#171)
+  is shrunk as any other file. When no file gets smaller, the capsule
   shows "Already optimal" with the files' total size (or "Skipped: HDR image" when they are HDR
   images) and the clipboard stays as it is. When no file is a PNG or a JPEG, the copy is skipped
   with the reason the files share, or "Skipped: no PNG or JPEG files" when their reasons differ.
@@ -228,7 +230,11 @@ capsule"). That setting does not cover Restored (#87).
   since Scrunch wrote it, "File changed since: original on the clipboard", or, when the backup is
   gone, "Backup is gone: original on the clipboard". When writing the file fails, a warning
   symbol and "Could not restore the file: original on the clipboard".
-- **HDR lost.** The same form as Skipped, with a warning symbol: "HDR image: metadata removed, HDR lost", then Undo. Removing the metadata also removed what makes the image HDR (#10). Undo is the same action as in Shrunk: the original, with its HDR, goes back on the clipboard (#13). The capsule is as tall as Shrunk, so the button fits. No Compare. An HDR image that keeps its HDR shows no capsule.
+- **HDR lost.** The same form as Skipped, with a warning symbol: "HDR image: metadata removed, HDR
+  lost", then Undo. Removing the metadata also removed what makes the image HDR (#10). Undo is the
+  same action as in Shrunk: the original, with its HDR, goes back on the clipboard (#13). The
+  capsule is as tall as Shrunk, so the button fits. No Compare. An HDR image that keeps its HDR at
+  the same size shows no capsule; one that gets smaller shows Shrunk (#171).
 
 When the menu bar icon is hidden (#23), the capsule shows at the top-right of the screen with the
 menu bar, just below the menu bar, where the icon would be. The "Show result capsule" setting still
@@ -247,8 +253,13 @@ focus it and use the arrow keys.
 A window that lists past results, newest first. Open it from the menu ("History…", ⌘Y) and from Settings. It extends Recent.
 
 - Each row: thumbnail, "2.4 MB → **380 KB**", "−84%", format (for example "PNG"), time. No app name, file name or path.
-- An HDR image with its metadata removed is also an entry, the same size on both sides (#13). Its row shows the sizes and, in place of the percent change, "HDR kept, metadata removed" or "HDR lost". VoiceOver reads the sizes as "2.4 megabytes, same size". Recent rows follow the same rule.
-- Row actions: Restore (original to the clipboard), Compare, Copy Again (optimized to the clipboard), Delete. An HDR entry has no Compare: both images have the same pixels, and Compare cannot show HDR.
+- An HDR image with its metadata removed is also an entry, the same size on both sides (#13). Its
+  row shows the sizes and, in place of the percent change, "HDR kept, metadata removed" or "HDR
+  lost". VoiceOver reads the sizes as "2.4 megabytes, same size". An HDR image that got smaller
+  (#171) shows the sizes and the percent change, as any entry, and "HDR kept". Recent rows follow
+  the same rules.
+- Row actions: Restore (original to the clipboard), Compare, Copy Again (optimized to the
+  clipboard), Delete. An HDR entry has no Compare: Compare cannot show HDR.
 - Restore of an entry from a copied image file puts the original file's URL back while Scrunch
   runs, so pasting into Finder makes the file; after a relaunch, or when the file is gone, its
   image (#79). The path is kept in memory only, never in History on disk.
@@ -296,8 +307,12 @@ A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped ro
     - Each image type that is not ready yet can make a reading app wait up to 300 ms. Scrunch starts the likely formats before it writes the clipboard, so most reads do not wait.
 - **Apps.** Per-app rules: Optimize, Skip, or another preset. Add and remove buttons. Note: "Password managers and content marked private are always skipped."
 - **Advanced.** Visual target (80), Maximum size (No limit), Remove location (on), Keep other
-  metadata (off), Keep history, Maximum stored, Check for updates (off). Technical names, such as
-  SSIMULACRA2, appear only here.
+  metadata (off), Shrink HDR images (on), Keep history, Maximum stored, Check for updates (off).
+  Technical names, such as SSIMULACRA2, appear only here.
+  - Shrink HDR images, in its own HDR section after Metadata: it is not about metadata. An HDR
+    image gets smaller and stays HDR (#171). Off, it behaves as before
+    #171: its metadata is blanked in place, at the same size, and a copied or dropped HDR file is
+    left as it is.
   - Keep history: 1 day, 7 days (default), 30 days, Until I clear it, Off. One control for History and Restore (#24).
   - Maximum stored: 100 MB, 500 MB (default), 1 GB, 5 GB. The oldest entries go first.
 - **About.** Icon, name with the Beta badge after it, version, the privacy promise in two rows,

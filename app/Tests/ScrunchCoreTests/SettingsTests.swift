@@ -134,6 +134,20 @@ import Testing
         }
     }
 
+    @Test func shrinkingHDRImagesIsOnByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).shrinkHDRImages)
+        }
+    }
+
+    @Test func turningShrinkingHDRImagesOffIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).shrinkHDRImages = false
+
+            #expect(!Settings(defaults: defaults).shrinkHDRImages)
+        }
+    }
+
     @Test func theHotkeyIsControlShiftCByDefault() {
         withPrivateDefaults { defaults in
             // ⌃⇧C as Carbon stores it: key code 8 is C; 0x1000 is ⌃ and 0x200 is ⇧.

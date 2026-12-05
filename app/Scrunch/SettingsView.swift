@@ -422,7 +422,8 @@ struct AboutPane: View {
     }
 }
 
-/// Settings > Advanced: the metadata switches (#10) and History limits (#24); the other rows come in later issues.
+/// Settings > Advanced: the metadata switches (#10), Shrink HDR images (#171) and History limits
+/// (#24); the other rows come in later issues.
 struct AdvancedPane: View {
     @Bindable var model: AppModel
     @Environment(\.openWindow) private var openWindow
@@ -434,6 +435,14 @@ struct AdvancedPane: View {
                 Toggle("Keep other metadata", isOn: $model.keepOtherMetadata)
             } header: {
                 Text("Metadata")
+            }
+            Section {
+                Toggle(isOn: $model.shrinkHDRImages) {
+                    Text("Shrink HDR images")
+                    Text("Keeps them HDR. Off, only their metadata is removed.")
+                }
+            } header: {
+                Text("HDR")
             }
             Section {
                 Picker(selection: $model.historyRetention) {

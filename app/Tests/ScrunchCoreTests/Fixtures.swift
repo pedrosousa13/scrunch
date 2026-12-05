@@ -45,6 +45,22 @@ enum Fixture {
         return properties[kCGImagePropertyGPSDictionary] != nil
     }
 
+    /// 256x192 HDR JPEG with an ISO 21496-1 gain map, as ImageIO writes one, at quality 1: it
+    /// shrinks at every lossy preset and stays HDR (#171).
+    static let isoGainMapJPEG = drawISOGainMap()
+
+    /// The same image with an Apple gain map (iOS 14 to 17): the gain map as an auxiliary image
+    /// with Apple's XMP, and the headroom in maker note tags 33 and 48 (#171).
+    static let appleGainMapJPEG = drawAppleGainMap()
+
+    /// The same image in the Ultra HDR layout, which ImageIO reads but does not write (#171):
+    /// built as `engine/tests/common`'s `ultra_hdr` builds one. The SDR image with the container
+    /// XMP and a Multi-Picture Format index, then a gray gain map with its hdrgm XMP.
+    static let ultraHDRJPEG = drawUltraHDR()
+
+    /// The headroom `appleGainMapJPEG` has in its maker note.
+    static let appleHeadroom: [String: Double] = ["33": 1.01, "48": 0.008]
+
     private static func load(_ name: String, _ ext: String = "png") -> Data {
         let url = Bundle.module.url(forResource: name, withExtension: ext, subdirectory: "Fixtures")!
         return try! Data(contentsOf: url)
@@ -108,5 +124,125 @@ enum Fixture {
         CGImageDestinationAddImage(destination, context.makeImage()!, nil)
         precondition(CGImageDestinationFinalize(destination))
         return data as Data
+    }
+
+    /// A gradient up to 4 times brighter than SDR white, in extended linear Display P3, saved by
+    /// ImageIO as an SDR image with an ISO gain map.
+    private static func drawISOGainMap() -> Data {
+        let space = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)!
+        let context = CGContext(
+            data: nil, width: 256, height: 192, bitsPerComponent: 16, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.floatComponents.rawValue
+                | CGBitmapInfo.byteOrder16Little.rawValue)!
+        let colors = ([[0.0, 0.05, 0.1, 1], [1.0, 0.6, 0.3, 1], [4.0, 3.0, 2.0, 1]] as [[CGFloat]]).map {
+            CGColor(colorSpace: space, components: $0)!
+        }
+        let gradient = CGGradient(colorsSpace: space, colors: colors as CFArray, locations: [0, 0.6, 1])!
+        context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 256, y: 192), options: [])
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)!
+        let options: [CFString: Any] = [
+            kCGImageDestinationEncodeRequest: kCGImageDestinationEncodeToISOGainmap,
+            kCGImageDestinationLossyCompressionQuality: 1.0,
+        ]
+        // Content headroom tells ImageIO that values above 1 are HDR, to keep in the gain map.
+        let image = CGImageCreateCopyWithContentHeadroom(4, context.makeImage()!)!
+        CGImageDestinationAddImage(destination, image, options as CFDictionary)
+        precondition(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    /// `isoGainMapJPEG`'s SDR image and gain map, saved again with Apple's gain map metadata.
+    private static func drawAppleGainMap() -> Data {
+        let source = CGImageSourceCreateWithData(isoGainMapJPEG as CFData, nil)!
+        var gainMap = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeISOGainMap)
+            as! [CFString: Any]
+        let metadata = CGImageMetadataCreateMutable()
+        let namespace = "http://ns.apple.com/HDRGainMap/1.0/" as CFString
+        precondition(CGImageMetadataRegisterNamespaceForPrefix(metadata, namespace, "HDRGainMap" as CFString, nil))
+        precondition(
+            CGImageMetadataSetValueWithPath(metadata, nil, "HDRGainMap:HDRGainMapVersion" as CFString, 65536 as CFNumber))
+        gainMap[kCGImageAuxiliaryDataInfoMetadata] = metadata
+        gainMap[kCGImageAuxiliaryDataInfoColorSpace] = nil
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)!
+        let properties: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: 1.0, kCGImagePropertyMakerAppleDictionary: appleHeadroom,
+        ]
+        CGImageDestinationAddImage(destination, CGImageSourceCreateImageAtIndex(source, 0, nil)!, properties as CFDictionary)
+        CGImageDestinationAddAuxiliaryDataInfo(destination, kCGImageAuxiliaryDataTypeHDRGainMap, gainMap as CFDictionary)
+        precondition(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    /// `image` as a JPEG at quality 1, with no metadata.
+    private static func jpeg(_ image: CGImage) -> Data {
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil)!
+        let options: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 1.0]
+        CGImageDestinationAddImage(destination, image, options as CFDictionary)
+        precondition(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    /// `jpeg` with `segments` (marker, data) right after its start of image.
+    private static func inserting(_ segments: [(UInt8, Data)], into jpeg: Data) -> Data {
+        var inserted = Data()
+        for (marker, data) in segments {
+            let length = UInt16(data.count + 2)
+            inserted += Data([0xFF, marker, UInt8(length >> 8), UInt8(length & 0xFF)]) + data
+        }
+        return jpeg.prefix(2) + inserted + jpeg.dropFirst(2)
+    }
+
+    /// A Multi-Picture Format index (APP2 data, big-endian) listing the primary, `primarySize`
+    /// bytes, and one gain map of `gainMapSize` bytes at `offset` from the index's TIFF header.
+    private static func mpfIndex(primarySize: UInt32, gainMapSize: UInt32, offset: UInt32) -> Data {
+        func be32(_ value: UInt32) -> [UInt8] { withUnsafeBytes(of: value.bigEndian, Array.init) }
+        var index = Data("MPF\0MM\0\u{2A}\0\0\0\u{08}".utf8)
+        index += [0, 3]
+        index += [0xB0, 0x00, 0, 7, 0, 0, 0, 4] + Array("0100".utf8)
+        index += [0xB0, 0x01, 0, 4, 0, 0, 0, 1] + be32(2)
+        index += [0xB0, 0x02, 0, 7] + be32(32) + be32(8 + 2 + 3 * 12 + 4)
+        index += be32(0)
+        index += be32(0x03_0000) + be32(primarySize) + be32(0) + be32(0)
+        index += be32(0) + be32(gainMapSize) + be32(offset) + be32(0)
+        return index
+    }
+
+    private static func drawUltraHDR() -> Data {
+        let xmpTag = Data("http://ns.adobe.com/xap/1.0/\0".utf8)
+        let source = CGImageSourceCreateWithData(isoGainMapJPEG as CFData, nil)!
+        let primary = jpeg(CGImageSourceCreateImageAtIndex(source, 0, nil)!)
+        let context = CGContext(
+            data: nil, width: 64, height: 48, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+        let gradient = CGGradient(
+            colorsSpace: CGColorSpaceCreateDeviceGray(), colors: [CGColor(gray: 0, alpha: 1), CGColor(gray: 1, alpha: 1)] as CFArray,
+            locations: [0, 1])!
+        context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 64, y: 48), options: [])
+        let gainMapXMP = xmpTag + Data("""
+            <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\
+            <rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" hdrgm:Version="1.0" \
+            hdrgm:GainMapMin="0" hdrgm:GainMapMax="2" hdrgm:Gamma="1" hdrgm:OffsetSDR="0.015625" \
+            hdrgm:OffsetHDR="0.015625" hdrgm:HDRCapacityMin="0" hdrgm:HDRCapacityMax="2" \
+            hdrgm:BaseRenditionIsHDR="False"/></rdf:RDF></x:xmpmeta>
+            """.utf8)
+        let gainMap = inserting([(0xE1, gainMapXMP)], into: jpeg(context.makeImage()!))
+        let containerXMP = xmpTag + Data("""
+            <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\
+            <rdf:Description xmlns:hdrgm="http://ns.adobe.com/hdr-gain-map/1.0/" \
+            xmlns:Container="http://ns.google.com/photos/1.0/container/" \
+            xmlns:Item="http://ns.google.com/photos/1.0/container/item/" hdrgm:Version="1.0"><Container:Directory><rdf:Seq>\
+            <rdf:li rdf:parseType="Resource"><Container:Item Item:Semantic="Primary" Item:Mime="image/jpeg"/></rdf:li>\
+            <rdf:li rdf:parseType="Resource"><Container:Item Item:Semantic="GainMap" Item:Mime="image/jpeg" \
+            Item:Length="\(gainMap.count)"/></rdf:li></rdf:Seq></Container:Directory></rdf:Description></rdf:RDF></x:xmpmeta>
+            """.utf8)
+        // The index's size does not depend on its values: build it once to learn where it goes.
+        let placeholder = inserting([(0xE1, containerXMP), (0xE2, mpfIndex(primarySize: 0, gainMapSize: 0, offset: 0))], into: primary)
+        let header = placeholder.range(of: Data("MPF\0".utf8))!.upperBound - placeholder.startIndex
+        let index = mpfIndex(
+            primarySize: UInt32(placeholder.count), gainMapSize: UInt32(gainMap.count), offset: UInt32(placeholder.count - header))
+        return inserting([(0xE1, containerXMP), (0xE2, index)], into: primary) + gainMap
     }
 }

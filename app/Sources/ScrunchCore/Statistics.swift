@@ -19,7 +19,7 @@ public struct Statistics: @unchecked Sendable {
     /// file of several copied files that it shrank (#73). Other outcomes count nothing.
     public func record(_ outcome: ClipboardOutcome) {
         let (images, before, after) = switch outcome {
-        case let .replaced(before, after, _): (1, before, after)
+        case let .replaced(before, after, _, _): (1, before, after)
         case let .filesReplaced(shrunk, _, before, after): (shrunk, before, after)
         default: (0, 0, 0)
         }
