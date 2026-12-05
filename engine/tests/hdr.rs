@@ -335,3 +335,30 @@ fn a_cancelled_search_returns_the_input_unchanged() {
         Some(UnchangedReason::OutOfTime)
     );
 }
+
+/// The primary's ICC profile comes through byte for byte, lossy or lossless: it states the
+/// colors of the SDR base image.
+#[test]
+fn the_primary_keeps_its_icc_profile_byte_for_byte() {
+    let profile = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+    let icc = common::jpeg_segment(
+        0xE2,
+        &[b"ICC_PROFILE\0\x01\x01".as_slice(), &profile].concat(),
+    );
+    let mut segments = common::camera_jpeg_segments();
+    segments.remove(1);
+    segments.push(icc.clone());
+    let input = common::ultra_hdr(&primary(), &segments, &gain_map(&[]));
+
+    for quality in [Quality::Balanced, Quality::Lossless] {
+        let result = shrink(&input, quality, MetadataPolicy::default());
+
+        assert_shrunk_hdr(&input, &result);
+        let gain_map = gain_map_of(&result.bytes);
+        let primary = &result.bytes[..result.bytes.len() - gain_map.len()];
+        assert!(
+            contains(primary, &icc),
+            "{quality:?}: the ICC profile changed"
+        );
+    }
+}
