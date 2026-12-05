@@ -29,9 +29,13 @@ public struct DropZone: Equatable {
     }
 
     /// The user tapped Option during the drag: a file drag's drop zone shows at the pointer.
-    public mutating func optionTapped() {
-        guard isFileDrag else { return }
+    /// Returns true when the zone must move to the pointer: each tap brings it there, also when
+    /// it shows at the pointer already, so `placement` alone does not change.
+    @discardableResult
+    public mutating func optionTapped() -> Bool {
+        guard isFileDrag else { return false }
         placement = .atPointer
+        return true
     }
 
     /// The drag ended, dropped here, elsewhere or nowhere: the drop zone goes away.

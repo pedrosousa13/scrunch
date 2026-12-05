@@ -31,6 +31,24 @@ import Testing
         #expect(zone.placement == .atPointer)
     }
 
+    @Test func eachOptionTapBringsTheDropZoneToThePointer() {
+        var zone = DropZone(showsWhileDragging: true)
+        zone.dragStarted(carriesFiles: true)
+        let firstTapMoves = zone.optionTapped()
+        // At the pointer already: a second tap moves it to where the pointer is now.
+        let secondTapMoves = zone.optionTapped()
+        #expect(firstTapMoves)
+        #expect(secondTapMoves)
+        #expect(zone.placement == .atPointer)
+    }
+
+    @Test func optionDuringADragWithNoFilesDoesNotMoveTheDropZone() {
+        var zone = DropZone(showsWhileDragging: true)
+        zone.dragStarted(carriesFiles: false)
+        let moves = zone.optionTapped()
+        #expect(!moves)
+    }
+
     @Test func optionDuringADragWithNoFilesShowsNothing() {
         var zone = DropZone(showsWhileDragging: false)
         zone.dragStarted(carriesFiles: false)

@@ -8,8 +8,9 @@ import SwiftUI
 /// No permission prompt: a global monitor for mouse drags notices a new drag when the drag
 /// pasteboard's change count moves, and Option is read from the current modifier flags. No
 /// key-event monitor, which needs Input Monitoring. Idle costs nothing: the monitor gets events
-/// only while a mouse button is down, and the short timer that notices Option and the drag's end
-/// runs only during a file drag (ADR-0002).
+/// only while a mouse button is down, and reads the change count at most once per check
+/// interval, and not again in a press once a drag started in it. The short timer that notices
+/// Option and the drag's end runs only during a file drag (ADR-0002).
 ///
 /// A drop on the zone takes the menu bar icon's path (#103): `StatusItemDrop`.
 @MainActor
@@ -19,6 +20,10 @@ final class DropZonePresenter {
     private static let pointerGap: CGFloat = 28
     /// How often a file drag checks Option and whether the mouse button is still down.
     private static let dragCheckInterval = DispatchTimeInterval.milliseconds(50)
+    /// The shortest time between two reads of the drag pasteboard's change count in one press.
+    private static let pasteboardCheckInterval: TimeInterval = 0.05
+    /// `NSEvent.pressedMouseButtons` bit for the left mouse button.
+    private static let leftMouseButtonMask = 1 << 0
 
     private var zone: DropZone
     private let drop: StatusItemDrop
@@ -26,7 +31,10 @@ final class DropZonePresenter {
     private let dragPasteboard = NSPasteboard(name: .drag)
     /// The drag pasteboard's change count when the last drag started: a new count is a new drag.
     private var dragChangeCount: Int
-    private var isDragging = false
+    /// The mouse press a drag started in: its other drag events do not read the pasteboard.
+    private var dragPress: Int?
+    /// When the drag pasteboard's change count was last read.
+    private var lastPasteboardCheck: TimeInterval = 0
     private var wasOptionDown = false
     private let dragCheck = DispatchPollTimer(interval: dragCheckInterval, leeway: .milliseconds(10))
     private var monitor: Any?
@@ -52,21 +60,23 @@ final class DropZonePresenter {
         guard monitor == nil else { return }
         drop.register(panel)
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
-            let type = event.type
-            MainActor.assumeIsolated { self?.mouseEvent(type) }
+            // For mouse events, the event number is the press's: each drag event repeats it.
+            let (type, press, time) = (event.type, event.eventNumber, event.timestamp)
+            MainActor.assumeIsolated { self?.mouseEvent(type, press: press, time: time) }
         }
     }
 
-    private func mouseEvent(_ type: NSEvent.EventType) {
+    private func mouseEvent(_ type: NSEvent.EventType, press: Int, time: TimeInterval) {
         switch type {
         case .leftMouseDragged:
+            // Cheap guards first: the change count is a call to the pasteboard server.
+            guard press != dragPress, time - lastPasteboardCheck >= Self.pasteboardCheckInterval else { return }
+            lastPasteboardCheck = time
             let count = dragPasteboard.changeCount
-            if count != dragChangeCount {
-                dragChangeCount = count
-                dragStarted()
-            } else if isDragging {
-                checkOption()
-            }
+            guard count != dragChangeCount else { return }
+            dragChangeCount = count
+            dragPress = press
+            dragStarted()
         case .leftMouseUp:
             dragEnded()
         default:
@@ -76,13 +86,12 @@ final class DropZonePresenter {
 
     private func dragStarted() {
         let carriesFiles = dragPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
-        isDragging = carriesFiles
         wasOptionDown = NSEvent.modifierFlags.contains(.option)
         update { $0.dragStarted(carriesFiles: carriesFiles) }
         guard carriesFiles else { return }
         dragCheck.startOnMainActor { [weak self] in
             guard let self else { return }
-            if NSEvent.pressedMouseButtons & 1 == 0 {
+            if NSEvent.pressedMouseButtons & Self.leftMouseButtonMask == 0 {
                 dragEnded()
             } else {
                 checkOption()
@@ -95,15 +104,12 @@ final class DropZonePresenter {
         let isOptionDown = NSEvent.modifierFlags.contains(.option)
         defer { wasOptionDown = isOptionDown }
         guard isOptionDown, !wasOptionDown else { return }
-        // Each tap brings the zone to the pointer, also when it shows there already.
-        let wasAtPointer = zone.placement == .atPointer
-        update { $0.optionTapped() }
-        if wasAtPointer { place(.atPointer) }
+        if zone.optionTapped() { place(zone.placement) }
     }
 
     private func dragEnded() {
         dragCheck.stop()
-        isDragging = false
+        dragPress = nil
         update { $0.dragEnded() }
     }
 
