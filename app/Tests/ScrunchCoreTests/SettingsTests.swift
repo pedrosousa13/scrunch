@@ -134,6 +134,20 @@ import Testing
         }
     }
 
+    @Test func theDropZoneShowsWhileDraggingFilesByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).showDropZone)
+        }
+    }
+
+    @Test func turningTheDropZoneOffIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).showDropZone = false
+
+            #expect(!Settings(defaults: defaults).showDropZone)
+        }
+    }
+
     @Test func theHotkeyIsControlShiftCByDefault() {
         withPrivateDefaults { defaults in
             // ⌃⇧C as Carbon stores it: key code 8 is C; 0x1000 is ⌃ and 0x200 is ⇧.
