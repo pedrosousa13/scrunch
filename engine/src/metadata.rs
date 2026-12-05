@@ -1504,7 +1504,14 @@ mod tests {
     /// tests that count encodes or make the encoders fail do not see this one.
     fn encode(image: &Image<'_>, quality: u8, markers: &[(u8, Vec<u8>)]) -> Option<Vec<u8>> {
         let _lock = hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        crate::jpeg_encode::encode(image, quality, markers).ok()
+        crate::jpeg_encode::encode(
+            image,
+            quality,
+            markers,
+            crate::jpeg_encode::JpegEncoder::Jpegli,
+            &crate::budget::Deadline::new(None),
+        )
+        .ok()
     }
 
     const ICC: &[u8] = b"ICC_PROFILE\0\x01\x01a stand-in color profile";

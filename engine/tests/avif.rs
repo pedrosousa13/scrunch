@@ -13,6 +13,7 @@ fn options(quality: Quality) -> OptimizeOptions {
         shrink_hdr: true,
         pure_rust_png: false,
         pure_rust_webp: false,
+        pure_rust_jpeg: false,
     }
 }
 

@@ -60,6 +60,7 @@ fn scrunch_once(preset: &str, budget: &str, input: &str, output: &str) {
             shrink_hdr: true,
             pure_rust_png: false,
             pure_rust_webp: false,
+            pure_rust_jpeg: false,
         },
     )
     .expect("optimize");

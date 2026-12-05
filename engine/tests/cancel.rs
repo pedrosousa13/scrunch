@@ -39,6 +39,7 @@ fn cancel_a_search_of(input: &[u8], budget_ms: u64, wait: impl FnOnce()) -> Dura
         shrink_hdr: true,
         pure_rust_png: false,
         pure_rust_webp: false,
+        pure_rust_jpeg: false,
     };
 
     let search = {
@@ -154,6 +155,7 @@ fn a_search_that_is_not_cancelled_finds_the_same_result_as_before() {
         shrink_hdr: true,
         pure_rust_png: false,
         pure_rust_webp: false,
+        pure_rust_jpeg: false,
     };
 
     let result = optimize_cancellable(input.clone(), options.clone(), Cancellation::new()).unwrap();

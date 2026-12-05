@@ -410,7 +410,14 @@ mod tests {
             gray,
         };
         let _lock = hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        crate::jpeg_encode::encode(&image, 90, markers).unwrap()
+        crate::jpeg_encode::encode(
+            &image,
+            90,
+            markers,
+            crate::jpeg_encode::JpegEncoder::Jpegli,
+            &crate::budget::Deadline::new(None),
+        )
+        .unwrap()
     }
 
     use common::{

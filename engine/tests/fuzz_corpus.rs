@@ -21,6 +21,7 @@ fn every_fuzz_corpus_input_returns_without_panicking() {
                 shrink_hdr: true,
                 pure_rust_png: false,
                 pure_rust_webp: false,
+                pure_rust_jpeg: false,
             };
             let _ = decode(input.clone());
             let _ = optimize(input.clone(), options.clone());

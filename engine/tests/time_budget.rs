@@ -70,6 +70,7 @@ fn timing_every_preset_returns_within_the_budget_on_the_fixture_set() {
                     shrink_hdr: true,
                     pure_rust_png: false,
                     pure_rust_webp: false,
+                    pure_rust_jpeg: false,
                 },
             )
             .unwrap();
@@ -140,6 +141,7 @@ fn timing_webp_and_avif_conversions_return_within_the_budget_up_to_6k() {
                         shrink_hdr: true,
                         pure_rust_png: false,
                         pure_rust_webp,
+                        pure_rust_jpeg: false,
                     },
                 )
                 .unwrap();
@@ -175,6 +177,7 @@ fn with_no_time_left_the_input_comes_back_out_of_time() {
             shrink_hdr: true,
             pure_rust_png: false,
             pure_rust_webp: false,
+            pure_rust_jpeg: false,
         },
     )
     .unwrap();

@@ -33,6 +33,7 @@ use std::sync::Arc;
 pub use budget::Cancellation;
 use budget::Deadline;
 pub use convert::convert;
+use jpeg_encode::JpegEncoder;
 #[doc(hidden)]
 pub use png_search::{compressions_running, palette_trial};
 
@@ -128,6 +129,13 @@ pub struct OptimizeOptions {
     /// the Swift conversion path passes the setting and `optimize` callers pass false. It has
     /// no UniFFI default, so every Swift caller names it.
     pub pure_rust_webp: bool,
+    /// Encodes JPEG with zenjpeg, a pure-Rust encoder, instead of jpegli and mozjpeg (#186):
+    /// the "Pure-Rust JPEG encoder" Advanced setting, off by default. It covers every JPEG
+    /// encode: the quality search, an HDR JPEG's primary image and gain map, and a conversion to
+    /// JPEG. The lossless rewrite stays with mozjpeg either way. [`optimize()`] and
+    /// [`convert()`] read it; the fast tier never encodes. It has no UniFFI default, so every
+    /// Swift caller names it.
+    pub pure_rust_jpeg: bool,
 }
 
 impl Default for OptimizeOptions {
@@ -139,6 +147,7 @@ impl Default for OptimizeOptions {
             shrink_hdr: true,
             pure_rust_png: false,
             pure_rust_webp: false,
+            pure_rust_jpeg: false,
         }
     }
 }
@@ -431,10 +440,11 @@ pub fn optimize_cancellable(
     let target = options.quality.min_score();
     let format = input_format(&input)?;
     let hdr = metadata::is_hdr(format, &input);
+    let jpeg_encoder = JpegEncoder::new(options.pure_rust_jpeg);
     if hdr && format == ImageFormat::Jpeg {
         let shrunk = options
             .shrink_hdr
-            .then(|| hdr::shrink(&input, target, options.metadata, &deadline))
+            .then(|| hdr::shrink(&input, target, options.metadata, jpeg_encoder, &deadline))
             .flatten();
         let Some(shrunk) = shrunk else {
             // With HDR shrinking off, a cancel changes nothing, as before #171.
@@ -467,7 +477,7 @@ pub fn optimize_cancellable(
             options.pure_rust_png,
             &deadline,
         )?,
-        _ => jpeg::optimize(source, target, &deadline)?,
+        _ => jpeg::optimize(source, target, jpeg_encoder, &deadline)?,
     };
     Ok(smallest(input, stripped, format, search, &deadline))
 }

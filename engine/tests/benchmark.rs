@@ -147,6 +147,7 @@ fn fixture_set_benchmark() {
                     shrink_hdr: true,
                     pure_rust_png: false,
                     pure_rust_webp: false,
+                    pure_rust_jpeg: false,
                 },
             )
             .unwrap();
@@ -189,6 +190,7 @@ fn screenshot_calibration() {
                         shrink_hdr: true,
                         pure_rust_png: false,
                         pure_rust_webp: false,
+                        pure_rust_jpeg: false,
                     },
                 )
                 .unwrap()
@@ -240,6 +242,7 @@ fn screenshot_calibration() {
                         shrink_hdr: true,
                         pure_rust_png: false,
                         pure_rust_webp: false,
+                        pure_rust_jpeg: false,
                     },
                 )
                 .unwrap()
@@ -298,6 +301,7 @@ fn lossy_png_search() {
                         shrink_hdr: true,
                         pure_rust_png: false,
                         pure_rust_webp: false,
+                        pure_rust_jpeg: false,
                     },
                 )
                 .unwrap();
@@ -359,6 +363,7 @@ fn webp_avif_benchmark() {
                 shrink_hdr: true,
                 pure_rust_png: false,
                 pure_rust_webp: false,
+                pure_rust_jpeg: false,
             };
             let content = optimize(input.clone(), options.clone())
                 .unwrap()
@@ -415,6 +420,7 @@ fn hdr_photo_12mp() -> Vec<u8> {
         shrink_hdr: true,
         pure_rust_png: false,
         pure_rust_webp: false,
+        pure_rust_jpeg: false,
     };
     let gain_map = convert(png, ImageFormat::Jpeg, options).unwrap();
     common::ultra_hdr(&photo, &common::camera_jpeg_segments(), &gain_map)
@@ -452,6 +458,7 @@ fn hdr_jpeg_final_tier_benchmark() {
             shrink_hdr: true,
             pure_rust_png: false,
             pure_rust_webp: false,
+            pure_rust_jpeg: false,
         };
         let median = |name: &str, input: &[u8]| {
             let mut runs: Vec<_> = (0..3)
@@ -562,6 +569,7 @@ fn pure_rust_webp_lossy_benchmark() {
                         shrink_hdr: true,
                         pure_rust_png: false,
                         pure_rust_webp,
+                        pure_rust_jpeg: false,
                     };
                     let start = Instant::now();
                     let output = convert(input.clone(), ImageFormat::WebP, options).unwrap();
