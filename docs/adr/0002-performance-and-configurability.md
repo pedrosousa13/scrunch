@@ -6,8 +6,9 @@ maker note; amended (2026-12-01): opt-in Sparkle update checks are built; amende
 decoder helper exits after 5 minutes idle; amended (2026-12-04): a backup keeps a bookmark to the
 user file it came from; amended (2026-12-05): the final result has no time limit, and the user can
 cancel a run; amended (2026-12-05): an HDR JPEG's final result re-encodes its base image and gain
-map; amended (2026-12-05): AppKit's drag-destination callbacks may read the drag pasteboard;
-amended (2026-12-05): the output folder the user chooses is kept as a bookmark
+map; amended (2026-12-05): AppKit callbacks that must answer on the main thread may read file URLs
+from their pasteboard, and General's switches are not in Advanced; amended (2026-12-05): the
+output folder the user chooses is kept as a bookmark
 
 ## Context
 
@@ -36,16 +37,21 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   fast result. A new copy still cancels a run.
 - **Idle uses about 0% CPU.** The clipboard check compares only the pasteboard change count, every 300 ms. It reads nothing else unless the count changed.
 - **No engine work or pasteboard I/O on the main thread.** The one exception is a paste that asks for a promised format (#7). That paste waits at most 300 ms, then gets the best result already made, or the original.
-- Amendment (2026-12-05): a second exception is AppKit's drag-destination callbacks (#103,
-  #104). AppKit calls `draggingEntered` and `performDragOperation` on the main thread and waits
-  for their answer, so what they read from the drag pasteboard cannot move off it.
-  `performDragOperation` reads the dropped file URLs, which it must hand on before it returns.
-  `draggingEntered` reads nothing for the drop zone, and nothing for the menu bar icon when the
-  off-main poll of the drag pasteboard already decided whether the drag is eligible. Only when
-  no poll saw the drag start (both drop zone triggers off, or the drag reached the icon before
-  the poll's next tick) does it read the dragged file URLs, once per entry into the icon, for the
-  icon's highlight. Its answer is decided without a read: the windows take drags only of file
-  URLs.
+- Amendment (2026-12-05): a second exception is reading **file URLs**, and only file URLs, in
+  AppKit callbacks that get a pasteboard on the main thread and that must read it before they
+  return. The read is `FileURLPasteboard.fileURLs(on:)`; it reads no image data. The engine work
+  and the file writes still run off the main thread. Two kinds of callback do this:
+  - The Shrink with Scrunch Service handler (#107). The Service's pasteboard is valid only during
+    the callback, and the read is what gives the sandboxed app access to the files.
+  - AppKit's drag-destination callbacks (#103, #104). AppKit calls `draggingEntered` and
+    `performDragOperation` on the main thread and waits for their answer.
+    `performDragOperation` reads the dropped file URLs, which it must hand on before it returns.
+    `draggingEntered` reads nothing for the drop zone, and nothing for the menu bar icon when the
+    off-main poll of the drag pasteboard already decided whether the drag is eligible. Only when
+    no poll saw the drag start (both drop zone triggers off, or the drag reached the icon before
+    the poll's next tick) does it read the dragged file URLs, once per entry into the icon, for
+    the icon's highlight. Its answer is decided without a read: the windows take drags only of
+    file URLs.
 - **Each feature brief states its own budget.** A brief without a budget is not ready for an agent.
 - **The benchmark reports speed.** The #11 benchmark reports time, together with size and SSIMULACRA2 score.
 - Amendment (2026-12-05): the maintainer decided (#172): "We don't need a 1 second limit. Take as
@@ -83,6 +89,10 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
 
 - Every behavior has a sensible default and is a setting.
 - Settings show a few presets first. Everything else is in the Advanced pane.
+- Amendment (2026-12-05): the exceptions are the switches in Settings > General, which say
+  when and where Scrunch works: Launch at login, Automatic mode, the Optimize Clipboard hotkey,
+  Shrink copied image files, Shrink with Scrunch in Finder (#107), Show result capsule, Show in
+  menu bar and Show in Dock. Every other behavior is in the Advanced pane.
 - Agents never hard-code a policy that a user could want to change. Examples are quality targets, formats, per-app rules, history limits and time budgets. Put the value behind a setting with a default.
 
 ### Privacy

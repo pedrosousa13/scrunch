@@ -134,6 +134,20 @@ import Testing
         }
     }
 
+    @Test func shrinkWithScrunchServiceIsOnByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).shrinkWithScrunchService)
+        }
+    }
+
+    @Test func turningShrinkWithScrunchServiceOffIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).shrinkWithScrunchService = false
+
+            #expect(!Settings(defaults: defaults).shrinkWithScrunchService)
+        }
+    }
+
     @Test func keepingFileDatesAndTagsIsOnByDefault() {
         withPrivateDefaults { defaults in
             #expect(Settings(defaults: defaults).keepFileDatesAndTags)

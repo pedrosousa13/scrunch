@@ -50,10 +50,17 @@ _Avoid_: Wide-range image
 ### Files
 
 **User file**:
-A file of the user's that Scrunch writes a shrunk image over, in place: from a drop or a watched
-folder, with "Save shrunk files" in place. A file copied to the clipboard is not a user file:
-Scrunch never writes over it.
+A file of the user's that Scrunch writes a shrunk image over, in place: from a drop, Shrink with
+Scrunch (the Finder Service) or a watched folder, with "Save shrunk files" in place. A file copied
+to the clipboard is not a user file: Scrunch never writes over it.
 _Avoid_: Source file, input file
+
+**Shrink with Scrunch**:
+The Finder Service that shrinks the selected PNG and JPEG files, as a drop on the menu bar icon
+does, in place or into the output folder, from Finder's right-click menu, the Services menu or
+⌘⇧J. Settings > General can turn it off; macOS still lists it then, and it shrinks nothing.
+"Shrink with Scrunch Debug" in the Debug build.
+_Avoid_: Quick Action, Finder extension
 
 **Backup**:
 The original bytes of a **User file**, saved in the app's container before Scrunch writes over the
