@@ -48,7 +48,7 @@ import Testing
     private static func shrink(_ input: Data) throws -> Data {
         let result = try optimize(input: input, options: OptimizeOptions(quality: .balanced, timeBudgetMs: nil))
         #expect(result.report.changed)
-        #expect(result.report.unchangedReason == .hdr)
+        #expect(result.report.unchangedReason == .hdrShrunk)
         #expect(result.bytes.count < input.count)
         return result.bytes
     }
@@ -76,5 +76,22 @@ import Testing
         #expect(after.width == before.width && after.height == before.height)
         #expect(after.metadata == before.metadata)
         #expect(Self.makerNoteHeadroom(output) == Self.makerNoteHeadroom(input))
+    }
+
+    /// Ultra HDR, which ImageIO reads but cannot write: the shrunk file's gain map reads as the
+    /// same type, with the same size and headroom, as the original's.
+    @Test func anUltraHDRGainMapKeepsItsTypeSizeAndHeadroom() throws {
+        let input = Fixture.ultraHDRJPEG
+        let types = [kCGImageAuxiliaryDataTypeISOGainMap, kCGImageAuxiliaryDataTypeHDRGainMap]
+        let type = try #require(types.first { Self.gainMap(input, $0) != nil }, "ImageIO reads no gain map from the input")
+        let before = try #require(Self.gainMap(input, type))
+        #expect(before.metadata["AlternateHeadroom"] == "2.000000")
+
+        let output = try Self.shrink(input)
+
+        let after = try #require(Self.gainMap(output, type))
+        #expect(types.filter { Self.gainMap(output, $0) != nil } == types.filter { Self.gainMap(input, $0) != nil })
+        #expect(after.width == before.width && after.height == before.height)
+        #expect(after.metadata == before.metadata)
     }
 }
