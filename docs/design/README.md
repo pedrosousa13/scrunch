@@ -401,8 +401,8 @@ General say when and where Scrunch works; every other behavior is a setting in A
 - **Apps.** Per-app rules: Optimize, Skip, or another preset. Add and remove buttons. Note: "Password managers and content marked private are always skipped."
 - **Advanced.** Visual target (80), Maximum size (No limit), Remove location (on), Keep other
   metadata (off), Shrink HDR images (on), Pure-Rust PNG compression (off), Own PNG quantizer
-  (off), Keep file dates and tags (on), Keep history, Maximum stored, Check for updates (off).
-  Technical names, such as SSIMULACRA2, appear only here.
+  (off), Pure-Rust WebP encoder (off), Keep file dates and tags (on), Keep history, Maximum
+  stored, Check for updates (off). Technical names, such as SSIMULACRA2, appear only here.
   - Shrink HDR images, in its own HDR section after Metadata: it is not about metadata. An HDR
     image gets smaller and stays HDR (#171). Off, it behaves as before
     #171: its metadata is blanked in place, at the same size, and a copied or dropped HDR file is
@@ -415,7 +415,10 @@ General say when and where Scrunch works; every other behavior is a setting in A
     palettes come from Scrunch's own quantizer instead of libimagequant (#184). Off by default; a
     later change turns it on and removes libimagequant
     ([benchmark](../benchmarks/2026-12-05-own-quantizer.md)).
-  - Keep file dates and tags, in its own Files section after PNG: a **User file** Scrunch writes
+  - Pure-Rust WebP encoder (#185), in its own WebP section after PNG: photos converted to WebP
+    are encoded by zenwebp, a pure-Rust encoder, instead of libwebp. Graphics stay lossless WebP
+    from libwebp either way. Off by default until a later issue turns it on.
+  - Keep file dates and tags, in its own Files section after WebP: a **User file** Scrunch writes
     keeps its Finder **Tags**, its created and modified dates and its Date Added (#110). These
     are file system attributes, not **Metadata**: the **Metadata policy** does not decide them.
     Off, the file gets the write's time as its modification date. Restore puts the original's

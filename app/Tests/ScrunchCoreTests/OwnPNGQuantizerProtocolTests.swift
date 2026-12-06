@@ -35,7 +35,7 @@ import Testing
 
         _ = try await engine.convert(
             Fixture.photoJPEG, to: .png, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), pureRustPNG: false,
-            ownPNGQuantizer: ownPNGQuantizer
+            ownPNGQuantizer: ownPNGQuantizer, pureRustWebP: false
         )
 
         #expect(helper.seen == [ownPNGQuantizer])
@@ -45,7 +45,7 @@ import Testing
     @Test func theHelperConvertsToPNGWithTheOwnQuantizer() async throws {
         let png = try await InProcessHelper(DecoderService()).engine().convert(
             Fixture.photoJPEG, to: .png, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), pureRustPNG: false,
-            ownPNGQuantizer: true
+            ownPNGQuantizer: true, pureRustWebP: false
         )
 
         #expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47]))
@@ -77,7 +77,8 @@ private final class RecordsOwnPNGQuantizer: NSObject, DecoderXPC, @unchecked Sen
     }
     func convert(
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, reply: @escaping @Sendable (Data?, String?) -> Void
+        ownPNGQuantizer: Bool, pureRustWebP: Bool,
+        reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         record(ownPNGQuantizer)
         reply(Data([0x89, 0x50, 0x4E, 0x47]), nil)

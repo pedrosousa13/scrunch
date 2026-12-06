@@ -15,7 +15,8 @@ struct LocalEngine: Engine {
         do {
             let options = OptimizeOptions(
                 quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata), shrinkHdr: shrinkHDR,
-                pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer
+                pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer,
+                pureRustWebp: false
             )
             let result = try ScrunchEngine.optimize(input: image, options: options)
             guard result.report.changed else {
@@ -41,13 +42,13 @@ struct LocalEngine: Engine {
 
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool
     ) async throws(EngineFailure) -> Data {
         let target: ImageFormat = format == .png ? .png : .jpeg
         do {
             let options = OptimizeOptions(
                 quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata), pureRustPng: pureRustPNG,
-                ownPngQuantizer: ownPNGQuantizer
+                ownPngQuantizer: ownPNGQuantizer, pureRustWebp: pureRustWebP
             )
             return try ScrunchEngine.convert(input: image, format: target, options: options)
         } catch {

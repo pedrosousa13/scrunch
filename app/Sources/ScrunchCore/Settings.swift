@@ -14,6 +14,7 @@ public struct Settings: @unchecked Sendable {
     private static let pureRustPNGCompressionKey = "pureRustPNGCompression"
     private static let ownPNGQuantizerKey = "ownPNGQuantizer"
     private static let keepFileDatesAndTagsKey = "keepFileDatesAndTags"
+    private static let pureRustWebPKey = "pureRustWebP"
     private static let hotkeyKey = "hotkey"
     private static let showInMenuBarKey = "showInMenuBar"
     private static let showInDockKey = "showInDock"
@@ -153,6 +154,13 @@ public struct Settings: @unchecked Sendable {
     public var keepFileDatesAndTags: Bool {
         get { defaults.object(forKey: Self.keepFileDatesAndTagsKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.keepFileDatesAndTagsKey) }
+    }
+    /// Settings > Advanced: encode lossy WebP with zenwebp, a pure-Rust encoder, instead of
+    /// libwebp (#185). Lossless WebP stays with libwebp either way. Off unless the user turned
+    /// it on.
+    public var pureRustWebP: Bool {
+        get { defaults.object(forKey: Self.pureRustWebPKey) as? Bool ?? false }
+        nonmutating set { defaults.set(newValue, forKey: Self.pureRustWebPKey) }
     }
 
     /// The two metadata settings, as every engine request takes them.

@@ -17,9 +17,13 @@ extension Engine {
 
     /// `convert` with "Own PNG quantizer" off.
     func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
+        pureRustWebP: Bool
     ) async throws(EngineFailure) -> Data {
-        try await convert(image, to: format, quality: quality, metadata: metadata, pureRustPNG: pureRustPNG, ownPNGQuantizer: false)
+        try await convert(
+            image, to: format, quality: quality, metadata: metadata, pureRustPNG: pureRustPNG, ownPNGQuantizer: false,
+            pureRustWebP: pureRustWebP
+        )
     }
 }
 

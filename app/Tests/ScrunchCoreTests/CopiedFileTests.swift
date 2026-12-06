@@ -674,7 +674,7 @@ struct HDRFileEngine: Engine {
 
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool
     ) async throws(EngineFailure) -> Data {
         fatalError("not used")
     }

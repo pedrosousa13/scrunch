@@ -431,6 +431,7 @@ fn jpeg_tables() {
             shrink_hdr: true,
             pure_rust_png: false,
             own_png_quantizer: false,
+            pure_rust_webp: false,
         };
         // At Lossless, convert writes one JPEG at the top of its range (95).
         let current = median_time(3, || {

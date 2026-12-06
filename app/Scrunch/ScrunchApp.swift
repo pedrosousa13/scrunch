@@ -277,6 +277,10 @@ final class AppModel {
     var keepFileDatesAndTags: Bool {
         didSet { settings.keepFileDatesAndTags = keepFileDatesAndTags }
     }
+    /// Settings > Advanced: encode lossy WebP with zenwebp (#185). Applies from the next copy.
+    var pureRustWebP: Bool {
+        didSet { settings.pureRustWebP = pureRustWebP }
+    }
     /// Whether Restore Original can put the last original back: only until the next copy.
     /// Checked after each run and when the menu opens.
     private(set) var canRestore = false
@@ -409,6 +413,7 @@ final class AppModel {
         pureRustPNGCompression = settings.pureRustPNGCompression
         ownPNGQuantizer = settings.ownPNGQuantizer
         keepFileDatesAndTags = settings.keepFileDatesAndTags
+        pureRustWebP = settings.pureRustWebP
         historyRetention = settings.historyRetention
         historyMaximumSize = settings.historyMaximumSize
         history = HistoryStore(
@@ -635,7 +640,9 @@ final class AppModel {
         _ history: HistoryStore, _ copies: ShrunkCopyStore
     ) -> ClipboardOptimizer {
         // At paste time the frontmost app is the paste target; macOS does not say which app asked.
-        let context = PasteContext { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
+        let context = PasteContext(pureRustWebP: settings.pureRustWebP) {
+            NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        }
         return ClipboardOptimizer(
             pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil, original: original,
             metadata: settings.metadata, history: history, copies: settings.shrinkCopiedFiles ? copies : nil,

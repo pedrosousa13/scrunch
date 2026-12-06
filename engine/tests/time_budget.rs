@@ -70,6 +70,7 @@ fn timing_every_preset_returns_within_the_budget_on_the_fixture_set() {
                     shrink_hdr: true,
                     pure_rust_png: false,
                     own_png_quantizer: false,
+                    pure_rust_webp: false,
                 },
             )
             .unwrap();
@@ -119,8 +120,15 @@ fn timing_webp_and_avif_conversions_return_within_the_budget_up_to_6k() {
         ("6K screenshot", screenshot_6k()),
     ];
     let mut slow = Vec::new();
+    // WebP twice: with the "Pure-Rust WebP encoder" setting off and on (#185). Paste-time
+    // conversions keep their 1 s budget with zenwebp too.
+    let encoders = [
+        (ImageFormat::WebP, false),
+        (ImageFormat::WebP, true),
+        (ImageFormat::Avif, false),
+    ];
     for (name, input) in &inputs {
-        for format in [ImageFormat::WebP, ImageFormat::Avif] {
+        for (format, pure_rust_webp) in encoders {
             for quality in [Quality::Lossless, Quality::Balanced, Quality::Smallest] {
                 let start = Instant::now();
                 let output = convert(
@@ -133,13 +141,17 @@ fn timing_webp_and_avif_conversions_return_within_the_budget_up_to_6k() {
                         shrink_hdr: true,
                         pure_rust_png: false,
                         own_png_quantizer: false,
+                        pure_rust_webp,
                     },
                 )
                 .unwrap();
                 let elapsed = start.elapsed();
 
                 if elapsed > BUDGET + OVERRUN {
-                    slow.push(format!("{name} {format:?} {quality:?}: {elapsed:?}"));
+                    let encoder = if pure_rust_webp { " (zenwebp)" } else { "" };
+                    slow.push(format!(
+                        "{name} {format:?}{encoder} {quality:?}: {elapsed:?}"
+                    ));
                 }
                 decode_rgb(&output);
             }
@@ -165,6 +177,7 @@ fn with_no_time_left_the_input_comes_back_out_of_time() {
             shrink_hdr: true,
             pure_rust_png: false,
             own_png_quantizer: false,
+            pure_rust_webp: false,
         },
     )
     .unwrap();

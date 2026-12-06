@@ -9,6 +9,8 @@ public struct PasteContext: Sendable {
 
     public var formats: PasteTargetFormats
     public var waitBudget: Duration
+    /// "Pure-Rust WebP encoder" (#185), for every conversion of the copy.
+    public let pureRustWebP: Bool
     /// Bundle ID of the frontmost app. macOS does not tell a data provider which app asked for
     /// the data, so the frontmost app at paste time is taken as the paste target.
     public let frontmostApp: @Sendable () -> String?
@@ -16,10 +18,12 @@ public struct PasteContext: Sendable {
     public init(
         formats: PasteTargetFormats = .standard,
         waitBudget: Duration = defaultWaitBudget,
+        pureRustWebP: Bool,
         frontmostApp: @escaping @Sendable () -> String?
     ) {
         self.formats = formats
         self.waitBudget = waitBudget
+        self.pureRustWebP = pureRustWebP
         self.frontmostApp = frontmostApp
     }
 }
@@ -62,9 +66,10 @@ final class ConversionJob: @unchecked Sendable {
 
 /// The conversions of one copy, shared by the promised formats of each write of its run (the
 /// fast tier, then the final result), so the helper makes each one once per copy (#5). Every
-/// conversion here has the same inputs apart from its request: the original copy and the
-/// metadata policy are fixed, and the request holds the format and the preset. Bytes made from
-/// anything else, such as a write's optimized bytes, stay with that write.
+/// conversion here has the same inputs apart from its request: the original copy, the
+/// metadata policy and the encoder setting are fixed, and the request holds the format and the
+/// preset. Bytes made from anything else, such as a write's optimized bytes, stay with that
+/// write.
 ///
 /// A conversion runs while at least one write's promised formats hold it. When the last one
 /// lets go (the clipboard moved on, or the write never happened), it is cancelled and forgotten.
@@ -76,15 +81,21 @@ final class CopyConversions: @unchecked Sendable {
     let pureRustPNG: Bool
     /// "Own PNG quantizer" (#184), for every conversion to PNG.
     let ownPNGQuantizer: Bool
+    /// "Pure-Rust WebP encoder" (#185), for every conversion to WebP.
+    let pureRustWebP: Bool
     private let engine: any Engine
     private let lock = NSLock()
     private var held: [ConversionRequest: (job: ConversionJob, holders: Int)] = [:]
 
-    init(original: Data, metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, engine: any Engine) {
+    init(
+        original: Data, metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool,
+        engine: any Engine
+    ) {
         self.original = original
         self.metadata = metadata
         self.pureRustPNG = pureRustPNG
         self.ownPNGQuantizer = ownPNGQuantizer
+        self.pureRustWebP = pureRustWebP
         self.engine = engine
     }
 
@@ -98,13 +109,13 @@ final class CopyConversions: @unchecked Sendable {
             }
             let job = ConversionJob()
             let (engine, original, metadata) = (engine, original, metadata)
-            let (pureRustPNG, ownPNGQuantizer) = (pureRustPNG, ownPNGQuantizer)
+            let (pureRustPNG, ownPNGQuantizer, pureRustWebP) = (pureRustPNG, ownPNGQuantizer, pureRustWebP)
             // Detached, so it never runs on the main actor that a paste may be blocking.
             job.task = Task.detached(priority: .userInitiated) {
                 job.finish(
                     try? await engine.convert(
-                        original, to: request.type, quality: request.quality, metadata: metadata, pureRustPNG: pureRustPNG,
-                        ownPNGQuantizer: ownPNGQuantizer
+                        original, to: request.type, quality: request.quality, metadata: metadata,
+                        pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer, pureRustWebP: pureRustWebP
                     )
                 )
             }
@@ -193,7 +204,7 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
         self.init(
             conversions: CopyConversions(
                 original: original, metadata: metadata, pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer,
-                engine: engine
+                pureRustWebP: context.pureRustWebP, engine: engine
             ),
             copied: copied, optimized: optimized, opaque: opaque, quality: quality, context: context
         )

@@ -131,6 +131,12 @@ pub struct OptimizeOptions {
     /// (docs/benchmarks/2026-12-05-own-quantizer.md). The Advanced setting "Own PNG quantizer".
     /// No default in the bindings, so every Swift caller passes the setting.
     pub own_png_quantizer: bool,
+    /// Encodes lossy WebP with zenwebp, a pure-Rust encoder, instead of libwebp (#185): the
+    /// "Pure-Rust WebP encoder" Advanced setting, off by default. Lossless WebP stays with
+    /// libwebp either way: zenwebp missed the time bar there. Only [`convert()`] reads it, so
+    /// the Swift conversion path passes the setting and `optimize` callers pass false. It has
+    /// no UniFFI default, so every Swift caller names it.
+    pub pure_rust_webp: bool,
 }
 
 impl Default for OptimizeOptions {
@@ -142,6 +148,7 @@ impl Default for OptimizeOptions {
             shrink_hdr: true,
             pure_rust_png: false,
             own_png_quantizer: false,
+            pure_rust_webp: false,
         }
     }
 }
