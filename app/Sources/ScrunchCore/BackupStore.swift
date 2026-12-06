@@ -141,7 +141,7 @@ public final class BackupStore: Sendable {
     /// inode). A file replaced by a new one, as an atomic write does, is a different file: its
     /// bookmark goes stale, and Restore treats it as gone (`RestoreResult.fileGone`). With
     /// `keepFileAttributes` ("Keep file dates and tags", #110), the file keeps its Finder **Tags**
-    /// and dates.
+    /// and dates. The written file gets Scrunch's mark (`ShrunkMark`, #115).
     ///
     /// Throws `Failure` when the backup cannot be saved, and `write` does not run. When `write`
     /// throws, puts the original back in the file in place, deletes the backup, and rethrows; when
@@ -165,6 +165,8 @@ public final class BackupStore: Sendable {
             }
             // Before the fingerprint, so Restore finds the file as Scrunch left it.
             attributes?.apply(to: file)
+            // After the dates, since the mark records the modification date (#115).
+            ShrunkMark.mark(file)
             if let fingerprint = Self.fingerprint(of: file) { try? fingerprint.write(to: fingerprintFile(id)) }
         }
         return id
@@ -174,6 +176,7 @@ public final class BackupStore: Sendable {
     /// a bookmark to it and no original, since the original file was not touched; and
     /// `folderBookmark`, the output folder's bookmark, since deleting a file in the sandbox needs
     /// access to its folder. Restore of this backup deletes the copy. Call with access to `copy`.
+    /// The copy gets Scrunch's mark (`ShrunkMark`, #115).
     /// The returned backup is pending until History claims it.
     @discardableResult
     public func recordCopy(_ copy: URL, in folderBookmark: Data) throws -> ID {
@@ -184,6 +187,7 @@ public final class BackupStore: Sendable {
                 at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
             )
             guard mkdir(folder(id).path(percentEncoded: false), 0o700) == 0 else { throw Failure.couldNotWrite }
+            ShrunkMark.mark(copy)
             try access.bookmark(for: copy).write(to: bookmarkFile(id), options: .withoutOverwriting)
             try folderBookmark.write(to: folderBookmarkFile(id), options: .withoutOverwriting)
             if let fingerprint = Self.fingerprint(of: copy) { try fingerprint.write(to: fingerprintFile(id)) }
@@ -259,6 +263,8 @@ public final class BackupStore: Sendable {
             do {
                 try access.write(original, into: file)
                 attributes?.apply(to: file)
+                // A restored original is not a file Scrunch shrank (#115).
+                ShrunkMark.unmark(file)
                 return .restored
             } catch {
                 return .writeFailed(original: original)

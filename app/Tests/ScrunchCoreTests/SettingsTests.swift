@@ -162,6 +162,20 @@ import Testing
         }
     }
 
+    @Test func skippingFilesScrunchAlreadyShrankIsOnByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).skipShrunkFiles)
+        }
+    }
+
+    @Test func turningSkippingFilesScrunchAlreadyShrankOffIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).skipShrunkFiles = false
+
+            #expect(!Settings(defaults: defaults).skipShrunkFiles)
+        }
+    }
+
     @Test func shakingToShowTheDropZoneIsOnByDefault() {
         withPrivateDefaults { defaults in
             #expect(Settings(defaults: defaults).shakeToShowDropZone)

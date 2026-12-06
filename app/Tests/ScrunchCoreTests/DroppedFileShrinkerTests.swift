@@ -983,6 +983,124 @@ import Testing
             #expect(result.userFileRuns.isEmpty)
         }
     }
+
+    // MARK: - Files Scrunch already shrank (#115)
+
+    private func drop(
+        _ urls: [URL], on shrinker: DroppedFileShrinker, skipShrunkFiles: Bool,
+        to destination: ShrunkFileDestination = .inPlace
+    ) async -> DroppedFileShrinker.Result {
+        let options = DroppedFileShrinker.Options(
+            quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false,
+            keepFileAttributes: true, destination: destination, skipShrunkFiles: skipShrunkFiles
+        )
+        return await shrinker.enqueue(urls, options: options).value
+    }
+
+    /// Whether `file` has Scrunch's extended attribute at all, matching or not.
+    private func hasMark(_ file: URL) -> Bool {
+        getxattr(file.path(percentEncoded: false), ShrunkMark.name, nil, 0, 0, 0) >= 0
+    }
+
+    @Test func theSameFileDroppedTwiceShrinksOnce() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let shrinker = setup.shrinker()
+            let first = await drop([file], on: shrinker, skipShrunkFiles: true)
+            guard case .replaced = first.outcome else {
+                Issue.record("expected replaced, got \(first.outcome)")
+                return
+            }
+            let shrunk = try Data(contentsOf: file)
+            #expect(ShrunkMark.isMarked(file))
+
+            let second = await drop([file], on: shrinker, skipShrunkFiles: true)
+
+            #expect(second.outcome == .skipped(.alreadyShrunk))
+            #expect(second.userFileRuns.isEmpty)
+            #expect(try Data(contentsOf: file) == shrunk)
+        }
+    }
+
+    /// A file edited in another app since Scrunch wrote it no longer matches its mark.
+    @Test func aFileEditedSinceItShrankShrinksAgain() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let shrinker = setup.shrinker()
+            _ = await drop([file], on: shrinker, skipShrunkFiles: true)
+            #expect(ShrunkMark.isMarked(file))
+
+            // As an editor that saves in place: the mark stays, but the file changed.
+            try DroppedFileShrinker.writeInPlace(Fixture.compressible, into: file)
+            #expect(hasMark(file))
+
+            let second = await drop([file], on: shrinker, skipShrunkFiles: true)
+
+            guard case .replaced = second.outcome else {
+                Issue.record("expected replaced, got \(second.outcome)")
+                return
+            }
+        }
+    }
+
+    /// With "Skip files Scrunch already shrank" off, a marked file goes through the search again.
+    @Test func withTheSettingOffAMarkedFileShrinksAgain() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let shrinker = setup.shrinker()
+            _ = await drop([file], on: shrinker, skipShrunkFiles: true)
+            #expect(ShrunkMark.isMarked(file))
+
+            let second = await drop([file], on: shrinker, skipShrunkFiles: false)
+
+            switch second.outcome {
+            case .replaced, .unchanged: break
+            default: Issue.record("expected the search to run, got \(second.outcome)")
+            }
+        }
+    }
+
+    /// Undo puts the original back with no mark, so the next drop shrinks it.
+    @Test func undoRemovesTheMark() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let shrinker = setup.shrinker()
+            let result = await drop([file], on: shrinker, skipShrunkFiles: true)
+            #expect(ShrunkMark.isMarked(file))
+            await setup.history.finishWrites()
+
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+
+            #expect(undo == .restoredInFile)
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+            #expect(!hasMark(file))
+            guard case .replaced = await drop([file], on: shrinker, skipShrunkFiles: true).outcome else {
+                Issue.record("expected the restored original to shrink again")
+                return
+            }
+        }
+    }
+
+    /// A new file in the output folder (#109) gets the mark; its original, not written, gets none.
+    @Test func aNewFileInTheFolderIsMarkedAndItsOriginalIsNot() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let (output, destination) = try outputFolder("Out", in: folder)
+            let shrinker = setup.shrinker()
+
+            _ = await drop([file], on: shrinker, skipShrunkFiles: true, to: destination)
+
+            let copy = output.appending(path: "Photo.png")
+            #expect(ShrunkMark.isMarked(copy))
+            #expect(!hasMark(file))
+            #expect(await drop([copy], on: shrinker, skipShrunkFiles: true).outcome == .skipped(.alreadyShrunk))
+        }
+    }
 }
 
 /// Returns once `semaphore` is signalled, without blocking a thread of the cooperative pool.

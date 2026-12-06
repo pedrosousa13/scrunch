@@ -14,6 +14,7 @@ public struct Settings: @unchecked Sendable {
     private static let pureRustPNGCompressionKey = "pureRustPNGCompression"
     private static let ownPNGQuantizerKey = "ownPNGQuantizer"
     private static let keepFileDatesAndTagsKey = "keepFileDatesAndTags"
+    private static let skipShrunkFilesKey = "skipShrunkFiles"
     private static let pureRustWebPKey = "pureRustWebP"
     private static let pureRustJPEGKey = "pureRustJPEG"
     private static let hotkeyKey = "hotkey"
@@ -155,6 +156,13 @@ public struct Settings: @unchecked Sendable {
     public var keepFileDatesAndTags: Bool {
         get { defaults.object(forKey: Self.keepFileDatesAndTagsKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.keepFileDatesAndTagsKey) }
+    }
+    /// Settings > Advanced: "Skip files Scrunch already shrank" (#115). A dropped or copied file
+    /// with Scrunch's mark that still matches (`ShrunkMark`) is skipped. Off, it shrinks again.
+    /// On unless the user turned it off.
+    public var skipShrunkFiles: Bool {
+        get { defaults.object(forKey: Self.skipShrunkFilesKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.skipShrunkFilesKey) }
     }
     /// Settings > Advanced: encode lossy WebP with zenwebp, a pure-Rust encoder, instead of
     /// libwebp (#185). Lossless WebP stays with libwebp either way. Off unless the user turned

@@ -37,10 +37,13 @@ public final class DroppedFileShrinker: Sendable {
         public var keepFileAttributes: Bool
         /// Save shrunk files (#109): where each shrunk file goes.
         public var destination: ShrunkFileDestination
+        /// "Skip files Scrunch already shrank" (#115): a file with Scrunch's mark that still
+        /// matches (`ShrunkMark`) is skipped. Off, it shrinks again.
+        public var skipShrunkFiles: Bool
 
         public init(
             quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
-            pureRustJPEG: Bool, keepFileAttributes: Bool, destination: ShrunkFileDestination
+            pureRustJPEG: Bool, keepFileAttributes: Bool, destination: ShrunkFileDestination, skipShrunkFiles: Bool = true
         ) {
             self.quality = quality
             self.metadata = metadata
@@ -50,6 +53,7 @@ public final class DroppedFileShrinker: Sendable {
             self.pureRustJPEG = pureRustJPEG
             self.keepFileAttributes = keepFileAttributes
             self.destination = destination
+            self.skipShrunkFiles = skipShrunkFiles
         }
     }
 
@@ -179,7 +183,8 @@ public final class DroppedFileShrinker: Sendable {
     /// Adds files the user sent, by a drop on the menu bar icon or the drop zone (#103, #104) or
     /// Shrink with Scrunch (#107), at the settings all of them use: Settings' preset, metadata
     /// policy, "Shrink HDR images", "Pure-Rust PNG compression", "Own PNG quantizer", "Pure-Rust
-    /// JPEG encoder", "Keep file dates and tags" and Save shrunk files, read now. The one place
+    /// JPEG encoder", "Keep file dates and tags", Save shrunk files and "Skip files Scrunch already
+    /// shrank", read now. The one place
     /// that makes `Options` from Settings, so every source stays the same.
     @discardableResult
     public func enqueue(_ urls: [URL], settings: Settings) -> Task<Result, Never> {
@@ -187,7 +192,7 @@ public final class DroppedFileShrinker: Sendable {
             quality: settings.quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
             pureRustPNG: settings.pureRustPNGCompression, ownPNGQuantizer: settings.ownPNGQuantizer,
             pureRustJPEG: settings.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags,
-            destination: settings.destination
+            destination: settings.destination, skipShrunkFiles: settings.skipShrunkFiles
         ))
     }
 
@@ -219,7 +224,7 @@ public final class DroppedFileShrinker: Sendable {
         let runID = HistoryStore.RunID()
         defer { history?.endRunLater(runID) }
         var runs: [HistoryStore.UserFileRun] = []
-        let outcome = await CopiedFile.shrinkEach(urls) { index, data, type in
+        let outcome = await CopiedFile.shrinkEach(urls, skipShrunkFiles: options.skipShrunkFiles) { index, data, type in
             let (outcome, run) = await shrink(
                 urls[index], data, type, options: options, into: folder, run: runID
             )

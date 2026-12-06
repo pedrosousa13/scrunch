@@ -109,6 +109,21 @@ import Testing
         #expect(ClipboardPolicy.decideFile(contentType: type) == expected)
     }
 
+    /// A PNG or JPEG with Scrunch's mark that still matches is skipped while "Skip files Scrunch
+    /// already shrank" is on, and shrunk again when it is off (#115).
+    @Test(arguments: ["public.png", "public.jpeg"])
+    func aMarkedImageFileIsSkippedOnlyWithTheSettingOn(_ type: String) {
+        #expect(ClipboardPolicy.decideFile(contentType: type, isMarked: true, skipsShrunkFiles: true) == .skip(.alreadyShrunk))
+        #expect(ClipboardPolicy.decideFile(contentType: type, isMarked: true, skipsShrunkFiles: false) == .optimize)
+        #expect(ClipboardPolicy.decideFile(contentType: type, isMarked: false, skipsShrunkFiles: true) == .optimize)
+    }
+
+    /// The mark decides only for a PNG or a JPEG: any other file keeps its own reason.
+    @Test func aMarkedFileThatIsNotAnImageKeepsItsReason() {
+        let decision = ClipboardPolicy.decideFile(contentType: "com.adobe.pdf", isMarked: true, skipsShrunkFiles: true)
+        #expect(decision == .skip(.notImageFile))
+    }
+
     /// What the hotkey decides on its own, without automatic mode's other skips.
     @Test func theHotkeyDecidesOnlyForCopiedFiles() {
         #expect(ClipboardPolicy.decideFiles(items: [[Self.file, Self.icon]]) == .optimizeFile)
