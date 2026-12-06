@@ -329,6 +329,38 @@ import Testing
         }
     }
 
+    /// The clipboard is unchanged by the setting: with Balanced set to WebP, a copied image and a
+    /// copied file both stay PNG.
+    @Test func theClipboardKeepsItsFormat() async throws {
+        try await withSettings { settings in
+            settings.quality = .balanced
+            settings.setOutputFormat(.webp, for: .balanced)
+            try await withTemporaryFolder { folder in
+                let image = FakePasteboard(png: Fixture.compressible)
+                _ = await ClipboardOptimizer(
+                    pasteboard: image, engine: LocalEngine(), clock: TestClock(), metadata: MetadataPolicy()
+                ).runAutomatic(sourceApp: nil, rules: ClipboardRules(), quality: settings.quality)
+
+                let shrunk = try #require(await image.png)
+                #expect(shrunk.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+
+                let file = folder.appending(path: "Photo.png")
+                try Fixture.compressible.write(to: file)
+                let files = FakePasteboard(files: [file])
+                _ = await ClipboardOptimizer(
+                    pasteboard: files, engine: LocalEngine(), clock: TestClock(), metadata: MetadataPolicy(),
+                    copies: ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+                ).runAutomatic(sourceApp: "com.apple.finder", rules: ClipboardRules(), quality: settings.quality)
+
+                let copy = try #require(await files.writtenFile)
+                #expect(copy.lastPathComponent == "Photo.png")
+                #expect(await files.imageType == .png)
+                #expect(try Data(contentsOf: copy).starts(with: [0x89, 0x50, 0x4E, 0x47]))
+                #expect(try Data(contentsOf: file) == Fixture.compressible)
+            }
+        }
+    }
+
     private func withSettings(_ body: (Settings) async throws -> Void) async throws {
         let name = "scrunch-test-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
