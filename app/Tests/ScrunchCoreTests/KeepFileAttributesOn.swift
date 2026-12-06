@@ -39,12 +39,12 @@ extension HistoryStore {
 extension DroppedFileShrinker.Options {
     /// Options with "Keep file dates and tags" on.
     init(
-        quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, pureRustPNG: Bool,
+        quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
         destination: ShrunkFileDestination
     ) {
         self.init(
             quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG,
-            keepFileAttributes: true, destination: destination
+            ownPNGQuantizer: ownPNGQuantizer, keepFileAttributes: true, destination: destination
         )
     }
 }
@@ -58,7 +58,7 @@ extension DroppedFileShrinker {
     ) -> Task<Result, Never> {
         enqueue(urls, options: Options(
             quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG,
-            keepFileAttributes: keepFileAttributes, destination: .inPlace
+            ownPNGQuantizer: false, keepFileAttributes: keepFileAttributes, destination: .inPlace
         ))
     }
 }

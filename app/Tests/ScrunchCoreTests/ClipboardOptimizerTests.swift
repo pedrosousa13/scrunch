@@ -222,7 +222,8 @@ actor QualitySpy: Engine {
     ) async throws(EngineFailure) -> OptimizeOutcome {
         qualities.append(quality)
         return try await LocalEngine().optimize(
-            image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG
+            image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG,
+            ownPNGQuantizer: ownPNGQuantizer
         )
     }
 
@@ -717,7 +718,7 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
 
         _ = await ClipboardOptimizer(
             pasteboard: pasteboard, engine: engine, pasteContext: PasteContext(pureRustWebP: false) { nil }, clock: TestClock(), metadata: MetadataPolicy(),
-            shrinkHDR: true, pureRustPNG: pureRustPNG
+            shrinkHDR: true, pureRustPNG: pureRustPNG, ownPNGQuantizer: false
         )
             .run(quality: .balanced)
         let promise = try #require(await pasteboard.promise)

@@ -144,7 +144,8 @@ import Testing
 
             _ = await setup.shrinker(engine: engine)
                 .enqueue([file], options: DroppedFileShrinker.Options(
-                    quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: pureRustPNG, destination: .inPlace
+                    quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: pureRustPNG,
+                    ownPNGQuantizer: false, destination: .inPlace
                 )).value
 
             #expect(await engine.pureRustPNG == [pureRustPNG, pureRustPNG])
@@ -527,7 +528,7 @@ import Testing
         _ urls: [URL], on shrinker: DroppedFileShrinker, to destination: ShrunkFileDestination, keepFileAttributes: Bool = true
     ) async -> DroppedFileShrinker.Result {
         let options = DroppedFileShrinker.Options(
-            quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false,
+            quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
             keepFileAttributes: keepFileAttributes, destination: destination
         )
         return await shrinker.enqueue(urls, options: options).value
@@ -721,7 +722,8 @@ import Testing
 
             let firstRun = shrinker.enqueue([first], quality: .balanced, metadata: MetadataPolicy())
             let queuedRun = shrinker.enqueue([queued], options: DroppedFileShrinker.Options(
-                quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, destination: destination
+                quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
+                destination: destination
             ))
             await engine.firstCallStarted()
             shrinker.cancel()
@@ -993,7 +995,8 @@ private final class RecordingEngine: Engine, Sendable {
         calls.withLock { $0.append(image) }
         await waitIfHeld()
         return try await engine.optimize(
-            image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG
+            image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG,
+            ownPNGQuantizer: ownPNGQuantizer
         )
     }
 

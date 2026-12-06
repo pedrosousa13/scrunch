@@ -119,7 +119,7 @@ import Testing
             service.optimize(
                 image, id: id, quality: QualityPreset.lossless.rawValue, budgetMilliseconds: 1000,
                 removeLocation: true, keepOtherMetadata: false, shrinkHDR: true, pureRustPNG: false,
-                    ownPNGQuantizer: false
+                ownPNGQuantizer: false
             ) { _, _, _, _ in }
             left.record()
         }
