@@ -62,7 +62,12 @@ struct LocalEngine: Engine {
     }
 
     func decode(_ image: Data) async throws(EngineFailure) -> ScrunchCore.DecodedImage {
-        fatalError("not used")
+        do {
+            let decoded = try ScrunchEngine.decode(input: image)
+            return ScrunchCore.DecodedImage(width: Int(decoded.width), height: Int(decoded.height), rgba: decoded.rgba)
+        } catch {
+            throw .rejected("\(error)")
+        }
     }
 
     private static func engine(_ metadata: ScrunchCore.MetadataPolicy) -> ScrunchEngine.MetadataPolicy {

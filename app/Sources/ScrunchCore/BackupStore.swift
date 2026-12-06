@@ -18,6 +18,11 @@ public protocol BackupFileAccess: Sendable {
     func withAccess<T>(to file: URL, _ body: () throws -> T) rethrows -> T
     /// Writes `data` into `file` in place, keeping the file (same inode). Called with access.
     func write(_ data: Data, into file: URL) throws
+    /// Runs `body` with access to `sibling`, a file in the folder of `file` under its name with
+    /// another extension (#159), which the sandbox allows as a related item of `file`: the
+    /// app's Info.plist declares the image types as related items (`NSIsRelatedItemType`).
+    /// Called with access to `file`.
+    func withAccess<T>(toSibling sibling: URL, of file: URL, _ body: () throws -> T) throws -> T
 }
 
 public extension BackupFileAccess {
@@ -30,6 +35,10 @@ public extension BackupFileAccess {
         defer { try? handle.close() }
         try handle.truncate(atOffset: 0)
         try handle.write(contentsOf: data)
+    }
+
+    func withAccess<T>(toSibling sibling: URL, of file: URL, _ body: () throws -> T) throws -> T {
+        try body()
     }
 }
 
@@ -61,6 +70,35 @@ public struct SecurityScopedFileAccess: BackupFileAccess {
         defer { if started { file.stopAccessingSecurityScopedResource() } }
         return try body()
     }
+
+    /// With a file presenter whose primary item is `file`, and a coordinated write of `sibling`:
+    /// how the sandbox grants a related item.
+    public func withAccess<T>(toSibling sibling: URL, of file: URL, _ body: () throws -> T) throws -> T {
+        let presenter = RelatedItemPresenter(primary: file, related: sibling)
+        NSFileCoordinator.addFilePresenter(presenter)
+        defer { NSFileCoordinator.removeFilePresenter(presenter) }
+        var coordinationError: NSError?
+        var result: Result<T, any Error>?
+        NSFileCoordinator(filePresenter: presenter).coordinate(writingItemAt: sibling, options: [], error: &coordinationError) { _ in
+            result = Result { try body() }
+        }
+        if let coordinationError { throw coordinationError }
+        guard let result else { throw CocoaError(.fileWriteNoPermission) }
+        return try result.get()
+    }
+}
+
+/// The file presenter that asks the sandbox for a related item (#159): a file beside `primary`
+/// under its name with another extension.
+private final class RelatedItemPresenter: NSObject, NSFilePresenter, @unchecked Sendable {
+    let primaryPresentedItemURL: URL?
+    let presentedItemURL: URL?
+    let presentedItemOperationQueue = OperationQueue()
+
+    init(primary: URL, related: URL) {
+        primaryPresentedItemURL = primary
+        presentedItemURL = related
+    }
 }
 
 /// The backups of user files Scrunch writes over (#105): before a drop or a watched folder (#103,
@@ -86,6 +124,9 @@ public final class BackupStore: Sendable {
         /// The file could not be read, or no bookmark could be made to it: do not write over it.
         case couldNotReadFile
         case couldNotWrite
+        /// The file in another format (#159) could not be written beside its original: its name
+        /// is taken, or the sandbox refused it. The original is as it was.
+        case convertedFileNotWritten
     }
 
     /// What `restore` did.
@@ -172,6 +213,48 @@ public final class BackupStore: Sendable {
         return id
     }
 
+    /// Backs `file` up, then writes `data`, the file in another format (#159), as a new file
+    /// `name` beside it, and removes `file`: what a drop or a watched folder calls to save a
+    /// shrunk file in place in another format. The new file is never written over an existing
+    /// one. With `keepFileAttributes` (#110), it gets the original's Finder **Tags** and dates,
+    /// Date Added included. It gets Scrunch's mark (`ShrunkMark`, #115). The backup records the
+    /// new file as Scrunch left it and the original's name, so Restore can put the original back
+    /// under its name and remove the new file.
+    ///
+    /// Throws `Failure` and leaves `file` as it was, with no new file and no backup, when any step
+    /// fails: `.convertedFileNotWritten` when the new file cannot be written or `file` removed.
+    /// The returned backup is pending until History claims it.
+    @discardableResult
+    public func backUp(_ file: URL, replacingWith data: Data, named name: String, keepFileAttributes: Bool) throws -> ID {
+        let id = try save(file)
+        let converted = file.deletingLastPathComponent().appending(path: name, directoryHint: .notDirectory)
+        do {
+            try access.withAccess(to: file) {
+                try access.withAccess(toSibling: converted, of: file) {
+                    let attributes = keepFileAttributes ? FileAttributes.capture(file) : nil
+                    // Fails when anything is at the name, a symbolic link included.
+                    try data.write(to: converted, options: .withoutOverwriting)
+                    do {
+                        attributes?.apply(to: converted)
+                        // After the dates, since the mark records the modification date (#115).
+                        ShrunkMark.mark(converted)
+                        try access.bookmark(for: converted).write(to: convertedFile(id), options: .withoutOverwriting)
+                        try Data(file.lastPathComponent.utf8).write(to: nameFile(id), options: .withoutOverwriting)
+                        if let fingerprint = Self.fingerprint(of: converted) { try fingerprint.write(to: fingerprintFile(id)) }
+                        try FileManager.default.removeItem(at: file)
+                    } catch {
+                        try? FileManager.default.removeItem(at: converted)
+                        throw error
+                    }
+                }
+            }
+        } catch {
+            delete(id)
+            throw Failure.convertedFileNotWritten
+        }
+        return id
+    }
+
     /// Records `copy`, a new file Scrunch wrote in the output folder (#109), as Scrunch left it:
     /// a bookmark to it and no original, since the original file was not touched; and
     /// `folderBookmark`, the output folder's bookmark, since deleting a file in the sandbox needs
@@ -242,6 +325,9 @@ public final class BackupStore: Sendable {
     public func restore(_ id: ID, keepFileAttributes: Bool) -> RestoreResult {
         if FileManager.default.fileExists(atPath: copyMarkerFile(id).path(percentEncoded: false)) { return deleteCopy(id) }
         guard let original = try? Data(contentsOf: originalFile(id)) else { return .backupMissing }
+        if FileManager.default.fileExists(atPath: convertedFile(id).path(percentEncoded: false)) {
+            return restoreConverted(id, original: original, keepFileAttributes: keepFileAttributes)
+        }
         guard let bookmark = try? Data(contentsOf: bookmarkFile(id)), let file = access.resolve(bookmark) else {
             return .fileGone(original: original)
         }
@@ -265,6 +351,44 @@ public final class BackupStore: Sendable {
                 attributes?.apply(to: file)
                 // A restored original is not a file Scrunch shrank (#115).
                 ShrunkMark.unmark(file)
+                return .restored
+            } catch {
+                return .writeFailed(original: original)
+            }
+        }
+    }
+
+    /// Restore of a file saved in place in another format (#159): the original goes back beside
+    /// the new file under its own name, and the new file is removed, when it is still as Scrunch
+    /// left it. A new file that is moved or gone, or out of reach, is `.fileGone`; one changed
+    /// since is the user's, `.fileChanged`, and stays. When the original's name is taken, or the
+    /// original cannot be written, `.writeFailed`; nothing is removed. With `keepFileAttributes`
+    /// (#110), the original gets the new file's Finder **Tags** and dates, and its own
+    /// modification date back.
+    private func restoreConverted(_ id: ID, original: Data, keepFileAttributes: Bool) -> RestoreResult {
+        guard let bookmark = try? Data(contentsOf: convertedFile(id)), let converted = access.resolve(bookmark),
+              let name = (try? Data(contentsOf: nameFile(id))).map({ String(decoding: $0, as: UTF8.self) }) else {
+            return .fileGone(original: original)
+        }
+        let file = converted.deletingLastPathComponent().appending(path: name, directoryHint: .notDirectory)
+        return access.withAccess(to: converted) {
+            guard FileManager.default.isWritableFile(atPath: converted.path(percentEncoded: false)) else {
+                return .fileGone(original: original)
+            }
+            guard let written = try? Data(contentsOf: fingerprintFile(id)), Self.matches(converted, fingerprint: written) else {
+                return .fileChanged(original: original)
+            }
+            var attributes: FileAttributes?
+            if keepFileAttributes {
+                attributes = FileAttributes.capture(converted)
+                if let saved = FileAttributes.capture(originalFile(id))?.modificationDate { attributes?.modificationDate = saved }
+            }
+            do {
+                try access.withAccess(toSibling: file, of: converted) {
+                    try original.write(to: file, options: .withoutOverwriting)
+                    attributes?.apply(to: file)
+                    try? FileManager.default.removeItem(at: converted)
+                }
                 return .restored
             } catch {
                 return .writeFailed(original: original)
@@ -337,6 +461,11 @@ public final class BackupStore: Sendable {
     private func folderBookmarkFile(_ id: ID) -> URL { folder(id).appending(path: "folder") }
     /// Present when the backup is of a new file in the output folder (#109), with no original.
     private func copyMarkerFile(_ id: ID) -> URL { folder(id).appending(path: "copy") }
+    /// The bookmark to the file saved in another format in place of the original (#159); present
+    /// only for such a backup.
+    private func convertedFile(_ id: ID) -> URL { folder(id).appending(path: "converted") }
+    /// The original's file name, for Restore of a file saved in another format (#159).
+    private func nameFile(_ id: ID) -> URL { folder(id).appending(path: "name") }
 
     /// The file's size, its modification date to the nanosecond, and a SHA-256 hash of its bytes;
     /// nil when it cannot be read. The hash finds an edit that keeps the size and the modification

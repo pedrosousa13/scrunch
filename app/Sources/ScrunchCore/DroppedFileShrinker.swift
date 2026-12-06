@@ -40,10 +40,16 @@ public final class DroppedFileShrinker: Sendable {
         /// "Skip files Scrunch already shrank" (#115): a file with Scrunch's mark that still
         /// matches (`ShrunkMark`) is skipped. Off, it shrinks again.
         public var skipShrunkFiles: Bool
+        /// The preset's output format (#159): a file shrunk into another format is saved under
+        /// that format's extension.
+        public var outputFormat: OutputFormat
+        /// "Pure-Rust WebP encoder" (#185), for a file saved as WebP (#159).
+        public var pureRustWebP: Bool
 
         public init(
             quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
-            pureRustJPEG: Bool, keepFileAttributes: Bool, destination: ShrunkFileDestination, skipShrunkFiles: Bool = true
+            pureRustJPEG: Bool, keepFileAttributes: Bool, destination: ShrunkFileDestination, skipShrunkFiles: Bool = true,
+            outputFormat: OutputFormat = .sameAsOriginal, pureRustWebP: Bool = false
         ) {
             self.quality = quality
             self.metadata = metadata
@@ -54,6 +60,8 @@ public final class DroppedFileShrinker: Sendable {
             self.keepFileAttributes = keepFileAttributes
             self.destination = destination
             self.skipShrunkFiles = skipShrunkFiles
+            self.outputFormat = outputFormat
+            self.pureRustWebP = pureRustWebP
         }
     }
 
@@ -183,8 +191,9 @@ public final class DroppedFileShrinker: Sendable {
     /// Adds files the user sent, by a drop on the menu bar icon or the drop zone (#103, #104) or
     /// Shrink with Scrunch (#107), at the settings all of them use: Settings' preset, metadata
     /// policy, "Shrink HDR images", "Pure-Rust PNG compression", "Own PNG quantizer", "Pure-Rust
-    /// JPEG encoder", "Keep file dates and tags", Save shrunk files and "Skip files Scrunch already
-    /// shrank", read now. The one place
+    /// JPEG encoder", "Keep file dates and tags", Save shrunk files, "Skip files Scrunch already
+    /// shrank", the preset's output format (#159) and "Pure-Rust WebP encoder", read now. The one
+    /// place
     /// that makes `Options` from Settings, so every source stays the same. `alwaysInPlace`: the
     /// files of a **Watched folder** (#108) are written in place, whatever Save shrunk files says.
     @discardableResult
@@ -193,7 +202,8 @@ public final class DroppedFileShrinker: Sendable {
             quality: settings.quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
             pureRustPNG: settings.pureRustPNGCompression, ownPNGQuantizer: settings.ownPNGQuantizer,
             pureRustJPEG: settings.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags,
-            destination: alwaysInPlace ? .inPlace : settings.destination, skipShrunkFiles: settings.skipShrunkFiles
+            destination: alwaysInPlace ? .inPlace : settings.destination, skipShrunkFiles: settings.skipShrunkFiles,
+            outputFormat: settings.outputFormat(for: settings.quality), pureRustWebP: settings.pureRustWebP
         ))
     }
 
@@ -244,17 +254,20 @@ public final class DroppedFileShrinker: Sendable {
     /// Writes `best` for `file`: over it after a backup, or, with a `folder`, as a new file there,
     /// recorded so Restore deletes it. With `keepFileAttributes` (#110), the new file gets the
     /// original's Finder **Tags**, creation date and modification date; its Date Added stays its
-    /// own, the day it came in the folder. Returns the backup.
+    /// own, the day it came in the folder. With a `name` (#159), `best` is in another format: in
+    /// place it goes beside `file` under that name, and `file` goes to the backup and is removed;
+    /// in the folder it goes under that name. Returns the backup.
     private func place(
-        _ best: Data, for file: URL, into folder: OutputTarget?, keepFileAttributes: Bool
+        _ best: Data, for file: URL, named name: String?, into folder: OutputTarget?, keepFileAttributes: Bool
     ) throws -> BackupStore.ID {
         guard let folder else {
+            if let name { return try backups.backUp(file, replacingWith: best, named: name, keepFileAttributes: keepFileAttributes) }
             return try backups.backUp(file, keepFileAttributes: keepFileAttributes) { try write(best, $0) }
         }
         var attributes = keepFileAttributes ? FileAttributes.capture(file) : nil
         attributes?.dateAdded = nil
         return try access.withAccess(to: folder.url) {
-            let copy = try Self.writeNew(best, named: file.lastPathComponent, in: folder.url)
+            let copy = try Self.writeNew(best, named: name ?? file.lastPathComponent, in: folder.url)
             // Before the record, so its fingerprint is of the file as Scrunch left it.
             attributes?.apply(to: copy)
             do {
@@ -274,6 +287,10 @@ public final class DroppedFileShrinker: Sendable {
         _ file: URL, _ input: Data, _ type: ImageType, options: Options, into folder: OutputTarget?,
         run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
+        let target = options.outputFormat.type(for: type)
+        if target != type {
+            return await convert(file, input, from: type, to: target, options: options, into: folder, run: runID)
+        }
         let (quality, metadata) = (options.quality, options.metadata)
         var best: Data?
         if ShrinkTiers.runsFast(type, metadata: metadata),
@@ -309,22 +326,71 @@ public final class DroppedFileShrinker: Sendable {
             case .changed: return (.unchanged(size: input.count, reason: .alreadyOptimal), nil)
             }
         }
+        return save(best, of: input, type, as: type, for: file, hdr: hdr, options: options, into: folder, run: runID)
+    }
+
+    /// Shrinks one file into `target`, another format (#159), with the engine's conversion at the
+    /// preset, in the final tier only and with no budget, as a shrink's final search (ADR-0002).
+    /// The result is written only when smaller. A JPEG of an image with transparency is never
+    /// made: the file is skipped, not flattened.
+    private func convert(
+        _ file: URL, _ input: Data, from type: ImageType, to target: ImageType, options: Options, into folder: OutputTarget?,
+        run runID: HistoryStore.RunID
+    ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
+        let converted: Data
+        do throws(EngineFailure) {
+            converted = try await engine.convert(
+                input, to: target, quality: options.quality, metadata: options.metadata, budget: nil,
+                pureRustPNG: options.pureRustPNG, ownPNGQuantizer: options.ownPNGQuantizer, pureRustWebP: options.pureRustWebP,
+                pureRustJPEG: options.pureRustJPEG
+            )
+        } catch {
+            if error == .cancelled || Task.isCancelled { return (.cancelled, nil) }
+            if target == .jpeg, await hasTransparency(input) { return (.skipped(.hasTransparency), nil) }
+            return (.failed(reason: error.reason), nil)
+        }
+        if Task.isCancelled { return (.cancelled, nil) }
+        guard converted.count < input.count else { return (.unchanged(size: input.count, reason: .alreadyOptimal), nil) }
+        return save(converted, of: input, type, as: target, for: file, hdr: nil, options: options, into: folder, run: runID)
+    }
+
+    /// Whether `image` has a pixel that is not fully opaque, from the engine's decode: what
+    /// makes it refuse a JPEG.
+    private func hasTransparency(_ image: Data) async -> Bool {
+        guard let decoded = try? await engine.decode(image), decoded.isValid else { return false }
+        return decoded.rgba.withUnsafeBytes { bytes in
+            stride(from: 3, to: bytes.count, by: 4).contains { bytes[$0] != 255 }
+        }
+    }
+
+    /// Writes `best`, the shrunk `input` in `target`, for `file` (`place`), unless Cancel came
+    /// first, and records it in History.
+    private func save(
+        _ best: Data, of input: Data, _ type: ImageType, as target: ImageType, for file: URL, hdr: HistoryEntry.HDR?,
+        options: Options, into folder: OutputTarget?, run runID: HistoryStore.RunID
+    ) -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
+        let name = target == type
+            ? nil : "\((file.lastPathComponent as NSString).deletingPathExtension).\(target.fileExtension)"
         let written = writing.withLock { _ -> Swift.Result<BackupStore.ID, any Error>? in
             guard !Task.isCancelled else { return nil }
-            return Swift.Result { try place(best, for: file, into: folder, keepFileAttributes: options.keepFileAttributes) }
+            return Swift.Result {
+                try place(best, for: file, named: name, into: folder, keepFileAttributes: options.keepFileAttributes)
+            }
         }
         let backup: BackupStore.ID
         switch written {
         case nil: return (.cancelled, nil)
         case let .success(id)?: backup = id
+        case .failure(BackupStore.Failure.convertedFileNotWritten)?: return (.skipped(.convertedFileNotWritten), nil)
         case .failure?: return (.failed(reason: "could not write the file"), nil)
         }
         let entry = history?.recordLater(
-            original: input, originalType: type, optimized: best, optimizedType: type, preset: quality, hdr: hdr,
+            original: input, originalType: type, optimized: best, optimizedType: target, preset: options.quality, hdr: hdr,
             backup: backup, run: runID
         )
+        let formats = target == type ? nil : FormatChange(from: type, to: target)
         return (
-            .replaced(before: input.count, after: best.count, historyEntry: entry, hdr: hdr),
+            .replaced(before: input.count, after: best.count, historyEntry: entry, hdr: hdr, formats: formats),
             HistoryStore.UserFileRun(backup: backup, originalType: type)
         )
     }

@@ -90,6 +90,12 @@ public enum SkipReason: Equatable, Sendable {
     case alreadyShrunk
     /// The output folder chosen in Settings (#109) cannot be found: nothing was written.
     case outputFolderNotFound
+    /// A file to save as JPEG (#159) has transparency, which JPEG cannot keep: it is left as it
+    /// is, never flattened.
+    case hasTransparency
+    /// The file in the new format (#159) could not be written beside its original: the name is
+    /// taken, or the sandbox refused it. The original is left as it is.
+    case convertedFileNotWritten
     /// A skip rule for the source app; carries the app name from the rule.
     case ignoredSourceApp(String)
 

@@ -1,0 +1,324 @@
+import Foundation
+@testable import ScrunchCore
+import Testing
+
+/// Settings > Formats > "When you shrink files" (#159): a shrunk file saved in another format
+/// gets that format's extension, beside its original (which goes to the backup) or in the output
+/// folder, and only when it is smaller.
+@Suite struct OutputFormatTests {
+    /// The backups and History in `folder/Store`, the dropped files in `folder`.
+    private struct Setup {
+        let folder: URL
+        let backups: BackupStore
+        let history: HistoryStore
+
+        init(_ folder: URL) {
+            self.folder = folder
+            backups = BackupStore(directory: folder.appending(path: "Store/Backups"))
+            history = HistoryStore(
+                directory: folder.appending(path: "Store/History"),
+                limits: HistoryLimits(retention: .sevenDays, maximumSize: 500_000_000),
+                backups: backups, copies: ShrunkCopyStore(directory: folder.appending(path: "Store/Copies"))
+            )
+        }
+
+        func shrinker(engine: any Engine = LocalEngine()) -> DroppedFileShrinker {
+            DroppedFileShrinker(engine: engine, backups: backups, history: history)
+        }
+
+        func file(_ name: String, _ data: Data) throws -> URL {
+            let file = folder.appending(path: name)
+            try data.write(to: file)
+            return file
+        }
+
+        /// The names in the drop's folder, but the store.
+        var names: Set<String> { Set(folders(in: folder)).subtracting(["Store"]) }
+    }
+
+    private func drop(
+        _ urls: [URL], on shrinker: DroppedFileShrinker, as format: OutputFormat,
+        to destination: ShrunkFileDestination = .inPlace
+    ) async -> DroppedFileShrinker.Result {
+        let options = DroppedFileShrinker.Options(
+            quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
+            pureRustJPEG: false, keepFileAttributes: true, destination: destination, outputFormat: format
+        )
+        return await shrinker.enqueue(urls, options: options).value
+    }
+
+    private static func isWebP(_ data: Data) -> Bool {
+        data.count > 12 && data.prefix(4) == Data("RIFF".utf8) && data[8 ..< 12] == Data("WEBP".utf8)
+    }
+
+    /// "Same as original", or the file's own format: the file is written over in place, as before.
+    @Test(arguments: [OutputFormat.sameAsOriginal, .png])
+    func theFilesOwnFormatShrinksItInPlace(_ format: OutputFormat) async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+
+            let result = await drop([file], on: setup.shrinker(), as: format)
+
+            #expect(setup.names == ["Photo.png"])
+            let written = try Data(contentsOf: file)
+            #expect(written.count < Fixture.compressible.count)
+            #expect(written.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+            #expect(result.outcome == .replaced(
+                before: Fixture.compressible.count, after: written.count, historyEntry: result.outcome.historyEntry
+            ))
+        }
+    }
+
+    /// In place, the converted file goes beside the original under its name with the new
+    /// extension; the original goes to the backup and is removed.
+    @Test func aConvertedFileReplacesItsOriginalUnderTheNewExtension() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+
+            let result = await drop([file], on: setup.shrinker(), as: .webp)
+            await setup.history.finishWrites()
+
+            #expect(setup.names == ["Photo.webp"])
+            let written = try Data(contentsOf: folder.appending(path: "Photo.webp"))
+            #expect(Self.isWebP(written))
+            #expect(written.count < Fixture.compressible.count)
+            let entry = try #require(result.outcome.historyEntry, "expected an entry, got \(result.outcome)")
+            #expect(result.outcome == .replaced(
+                before: Fixture.compressible.count, after: written.count, historyEntry: entry,
+                formats: FormatChange(from: .png, to: .webp)
+            ))
+            let recorded = try #require(await setup.history.entry(entry))
+            #expect(recorded.originalType == .png)
+            #expect(recorded.optimizedType == .webp)
+            #expect(result.userFileRuns.count == 1)
+            #expect(ShrunkMark.isMarked(folder.appending(path: "Photo.webp")))
+        }
+    }
+
+    /// Undo puts the original back under its own name and removes the converted file.
+    @Test func undoOfAConvertedFileBringsBackTheOriginalUnderItsName() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let result = await drop([file], on: setup.shrinker(), as: .webp)
+            await setup.history.finishWrites()
+
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+
+            #expect(undo == .restoredInFile)
+            #expect(setup.names == ["Photo.png"])
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+            #expect(!ShrunkMark.isMarked(file))
+        }
+    }
+
+    /// History > Restore does the same as Undo.
+    @Test func historyRestoreOfAConvertedFileBringsBackTheOriginal() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            _ = await drop([file], on: setup.shrinker(), as: .webp)
+            await setup.history.finishWrites()
+            let entry = try #require(await setup.history.pruneAndList().first)
+
+            let restore = await setup.history.copyOriginal(of: entry, to: FakePasteboard(png: Fixture.minimal))
+
+            #expect(restore == .restoredInFile)
+            #expect(setup.names == ["Photo.png"])
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+        }
+    }
+
+    /// A converted file the user changed since is theirs: Restore leaves it, and puts the
+    /// original on the clipboard as a new file.
+    @Test func restoreLeavesAConvertedFileThatChangedSince() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let result = await drop([file], on: setup.shrinker(), as: .webp)
+            await setup.history.finishWrites()
+            let converted = folder.appending(path: "Photo.webp")
+            try DroppedFileShrinker.writeInPlace(Data("edited".utf8), into: converted)
+
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+
+            #expect(undo == .fileChanged)
+            #expect(setup.names == ["Photo.webp"])
+            #expect(try Data(contentsOf: converted) == Data("edited".utf8))
+        }
+    }
+
+    /// A file already under the new name is never written over: the drop's file is skipped.
+    @Test func aFileAlreadyUnderTheNewNameIsNotWrittenOver() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let other = try setup.file("Photo.webp", Data("mine".utf8))
+
+            let result = await drop([file], on: setup.shrinker(), as: .webp)
+
+            #expect(result.outcome == .skipped(.convertedFileNotWritten))
+            #expect(try Data(contentsOf: other) == Data("mine".utf8))
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+            #expect(folders(in: setup.backups.directory).isEmpty)
+        }
+    }
+
+    /// In the output folder (#109), the converted file goes there under the new extension; the
+    /// original stays.
+    @Test func aConvertedFileGoesInTheOutputFolder() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let output = folder.appending(path: "Out", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+            let destination = ShrunkFileDestination.folder(bookmark: try SecurityScopedFileAccess().bookmark(for: output))
+
+            let result = await drop([file], on: setup.shrinker(), as: .webp, to: destination)
+            await setup.history.finishWrites()
+
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+            #expect(folders(in: output) == ["Photo.webp"])
+            #expect(Self.isWebP(try Data(contentsOf: output.appending(path: "Photo.webp"))))
+
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+
+            #expect(undo == .restoredInFile)
+            #expect(folders(in: output).isEmpty)
+        }
+    }
+
+    /// JPEG has no transparency: an image with any is left as it is, never flattened.
+    @Test func anImageWithTransparencyIsNotConvertedToJPEG() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Logo.png", Fixture.transparentPNG)
+
+            let result = await drop([file], on: setup.shrinker(), as: .jpeg)
+
+            #expect(result.outcome == .skipped(.hasTransparency))
+            #expect(ResultCapsule(result.outcome) == .skipped(reason: "has transparency"))
+            #expect(setup.names == ["Logo.png"])
+            #expect(try Data(contentsOf: file) == Fixture.transparentPNG)
+        }
+    }
+
+    /// A converted result that is not smaller than the original is not written.
+    @Test func aLargerConvertedResultIsNotWritten() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let engine = ConvertsTo(Data(repeating: 1, count: Fixture.compressible.count + 1))
+
+            let result = await drop([file], on: setup.shrinker(engine: engine), as: .avif)
+
+            #expect(result.outcome == .unchanged(size: Fixture.compressible.count, reason: .alreadyOptimal))
+            #expect(setup.names == ["Photo.png"])
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+            #expect(engine.requests == [.avif])
+        }
+    }
+
+    /// The conversion runs to its end, as a file's shrink does (ADR-0002): no budget.
+    @Test func theConversionHasNoBudget() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let engine = ConvertsTo(Data([1]))
+
+            _ = await drop([file], on: setup.shrinker(engine: engine), as: .avif)
+
+            #expect(engine.budgets == [nil])
+        }
+    }
+
+    // MARK: Which files the setting applies to
+
+    /// Files sent by a drop, the drop zone or Shrink with Scrunch take the output format of the
+    /// preset in Settings.
+    @Test func sentFilesTakeThePresetsOutputFormat() async throws {
+        try await withSettings { settings in
+            settings.quality = .balanced
+            settings.setOutputFormat(.webp, for: .balanced)
+            settings.setOutputFormat(.avif, for: .smallest)
+            try await withTemporaryFolder { folder in
+                let setup = Setup(folder)
+                let file = try setup.file("Photo.png", Fixture.compressible)
+
+                _ = await setup.shrinker().enqueue([file], settings: settings).value
+
+                #expect(setup.names == ["Photo.webp"])
+            }
+        }
+    }
+
+    /// The files of a watched folder (#108) take it too.
+    @Test func watchedFilesTakeThePresetsOutputFormat() async throws {
+        try await withSettings { settings in
+            settings.setOutputFormat(.webp, for: .balanced)
+            try await withTemporaryFolder { folder in
+                let setup = Setup(folder)
+                let file = try setup.file("Photo.png", Fixture.compressible)
+
+                _ = await setup.shrinker().enqueue([file], settings: settings, alwaysInPlace: true).value
+
+                #expect(setup.names == ["Photo.webp"])
+            }
+        }
+    }
+
+    private func withSettings(_ body: (Settings) async throws -> Void) async throws {
+        let name = "scrunch-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        try await body(Settings(defaults: defaults))
+    }
+}
+
+/// An engine whose final search finds nothing smaller, and whose conversion gives `converted`;
+/// it records each conversion's format and budget.
+private final class ConvertsTo: Engine, @unchecked Sendable {
+    private let converted: Data
+    private let lock = NSLock()
+    private var recorded: [(format: ImageType, budget: Duration?)] = []
+
+    init(_ converted: Data) {
+        self.converted = converted
+    }
+
+    var requests: [ImageType] { lock.withLock { recorded.map(\.format) } }
+    var budgets: [Duration?] { lock.withLock { recorded.map(\.budget) } }
+
+    func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+    ) async throws(EngineFailure) -> OptimizeOutcome {
+        .unchanged(.alreadyOptimal)
+    }
+
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
+        .unchanged(.alreadyOptimal)
+    }
+
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+    ) async throws(EngineFailure) -> Data {
+        Issue.record("a file's conversion must say its budget")
+        return converted
+    }
+
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+    ) async throws(EngineFailure) -> Data {
+        lock.withLock { recorded.append((format, budget)) }
+        return converted
+    }
+
+    func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
+        throw .rejected("not used")
+    }
+}

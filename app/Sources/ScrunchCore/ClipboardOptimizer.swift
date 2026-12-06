@@ -8,8 +8,11 @@ public enum ClipboardOutcome: Equatable, Sendable {
     /// with two tiers (#28), the final result, never both. `historyEntry` is the id of the
     /// History entry the run records; nil without History or with History Off. `hdr` is `kept`
     /// when the image is a smaller HDR image that is still HDR (#171): no Compare, which cannot
-    /// show HDR.
-    case replaced(before: Int, after: Int, historyEntry: HistoryEntry.ID? = nil, hdr: HistoryEntry.HDR? = nil)
+    /// show HDR. `formats` when a shrunk file was saved in another format (#159).
+    case replaced(
+        before: Int, after: Int, historyEntry: HistoryEntry.ID? = nil, hdr: HistoryEntry.HDR? = nil,
+        formats: FormatChange? = nil
+    )
     /// Several copied files (#73): `shrunk` of the `files` copied got smaller and went on the
     /// clipboard as new copies, each recorded in History on its own. `before` and `after` add
     /// up the sizes of those files only.
@@ -42,15 +45,17 @@ extension ClipboardOutcome {
     /// The History entry the run records; nil when it records none.
     public var historyEntry: HistoryEntry.ID? {
         switch self {
-        case let .replaced(_, _, entry, _), let .hdrMetadataRemoved(_, entry), let .hdrFlattened(_, entry): entry
+        case let .replaced(_, _, entry, _, _), let .hdrMetadataRemoved(_, entry), let .hdrFlattened(_, entry): entry
         default: nil
         }
     }
 
     /// Whether the run's capsule offers Compare (#51): a shrink History records. Not a smaller HDR
-    /// image (#171): Compare shows decoded pixels, which do not show the HDR.
+    /// image (#171): Compare shows decoded pixels, which do not show the HDR. Not a file saved as
+    /// WebP or AVIF (#159): the engine does not decode those.
     public var offersCompare: Bool {
-        if case .replaced(_, _, _?, hdr: nil) = self { true } else { false }
+        guard case let .replaced(_, _, _?, hdr: nil, formats) = self else { return false }
+        return formats.map { $0.to.isDecodable } ?? true
     }
 }
 
@@ -204,7 +209,7 @@ public struct ClipboardOptimizer: Sendable {
     static func total(_ outcomes: [ClipboardOutcome], of files: Int) -> ClipboardOutcome {
         // Only a smaller copy is written over several files (`optimize`'s `onlySmaller`).
         let written = outcomes.compactMap { outcome -> (before: Int, after: Int)? in
-            if case let .replaced(before, after, _, _) = outcome { return (before, after) }
+            if case let .replaced(before, after, _, _, _) = outcome { return (before, after) }
             return nil
         }
         if !written.isEmpty {

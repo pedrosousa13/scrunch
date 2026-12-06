@@ -4,10 +4,11 @@ extension ClipboardOutcome {
     /// The menu's status line for this outcome.
     public var summary: String {
         switch self {
-        case let .replaced(before, after, _, _) where after == before:
+        case let .replaced(before, after, _, _, _) where after == before:
             return "Metadata removed; same size"
-        case let .replaced(before, after, _, _):
-            return "Shrunk \(FileSize.string(before)) → \(FileSize.string(after)) (\(FileSize.change(from: before, to: after)))"
+        case let .replaced(before, after, _, _, formats):
+            let shrunk = "Shrunk \(FileSize.string(before)) → \(FileSize.string(after)) (\(FileSize.change(from: before, to: after)))"
+            return formats.map { "\(shrunk), \($0.label)" } ?? shrunk
         case let .filesReplaced(shrunk, files, before, after):
             return "Shrunk \(shrunk) of \(files) files; \(FileSize.string(before - after)) saved"
         case .unchanged(_, .alreadyOptimal): return "Already optimal; clipboard left as is"
@@ -46,6 +47,8 @@ extension SkipReason {
         case .optimizedByScrunch: return "already optimized"
         case .alreadyShrunk: return "already shrunk"
         case .outputFolderNotFound: return "the output folder chosen in Settings was not found"
+        case .hasTransparency: return "the image has transparency, which JPEG cannot keep"
+        case .convertedFileNotWritten: return "the file in the new format could not be written beside the original"
         case let .ignoredSourceApp(name): return "\(name) rule"
         }
     }

@@ -33,3 +33,26 @@ public enum OutputFormat: String, CaseIterable, Sendable {
         }
     }
 }
+
+/// A shrunk file saved in another format than its original's (#159), as History, Recent and the
+/// capsule show it: "PNG → WebP".
+public struct FormatChange: Equatable, Sendable {
+    public let from: ImageType
+    public let to: ImageType
+
+    public init(from: ImageType, to: ImageType) {
+        self.from = from
+        self.to = to
+    }
+
+    /// "PNG → WebP".
+    public var label: String { "\(from.name) → \(to.name)" }
+    /// "PNG to WebP", for VoiceOver.
+    public var spokenLabel: String { "\(from.name) to \(to.name)" }
+}
+
+extension ImageType {
+    /// Whether the engine decodes this format, as Compare needs: PNG and JPEG. WebP and AVIF
+    /// are output only (#159).
+    public var isDecodable: Bool { self == .png || self == .jpeg }
+}
