@@ -48,6 +48,7 @@ fn cancel_a_search_with(
         metadata: Default::default(),
         shrink_hdr: true,
         pure_rust_png: false,
+        own_png_quantizer: false,
         pure_rust_webp: false,
         pure_rust_jpeg,
     };
@@ -186,6 +187,7 @@ fn a_search_that_is_not_cancelled_finds_the_same_result_as_before() {
         metadata: Default::default(),
         shrink_hdr: true,
         pure_rust_png: false,
+        own_png_quantizer: false,
         pure_rust_webp: false,
         pure_rust_jpeg: false,
     };

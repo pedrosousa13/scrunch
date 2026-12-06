@@ -5,8 +5,9 @@
 #
 # One run at a time (#8): typecheck.sh, test.sh and release.sh all call this script, and two
 # runs at once would rewrite app/Frameworks under each other. A run takes the lock directory
-# build/.engine.lock (with its PID inside) and removes it on exit. A second run waits for it,
-# then reuses the build the first one just finished; if that build failed, it builds again.
+# $SCRUNCH_BUILD_ROOT/.engine.lock (with its PID inside) and removes it on exit. A second run
+# waits for it, then reuses the build the first one just finished; if that build failed, it
+# builds again.
 # A lock whose PID is no longer running, as after a kill -9, is taken over.
 #
 # Settings: SCRUNCH_ENGINE_LOCK_TIMEOUT (seconds to wait for the lock, default 1800),
@@ -14,6 +15,9 @@
 # SCRUNCH_ENGINE_LOCK (the lock directory) and SCRUNCH_ENGINE_BUILD_CMD (a stand-in build).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Cargo builds into $CARGO_TARGET_DIR, under $SCRUNCH_BUILD_ROOT, outside the checkout (#195).
+source scripts/build-dir.sh
+build_root_mark
 
 build() {
   if ! command -v cmake >/dev/null; then
@@ -28,10 +32,10 @@ build() {
   export MACOSX_DEPLOYMENT_TARGET=26.0
   cargo build --locked --release -p scrunch-engine -p uniffi-bindgen
 
-  local gen=target/uniffi-swift
+  local gen="$CARGO_TARGET_DIR/uniffi-swift"
   rm -rf "$gen" && mkdir -p "$gen/headers"
-  target/release/uniffi-bindgen generate \
-    --library target/release/libscrunch_engine.dylib \
+  "$CARGO_TARGET_DIR/release/uniffi-bindgen" generate \
+    --library "$CARGO_TARGET_DIR/release/libscrunch_engine.dylib" \
     --language swift --out-dir "$gen"
   mv "$gen/scrunch_engineFFI.h" "$gen/headers/"
   mv "$gen/scrunch_engineFFI.modulemap" "$gen/headers/module.modulemap"
@@ -40,11 +44,11 @@ build() {
   cp "$gen/scrunch_engine.swift" app/Sources/ScrunchEngine/
   rm -rf app/Frameworks/ScrunchEngineFFI.xcframework
   xcodebuild -create-xcframework \
-    -library target/release/libscrunch_engine.a -headers "$gen/headers" \
+    -library "$CARGO_TARGET_DIR/release/libscrunch_engine.a" -headers "$gen/headers" \
     -output app/Frameworks/ScrunchEngineFFI.xcframework >/dev/null
 }
 
-lock="${SCRUNCH_ENGINE_LOCK:-build/.engine.lock}"
+lock="${SCRUNCH_ENGINE_LOCK:-$SCRUNCH_BUILD_ROOT/.engine.lock}"
 # The token of the last build, written when it succeeds and removed when the next one starts.
 # So it exists only while the latest build succeeded; a waiting run that finds a token it did
 # not see before reuses that build.

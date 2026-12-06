@@ -4,7 +4,9 @@
 //!     cargo run --release -p scrunch-encoder-survey -- <table>
 //!
 //! `<table>` is png-quant, png-lossless, jpeg, webp-lossy, webp-lossless, probes or all.
-//! Progress goes to stderr.
+//! Progress goes to stderr. `png-quant-own [filter]` prints the own quantizer's parity bar
+//! (#184, `docs/benchmarks/2026-12-05-own-quantizer.md`), on the fixtures whose name contains
+//! the filter, or all.
 //!
 //! Every encoder starts from the same decoded pixels and is scored with the engine's metric
 //! (fast-ssim2) against them. See the report for the method.
@@ -37,6 +39,7 @@ fn main() {
     );
     match what.as_str() {
         "png-quant" => png_quant_tables(),
+        "png-quant-own" => png_quant_own_tables(std::env::args().nth(2)),
         "png-lossless" => png_lossless_table(),
         "jpeg" => jpeg_tables(),
         "webp-lossy" => webp_lossy_tables(),
@@ -51,7 +54,7 @@ fn main() {
         }
         other => {
             eprintln!(
-                "unknown table {other}: png-quant, png-lossless, jpeg, webp-lossy, webp-lossless \
+                "unknown table {other}: png-quant, png-quant-own, png-lossless, jpeg, webp-lossy, webp-lossless \
                  or all"
             );
             std::process::exit(2);
@@ -175,6 +178,104 @@ fn png_quant_tables() {
             let current = row[0].bytes;
             let cells: Vec<String> = row.iter().map(|t| t.cell(current)).collect();
             println!("| **{group}** | | {} |", cells.join(" | "));
+        }
+    }
+}
+
+/// One fixture group's totals in [`png_quant_own_tables`].
+#[derive(Default)]
+struct OwnGroup {
+    name: &'static str,
+    /// libimagequant, own, today's keep-the-smaller and own-or-quantette bytes.
+    bytes: [usize; 4],
+    /// libimagequant's and the own quantizer's search times.
+    search: [std::time::Duration; 2],
+    /// Fixtures where the own quantizer is more than 10% larger than libimagequant.
+    over: usize,
+    /// Fixtures where the own quantizer found no palette.
+    missed: usize,
+}
+
+/// The own quantizer's parity bar (#184): libimagequant, the own quantizer and quantette through
+/// the palette search, and on opaque images the smaller of each with quantette, as the engine
+/// keeps. Per group: total size, fixtures more than 10% larger than libimagequant, and the
+/// search time against libimagequant's. `only` keeps the fixtures whose name contains it.
+fn png_quant_own_tables(only: Option<String>) {
+    let q = &png_quant::QUANTIZERS;
+    let (lib, own, quantette) = (&q[0], &q[png_quant::OWN], &q[png_quant::QUANTETTE]);
+    let fixtures: Vec<_> = png_quant_fixtures()
+        .into_iter()
+        .filter(|(_, f)| only.as_deref().is_none_or(|o| f.name.contains(o)))
+        .collect();
+    for (preset, target) in TARGETS {
+        println!("\n### Own quantizer, {preset} (target {target})\n");
+        header(&[
+            "Fixture",
+            "libimagequant (current)",
+            "own quantizer",
+            "quantette (opaque only)",
+            "libimagequant or quantette (today)",
+            "own or quantette",
+        ]);
+        let mut groups: Vec<OwnGroup> = Vec::new();
+        for (group, f) in &fixtures {
+            let png = f.image.to_png();
+            let lossless = png_lossless::oxipng_libdeflate(&png).expect("oxipng").bytes;
+            let scorer = Scorer::new(&f.image);
+            let run = |q| png_quant::search(f, &scorer, target, q, lossless);
+            let (l, o, k) = (run(lib).unwrap(), run(own).unwrap(), run(quantette));
+            let smaller = |a: &Outcome| k.as_ref().map_or(a.bytes, |k| a.bytes.min(k.bytes));
+            let (today, mine) = (smaller(&l), smaller(&o));
+            println!(
+                "| {} | {} | {} ({}) | {} | {} | {} ({}) |",
+                f.name,
+                l.cell(),
+                o.cell(),
+                change(o.bytes, l.bytes),
+                k.as_ref().map_or("no alpha".into(), |k| k.cell()),
+                kb(today),
+                kb(mine),
+                change(mine, today)
+            );
+            if !groups.iter().any(|g| g.name == *group) {
+                groups.push(OwnGroup {
+                    name: group,
+                    ..OwnGroup::default()
+                });
+            }
+            let g = groups.iter_mut().find(|g| g.name == *group).unwrap();
+            for (t, b) in g.bytes.iter_mut().zip([l.bytes, o.bytes, today, mine]) {
+                *t += b;
+            }
+            g.search[0] += l.search;
+            g.search[1] += o.search;
+            g.over += usize::from(o.bytes * 10 > l.bytes * 11);
+            g.missed += usize::from(!o.passed);
+        }
+        for OwnGroup {
+            name: group,
+            bytes: b,
+            search: t,
+            over,
+            missed,
+        } in groups
+        {
+            println!(
+                "| **{group}** | **{}** | **{}** ({}), {over} over 10%, {missed} lossless or \
+                 missed | | **{}** | **{}** ({}) |",
+                kb(b[0]),
+                kb(b[1]),
+                change(b[1], b[0]),
+                kb(b[2]),
+                kb(b[3]),
+                change(b[3], b[2]),
+            );
+            println!(
+                "| {group}: search time | {} ms | {} ms ({:.2} times) | | | |",
+                t[0].as_millis(),
+                t[1].as_millis(),
+                t[1].as_secs_f64() / t[0].as_secs_f64()
+            );
         }
     }
 }
@@ -338,6 +439,7 @@ fn jpeg_tables() {
             metadata: Default::default(),
             shrink_hdr: true,
             pure_rust_png: false,
+            own_png_quantizer: false,
             pure_rust_webp: false,
             pure_rust_jpeg: false,
         };

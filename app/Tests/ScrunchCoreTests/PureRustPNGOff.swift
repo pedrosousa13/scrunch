@@ -2,14 +2,17 @@ import Foundation
 import ScrunchCore
 
 // The app always passes the user's "Pure-Rust PNG compression" setting (#183); these let tests
-// that are not about it leave it at its default, off.
+// that are not about it leave it at its default, off. "Own PNG quantizer" (#184) is off here too.
 
 extension Engine {
     /// `optimize` with "Pure-Rust PNG compression" off.
     func optimize(
         _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
-        try await optimize(image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: false)
+        try await optimize(
+            image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: false,
+            ownPNGQuantizer: false
+        )
     }
 
     /// `optimizeFast` with "Pure-Rust PNG compression" off.
@@ -21,7 +24,10 @@ extension Engine {
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy
     ) async throws(EngineFailure) -> Data {
-        try await convert(image, to: format, quality: quality, metadata: metadata, pureRustPNG: false, pureRustWebP: false)
+        try await convert(
+            image, to: format, quality: quality, metadata: metadata, pureRustPNG: false, ownPNGQuantizer: false,
+            pureRustWebP: false
+        )
     }
 }
 
@@ -34,7 +40,8 @@ extension ClipboardOptimizer {
     ) {
         self.init(
             pasteboard: pasteboard, engine: engine, pasteContext: pasteContext, clock: clock, original: original,
-            metadata: metadata, history: history, copies: copies, shrinkHDR: shrinkHDR, pureRustPNG: false
+            metadata: metadata, history: history, copies: copies, shrinkHDR: shrinkHDR, pureRustPNG: false,
+            ownPNGQuantizer: false
         )
     }
 }
@@ -45,7 +52,8 @@ extension DroppedFileShrinker {
     @discardableResult
     func enqueue(_ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool) -> Task<Result, Never> {
         enqueue(urls, options: Options(
-            quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, pureRustPNG: false, destination: .inPlace
+            quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, pureRustPNG: false, ownPNGQuantizer: false,
+            destination: .inPlace
         ))
     }
 }
@@ -58,7 +66,7 @@ extension PromisedFormats {
     ) {
         self.init(
             original: original, copied: copied, optimized: optimized, opaque: opaque, quality: quality, metadata: metadata,
-            pureRustPNG: false, engine: engine, context: context
+            pureRustPNG: false, ownPNGQuantizer: false, engine: engine, context: context
         )
     }
 }

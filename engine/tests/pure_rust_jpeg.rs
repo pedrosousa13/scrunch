@@ -18,6 +18,7 @@ fn options(quality: Quality, metadata: MetadataPolicy, pure_rust_jpeg: bool) -> 
         metadata,
         shrink_hdr: true,
         pure_rust_png: false,
+        own_png_quantizer: false,
         pure_rust_webp: false,
         pure_rust_jpeg,
     }

@@ -28,6 +28,7 @@ fn content(input: Vec<u8>) -> Option<ContentKind> {
         metadata: Default::default(),
         shrink_hdr: true,
         pure_rust_png: false,
+        own_png_quantizer: false,
         pure_rust_webp: false,
         pure_rust_jpeg: false,
     };
@@ -75,6 +76,7 @@ fn a_screenshot_saved_as_jpeg_is_a_graphic() {
             metadata: Default::default(),
             shrink_hdr: true,
             pure_rust_png: false,
+            own_png_quantizer: false,
             pure_rust_webp: false,
             pure_rust_jpeg: false,
         };

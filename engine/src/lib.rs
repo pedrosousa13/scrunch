@@ -21,6 +21,7 @@ mod jpeg_encode;
 mod metadata;
 mod png_search;
 mod quality_search;
+mod quantize;
 mod score;
 /// The integration tests' fixtures and helpers, for unit tests that need them.
 #[cfg(test)]
@@ -36,6 +37,8 @@ pub use convert::convert;
 use jpeg_encode::JpegEncoder;
 #[doc(hidden)]
 pub use png_search::{compressions_running, palette_trial};
+#[doc(hidden)]
+pub use quantize::{Quantized, quantize};
 
 /// The SSIMULACRA2 score [`Quality::Balanced`] must reach: the middle of the competitors' default
 /// scores (78.2 to 82.0, #92), below the #29 calibration's 85.
@@ -123,6 +126,12 @@ pub struct OptimizeOptions {
     /// Advanced setting of that name, off by default. [`optimize_fast`] takes it as an argument.
     /// No default in the bindings, so every Swift caller passes the setting.
     pub pure_rust_png: bool,
+    /// Lossy PNG palettes come from the engine's own quantizer (#184) instead of libimagequant.
+    /// quantette still runs on opaque images, as with libimagequant. Off by default: a later
+    /// change turns it on and removes libimagequant
+    /// (docs/benchmarks/2026-12-05-own-quantizer.md). The Advanced setting "Own PNG quantizer".
+    /// No default in the bindings, so every Swift caller passes the setting.
+    pub own_png_quantizer: bool,
     /// Encodes lossy WebP with zenwebp, a pure-Rust encoder, instead of libwebp (#185): the
     /// "Pure-Rust WebP encoder" Advanced setting, off by default. Lossless WebP stays with
     /// libwebp either way: zenwebp missed the time bar there. Only [`convert()`] reads it, so
@@ -146,6 +155,7 @@ impl Default for OptimizeOptions {
             metadata: MetadataPolicy::default(),
             shrink_hdr: true,
             pure_rust_png: false,
+            own_png_quantizer: false,
             pure_rust_webp: false,
             pure_rust_jpeg: false,
         }
@@ -475,6 +485,7 @@ pub fn optimize_cancellable(
             source,
             target.filter(|_| !hdr),
             options.pure_rust_png,
+            options.own_png_quantizer,
             &deadline,
         )?,
         _ => jpeg::optimize(source, target, jpeg_encoder, &deadline)?,

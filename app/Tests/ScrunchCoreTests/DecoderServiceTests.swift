@@ -31,7 +31,8 @@ import Testing
             DispatchQueue.global().async {
                 service.optimize(
                     image, id: id, quality: quality.rawValue, budgetMilliseconds: budget,
-                    removeLocation: true, keepOtherMetadata: false, shrinkHDR: true, pureRustPNG: false
+                    removeLocation: true, keepOtherMetadata: false, shrinkHDR: true, pureRustPNG: false,
+                    ownPNGQuantizer: false
                 ) {
                     done.resume(returning: ($0, $2, $3))
                 }
@@ -117,7 +118,8 @@ import Testing
         DispatchQueue.global().async {
             service.optimize(
                 image, id: id, quality: QualityPreset.lossless.rawValue, budgetMilliseconds: 1000,
-                removeLocation: true, keepOtherMetadata: false, shrinkHDR: true, pureRustPNG: false
+                removeLocation: true, keepOtherMetadata: false, shrinkHDR: true, pureRustPNG: false,
+                ownPNGQuantizer: false
             ) { _, _, _, _ in }
             left.record()
         }
@@ -304,7 +306,8 @@ import Testing
             await Self.untilReturned {
                 service.optimize(
                     held, id: UUID(), quality: QualityPreset.balanced.rawValue, budgetMilliseconds: 1000,
-                    removeLocation: true, keepOtherMetadata: false, shrinkHDR: true, pureRustPNG: false
+                    removeLocation: true, keepOtherMetadata: false, shrinkHDR: true, pureRustPNG: false,
+                    ownPNGQuantizer: false
                 ) { _, _, _, _ in }
             }
         }

@@ -16,11 +16,14 @@ import Foundation
     /// limit and runs to its end (#172); any other negative value is no time. `removeLocation` and
     /// `keepOtherMetadata` are the two halves of a `MetadataPolicy`, here and in `optimizeFast`
     /// and `convert`. `pureRustPNG` is "Pure-Rust PNG compression" (#183): oxipng deflates with
-    /// zenflate in place of libdeflate, here and in `optimizeFast` and `convert`. `id` names the
-    /// request for `cancelOptimize`; send a new one with each request.
+    /// zenflate in place of libdeflate, here and in `optimizeFast` and `convert`.
+    /// `ownPNGQuantizer` is "Own PNG quantizer" (#184): lossy PNG palettes come from the engine's
+    /// own quantizer instead of libimagequant, here and in `convert`. `id` names the request for
+    /// `cancelOptimize`; send a new one with each request.
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, pureRustPNG: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     )
     /// Ends the `optimize` request with this `id`, as if its budget ran out, then replies. The
     /// request returns at once, unchanged, even in a step the engine cannot interrupt (#42). That
@@ -39,7 +42,8 @@ import Foundation
     /// `pureRustWebP` is "Pure-Rust WebP encoder" (#185): lossy WebP comes from zenwebp.
     func convert(
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        pureRustWebP: Bool, reply: @escaping @Sendable (Data?, String?) -> Void
+        ownPNGQuantizer: Bool, pureRustWebP: Bool,
+        reply: @escaping @Sendable (Data?, String?) -> Void
     )
     /// Exits the helper when it has no request in flight, and otherwise does nothing; there is
     /// no reply. The app sends it after `DecoderHelper.idleTimeout` with no request, and sends

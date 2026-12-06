@@ -4,17 +4,23 @@
 # Needs the nightly toolchain and cargo-fuzz:
 #   rustup toolchain install nightly --profile minimal && cargo install cargo-fuzz --locked
 # Seeds come from engine/fuzz/corpus/untrusted_input (committed). New inputs go to
-# engine/fuzz/target/corpus and crashes to engine/fuzz/artifacts (both ignored by git).
+# engine/fuzz/local-corpus and crashes to engine/fuzz/artifacts (both ignored by git). The fuzz
+# build goes under the build root ($SCRUNCH_BUILD_ROOT, outside the checkout, #195); the corpus
+# stays in the checkout, so scripts/clean-build.sh does not delete it.
 # Copy a crash into the committed corpus once it is fixed, so scripts/test.sh replays it.
 # engine/fuzz/Cargo.lock is committed and must not change in a normal run. cargo fuzz run
 # (cargo-fuzz 0.13.2) has no --locked flag, so the script first checks the lockfile with
 # scripts/check-fuzz-lockfile.sh and stops if it is stale; scripts/test.sh runs it too.
 set -euo pipefail
+source "$(dirname "$0")/build-dir.sh"
+build_root_mark
 cd "$(dirname "$0")/../engine"
 
 seconds="${1:-60}"
 ../scripts/check-fuzz-lockfile.sh
-mkdir -p fuzz/target/corpus
+corpus=fuzz/local-corpus
+mkdir -p "$corpus"
 # -timeout matches the app's per-request timeout; -rss_limit_mb stays above MAX_PIXELS as RGBA.
-cargo +nightly fuzz run untrusted_input fuzz/target/corpus fuzz/corpus/untrusted_input -- \
+cargo +nightly fuzz run --target-dir "$SCRUNCH_BUILD_ROOT/fuzz/target" untrusted_input \
+  "$corpus" fuzz/corpus/untrusted_input -- \
   -max_total_time="$seconds" -timeout=5 -rss_limit_mb=4096
