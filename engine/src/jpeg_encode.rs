@@ -88,9 +88,10 @@ impl JpegEncoder {
     }
 }
 
-/// One encoder library, as the test hooks count them.
+/// One library that [`encode_with`] calls; a [`JpegEncoder`] uses one or two of them. The test
+/// hooks count encodes and inject failures per library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Encoder {
+pub(crate) enum EncoderLibrary {
     Jpegli,
     Mozjpeg,
     Zenjpeg,
@@ -108,10 +109,10 @@ pub(crate) enum EncodeSpeed {
 }
 
 /// Encodes with `encoder` at [`EncodeSpeed::Full`]: `quality` on the libjpeg 1–100 scale, and
-/// `markers` (APPn or COM segments) copied into the output in their order. The one place that
-/// picks the encoder from the setting (#186). A cancel of `deadline` stops a zenjpeg encode at
-/// its next row; jpegli and mozjpeg run to their end. A budget that runs out stops neither: the
-/// quality search stops between trials.
+/// `markers` (APPn or COM segments) copied into the output in their order. [`JpegEncoder::new`]
+/// maps the setting to `encoder` (#186), and [`encode_at`] maps `encoder` to the libraries it
+/// calls. A cancel of `deadline` stops a zenjpeg encode at its next row; jpegli and mozjpeg run
+/// to their end. A budget that runs out stops neither: the quality search stops between trials.
 pub(crate) fn encode(
     image: &Image<'_>,
     quality: u8,
@@ -140,8 +141,10 @@ pub(crate) fn encode_at(
 ) -> Result<Vec<u8>, EncodeFailed> {
     let with = |encoder| encode_with(encoder, image, quality, markers, speed, deadline);
     match encoder {
-        JpegEncoder::Jpegli => with(Encoder::Jpegli).or_else(|_| with(Encoder::Mozjpeg)),
-        JpegEncoder::Zenjpeg => with(Encoder::Zenjpeg),
+        JpegEncoder::Jpegli => {
+            with(EncoderLibrary::Jpegli).or_else(|_| with(EncoderLibrary::Mozjpeg))
+        }
+        JpegEncoder::Zenjpeg => with(EncoderLibrary::Zenjpeg),
     }
 }
 
@@ -227,7 +230,7 @@ fn with_segments(jpeg: &[u8], markers: &[(u8, Vec<u8>)]) -> Result<Vec<u8>, Enco
 }
 
 fn encode_with(
-    encoder: Encoder,
+    library: EncoderLibrary,
     image: &Image<'_>,
     quality: u8,
     markers: &[(u8, Vec<u8>)],
@@ -235,19 +238,38 @@ fn encode_with(
     deadline: &Deadline,
 ) -> Result<Vec<u8>, EncodeFailed> {
     #[cfg(test)]
-    if hooks::fails(encoder) {
+    if hooks::fails(library) {
         return Err(EncodeFailed);
     }
     let channels = if image.gray { 1 } else { 3 };
     if image.pixels.len() != image.width as usize * image.height as usize * channels {
         return Err(EncodeFailed);
     }
-    if encoder == Encoder::Zenjpeg {
-        let bytes = zenjpeg_encode(image, quality, markers, speed, deadline)?;
-        #[cfg(test)]
-        hooks::record(encoder);
-        return Ok(bytes);
-    }
+    let bytes = match library {
+        EncoderLibrary::Jpegli => {
+            shim_encode(ffi::scrunch_jpegli_encode, image, quality, markers, speed)?
+        }
+        EncoderLibrary::Mozjpeg => {
+            shim_encode(ffi::scrunch_mozjpeg_encode, image, quality, markers, speed)?
+        }
+        EncoderLibrary::Zenjpeg => zenjpeg_encode(image, quality, markers, speed, deadline)?,
+    };
+    #[cfg(test)]
+    hooks::record(library);
+    Ok(bytes)
+}
+
+/// The signature of the C shims' encode functions.
+type ShimEncode = unsafe extern "C" fn(*const ffi::Params, *mut *mut u8, *mut usize) -> c_int;
+
+/// Encodes through `shim`, jpegli's or mozjpeg's. `image`'s pixel count is already checked.
+fn shim_encode(
+    shim: ShimEncode,
+    image: &Image<'_>,
+    quality: u8,
+    markers: &[(u8, Vec<u8>)],
+    speed: EncodeSpeed,
+) -> Result<Vec<u8>, EncodeFailed> {
     let markers = ffi_markers(markers);
     let params = ffi::Params {
         pixels: image.pixels.as_ptr(),
@@ -260,19 +282,11 @@ fn encode_with(
         marker_count: markers.len(),
     };
     let (mut out, mut len) = (std::ptr::null_mut(), 0usize);
-    // SAFETY: params points at live buffers whose lengths match its fields (checked above);
-    // the shim writes only to out and len, and on success hands over a malloc'd buffer.
-    let status = unsafe {
-        match encoder {
-            Encoder::Jpegli => ffi::scrunch_jpegli_encode(&params, &mut out, &mut len),
-            Encoder::Mozjpeg => ffi::scrunch_mozjpeg_encode(&params, &mut out, &mut len),
-            Encoder::Zenjpeg => unreachable!("zenjpeg returned above"),
-        }
-    };
-    let bytes = take_output(status, out, len)?;
-    #[cfg(test)]
-    hooks::record(encoder);
-    Ok(bytes)
+    // SAFETY: params points at live buffers whose lengths match its fields (checked by
+    // encode_with); the shim writes only to out and len, and on success hands over a malloc'd
+    // buffer.
+    let status = unsafe { shim(&params, &mut out, &mut len) };
+    take_output(status, out, len)
 }
 
 /// Rewrites a JPEG without decoding its pixels: the same DCT coefficients, as progressive scans
@@ -328,7 +342,7 @@ fn take_output(status: c_int, out: *mut u8, len: usize) -> Result<Vec<u8>, Encod
 /// encoder.
 #[cfg(test)]
 pub(crate) mod hooks {
-    use super::Encoder;
+    use super::EncoderLibrary;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -363,27 +377,27 @@ pub(crate) mod hooks {
         FAIL_TRANSCODE.load(Ordering::SeqCst)
     }
 
-    pub fn encodes(encoder: Encoder) -> usize {
-        match encoder {
-            Encoder::Jpegli => JPEGLI_ENCODES.load(Ordering::SeqCst),
-            Encoder::Mozjpeg => MOZJPEG_ENCODES.load(Ordering::SeqCst),
-            Encoder::Zenjpeg => ZENJPEG_ENCODES.load(Ordering::SeqCst),
+    pub fn encodes(library: EncoderLibrary) -> usize {
+        match library {
+            EncoderLibrary::Jpegli => JPEGLI_ENCODES.load(Ordering::SeqCst),
+            EncoderLibrary::Mozjpeg => MOZJPEG_ENCODES.load(Ordering::SeqCst),
+            EncoderLibrary::Zenjpeg => ZENJPEG_ENCODES.load(Ordering::SeqCst),
         }
     }
 
-    pub(super) fn fails(encoder: Encoder) -> bool {
-        match encoder {
-            Encoder::Jpegli => FAIL_JPEGLI.load(Ordering::SeqCst),
-            Encoder::Mozjpeg => FAIL_MOZJPEG.load(Ordering::SeqCst),
-            Encoder::Zenjpeg => FAIL_ZENJPEG.load(Ordering::SeqCst),
+    pub(super) fn fails(library: EncoderLibrary) -> bool {
+        match library {
+            EncoderLibrary::Jpegli => FAIL_JPEGLI.load(Ordering::SeqCst),
+            EncoderLibrary::Mozjpeg => FAIL_MOZJPEG.load(Ordering::SeqCst),
+            EncoderLibrary::Zenjpeg => FAIL_ZENJPEG.load(Ordering::SeqCst),
         }
     }
 
-    pub(super) fn record(encoder: Encoder) {
-        match encoder {
-            Encoder::Jpegli => JPEGLI_ENCODES.fetch_add(1, Ordering::SeqCst),
-            Encoder::Mozjpeg => MOZJPEG_ENCODES.fetch_add(1, Ordering::SeqCst),
-            Encoder::Zenjpeg => ZENJPEG_ENCODES.fetch_add(1, Ordering::SeqCst),
+    pub(super) fn record(library: EncoderLibrary) {
+        match library {
+            EncoderLibrary::Jpegli => JPEGLI_ENCODES.fetch_add(1, Ordering::SeqCst),
+            EncoderLibrary::Mozjpeg => MOZJPEG_ENCODES.fetch_add(1, Ordering::SeqCst),
+            EncoderLibrary::Zenjpeg => ZENJPEG_ENCODES.fetch_add(1, Ordering::SeqCst),
         };
     }
 }
@@ -391,7 +405,7 @@ pub(crate) mod hooks {
 #[cfg(test)]
 mod tests {
     use super::{
-        EncodeFailed, EncodeSpeed, Encoder, Image, JpegEncoder, encode, encode_with, hooks,
+        EncodeFailed, EncodeSpeed, EncoderLibrary, Image, JpegEncoder, encode, encode_with, hooks,
         transcode,
     };
     use crate::budget::Deadline;
@@ -404,7 +418,11 @@ mod tests {
         lock
     }
 
-    const ALL: [Encoder; 3] = [Encoder::Jpegli, Encoder::Mozjpeg, Encoder::Zenjpeg];
+    const ALL: [EncoderLibrary; 3] = [
+        EncoderLibrary::Jpegli,
+        EncoderLibrary::Mozjpeg,
+        EncoderLibrary::Zenjpeg,
+    ];
 
     fn gray(width: u32, height: u32) -> Vec<u8> {
         vec![128; width as usize * height as usize]
@@ -653,9 +671,9 @@ mod tests {
         assert!(app_segments(&bytes).ends_with(&markers));
         let decoded = crate::jpeg::decode_jpeg(&bytes).unwrap();
         assert_eq!((decoded.width, decoded.height), (64, 48));
-        assert_eq!(hooks::encodes(Encoder::Jpegli), 1);
-        assert_eq!(hooks::encodes(Encoder::Mozjpeg), 0);
-        assert_eq!(hooks::encodes(Encoder::Zenjpeg), 1);
+        assert_eq!(hooks::encodes(EncoderLibrary::Jpegli), 1);
+        assert_eq!(hooks::encodes(EncoderLibrary::Mozjpeg), 0);
+        assert_eq!(hooks::encodes(EncoderLibrary::Zenjpeg), 1);
     }
 
     /// 512 × 512 of smooth color: enough rows for zenjpeg to check its stop hook.

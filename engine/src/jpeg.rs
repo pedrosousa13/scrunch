@@ -221,7 +221,7 @@ pub(crate) fn icc_profile(segments: &[(u8, Vec<u8>)]) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use crate::jpeg_encode::{Encoder, hooks};
+    use crate::jpeg_encode::{EncoderLibrary, hooks};
     use crate::{MetadataPolicy, OptimizeOptions, Quality, UnchangedReason, optimize};
 
     /// The photo keeps all its metadata, so only the encoders decide whether it changes.
@@ -257,8 +257,8 @@ mod tests {
         };
         let result = optimize(photo(), options);
         let counts = (
-            hooks::encodes(Encoder::Jpegli),
-            hooks::encodes(Encoder::Mozjpeg),
+            hooks::encodes(EncoderLibrary::Jpegli),
+            hooks::encodes(EncoderLibrary::Mozjpeg),
         );
         hooks::set_failing(false, false);
         (result.unwrap(), counts.0, counts.1)
@@ -308,7 +308,7 @@ mod tests {
         assert!(result.report.changed);
         assert_eq!(result.report.score, 100.0);
         assert!(pixels(&result.bytes) == pixels(&photo()));
-        assert_eq!(hooks::encodes(Encoder::Jpegli), 4);
+        assert_eq!(hooks::encodes(EncoderLibrary::Jpegli), 4);
     }
 
     #[test]
@@ -351,7 +351,7 @@ mod tests {
         assert!(result.bytes.len() < photo().len());
         assert_eq!(result.report.score, 100.0);
         assert!(pixels(&result.bytes) == pixels(&photo()));
-        assert_eq!(hooks::encodes(Encoder::Jpegli), 0);
+        assert_eq!(hooks::encodes(EncoderLibrary::Jpegli), 0);
     }
 
     /// The rewrite keeps the metadata segments the lossy encoders copy.
@@ -429,6 +429,6 @@ mod tests {
             assert_eq!(result.report.score, 100.0, "{quality:?}");
             assert!(pixels(&result.bytes) == pixels(&input), "{quality:?}");
         }
-        assert_eq!(hooks::encodes(Encoder::Jpegli), 0);
+        assert_eq!(hooks::encodes(EncoderLibrary::Jpegli), 0);
     }
 }

@@ -127,7 +127,7 @@ fn encode_gain_map(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::jpeg_encode::{Encoder, hooks};
+    use crate::jpeg_encode::{EncoderLibrary, hooks};
     use crate::score::{Layout, Scorer};
     use crate::test_common as common;
     use std::time::Instant;
@@ -175,7 +175,11 @@ mod tests {
                 |deadline| reencode_gain_map(&gain_map, &[], true, pixels, encoder, deadline);
             assert!(reencode(&cancelled).is_none(), "{encoder:?}");
             assert!(reencode(&out_of_time).is_none(), "{encoder:?}");
-            for counted in [Encoder::Jpegli, Encoder::Mozjpeg, Encoder::Zenjpeg] {
+            for counted in [
+                EncoderLibrary::Jpegli,
+                EncoderLibrary::Mozjpeg,
+                EncoderLibrary::Zenjpeg,
+            ] {
                 assert_eq!(hooks::encodes(counted), 0, "{encoder:?}");
             }
             assert!(reencode(&Deadline::new(None)).is_some(), "{encoder:?}");
