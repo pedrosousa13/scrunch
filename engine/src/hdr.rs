@@ -4,7 +4,7 @@
 
 use crate::budget::{Deadline, Step, estimate};
 use crate::jpeg::{self, decode_jpeg};
-use crate::jpeg_encode::{Image, encode, transcode};
+use crate::jpeg_encode::{Image, JpegEncoder, encode, transcode};
 use crate::metadata::{self, gain_map_jpeg};
 use crate::{ContentKind, MetadataPolicy};
 
@@ -33,6 +33,7 @@ pub(crate) fn shrink(
     input: &[u8],
     target: Option<f64>,
     policy: MetadataPolicy,
+    encoder: JpegEncoder,
     deadline: &Deadline,
 ) -> Option<Shrunk> {
     let blanked = match metadata::blank_metadata(input, policy) {
@@ -41,7 +42,8 @@ pub(crate) fn shrink(
         None => input.to_vec(),
     };
     let split = gain_map_jpeg::split(&blanked)?;
-    let search = jpeg::optimize_with(split.base, &split.base_markers, target, deadline).ok()?;
+    let search =
+        jpeg::optimize_with(split.base, &split.base_markers, target, encoder, deadline).ok()?;
     let (base, score) = search
         .candidates
         .into_iter()
@@ -53,6 +55,7 @@ pub(crate) fn shrink(
         &split.gain_map_markers,
         target.is_some(),
         split.gain_map_pixels(),
+        encoder,
         deadline,
     )
     .filter(|g| g.len() < split.gain_map.len())
@@ -77,6 +80,7 @@ fn reencode_gain_map(
     markers: &[(u8, Vec<u8>)],
     lossy: bool,
     pixels: u64,
+    encoder: JpegEncoder,
     deadline: &Deadline,
 ) -> Option<Vec<u8>> {
     let rewrite = deadline
@@ -84,14 +88,19 @@ fn reencode_gain_map(
         .then(|| transcode(gain_map, markers).ok())
         .flatten();
     let encoded = (lossy && deadline.allows_first(estimate(Step::JpegEncode, pixels)))
-        .then(|| encode_gain_map(gain_map, markers))
+        .then(|| encode_gain_map(gain_map, markers, encoder, deadline))
         .flatten();
     rewrite.into_iter().chain(encoded).min_by_key(Vec::len)
 }
 
-/// The gain map image encoded at [`GAIN_MAP_QUALITY`]; None when it is neither gray nor YCbCr
-/// nor RGB, or the encode fails.
-fn encode_gain_map(gain_map: &[u8], markers: &[(u8, Vec<u8>)]) -> Option<Vec<u8>> {
+/// The gain map image encoded at [`GAIN_MAP_QUALITY`] with `encoder`; None when it is neither
+/// gray nor YCbCr nor RGB, or the encode fails.
+fn encode_gain_map(
+    gain_map: &[u8],
+    markers: &[(u8, Vec<u8>)],
+    encoder: JpegEncoder,
+    deadline: &Deadline,
+) -> Option<Vec<u8>> {
     use zune_jpeg::zune_core::colorspace::ColorSpace;
     let decoded = decode_jpeg(gain_map).ok()?;
     let gray = match decoded.input_colorspace {
@@ -112,19 +121,30 @@ fn encode_gain_map(gain_map: &[u8], markers: &[(u8, Vec<u8>)]) -> Option<Vec<u8>
         height: decoded.height,
         gray,
     };
-    encode(&image, GAIN_MAP_QUALITY, markers).ok()
+    encode(&image, GAIN_MAP_QUALITY, markers, encoder, deadline).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::jpeg_encode::hooks;
+    use crate::jpeg_encode::{EncoderLibrary, hooks};
     use crate::score::{Layout, Scorer};
     use crate::test_common as common;
     use std::time::Instant;
 
-    /// A gray JPEG of `gain` at `quality`, with the encoder hooks' lock held.
+    /// A gray JPEG of `gain` at `quality` from jpegli, with the encoder hooks' lock held.
     fn gray_jpeg(width: usize, height: usize, gain: &[u8], quality: u8) -> Vec<u8> {
+        gray_jpeg_with(JpegEncoder::Jpegli, width, height, gain, quality)
+    }
+
+    /// [`gray_jpeg`] from `encoder`.
+    fn gray_jpeg_with(
+        encoder: JpegEncoder,
+        width: usize,
+        height: usize,
+        gain: &[u8],
+        quality: u8,
+    ) -> Vec<u8> {
         let image = Image {
             pixels: gain,
             width: width as u32,
@@ -132,11 +152,11 @@ mod tests {
             gray: true,
         };
         let _lock = hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        encode(&image, quality, &[]).unwrap()
+        encode(&image, quality, &[], encoder, &Deadline::new(None)).unwrap()
     }
 
     /// The gain map is neither rewritten nor encoded once the search is cancelled, or when
-    /// the budget has no room for it.
+    /// the budget has no room for it, with either encoder.
     #[test]
     fn the_gain_map_is_not_reencoded_without_budget() {
         let (width, height) = (64, 48);
@@ -150,25 +170,34 @@ mod tests {
         let _lock = hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner());
         hooks::set_failing(false, false);
 
-        assert!(reencode_gain_map(&gain_map, &[], true, pixels, &cancelled).is_none());
-        assert!(reencode_gain_map(&gain_map, &[], true, pixels, &out_of_time).is_none());
-        let encodes = hooks::encodes(crate::jpeg_encode::Encoder::Jpegli);
-        assert_eq!(encodes, 0);
-        let with_budget = Deadline::new(None);
-        assert!(reencode_gain_map(&gain_map, &[], true, pixels, &with_budget).is_some());
+        for encoder in [JpegEncoder::Jpegli, JpegEncoder::Zenjpeg] {
+            let reencode =
+                |deadline| reencode_gain_map(&gain_map, &[], true, pixels, encoder, deadline);
+            assert!(reencode(&cancelled).is_none(), "{encoder:?}");
+            assert!(reencode(&out_of_time).is_none(), "{encoder:?}");
+            for counted in [
+                EncoderLibrary::Jpegli,
+                EncoderLibrary::Mozjpeg,
+                EncoderLibrary::Zenjpeg,
+            ] {
+                assert_eq!(hooks::encodes(counted), 0, "{encoder:?}");
+            }
+            assert!(reencode(&Deadline::new(None)).is_some(), "{encoder:?}");
+            hooks::set_failing(false, false);
+        }
     }
 
     /// Picks [`GAIN_MAP_QUALITY`]: for gain maps made from the photo fixtures as a phone makes
     /// them, stored at 95, the size and SSIMULACRA2 of the one re-encode at each quality
-    /// setting.
+    /// setting, by jpegli and by zenjpeg (#186).
     ///
     ///     cargo test --release -p scrunch-engine --lib gain_map_quality -- --ignored --nocapture
     #[test]
     #[ignore = "benchmark; run in release mode with --ignored --nocapture"]
     fn gain_map_quality_scores() {
         let deadline = Deadline::new(None);
-        println!("| Fixture | Gain map | Quality | Size | SSIMULACRA2 |");
-        println!("|---|---|---:|---:|---:|");
+        println!("| Fixture | Gain map | Encoder | Quality | Size | SSIMULACRA2 |");
+        println!("|---|---|---|---:|---:|---:|");
         for name in ["photo-12mp.jpg", "photos/sky.jpg", "photos/beach.jpg"] {
             let photo = common::decode_rgb(&common::fixture(name));
             let (width, height, gain) = common::gain_map_pixels(&photo);
@@ -185,14 +214,16 @@ mod tests {
             )
             .unwrap();
             let size = format!("{width}×{height}, {:.1} KB", stored.len() as f64 / 1000.0);
-            for quality in [50, 60, 70, 75, 80, 85, 90, 95] {
-                let output = gray_jpeg(width, height, &luma, quality);
-                let decoded = decode_jpeg(&output).unwrap();
-                let score = scorer.score(&decoded.rgb, &deadline).unwrap();
-                println!(
-                    "| {name} | {size} | {quality} | {:.1} KB | {score:.1} |",
-                    output.len() as f64 / 1000.0
-                );
+            for encoder in [JpegEncoder::Jpegli, JpegEncoder::Zenjpeg] {
+                for quality in [50, 60, 70, 75, 80, 85, 90, 95] {
+                    let output = gray_jpeg_with(encoder, width, height, &luma, quality);
+                    let decoded = decode_jpeg(&output).unwrap();
+                    let score = scorer.score(&decoded.rgb, &deadline).unwrap();
+                    println!(
+                        "| {name} | {size} | {encoder:?} | {quality} | {:.1} KB | {score:.1} |",
+                        output.len() as f64 / 1000.0
+                    );
+                }
             }
         }
     }

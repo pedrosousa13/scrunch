@@ -281,6 +281,11 @@ final class AppModel {
     var pureRustWebP: Bool {
         didSet { settings.pureRustWebP = pureRustWebP }
     }
+    /// Settings > Advanced: encode JPEG with zenjpeg instead of jpegli and mozjpeg (#186).
+    /// Applies from the next copy or drop.
+    var pureRustJPEG: Bool {
+        didSet { settings.pureRustJPEG = pureRustJPEG }
+    }
     /// Whether Restore Original can put the last original back: only until the next copy.
     /// Checked after each run and when the menu opens.
     private(set) var canRestore = false
@@ -414,6 +419,7 @@ final class AppModel {
         ownPNGQuantizer = settings.ownPNGQuantizer
         keepFileDatesAndTags = settings.keepFileDatesAndTags
         pureRustWebP = settings.pureRustWebP
+        pureRustJPEG = settings.pureRustJPEG
         historyRetention = settings.historyRetention
         historyMaximumSize = settings.historyMaximumSize
         history = HistoryStore(
@@ -647,7 +653,7 @@ final class AppModel {
             pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil, original: original,
             metadata: settings.metadata, history: history, copies: settings.shrinkCopiedFiles ? copies : nil,
             shrinkHDR: settings.shrinkHDRImages, pureRustPNG: settings.pureRustPNGCompression,
-            ownPNGQuantizer: settings.ownPNGQuantizer
+            ownPNGQuantizer: settings.ownPNGQuantizer, pureRustJPEG: settings.pureRustJPEG
         )
     }
 

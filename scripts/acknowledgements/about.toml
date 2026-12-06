@@ -17,7 +17,8 @@ accepted = [
     "MPL-2.0",
     # libimagequant (imagequant crate), lossy PNG (#31).
     "GPL-3.0-or-later",
-    # zenwebp, lossy WebP behind the "Pure-Rust WebP encoder" setting (#185): "AGPL-3.0-only OR
+    # zenwebp, lossy WebP behind the "Pure-Rust WebP encoder" setting (#185), and zenjpeg, JPEG
+    # behind the "Pure-Rust JPEG encoder" setting (#186): "AGPL-3.0-only OR
     # LicenseRef-Imazen-Commercial", taken under AGPL-3.0-only (ADR-0003, 2026-12-05 amendment).
     "AGPL-3.0-only",
     "IJG",

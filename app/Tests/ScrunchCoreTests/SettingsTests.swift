@@ -260,6 +260,20 @@ import Testing
         }
     }
 
+    @Test func thePureRustJPEGEncoderIsOffByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(!Settings(defaults: defaults).pureRustJPEG)
+        }
+    }
+
+    @Test func turningThePureRustJPEGEncoderOnIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).pureRustJPEG = true
+
+            #expect(Settings(defaults: defaults).pureRustJPEG)
+        }
+    }
+
     @Test func theHotkeyIsControlShiftCByDefault() {
         withPrivateDefaults { defaults in
             // ⌃⇧C as Carbon stores it: key code 8 is C; 0x1000 is ⌃ and 0x200 is ⇧.

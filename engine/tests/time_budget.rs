@@ -71,6 +71,7 @@ fn timing_every_preset_returns_within_the_budget_on_the_fixture_set() {
                     pure_rust_png: false,
                     own_png_quantizer: false,
                     pure_rust_webp: false,
+                    pure_rust_jpeg: false,
                 },
             )
             .unwrap();
@@ -142,6 +143,7 @@ fn timing_webp_and_avif_conversions_return_within_the_budget_up_to_6k() {
                         pure_rust_png: false,
                         own_png_quantizer: false,
                         pure_rust_webp,
+                        pure_rust_jpeg: false,
                     },
                 )
                 .unwrap();
@@ -155,6 +157,46 @@ fn timing_webp_and_avif_conversions_return_within_the_budget_up_to_6k() {
                 }
                 decode_rgb(&output);
             }
+        }
+    }
+    assert!(slow.is_empty(), "over the budget: {slow:#?}");
+}
+
+/// The "Pure-Rust JPEG encoder" setting (#186) keeps the 1 s budget: paste-time conversions
+/// to JPEG (#7), and the JPEG quality search (a JPEG converted to JPEG is optimized). With the
+/// setting off, the 6K screenshot took 1.85 s on the rig (a Ryzen 5 7600) at Balanced and
+/// Smallest, before this change too; so this checks zenjpeg only.
+#[test]
+#[ignore = "timing"]
+fn timing_jpeg_conversions_and_searches_return_within_the_budget_with_zenjpeg() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let inputs = [
+        ("screenshot.png", fixture("screenshot.png")),
+        ("photo.png", fixture("photo.png")),
+        ("photo-12mp.jpg", fixture("photo-12mp.jpg")),
+        ("6K screenshot", screenshot_6k()),
+    ];
+    let mut slow = Vec::new();
+    for (name, input) in &inputs {
+        for quality in [Quality::Lossless, Quality::Balanced, Quality::Smallest] {
+            let options = OptimizeOptions {
+                quality,
+                time_budget_ms: Some(BUDGET.as_millis() as u64),
+                metadata: Default::default(),
+                shrink_hdr: true,
+                pure_rust_png: false,
+                own_png_quantizer: false,
+                pure_rust_webp: false,
+                pure_rust_jpeg: true,
+            };
+            let start = Instant::now();
+            let output = convert(input.clone(), ImageFormat::Jpeg, options).unwrap();
+            let elapsed = start.elapsed();
+
+            if elapsed > BUDGET + OVERRUN {
+                slow.push(format!("{name} {quality:?}: {elapsed:?}"));
+            }
+            decode_rgb(&output);
         }
     }
     assert!(slow.is_empty(), "over the budget: {slow:#?}");
@@ -178,6 +220,7 @@ fn with_no_time_left_the_input_comes_back_out_of_time() {
             pure_rust_png: false,
             own_png_quantizer: false,
             pure_rust_webp: false,
+            pure_rust_jpeg: false,
         },
     )
     .unwrap();

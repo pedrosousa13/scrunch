@@ -36,6 +36,7 @@ fn webp_and_avif_outputs_of_text_meet_the_target() {
                     pure_rust_png: false,
                     own_png_quantizer: false,
                     pure_rust_webp: false,
+                    pure_rust_jpeg: false,
                 };
                 let output = convert(input.clone(), format, options).unwrap();
                 // A different SSIMULACRA2 implementation from the engine's: allow a little

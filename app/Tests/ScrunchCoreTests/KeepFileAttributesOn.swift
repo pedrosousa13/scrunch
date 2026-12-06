@@ -40,11 +40,11 @@ extension DroppedFileShrinker.Options {
     /// Options with "Keep file dates and tags" on.
     init(
         quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
-        destination: ShrunkFileDestination
+        pureRustJPEG: Bool, destination: ShrunkFileDestination
     ) {
         self.init(
             quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG,
-            ownPNGQuantizer: ownPNGQuantizer, keepFileAttributes: true, destination: destination
+            ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG, keepFileAttributes: true, destination: destination
         )
     }
 }
@@ -58,7 +58,7 @@ extension DroppedFileShrinker {
     ) -> Task<Result, Never> {
         enqueue(urls, options: Options(
             quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG,
-            ownPNGQuantizer: false, keepFileAttributes: keepFileAttributes, destination: .inPlace
+            ownPNGQuantizer: false, pureRustJPEG: false, keepFileAttributes: keepFileAttributes, destination: .inPlace
         ))
     }
 }

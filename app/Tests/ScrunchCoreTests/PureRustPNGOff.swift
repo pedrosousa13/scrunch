@@ -2,7 +2,8 @@ import Foundation
 import ScrunchCore
 
 // The app always passes the user's "Pure-Rust PNG compression" setting (#183); these let tests
-// that are not about it leave it at its default, off. "Own PNG quantizer" (#184) is off here too.
+// that are not about it leave it at its default, off. "Own PNG quantizer" (#184) and "Pure-Rust
+// JPEG encoder" (#186) are off here too.
 
 extension Engine {
     /// `optimize` with "Pure-Rust PNG compression" off.
@@ -11,7 +12,7 @@ extension Engine {
     ) async throws(EngineFailure) -> OptimizeOutcome {
         try await optimize(
             image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: false,
-            ownPNGQuantizer: false
+            ownPNGQuantizer: false, pureRustJPEG: false
         )
     }
 
@@ -26,7 +27,7 @@ extension Engine {
     ) async throws(EngineFailure) -> Data {
         try await convert(
             image, to: format, quality: quality, metadata: metadata, pureRustPNG: false, ownPNGQuantizer: false,
-            pureRustWebP: false
+            pureRustWebP: false, pureRustJPEG: false
         )
     }
 }
@@ -41,7 +42,7 @@ extension ClipboardOptimizer {
         self.init(
             pasteboard: pasteboard, engine: engine, pasteContext: pasteContext, clock: clock, original: original,
             metadata: metadata, history: history, copies: copies, shrinkHDR: shrinkHDR, pureRustPNG: false,
-            ownPNGQuantizer: false
+            ownPNGQuantizer: false, pureRustJPEG: false
         )
     }
 }
@@ -53,7 +54,7 @@ extension DroppedFileShrinker {
     func enqueue(_ urls: [URL], quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool) -> Task<Result, Never> {
         enqueue(urls, options: Options(
             quality: quality, metadata: metadata, shrinkHDR: shrinkHDR, pureRustPNG: false, ownPNGQuantizer: false,
-            destination: .inPlace
+            pureRustJPEG: false, destination: .inPlace
         ))
     }
 }
@@ -66,7 +67,7 @@ extension PromisedFormats {
     ) {
         self.init(
             original: original, copied: copied, optimized: optimized, opaque: opaque, quality: quality, metadata: metadata,
-            pureRustPNG: false, ownPNGQuantizer: false, engine: engine, context: context
+            pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false, engine: engine, context: context
         )
     }
 }

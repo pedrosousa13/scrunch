@@ -32,9 +32,9 @@ allow = [
     "GPL-2.0-or-later",
     "GPL-3.0-only",
     "GPL-3.0-or-later",
-    # AGPL-3.0-only: zenwebp, the pure-Rust WebP encoder behind an Advanced setting (#185), and
-    # later zenjpeg. Both are "AGPL-3.0-only OR LicenseRef-Imazen-Commercial"; Scrunch takes the
-    # AGPL side, so no exception is needed. See the 2026-12-05 amendment to
+    # AGPL-3.0-only: zenwebp and zenjpeg, the pure-Rust WebP (#185) and JPEG (#186) encoders,
+    # each behind an Advanced setting. Both are "AGPL-3.0-only OR LicenseRef-Imazen-Commercial";
+    # Scrunch takes the AGPL side, so no exception is needed. See the 2026-12-05 amendment to
     # docs/adr/0003-gpl-license.md.
     "AGPL-3.0-only",
     "AGPL-3.0-or-later",

@@ -21,6 +21,7 @@ fuzz_target!(|data: &[u8]| {
         pure_rust_png: false,
         own_png_quantizer: data.len() % 2 == 1,
         pure_rust_webp: false,
+        pure_rust_jpeg: false,
     };
     let _ = optimize(data.to_vec(), options.clone());
     // Each metadata setting reads the EXIF differently: rebuilt, or with the GPS data blanked.

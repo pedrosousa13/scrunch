@@ -35,8 +35,8 @@ Scrunch is licensed under GPL-3.0-or-later. The full text is in [`LICENSE`](../.
 Maintainer decision (#185): **AGPL is allowed for now.** A later issue may revisit this.
 
 - Scrunch stays GPL-3.0-or-later. It now includes code under AGPL-3.0-only: zenwebp, the
-  pure-Rust WebP encoder (#185), and later zenjpeg. Their license expression is
-  `AGPL-3.0-only OR LicenseRef-Imazen-Commercial`; Scrunch takes the AGPL option.
+  pure-Rust WebP encoder (#185), and zenjpeg, the pure-Rust JPEG encoder (#186). Their license
+  expression is `AGPL-3.0-only OR LicenseRef-Imazen-Commercial`; Scrunch takes the AGPL option.
 - GPLv3 section 13 allows the combination: a GPLv3 work can be combined with AGPLv3 code into one
   work. Each part keeps its own license, but the AGPL's network-interaction requirement (section
   13 of AGPLv3) applies to the combination as such, not only to the AGPL parts.

@@ -30,6 +30,7 @@ fn content(input: Vec<u8>) -> Option<ContentKind> {
         pure_rust_png: false,
         own_png_quantizer: false,
         pure_rust_webp: false,
+        pure_rust_jpeg: false,
     };
     optimize(input, options).unwrap().report.content
 }
@@ -77,6 +78,7 @@ fn a_screenshot_saved_as_jpeg_is_a_graphic() {
             pure_rust_png: false,
             own_png_quantizer: false,
             pure_rust_webp: false,
+            pure_rust_jpeg: false,
         };
         let jpeg = convert(png, ImageFormat::Jpeg, options).unwrap();
 

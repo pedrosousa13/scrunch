@@ -19,8 +19,9 @@ mod webp;
 mod zen;
 
 use common::{
-    Fixture, Image, Outcome, SCREENSHOTS, Scorer, TARGETS, change, decode, engine_convert, fixture,
-    kb, median_time, quality_search, screenshot, screenshot_with_shadow, timed,
+    Fixture, Image, Outcome, SCREENSHOTS, Scorer, TARGETS, change, decode, engine_convert,
+    engine_convert_with, fixture, kb, median_time, quality_search, screenshot,
+    screenshot_with_shadow, timed,
 };
 use scrunch_engine::{ImageFormat, Quality};
 
@@ -380,10 +381,10 @@ fn jpeg_tables() {
     let fixtures: Vec<Fixture> = JPEG_FIXTURES.iter().map(|n| fixture(n)).collect();
     for (preset, target) in TARGETS {
         println!("\n### JPEG, {preset} (target {target})\n");
-        let mut columns = vec!["Fixture", "jpegli (current)"];
+        let mut columns = vec!["Fixture", "jpegli (current)", "zenjpeg (engine setting)"];
         columns.extend(jpeg::ENCODERS.iter().map(|e| e.name));
         header(&columns);
-        let mut totals = vec![Total::default(); 1 + jpeg::ENCODERS.len()];
+        let mut totals = vec![Total::default(); 2 + jpeg::ENCODERS.len()];
         for f in &fixtures {
             let scorer = Scorer::new(&f.image);
             let current = engine_convert(
@@ -392,7 +393,15 @@ fn jpeg_tables() {
                 ImageFormat::Jpeg,
                 Quality::Target { score: target },
             );
-            let mut outcomes = vec![current];
+            // The engine with its "Pure-Rust JPEG encoder" setting on (#186).
+            let setting = engine_convert_with(
+                &f.image,
+                &scorer,
+                ImageFormat::Jpeg,
+                Quality::Target { score: target },
+                true,
+            );
+            let mut outcomes = vec![current, setting];
             for encoder in &jpeg::ENCODERS {
                 // Each candidate at 4:2:0 and 4:4:4; the smaller passing output counts.
                 let best = [true, false]
@@ -414,7 +423,7 @@ fn jpeg_tables() {
     }
 
     println!("\n### JPEG, one encode at quality 95 (median of 3)\n");
-    let mut columns = vec!["Fixture", "jpegli (current)"];
+    let mut columns = vec!["Fixture", "jpegli (current)", "zenjpeg (engine setting)"];
     let names: Vec<String> = jpeg::ENCODERS
         .iter()
         .flat_map(|e| [format!("{} 4:2:0", e.name), format!("{} 4:4:4", e.name)])
@@ -432,12 +441,24 @@ fn jpeg_tables() {
             pure_rust_png: false,
             own_png_quantizer: false,
             pure_rust_webp: false,
+            pure_rust_jpeg: false,
         };
         // At Lossless, convert writes one JPEG at the top of its range (95).
         let current = median_time(3, || {
             scrunch_engine::convert(png.clone(), ImageFormat::Jpeg, options.clone()).unwrap();
         });
-        let mut cells = vec![format!("{} ms", current.as_millis())];
+        let setting_options = scrunch_engine::OptimizeOptions {
+            pure_rust_jpeg: true,
+            ..options.clone()
+        };
+        let setting = median_time(3, || {
+            scrunch_engine::convert(png.clone(), ImageFormat::Jpeg, setting_options.clone())
+                .unwrap();
+        });
+        let mut cells = vec![
+            format!("{} ms", current.as_millis()),
+            format!("{} ms", setting.as_millis()),
+        ];
         for encoder in &jpeg::ENCODERS {
             for sub in [true, false] {
                 let t = median_time(3, || {

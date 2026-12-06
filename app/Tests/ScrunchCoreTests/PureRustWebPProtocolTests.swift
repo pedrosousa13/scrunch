@@ -19,7 +19,7 @@ import Testing
 
         _ = try await InProcessHelper(service).engine().convert(
             Fixture.photoJPEG, to: .png, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), pureRustPNG: false,
-            ownPNGQuantizer: false, pureRustWebP: pureRustWebP
+            ownPNGQuantizer: false, pureRustWebP: pureRustWebP, pureRustJPEG: false
         )
 
         #expect(seen.withLock { $0 } == [pureRustWebP])
