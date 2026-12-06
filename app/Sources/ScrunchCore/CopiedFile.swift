@@ -10,8 +10,8 @@ enum CopiedFile {
         case skipped(SkipReason)
     }
 
-    static func read(_ url: URL) -> Read {
-        if case let .skip(reason) = check(url) { return .skipped(reason) }
+    static func read(_ url: URL, skipShrunkFiles: Bool = true) -> Read {
+        if case let .skip(reason) = check(url, skipShrunkFiles: skipShrunkFiles) { return .skipped(reason) }
         guard let data = contents(of: url) else { return .skipped(.fileNotAvailable) }
         // The format the bytes are in, which the engine keeps; the name's extension can be wrong.
         if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return .image(data, .png) }
@@ -20,13 +20,16 @@ enum CopiedFile {
     }
 
     /// Whether the file at `url` may be a PNG or a JPEG to read, from what the file system says
-    /// about it, without reading it: `.optimize`, or `.skip` with the reason (#73).
-    static func check(_ url: URL) -> ClipboardDecision {
+    /// about it, without reading it: `.optimize`, or `.skip` with the reason (#73). A file with
+    /// Scrunch's mark that still matches (`ShrunkMark`) is skipped while `skipShrunkFiles` is on.
+    static func check(_ url: URL, skipShrunkFiles: Bool = true) -> ClipboardDecision {
         guard url.isFileURL else { return .skip(.fileNotAvailable) }
         let keys: Set<URLResourceKey> = [.contentTypeKey, .isSymbolicLinkKey, .ubiquitousItemDownloadingStatusKey]
         guard let values = try? url.resourceValues(forKeys: keys) else { return .skip(.fileNotAvailable) }
         if values.isSymbolicLink == true { return .skip(.fileNotAvailable) }
-        let decision = ClipboardPolicy.decideFile(contentType: values.contentType?.identifier)
+        let decision = ClipboardPolicy.decideFile(
+            contentType: values.contentType?.identifier, isMarked: skipShrunkFiles && ShrunkMark.isMarked(url)
+        )
         guard decision == .optimize else { return decision }
         // An iCloud file that is not downloaded: reading it would wait for the download.
         if let status = values.ubiquitousItemDownloadingStatus, status != .current { return .skip(.fileNotAvailable) }
@@ -57,13 +60,14 @@ extension CopiedFile {
     /// `shrink`, one after another in order, each with its own full search. Every other item is
     /// skipped. Before each file after the first, `stop` may end the run with an
     /// outcome; a cancelled or changed-clipboard outcome, or a cancelled task, ends it too. One
-    /// file reports as one copied image does: its sizes, HDR and Compare.
+    /// file reports as one copied image does: its sizes, HDR and Compare. `skipShrunkFiles` is
+    /// "Skip files Scrunch already shrank" (#115).
     static func shrinkEach(
-        _ urls: [URL], stop: () async -> ClipboardOutcome? = { nil },
+        _ urls: [URL], skipShrunkFiles: Bool = true, stop: () async -> ClipboardOutcome? = { nil },
         shrink: (_ index: Int, _ data: Data, _ type: ImageType) async -> ClipboardOutcome
     ) async -> ClipboardOutcome {
         var decisions: [ClipboardDecision]
-        switch ClipboardPolicy.decideCopiedFiles(urls.map(check)) {
+        switch ClipboardPolicy.decideCopiedFiles(urls.map { check($0, skipShrunkFiles: skipShrunkFiles) }) {
         case let .skip(reason): return .skipped(reason)
         case let .shrink(files): decisions = files
         }
@@ -73,7 +77,7 @@ extension CopiedFile {
                 outcomes.append(stopped)
                 break files
             }
-            switch read(url) {
+            switch read(url, skipShrunkFiles: skipShrunkFiles) {
             case let .skipped(reason):
                 decisions[index] = .skip(reason)
             case let .image(data, type):

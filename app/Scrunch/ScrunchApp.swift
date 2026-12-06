@@ -277,6 +277,11 @@ final class AppModel {
     var keepFileDatesAndTags: Bool {
         didSet { settings.keepFileDatesAndTags = keepFileDatesAndTags }
     }
+    /// Settings > Advanced: "Skip files Scrunch already shrank" (#115). Off, a file Scrunch
+    /// marked shrinks again. Applies from the next copy or drop.
+    var skipShrunkFiles: Bool {
+        didSet { settings.skipShrunkFiles = skipShrunkFiles }
+    }
     /// Settings > Advanced: encode lossy WebP with zenwebp (#185). Applies from the next copy.
     var pureRustWebP: Bool {
         didSet { settings.pureRustWebP = pureRustWebP }
@@ -418,6 +423,7 @@ final class AppModel {
         pureRustPNGCompression = settings.pureRustPNGCompression
         ownPNGQuantizer = settings.ownPNGQuantizer
         keepFileDatesAndTags = settings.keepFileDatesAndTags
+        skipShrunkFiles = settings.skipShrunkFiles
         pureRustWebP = settings.pureRustWebP
         pureRustJPEG = settings.pureRustJPEG
         historyRetention = settings.historyRetention
@@ -653,7 +659,8 @@ final class AppModel {
             pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil, original: original,
             metadata: settings.metadata, history: history, copies: settings.shrinkCopiedFiles ? copies : nil,
             shrinkHDR: settings.shrinkHDRImages, pureRustPNG: settings.pureRustPNGCompression,
-            ownPNGQuantizer: settings.ownPNGQuantizer, pureRustJPEG: settings.pureRustJPEG
+            ownPNGQuantizer: settings.ownPNGQuantizer, pureRustJPEG: settings.pureRustJPEG,
+            skipShrunkFiles: settings.skipShrunkFiles
         )
     }
 

@@ -69,6 +69,7 @@ public struct ClipboardOptimizer: Sendable {
     private let pureRustJPEG: Bool
     private let history: HistoryStore?
     private let copies: ShrunkCopyStore?
+    private let skipShrunkFiles: Bool
 
     /// How often the final search checks for a new copy, which cancels it.
     public static let copyCheckInterval: Duration = .milliseconds(100)
@@ -96,11 +97,13 @@ public struct ClipboardOptimizer: Sendable {
     ///     formats' conversions: the requests that can quantize a PNG.
     ///   - pureRustJPEG: "Pure-Rust JPEG encoder" (#186), for the final search and the promised
     ///     formats' conversions: the requests that can encode a JPEG.
+    ///   - skipShrunkFiles: "Skip files Scrunch already shrank" (#115): a copied file with
+    ///     Scrunch's mark that still matches (`ShrunkMark`) is skipped.
     public init(
         pasteboard: any Pasteboard, engine: any Engine, pasteContext: PasteContext? = nil,
         clock: some Clock<Duration> = ContinuousClock(), original: OriginalKeeper? = nil,
         metadata: MetadataPolicy, history: HistoryStore? = nil, copies: ShrunkCopyStore? = nil, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool, skipShrunkFiles: Bool = true
     ) {
         self.pasteboard = pasteboard
         self.engine = engine
@@ -114,6 +117,7 @@ public struct ClipboardOptimizer: Sendable {
         self.pureRustPNG = pureRustPNG
         self.ownPNGQuantizer = ownPNGQuantizer
         self.pureRustJPEG = pureRustJPEG
+        self.skipShrunkFiles = skipShrunkFiles
     }
 
     /// Automatic mode: optimizes only when `ClipboardPolicy` allows it, with the source app's
@@ -188,7 +192,7 @@ public struct ClipboardOptimizer: Sendable {
         guard changeCount == expected else { return .clipboardChanged }
         guard !urls.isEmpty, urls.count == items else { return .skipped(.fileNotAvailable) }
         let run = FileRun(files: urls, store: copies, changeCount: changeCount)
-        return await CopiedFile.shrinkEach(urls) {
+        return await CopiedFile.shrinkEach(urls, skipShrunkFiles: skipShrunkFiles) {
             await pasteboard.changeCount != run.changeCount ? .clipboardChanged : nil
         } shrink: { index, data, type in
             let image = ClipboardImage(data: data, type: type, changeCount: run.changeCount)
@@ -311,6 +315,8 @@ public struct ClipboardOptimizer: Sendable {
                 saveFailure = "could not save the shrunk copy"
                 return nil
             }
+            // The shrunk copy gets the Shrunk mark (#115); `save` makes no later change to it.
+            ShrunkMark.mark(copy)
             var onClipboard = run.copies
             onClipboard[index] = ShrunkFile(url: copy, image: data, type: image.type)
             guard let written = await pasteboard.writeFiles(onClipboard, ifChangeCountIs: changeCount) else {

@@ -187,6 +187,13 @@ import Testing
         #expect(capsule?.accessibilityLabel == "Skipped: Figma rule")
     }
 
+    /// A file Scrunch already shrank (#115) is a skip the capsule shows.
+    @Test func aFileScrunchAlreadyShrankShowsAsSkipped() {
+        let capsule = ResultCapsule(.skipped(.alreadyShrunk))
+
+        #expect(capsule?.accessibilityLabel == "Skipped: already shrunk")
+    }
+
     /// Compare (#51) opens the History entry of the run the capsule shows, never another one.
     @Test func aShrunkCapsuleOffersCompareForItsRunsEntryOnly() async throws {
         try await withHistory { history in
