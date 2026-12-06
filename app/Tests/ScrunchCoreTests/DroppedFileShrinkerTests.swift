@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import ScrunchCore
+@testable import ScrunchCore
 import Synchronization
 import Testing
 
@@ -24,9 +24,13 @@ import Testing
 
         func shrinker(
             engine: any Engine = LocalEngine(), write: @escaping @Sendable (Data, URL) throws -> Void = DroppedFileShrinker.writeInPlace,
-            access: any BackupFileAccess = SecurityScopedFileAccess()
+            access: any BackupFileAccess = SecurityScopedFileAccess(),
+            cancelWaitsForAWrite: @escaping @Sendable () -> Void = {}
         ) -> DroppedFileShrinker {
-            DroppedFileShrinker(engine: engine, backups: backups, history: history, write: write, access: access)
+            DroppedFileShrinker(
+                engine: engine, backups: backups, history: history, write: write, access: access,
+                cancelWaitsForAWrite: cancelWaitsForAWrite
+            )
         }
 
         /// A file named `name` in the folder, holding `data`.
@@ -390,30 +394,46 @@ import Testing
             let setup = Setup(folder)
             let first = try setup.file("First.png", Fixture.compressible)
             let second = try setup.file("Second.png", Fixture.compressible)
+            let smaller = Fixture.compressible.prefix(Fixture.compressible.count / 2)
             let (writing, release) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0))
-            let cancelled = Mutex(false)
+            let cancelReturned = DispatchSemaphore(value: 0)
             let writes = Mutex(0)
-            let shrinker = setup.shrinker { data, url in
-                if writes.withLock({ $0 += 1; return $0 }) == 1 {
-                    writing.signal()
-                    release.wait()
-                }
-                try DroppedFileShrinker.writeInPlace(data, into: url)
-            }
+            let firstWritten = Mutex(false)
+            // The second file's final search waits until Cancel returns, so the run never reaches
+            // the second write before the Cancel, however slowly the Cancel's thread starts (#192).
+            let engine = TwoTierEngine(
+                fast: .changed(smaller, transparent: false), final: .changed(smaller, transparent: false),
+                beforeFinal: { if writes.withLock({ $0 }) > 0 { await wait(cancelReturned) } }
+            )
+            // The first write goes on once Cancel is blocked by it, or once Cancel has returned
+            // without waiting: then the write ends after Cancel returned, and the test fails.
+            let shrinker = setup.shrinker(
+                engine: engine,
+                write: { data, url in
+                    let number = writes.withLock { $0 += 1; return $0 }
+                    if number == 1 {
+                        writing.signal()
+                        release.wait()
+                    }
+                    try DroppedFileShrinker.writeInPlace(data, into: url)
+                    if number == 1 { firstWritten.withLock { $0 = true } }
+                },
+                cancelWaitsForAWrite: { release.signal() }
+            )
 
             let run = shrinker.enqueue([first, second], quality: .balanced, metadata: MetadataPolicy())
-            await withCheckedContinuation { done in DispatchQueue.global().async { writing.wait(); done.resume() } }
+            await wait(writing)
+            let returnedAfterTheWrite = Mutex(false)
             DispatchQueue.global().async {
                 shrinker.cancel()
-                cancelled.withLock { $0 = true }
+                returnedAfterTheWrite.withLock { $0 = firstWritten.withLock { $0 } }
+                release.signal()
+                cancelReturned.signal()
             }
-            try await Task.sleep(for: .milliseconds(200))
-            let returnedDuringTheWrite = cancelled.withLock { $0 }
-            release.signal()
             let result = await run.value
 
-            #expect(!returnedDuringTheWrite)
-            #expect(try Data(contentsOf: first).count < Fixture.compressible.count)
+            #expect(returnedAfterTheWrite.withLock { $0 })
+            #expect(try Data(contentsOf: first) == smaller)
             #expect(try Data(contentsOf: second) == Fixture.compressible)
             #expect(result.userFileRuns.count == 1)
             #expect(writes.withLock { $0 } == 1)
@@ -963,6 +983,11 @@ import Testing
             #expect(result.userFileRuns.isEmpty)
         }
     }
+}
+
+/// Returns once `semaphore` is signalled, without blocking a thread of the cooperative pool.
+private func wait(_ semaphore: DispatchSemaphore) async {
+    await withCheckedContinuation { done in DispatchQueue.global().async { semaphore.wait(); done.resume() } }
 }
 
 private extension ClipboardOutcome {

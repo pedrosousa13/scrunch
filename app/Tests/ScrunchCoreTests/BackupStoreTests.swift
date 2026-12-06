@@ -1,5 +1,5 @@
 import Foundation
-import ScrunchCore
+@testable import ScrunchCore
 import Synchronization
 import Testing
 
@@ -310,6 +310,31 @@ func inode(of url: URL) -> UInt64? {
 
             #expect(folders(in: store.directory) == [kept.uuidString])
             #expect(store.restore(deleted) == .backupMissing)
+        }
+    }
+
+    /// A backup saved while `deleteAll` runs, after it starts and before it lists the folder,
+    /// stays (#192): a prune never deletes the original of a file about to be written over.
+    @Test func aBackupSavedWhileDeleteAllRunsStays() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try userFile(in: folder)
+            let store = Mutex<BackupStore?>(nil)
+            let saved = Mutex<BackupStore.ID?>(nil)
+            let backups = BackupStore(directory: folder.appending(path: "Backups")) { directory in
+                // The first listing: a drop saves the next file's backup just before it.
+                if saved.withLock({ $0 }) == nil, let store = store.withLock({ $0 }) {
+                    let id = try? store.backUp(file) { _ in }
+                    saved.withLock { $0 = id }
+                }
+                return BackupStore.names(in: directory)
+            }
+            store.withLock { $0 = backups }
+
+            backups.deleteAll()
+
+            let id = try #require(saved.withLock { $0 })
+            #expect(folders(in: backups.directory) == [id.uuidString])
+            #expect(backups.restore(id) == .restored)
         }
     }
 

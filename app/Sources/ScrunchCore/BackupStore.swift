@@ -78,6 +78,9 @@ public final class BackupStore: Sendable {
     public let directory: URL
     private let access: any BackupFileAccess
     private let pending = Mutex<Set<ID>>([])
+    /// Lists the names in `directory`, for `deleteAll`. Injectable, so a test can save a backup
+    /// while `deleteAll` runs (#192).
+    private let list: @Sendable (URL) -> [String]
 
     public enum Failure: Error, Equatable {
         /// The file could not be read, or no bookmark could be made to it: do not write over it.
@@ -114,9 +117,22 @@ public final class BackupStore: Sendable {
         URL.applicationSupportDirectory.appending(path: "Backups", directoryHint: .isDirectory)
     }
 
-    public init(directory: URL, access: any BackupFileAccess = SecurityScopedFileAccess()) {
+    public convenience init(directory: URL, access: any BackupFileAccess = SecurityScopedFileAccess()) {
+        self.init(directory: directory, access: access, list: BackupStore.names)
+    }
+
+    init(
+        directory: URL, access: any BackupFileAccess = SecurityScopedFileAccess(),
+        list: @escaping @Sendable (URL) -> [String]
+    ) {
         self.directory = directory
         self.access = access
+        self.list = list
+    }
+
+    /// The names in `directory`; none when it cannot be read.
+    static func names(in directory: URL) -> [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
     }
 
     /// Backs `file` up, then runs `write`, then records the file as Scrunch left it: what
@@ -290,8 +306,15 @@ public final class BackupStore: Sendable {
 
     /// Deletes every backup but `kept` and the pending ones.
     public func deleteAll(keeping kept: Set<ID> = []) {
+        // The names first, then the pending backups: a save marks its backup pending before it
+        // makes the backup's folder, so a listed folder that History has not claimed is pending
+        // by then. The other order deletes a backup saved between the two (#192). This relies on
+        // `claim` and the `kept` set being serialized on the `HistoryStore` actor: a `claim` from
+        // outside that actor could take a backup out of `pending` after `kept` was built, and the
+        // backup, in neither set, would be deleted. `HistoryStore.quit` calls it from outside the
+        // actor, but keeps nothing and means to delete every backup.
+        let names = list(directory)
         let keep = kept.union(pending.withLock { $0 } as Set<ID>)
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
         for name in names where !(UUID(uuidString: name).map(keep.contains) ?? false) {
             try? FileManager.default.removeItem(at: directory.appending(path: name))
         }
