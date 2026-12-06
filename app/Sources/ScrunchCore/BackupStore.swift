@@ -311,7 +311,8 @@ public final class BackupStore: Sendable {
         // by then. The other order deletes a backup saved between the two (#192). This relies on
         // `claim` and the `kept` set being serialized on the `HistoryStore` actor: a `claim` from
         // outside that actor could take a backup out of `pending` after `kept` was built, and the
-        // backup, in neither set, would be deleted.
+        // backup, in neither set, would be deleted. `HistoryStore.quit` calls it from outside the
+        // actor, but keeps nothing and means to delete every backup.
         let names = list(directory)
         let keep = kept.union(pending.withLock { $0 } as Set<ID>)
         for name in names where !(UUID(uuidString: name).map(keep.contains) ?? false) {
