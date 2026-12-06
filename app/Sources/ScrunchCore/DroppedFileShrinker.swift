@@ -58,6 +58,9 @@ public final class DroppedFileShrinker: Sendable {
     private let access: any BackupFileAccess
     private let history: HistoryStore?
     private let write: @Sendable (Data, URL) throws -> Void
+    /// Runs when `cancel()` finds a write in progress and is about to wait for it; a test's seam
+    /// to end that write only once Cancel waits (#192).
+    private let cancelWaitsForAWrite: @Sendable () -> Void
     /// The last drop's run, which each new drop waits for; and every drop queued or running,
     /// by number, for `cancel()`.
     private let queue = Mutex<(last: Task<Void, Never>?, runs: [Int: Task<Result, Never>], next: Int)>((nil, [:], 0))
@@ -71,16 +74,25 @@ public final class DroppedFileShrinker: Sendable {
     ///   - history: when set, records each file that shrank, with its backup.
     ///   - write: writes the shrunk bytes over the file, in place; `writeInPlace` in the app.
     ///   - access: resolves the bookmark of the output folder (#109) and holds access to it.
-    public init(
+    public convenience init(
         engine: any Engine, backups: BackupStore, history: HistoryStore? = nil,
         write: @escaping @Sendable (Data, URL) throws -> Void = DroppedFileShrinker.writeInPlace,
         access: any BackupFileAccess = SecurityScopedFileAccess()
+    ) {
+        self.init(engine: engine, backups: backups, history: history, write: write, access: access, cancelWaitsForAWrite: {})
+    }
+
+    init(
+        engine: any Engine, backups: BackupStore, history: HistoryStore?,
+        write: @escaping @Sendable (Data, URL) throws -> Void, access: any BackupFileAccess,
+        cancelWaitsForAWrite: @escaping @Sendable () -> Void
     ) {
         self.engine = engine
         self.backups = backups
         self.access = access
         self.history = history
         self.write = write
+        self.cancelWaitsForAWrite = cancelWaitsForAWrite
     }
 
     /// Writes `data` over `file` in the same file: truncates it and writes, so the file keeps its
@@ -184,7 +196,14 @@ public final class DroppedFileShrinker: Sendable {
     /// backups. A file being written when it comes is written whole first; once this returns,
     /// nothing more is written. A drop after this runs as usual.
     public func cancel() {
-        writing.withLock { _ in queue.withLock { $0.runs.values }.forEach { $0.cancel() } }
+        if writing.withLockIfAvailable({ _ in cancelRuns() }) == nil {
+            cancelWaitsForAWrite()
+            writing.withLock { _ in cancelRuns() }
+        }
+    }
+
+    private func cancelRuns() {
+        queue.withLock { $0.runs.values }.forEach { $0.cancel() }
     }
 
     private func run(_ urls: [URL], options: Options) async -> Result {
