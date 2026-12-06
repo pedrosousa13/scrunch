@@ -32,6 +32,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# build-engine.sh creates the build root and its marker: keep them in the temporary directory.
+export SCRUNCH_BUILD_ROOT="$tmp/root"
 export SCRUNCH_ENGINE_LOCK="$tmp/engine.lock"
 export SCRUNCH_ENGINE_LOCK_POLL=0.05
 export SCRUNCH_ENGINE_LOCK_TIMEOUT=30

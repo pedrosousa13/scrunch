@@ -11,6 +11,9 @@
 # anyway, with the missing apps as "not measured".
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Cargo builds into $CARGO_TARGET_DIR, outside the checkout (#195).
+source scripts/build-dir.sh
+build_root_mark
 
 export MACOSX_DEPLOYMENT_TARGET=26.0
 cargo build --locked --release -p scrunch-bench
@@ -20,4 +23,4 @@ if [[ -n "${COMPETITOR_B:-}" && -d "$(dirname "$COMPETITOR_B")" ]]; then
   export COMPETITOR_B_COMMIT
 fi
 
-target/release/scrunch-bench run docs/benchmarks "$(date +%F)" "$@"
+"$CARGO_TARGET_DIR/release/scrunch-bench" run docs/benchmarks "$(date +%F)" "$@"

@@ -82,7 +82,7 @@ refuses "check-appcast.sh without a file" "Usage" scripts/release/check-appcast.
 fixture() {
   local repo="$tmp/repo-$RANDOM"
   mkdir -p "$repo/scripts/release" "$repo/app"
-  cp scripts/release.sh "$repo/scripts/"
+  cp scripts/release.sh scripts/build-dir.sh "$repo/scripts/"
   cp scripts/release/render-cask.sh scripts/release/render-appcast.sh scripts/release/sparkle.sh \
     scripts/release/signing.sh "$repo/scripts/release/"
   cp app/project.yml "$repo/app/"

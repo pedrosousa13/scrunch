@@ -19,8 +19,8 @@ appcast against the public half, `SUPublicEDKey`, which comes from `SPARKLE_PUBL
   `--account` with the account to every `generate_keys` and `sign_update` call. Before it
   signs, the release checks that the keychain key, the project and the built app hold the same public key.
 
-Sparkle's tools are in `build/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin` after
-any app build.
+Sparkle's tools are in `DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin` under the
+build root (`$SCRUNCH_BUILD_ROOT`, see `scripts/build-dir.sh`) after any app build.
 
 ## Shared with barista
 
