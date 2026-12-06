@@ -845,6 +845,65 @@ mod tests {
         }
     }
 
+    /// The engine's real stop, a cancellable [`Deadline`], cancelled through its
+    /// [`Cancellation`] just before check number `cancel_at` (counting from 1). Counts the
+    /// checks from the cancel on.
+    struct CancelsAt {
+        deadline: crate::budget::Deadline,
+        cancellation: std::sync::Arc<crate::Cancellation>,
+        cancel_at: usize,
+        checks: std::sync::atomic::AtomicUsize,
+        after_cancel: std::sync::atomic::AtomicUsize,
+    }
+
+    impl CancelsAt {
+        fn new(cancel_at: usize) -> Self {
+            let cancellation = crate::Cancellation::new();
+            Self {
+                deadline: crate::budget::Deadline::cancellable(
+                    None,
+                    std::sync::Arc::clone(&cancellation),
+                ),
+                cancellation,
+                cancel_at,
+                checks: Default::default(),
+                after_cancel: Default::default(),
+            }
+        }
+    }
+
+    impl enough::Stop for CancelsAt {
+        fn check(&self) -> Result<(), enough::StopReason> {
+            use std::sync::atomic::Ordering::SeqCst;
+            if self.checks.fetch_add(1, SeqCst) + 1 == self.cancel_at {
+                self.cancellation.cancel();
+            }
+            if self.deadline.cancelled() {
+                self.after_cancel.fetch_add(1, SeqCst);
+            }
+            self.deadline.check()
+        }
+    }
+
+    /// A cancel of the search (#184) stops a run halfway through at the very next check: the
+    /// engine's own cancellation, read through the search's deadline, with no budget to run out.
+    #[test]
+    fn a_cancel_of_the_search_stops_a_run_at_its_next_check() {
+        let rgba = many_colors(true);
+        for dither in [false, true] {
+            let all = CancelsAt::new(usize::MAX);
+            quantize(&rgba, 64, 64, 16, dither, &all).unwrap();
+            let made = all.checks.into_inner();
+            assert!(made > 2, "checks while it runs");
+
+            let stop = CancelsAt::new(made / 2);
+
+            assert_eq!(quantize(&rgba, 64, 64, 16, dither, &stop), None);
+            assert_eq!(stop.after_cancel.into_inner(), 1, "checks after the cancel");
+            assert!(stop.deadline.cut_short(), "the search is out of time");
+        }
+    }
+
     /// Counts its checks and never stops.
     struct Counting(std::sync::atomic::AtomicUsize);
 

@@ -29,16 +29,6 @@ static SEARCHING: Mutex<()> = Mutex::new(());
 /// Searches `input` at Smallest under `budget_ms`, cancels it once `wait` returns, checks it
 /// returns the input unchanged, and returns how long it took to return after the cancel.
 fn cancel_a_search_of(input: &[u8], budget_ms: u64, wait: impl FnOnce()) -> Duration {
-    cancel_a_search_with(input, budget_ms, false, wait)
-}
-
-/// [`cancel_a_search_of`], with the own PNG quantizer (#184) when `own_png_quantizer`.
-fn cancel_a_search_with(
-    input: &[u8],
-    budget_ms: u64,
-    own_png_quantizer: bool,
-    wait: impl FnOnce(),
-) -> Duration {
     let _searching = SEARCHING.lock().unwrap_or_else(|e| e.into_inner());
     let input = input.to_vec();
     let cancellation = Cancellation::new();
@@ -48,7 +38,7 @@ fn cancel_a_search_with(
         metadata: Default::default(),
         shrink_hdr: true,
         pure_rust_png: false,
-        own_png_quantizer,
+        own_png_quantizer: false,
         pure_rust_webp: false,
     };
 
@@ -131,18 +121,6 @@ fn a_search_cancelled_during_a_palette_trial_returns_the_input_unchanged() {
     cancel_a_search_of(
         &gradient_png(3000, 2000),
         LONG_BUDGET_MS,
-        until_a_compression_runs,
-    );
-}
-
-/// The same with the own quantizer (#184): it stops at its next check, which is out of time,
-/// not a failed encode.
-#[test]
-fn a_search_cancelled_during_an_own_quantizer_trial_returns_the_input_unchanged() {
-    cancel_a_search_with(
-        &gradient_png(3000, 2000),
-        LONG_BUDGET_MS,
-        true,
         until_a_compression_runs,
     );
 }

@@ -431,7 +431,7 @@ fn jpeg_to_png(
     input: &[u8],
     target: Option<f64>,
     pure_rust_png: bool,
-    own_quantizer: bool,
+    own_png_quantizer: bool,
     deadline: &Deadline,
 ) -> Result<Vec<u8>, EngineError> {
     let decoded = jpeg::decode_jpeg(input)?;
@@ -483,7 +483,7 @@ fn jpeg_to_png(
             .map_err(|_| cannot("the PNG encoder failed"))?;
     }
     drop(decoded);
-    let best = png_search::optimize(&plain, target, pure_rust_png, own_quantizer, deadline)?
+    let best = png_search::optimize(&plain, target, pure_rust_png, own_png_quantizer, deadline)?
         .candidates
         .into_iter()
         .map(|c| c.bytes)
