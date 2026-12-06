@@ -22,6 +22,10 @@ the [encoder survey](2026-12-05-own-encoders-survey.md) (#179). Scrunch only; no
 
 ## Result
 
+Before the setting is turned on by default: on JPEG input through `optimize` at Balanced, the rig
+gave zenjpeg's output 4.4% larger on `photo-12mp.jpg` and about 5% larger on the HDR photo
+(2230 KB against 2125 KB); the Mac gave both 0.4% to 0.5% smaller ([HDR](#hdr-171)).
+
 | Bar | zenjpeg, 4:2:0 (the setting) | Verdict |
 |---|---|---|
 | Total size within 1% of jpegli, Balanced | −1.1% | met |
@@ -43,13 +47,67 @@ the [encoder survey](2026-12-05-own-encoders-survey.md) (#179). Scrunch only; no
   in). A cancel stops a zenjpeg encode at its next check, and no other encoder starts in its
   place. A budget that runs out does not stop the encode; the quality search stops between
   trials, as it does with jpegli.
-- **Paste-time budget:** with the setting on, conversions to JPEG under the 1 s budget stay
-  within it on `screenshot.png`, `photo.png`, `photo-12mp.jpg` and a 6K screenshot. With the
-  setting off, the 6K screenshot took 1.85 s at Balanced and Smallest on the rig; that is the
-  same code as before this change.
+- **Paste-time conversions (#7):** the 1 s budget and the 300 ms paste wait hold with the
+  setting on. See [Paste time](#paste-time-7).
 - **JPEG input (`optimize`):** the bar converts PNGs. On the three JPEG fixtures through
   `optimize`, zenjpeg is 4.4% larger at Balanced, all from `photo-12mp.jpg` (2048.9 KB at a
   score of 81.0, against 1944.0 KB at 80.2), and 0.0% at Smallest.
+
+## Paste time (#7)
+
+**The 1 s budget.** `convert` to JPEG with a 1 s budget, median of 3, on the Mac (M3 Pro,
+release build, load average 8.2 at the start, 7.2 at the end). `photo-12mp.jpg` is a JPEG, so
+`convert` optimizes it.
+
+| Input | Preset | Setting off | Setting on |
+|---|---|---:|---:|
+| `screenshot.png` | Lossless | 62 ms, 607.9 KB | 68 ms, 608.6 KB |
+| `screenshot.png` | Balanced | 769 ms, 366.1 KB | 772 ms, 351.3 KB |
+| `screenshot.png` | Smallest | 655 ms, 243.6 KB | 667 ms, 216.2 KB |
+| `photo.png` | Lossless | 79 ms, 962.1 KB | 82 ms, 903.6 KB |
+| `photo.png` | Balanced | 545 ms, 420.2 KB | 549 ms, 432.3 KB |
+| `photo.png` | Smallest | 433 ms, 242.0 KB | 438 ms, 243.0 KB |
+| `photo-12mp.jpg` | Lossless | 442 ms, 2367.0 KB | 442 ms, 2367.0 KB |
+| `photo-12mp.jpg` | Balanced | 899 ms, 2367.0 KB | 916 ms, 2367.0 KB |
+| `photo-12mp.jpg` | Smallest | 848 ms, 1390.8 KB | 878 ms, 1384.5 KB |
+| 6K screenshot | Lossless | 270 ms, 1298.5 KB | 271 ms, 1333.4 KB |
+| 6K screenshot | Balanced | 738 ms, 1298.5 KB | 726 ms, 1333.4 KB |
+| 6K screenshot | Smallest | 713 ms, 633.3 KB | 715 ms, 639.2 KB |
+
+Every conversion ends within the budget with the setting off and on. The timing test
+`timing_jpeg_conversions_and_searches_return_within_the_budget_with_zenjpeg`
+(`engine/tests/time_budget.rs`) checks the setting-on column.
+
+On the rig, the 6K screenshot with the setting off took 1.85 s at Balanced and Smallest. That is
+not a change in behavior: with the setting off, `png_to_jpeg` is the code on `main` (this branch
+only passes the encoder through it), and on the Mac the same conversion takes 0.74 s. The
+budget does not cap `convert` hard: the quality search stops between trials, and when no trial
+passed, `convert` must still return a JPEG, so it makes one more encode at quality 95
+(`fallback_speed` in `engine/src/convert.rs`). The step estimates in `engine/src/budget.rs` were
+measured on an M3 Pro, so a slower machine can end past the budget. A late conversion does not
+hold up a paste (below).
+
+**The 300 ms paste wait.** A paste waits at most `PasteContext.defaultWaitBudget` (300 ms) for a
+conversion still being made, then gets nothing for that type, and the pasting app takes another
+type from the clipboard. Two tests in `app/Tests/ScrunchCoreTests/PromisedFormatsTests.swift`
+paste the JPEG of a PNG screenshot copy (2880 × 1800) right after the copy, through the real
+engine, with the setting on and off:
+
+- `aJPEGOfAPNGCopyIsConvertedAndServed` (main run, with a 30 s wait): the JPEG is served with
+  either setting.
+- `aJPEGPasteRightAfterTheCopyEndsWithinTheDefaultBudget` (`PromisedFormatsTimingTests`): with
+  the 300 ms wait, the paste ends within the wait plus 100 ms.
+
+Measured on the Mac (Debug build of the tests, load average 5.7 to 6.0):
+
+| Setting | Paste with the 300 ms wait | Conversions done after the copy |
+|---|---:|---:|
+| off | 302 ms, nothing (not ready) | 1.36 s |
+| on | 302 ms, nothing (not ready) | 1.42 s |
+
+The paste ends at the wait with either setting. The conversions are the JPEG and the PNG at the
+preset; both go to the one helper, which answers a connection's requests in turn, so the JPEG is
+not ready within 300 ms with either encoder, as before.
 
 ## Parity (setting off and on)
 
@@ -123,7 +181,8 @@ a higher quality than with 30. The range stays 30 to 95.
 
 ## HDR (#171)
 
-The 12 MP photo as an Ultra HDR file, `optimize`, median of 3, no budget.
+The 12 MP photo as an Ultra HDR file, `optimize`, median of 3, no budget. On the rig, before the
+benchmark covered the other two layouts ([Each gain map layout](#each-gain-map-layout-mac)).
 
 | Input | Encoder | Preset | Input size | Output | Score | Time |
 |---|---|---|---:|---:|---:|---:|
@@ -138,6 +197,39 @@ The 12 MP photo as an Ultra HDR file, `optimize`, median of 3, no budget.
 
 The #171 tests (`engine/tests/hdr_cases/`) run twice: `hdr.rs` with the setting off and
 `hdr_zenjpeg.rs` with it on. ISO 21496-1, Ultra HDR and Apple gain maps all rebuild and pass.
+
+### Each gain map layout (Mac)
+
+The same benchmark with the photo in all three layouts of #171 (`hdr_photos_12mp` in
+`engine/tests/benchmark.rs`): the same primary, metadata and gain map; Ultra HDR has the container
+XMP, ISO 21496-1 the version segment on the primary and the parameters on the gain map, Apple the
+XMP in Apple's namespace on the gain map. Mac (M3 Pro), median of 3, no budget, load average 3.2
+at the start and at the end (5.8 at most over 5 minutes). "Added" is the time against the plain
+photo; the budget allows 15%.
+
+| Input | Encoder | Preset | Input size | Output | Score | Time | Added |
+|---|---|---|---:|---:|---:|---:|---:|
+| photo-12mp.jpg | jpegli | Balanced | 2519 KB | 1944 KB | 80.2 | 2670 ms | |
+| as Ultra HDR | jpegli | Balanced | 2792 KB | 2125 KB | 80.2 | 2737 ms | +2.5% |
+| as ISO 21496-1 | jpegli | Balanced | 2791 KB | 2124 KB | 80.2 | 2739 ms | +2.6% |
+| as Apple | jpegli | Balanced | 2792 KB | 2124 KB | 80.2 | 2743 ms | +2.7% |
+| photo-12mp.jpg | jpegli | Smallest | 2519 KB | 1348 KB | 71.1 | 2299 ms | |
+| as Ultra HDR | jpegli | Smallest | 2792 KB | 1529 KB | 71.1 | 2365 ms | +2.9% |
+| as ISO 21496-1 | jpegli | Smallest | 2791 KB | 1528 KB | 71.1 | 2351 ms | +2.3% |
+| as Apple | jpegli | Smallest | 2792 KB | 1529 KB | 71.1 | 2354 ms | +2.4% |
+| photo-12mp.jpg | zenjpeg | Balanced | 2519 KB | 1935 KB | 80.1 | 2708 ms | |
+| as Ultra HDR | zenjpeg | Balanced | 2792 KB | 2117 KB | 80.1 | 2772 ms | +2.4% |
+| as ISO 21496-1 | zenjpeg | Balanced | 2791 KB | 2116 KB | 80.1 | 2782 ms | +2.7% |
+| as Apple | zenjpeg | Balanced | 2792 KB | 2116 KB | 80.1 | 2764 ms | +2.1% |
+| photo-12mp.jpg | zenjpeg | Smallest | 2519 KB | 1304 KB | 70.0 | 2290 ms | |
+| as Ultra HDR | zenjpeg | Smallest | 2792 KB | 1485 KB | 70.0 | 2357 ms | +2.9% |
+| as ISO 21496-1 | zenjpeg | Smallest | 2791 KB | 1484 KB | 70.0 | 2361 ms | +3.1% |
+| as Apple | zenjpeg | Smallest | 2792 KB | 1484 KB | 70.0 | 2367 ms | +3.4% |
+
+The three layouts give the same sizes to within 1 KB: the work is the same two encodes and the
+rebuild, and only the metadata differs. On the Mac, zenjpeg's search on `photo-12mp.jpg` at
+Balanced stops at another quality than on the rig: 1935 KB at 80.1, against 2048 KB at 81.0 there
+(SIMD paths differ between x86-64 and arm64; see [Apple Silicon](#apple-silicon)).
 
 ### Gain map quality
 
@@ -154,6 +246,62 @@ At 85, zenjpeg scores 1.9 to 4.6 higher than jpegli, so 85 stays. At 80, zenjpeg
 smaller than jpegli at 85 and scores higher on two of the three (82.8 against 81.8, 87.0 against
 86.8), lower on `sky` (83.1 against 85.0). A quality per encoder is left for the issue that turns
 the setting on by default.
+
+## Lossless rewrite (#30)
+
+**Yes, with one change in the engine.** zenjpeg 0.8.4 has what the lossless rewrite needs, so it
+can replace mozjpeg there. That is a separate issue; the rewrite stays on mozjpeg here.
+
+What #30 does (`transcode` in `engine/src/jpeg_encode.rs`, `scrunch_mozjpeg_transcode` in
+`engine/csrc/mozjpeg_shim.c`): read the DCT coefficients (`jpeg_read_coefficients`), write them
+again as progressive scans (`jpeg_simple_progression`) with optimized Huffman tables
+(`optimize_coding`), with the APPn and COM segments the caller gives. Where zenjpeg has each
+part (paths in the crate, `zenjpeg-0.8.4/src/`):
+
+| #30 needs | zenjpeg 0.8.4 | Where |
+|---|---|---|
+| Read the coefficients, without decoding pixels | `Decoder::decode_coefficients_with_extras` | `decode/mod.rs` |
+| Write them unchanged | `lossless::restructure`: "without touching coefficient values" | `lossless/restructure.rs` |
+| Progressive scans | `OutputMode::Progressive`: a fixed jpegli-style scan script | `lossless/restructure.rs` |
+| Optimized Huffman tables | Built from the tokenized scans (`generate_optimized_tables`) | `lossless/restructure.rs`, `huffman/optimize` |
+| Gray, YCbCr, CMYK and YCCK input | 1, 3 and 4 components; Adobe APP14 kept (gray and CMYK measured) | `decode/parser/` |
+| Progressive input | Decoded (measured) | `decode/parser/scan.rs` |
+| Cancel | Takes an `enough::Stop`, checked between steps | `lossless/restructure.rs` |
+| Copy the segments the caller gives | No: keeps every segment of the input (`PreserveConfig::all()`) | `lossless/restructure.rs` |
+
+The one gap is the segments. `restructure` writes the input's own APPn and COM segments, and takes
+no list. #30 passes the list that the Metadata policy keeps, and for an HDR JPEG's primary image
+its own Multi-Picture Format index (#171). The engine can take them out after SOI and put its own
+in, as `with_segments` in `engine/src/jpeg_encode.rs` does for zenjpeg's encoder now. The module
+needs zenjpeg's `decoder` feature, which adds no crate (`Cargo.lock` did not change).
+
+Measured on the Mac with a temporary test (not committed): `restructure` with
+`OutputMode::Progressive` against `transcode`, with the segments of the input. Release build,
+load average 7.0. "Same pixels" compares zenjpeg's output with the input, both decoded with
+zune-jpeg.
+
+| Input | Input size | mozjpeg rewrite | zenjpeg | Change | Same pixels | mozjpeg | zenjpeg |
+|---|---:|---:|---:|---:|---|---:|---:|
+| `photo-12mp.jpg` | 2519.4 KB | 2375.9 KB | 2351.9 KB | −1.0% | yes | 398 ms | 134 ms |
+| `photos/sky.jpg` | 520.9 KB | 481.2 KB | 480.8 KB | −0.1% | yes | 77 ms | 24 ms |
+| `photos/beach.jpg` | 74.5 KB | 70.9 KB | 67.9 KB | −4.3% | yes | 25 ms | 7 ms |
+| `cmyk.jpg` | 4.1 KB | 3.7 KB | 3.4 KB | −8.6% | yes | 0 ms | 0 ms |
+| Gray (jpegli, quality 92, 12 MP) | 2979.8 KB | 2960.6 KB | 2993.3 KB | +1.1% | yes | 520 ms | 145 ms |
+| `sky.jpg` rewritten by mozjpeg (progressive) | 477.2 KB | 477.2 KB | 476.9 KB | −0.1% | yes | 86 ms | 27 ms |
+
+zenjpeg is smaller on 5 of the 6 and about 3 times as fast. On the gray image it is 1.1% larger,
+and larger than the input, so the engine would keep the input. The separate issue should measure
+gray images more, and keep mozjpeg's output there if the gap holds.
+
+Proposed issue: "Rewrite JPEGs losslessly with zenjpeg instead of mozjpeg". With the Pure-Rust
+JPEG encoder setting on, `transcode` (#30) uses `zenjpeg::lossless::restructure` with
+`OutputMode::Progressive` in place of `scrunch_mozjpeg_transcode`, then replaces the output's
+APPn and COM segments with the list it was given (the Metadata policy's, and an HDR primary's
+own index, #171). Turn on zenjpeg's `decoder` feature. Tests: the rewrite keeps the pixels
+(coefficients) of every JPEG fixture, gray, CMYK and progressive input included; the Metadata
+policy gives the same segments with either library; a cancel stops a rewrite. Benchmark against
+mozjpeg on the JPEG fixtures and on gray images, where zenjpeg was 1.1% larger. Out of scope:
+removing `mozjpeg-sys`, which jpegli's fallback encode still uses.
 
 ## Apple Silicon
 
