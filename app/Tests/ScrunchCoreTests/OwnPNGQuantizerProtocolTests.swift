@@ -20,7 +20,7 @@ import Testing
 
         _ = try await InProcessHelper(service).engine().optimize(
             Fixture.compressible, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), budget: nil, shrinkHDR: true,
-            pureRustPNG: false, ownPNGQuantizer: ownPNGQuantizer
+            pureRustPNG: false, ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: false
         )
 
         #expect(seen.withLock { $0 } == [ownPNGQuantizer])
@@ -29,12 +29,12 @@ import Testing
     /// A conversion sends the flag to the helper too.
     @Test(arguments: [true, false])
     func aConversionSendsTheFlag(ownPNGQuantizer: Bool) async throws {
-        let helper = RecordsPNGFlags()
+        let helper = RecordsEncoderFlags()
         let engine = InProcessHelper(helper).engine()
 
         _ = try await engine.convert(
             Fixture.photoJPEG, to: .png, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), pureRustPNG: false,
-            ownPNGQuantizer: ownPNGQuantizer, pureRustWebP: false
+            ownPNGQuantizer: ownPNGQuantizer, pureRustWebP: false, pureRustJPEG: false
         )
 
         #expect(helper.ownPNGQuantizer == [ownPNGQuantizer])
@@ -48,7 +48,7 @@ import Testing
         let helper = InProcessHelper(DecoderService(watchdog: hangGuard))
         let png = try await helper.engine(timeout: hangGuard).convert(
             Fixture.photoJPEG, to: .png, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), pureRustPNG: false,
-            ownPNGQuantizer: true, pureRustWebP: false
+            ownPNGQuantizer: true, pureRustWebP: false, pureRustJPEG: false
         )
 
         #expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47]))

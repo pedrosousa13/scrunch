@@ -33,6 +33,7 @@ fn check_meets_target_with(
             pure_rust_png: false,
             own_png_quantizer,
             pure_rust_webp: false,
+            pure_rust_jpeg: false,
         },
     )
     .unwrap();
@@ -68,6 +69,7 @@ fn lossless_keeps_every_fixture_pixel_identical() {
                 pure_rust_png: false,
                 own_png_quantizer: false,
                 pure_rust_webp: false,
+                pure_rust_jpeg: false,
             },
         )
         .unwrap();
@@ -178,6 +180,7 @@ fn lossy_png_keeps_the_pixel_density_so_it_pastes_at_the_same_size() {
             pure_rust_png: false,
             own_png_quantizer: false,
             pure_rust_webp: false,
+            pure_rust_jpeg: false,
         },
     )
     .unwrap();
@@ -247,6 +250,7 @@ fn check_meets_target_rgba(
             pure_rust_png: false,
             own_png_quantizer,
             pure_rust_webp: false,
+            pure_rust_jpeg: false,
         },
     )
     .unwrap();
@@ -305,6 +309,7 @@ fn lossy_jpeg_keeps_the_color_profile_and_exif() {
             pure_rust_png: false,
             own_png_quantizer: false,
             pure_rust_webp: false,
+            pure_rust_jpeg: false,
         };
 
         let result = optimize(input.clone(), options).unwrap();

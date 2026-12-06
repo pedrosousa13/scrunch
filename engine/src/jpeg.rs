@@ -1,6 +1,6 @@
 //! JPEG: decoding with the pure-Rust zune-jpeg, a lossless rewrite of the coefficients (mozjpeg),
-//! and re-encoding (jpegli, mozjpeg as fallback) at the lowest quality setting whose output
-//! meets the SSIMULACRA2 target.
+//! and re-encoding (jpegli, mozjpeg as fallback; or zenjpeg, #186) at the lowest quality setting
+//! whose output meets the SSIMULACRA2 target.
 
 use zune_jpeg::JpegDecoder;
 use zune_jpeg::zune_core::bytestream::ZCursor;
@@ -8,13 +8,16 @@ use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 
 use crate::budget::{Deadline, Step, estimate};
-use crate::jpeg_encode::{Image, encode, transcode};
+use crate::jpeg_encode::{Image, JpegEncoder, encode, transcode};
 use crate::quality_search;
 use crate::score::{Layout, Scorer};
 use crate::{Candidate, EngineError, MAX_DIMENSION, Search, check_size, content};
 
-/// The quality settings the search covers (libjpeg scale). Above 95 the files grow fast for
-/// little gain.
+/// The quality settings the search covers (libjpeg scale), for every encoder. Above 95 the files
+/// grow fast for little gain. On the screenshots at Smallest, zenjpeg's output scores about 2
+/// above the target, a sign that the search stops at 30; but a floor of 20 or 10 made its totals
+/// larger on the parity fixtures (+1.4% and +0.4% against jpegli at Balanced, -1.1% at 30): the
+/// screenshots get smaller, the photos larger (#186, docs/benchmarks/2026-12-05-pure-rust-jpeg.md).
 const QUALITY_MIN: u8 = 30;
 pub(crate) const QUALITY_MAX: u8 = 95;
 
@@ -76,17 +79,18 @@ pub(crate) fn decode_jpeg(input: &[u8]) -> Result<Jpeg, EngineError> {
 /// input then stays as it is unless the search finds something.
 ///
 /// The search bisects for the lowest quality that passes; lower quality means a smaller file.
-/// When the top of the range fails, nothing passes. An encode that fails in both jpegli and
-/// mozjpeg stops the search and is reported.
+/// When the top of the range fails, nothing passes. An encode that fails (in both jpegli and
+/// mozjpeg, or in zenjpeg, as `encoder` picks) stops the search and is reported.
 ///
 /// CMYK and YCCK input gets the rewrite only: re-encoding them as RGB would change their colors.
 pub(crate) fn optimize(
     input: &[u8],
     target: Option<f64>,
+    encoder: JpegEncoder,
     deadline: &Deadline,
 ) -> Result<Search, EngineError> {
     let segments = crate::metadata::jpeg_metadata_segments(input);
-    optimize_with(input, &segments, target, deadline)
+    optimize_with(input, &segments, target, encoder, deadline)
 }
 
 /// Like [`optimize`], with `segments` (APPn or COM) copied into every candidate instead of the
@@ -95,6 +99,7 @@ pub(crate) fn optimize_with(
     input: &[u8],
     segments: &[(u8, Vec<u8>)],
     target: Option<f64>,
+    encoder: JpegEncoder,
     deadline: &Deadline,
 ) -> Result<Search, EngineError> {
     let jpeg = decode_jpeg(input)?;
@@ -127,6 +132,7 @@ pub(crate) fn optimize_with(
                 profile.as_deref(),
                 target,
                 size_limit,
+                encoder,
                 deadline,
             )
         }
@@ -136,7 +142,7 @@ pub(crate) fn optimize_with(
     Ok(Search { content, ..found })
 }
 
-/// Searches jpegli quality settings for the smallest encoding of these RGB8 pixels that meets
+/// Searches `encoder`'s quality settings for the smallest encoding of these RGB8 pixels that meets
 /// `target`. `gray` encodes one channel only. `profile` is the image's ICC profile, which the
 /// scores take into account. A failing output of `size_limit` bytes or more ends the search:
 /// lower quality fails the target, and higher quality is no smaller.
@@ -150,6 +156,7 @@ pub(crate) fn search(
     profile: Option<&[u8]>,
     target: f64,
     size_limit: usize,
+    encoder: JpegEncoder,
     deadline: &Deadline,
 ) -> Search {
     let luma: Vec<u8>;
@@ -176,7 +183,7 @@ pub(crate) fn search(
         target,
         size_limit,
         deadline,
-        |quality| encode(&image, quality, markers).ok(),
+        |quality| encode(&image, quality, markers, encoder, deadline).ok(),
         || Scorer::new(rgb, Layout::Rgb, width, height, profile, deadline),
         |scorer, bytes| {
             let decoded = decode_jpeg(bytes).ok()?;
@@ -214,7 +221,7 @@ pub(crate) fn icc_profile(segments: &[(u8, Vec<u8>)]) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use crate::jpeg_encode::{Encoder, hooks};
+    use crate::jpeg_encode::{EncoderLibrary, hooks};
     use crate::{MetadataPolicy, OptimizeOptions, Quality, UnchangedReason, optimize};
 
     /// The photo keeps all its metadata, so only the encoders decide whether it changes.
@@ -246,11 +253,12 @@ mod tests {
             pure_rust_png: false,
             own_png_quantizer: false,
             pure_rust_webp: false,
+            pure_rust_jpeg: false,
         };
         let result = optimize(photo(), options);
         let counts = (
-            hooks::encodes(Encoder::Jpegli),
-            hooks::encodes(Encoder::Mozjpeg),
+            hooks::encodes(EncoderLibrary::Jpegli),
+            hooks::encodes(EncoderLibrary::Mozjpeg),
         );
         hooks::set_failing(false, false);
         (result.unwrap(), counts.0, counts.1)
@@ -292,6 +300,7 @@ mod tests {
             pure_rust_png: false,
             own_png_quantizer: false,
             pure_rust_webp: false,
+            pure_rust_jpeg: false,
         };
 
         let result = optimize(photo(), options).unwrap();
@@ -299,7 +308,7 @@ mod tests {
         assert!(result.report.changed);
         assert_eq!(result.report.score, 100.0);
         assert!(pixels(&result.bytes) == pixels(&photo()));
-        assert_eq!(hooks::encodes(Encoder::Jpegli), 4);
+        assert_eq!(hooks::encodes(EncoderLibrary::Jpegli), 4);
     }
 
     #[test]
@@ -322,6 +331,7 @@ mod tests {
             pure_rust_png: false,
             own_png_quantizer: false,
             pure_rust_webp: false,
+            pure_rust_jpeg: false,
         };
         optimize(photo(), options).unwrap()
     }
@@ -341,7 +351,7 @@ mod tests {
         assert!(result.bytes.len() < photo().len());
         assert_eq!(result.report.score, 100.0);
         assert!(pixels(&result.bytes) == pixels(&photo()));
-        assert_eq!(hooks::encodes(Encoder::Jpegli), 0);
+        assert_eq!(hooks::encodes(EncoderLibrary::Jpegli), 0);
     }
 
     /// The rewrite keeps the metadata segments the lossy encoders copy.
@@ -410,6 +420,7 @@ mod tests {
                 pure_rust_png: false,
                 own_png_quantizer: false,
                 pure_rust_webp: false,
+                pure_rust_jpeg: false,
             };
             let result = optimize(input.clone(), options).unwrap();
 
@@ -418,6 +429,6 @@ mod tests {
             assert_eq!(result.report.score, 100.0, "{quality:?}");
             assert!(pixels(&result.bytes) == pixels(&input), "{quality:?}");
         }
-        assert_eq!(hooks::encodes(Encoder::Jpegli), 0);
+        assert_eq!(hooks::encodes(EncoderLibrary::Jpegli), 0);
     }
 }

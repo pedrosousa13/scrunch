@@ -354,6 +354,18 @@ pub fn engine_convert(
     format: scrunch_engine::ImageFormat,
     quality: scrunch_engine::Quality,
 ) -> Option<Outcome> {
+    engine_convert_with(image, scorer, format, quality, false)
+}
+
+/// [`engine_convert`], with the engine's "Pure-Rust JPEG encoder" setting as `pure_rust_jpeg`
+/// (#186).
+pub fn engine_convert_with(
+    image: &Image,
+    scorer: &Scorer,
+    format: scrunch_engine::ImageFormat,
+    quality: scrunch_engine::Quality,
+    pure_rust_jpeg: bool,
+) -> Option<Outcome> {
     let input = image.to_png();
     let options = scrunch_engine::OptimizeOptions {
         quality,
@@ -363,6 +375,7 @@ pub fn engine_convert(
         pure_rust_png: false,
         own_png_quantizer: false,
         pure_rust_webp: false,
+        pure_rust_jpeg,
     };
     let (bytes, search) = timed(|| scrunch_engine::convert(input, format, options));
     let bytes = bytes.ok()?;

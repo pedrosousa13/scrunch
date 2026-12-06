@@ -29,6 +29,11 @@ libwebp-sys = "=0.14.4"
 # "pure-Rust WebP encoder" Advanced setting (#185). Pinned exactly: a new release changes
 # output sizes and scores.
 zenwebp = "=0.4.6"
+# Pure-Rust JPEG encoder (AGPL-3.0-only, ADR-0003 amendment of 2026-12-05), behind the
+# "pure-Rust JPEG encoder" Advanced setting (#186). Without default features: the engine only
+# encodes with it (zune-jpeg decodes). Pinned exactly: a new release changes output sizes and
+# scores.
+zenjpeg = { version = "=0.8.4", default-features = false, features = ["yuv"] }
 # Builds libjpeg (mozjpeg) for the fallback encoder and the lossless JPEG rewrite (#30). Rust
 # never calls it: csrc/mozjpeg_shim.c does. No unwinding: the shim handles errors with
 # setjmp/longjmp.

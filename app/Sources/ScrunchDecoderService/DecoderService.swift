@@ -69,7 +69,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     public func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
+        shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         guard let preset = QualityPreset(rawValue: quality) else {
@@ -95,7 +95,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                     quality: preset.engineQuality, timeBudgetMs: budget,
                     metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata), shrinkHdr: shrinkHDR,
                     pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer,
-                    pureRustWebp: false
+                    pureRustWebp: false, pureRustJpeg: pureRustJPEG
                 )
                 Self.reply(try search(image, options, cancellation), reply.send)
             } catch {
@@ -144,7 +144,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     public func convert(
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustWebP: Bool,
+        ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
         reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         watched {
@@ -166,7 +166,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                     quality: preset.engineQuality, timeBudgetMs: budget,
                     metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata),
                     pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer,
-                    pureRustWebp: pureRustWebP
+                    pureRustWebp: pureRustWebP, pureRustJpeg: pureRustJPEG
                 )
                 reply(try conversion(image, target, options), nil)
             } catch {

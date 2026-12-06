@@ -18,11 +18,12 @@ import Foundation
     /// and `convert`. `pureRustPNG` is "Pure-Rust PNG compression" (#183): oxipng deflates with
     /// zenflate in place of libdeflate, here and in `optimizeFast` and `convert`.
     /// `ownPNGQuantizer` is "Own PNG quantizer" (#184): lossy PNG palettes come from the engine's
-    /// own quantizer instead of libimagequant, here and in `convert`. `id` names the request for
-    /// `cancelOptimize`; send a new one with each request.
+    /// own quantizer instead of libimagequant, here and in `convert`. `pureRustJPEG` is "Pure-Rust
+    /// JPEG encoder" (#186): JPEGs come from zenjpeg instead of jpegli and mozjpeg, here and in
+    /// `convert`. `id` names the request for `cancelOptimize`; send a new one with each request.
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
+        shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     )
     /// Ends the `optimize` request with this `id`, as if its budget ran out, then replies. The
@@ -42,7 +43,7 @@ import Foundation
     /// `pureRustWebP` is "Pure-Rust WebP encoder" (#185): lossy WebP comes from zenwebp.
     func convert(
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustWebP: Bool,
+        ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
         reply: @escaping @Sendable (Data?, String?) -> Void
     )
     /// Exits the helper when it has no request in flight, and otherwise does nothing; there is

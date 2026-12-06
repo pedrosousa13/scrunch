@@ -148,6 +148,7 @@ fn fixture_set_benchmark() {
                     pure_rust_png: false,
                     own_png_quantizer: false,
                     pure_rust_webp: false,
+                    pure_rust_jpeg: false,
                 },
             )
             .unwrap();
@@ -191,6 +192,7 @@ fn screenshot_calibration() {
                         pure_rust_png: false,
                         own_png_quantizer: false,
                         pure_rust_webp: false,
+                        pure_rust_jpeg: false,
                     },
                 )
                 .unwrap()
@@ -243,6 +245,7 @@ fn screenshot_calibration() {
                         pure_rust_png: false,
                         own_png_quantizer: false,
                         pure_rust_webp: false,
+                        pure_rust_jpeg: false,
                     },
                 )
                 .unwrap()
@@ -314,6 +317,7 @@ fn search(input: &[u8], target: f64, own_png_quantizer: bool) -> String {
                 pure_rust_png: false,
                 own_png_quantizer,
                 pure_rust_webp: false,
+                pure_rust_jpeg: false,
             },
         )
         .unwrap();
@@ -374,6 +378,7 @@ fn webp_avif_benchmark() {
                 pure_rust_png: false,
                 own_png_quantizer: false,
                 pure_rust_webp: false,
+                pure_rust_jpeg: false,
             };
             let content = optimize(input.clone(), options.clone())
                 .unwrap()
@@ -415,12 +420,11 @@ fn webp_avif_benchmark() {
     }
 }
 
-/// The 12 MP photo as an Ultra HDR file (#171), with a phone's metadata on the primary and a
-/// gain map made from its highlights, a quarter of its size each way. The gain map is stored in
-/// color, at the top of the encoder's range: three channels are the slowest case to re-encode.
-fn hdr_photo_12mp() -> Vec<u8> {
-    let photo = fixture("photo-12mp.jpg");
-    let (width, height, gain) = common::gain_map_pixels(&decode_rgb(&photo));
+/// The 12 MP photo's gain map (#171), as a JPEG: made from its highlights, a quarter of its size
+/// each way. Stored in color, at the top of the encoder's range: three channels are the slowest
+/// case to re-encode.
+fn gain_map_12mp(photo: &[u8]) -> Vec<u8> {
+    let (width, height, gain) = common::gain_map_pixels(&decode_rgb(photo));
     let rgba: Vec<u8> = gain.iter().flat_map(|&g| [g, g, g, 255]).collect();
     let png = common::encode_rgba(width as u32, height as u32, &rgba);
     let options = OptimizeOptions {
@@ -431,9 +435,56 @@ fn hdr_photo_12mp() -> Vec<u8> {
         pure_rust_png: false,
         own_png_quantizer: false,
         pure_rust_webp: false,
+        pure_rust_jpeg: false,
     };
-    let gain_map = convert(png, ImageFormat::Jpeg, options).unwrap();
-    common::ultra_hdr(&photo, &common::camera_jpeg_segments(), &gain_map)
+    convert(png, ImageFormat::Jpeg, options).unwrap()
+}
+
+/// The 12 MP photo as an Ultra HDR file (#171), with a phone's metadata on the primary and the
+/// gain map of [`gain_map_12mp`].
+fn hdr_photo_12mp() -> Vec<u8> {
+    let photo = fixture("photo-12mp.jpg");
+    common::ultra_hdr(
+        &photo,
+        &common::camera_jpeg_segments(),
+        &gain_map_12mp(&photo),
+    )
+}
+
+/// The 12 MP photo in each gain map layout of #171, with a phone's metadata on the primary and
+/// the same gain map: Ultra HDR; ISO 21496-1 (the version on the primary, the parameters on the
+/// gain map); Apple (XMP in Apple's namespace on the gain map; the headroom would be in the
+/// primary's EXIF maker note, which only metadata removal looks at).
+fn hdr_photos_12mp() -> [(&'static str, Vec<u8>); 3] {
+    let photo = fixture("photo-12mp.jpg");
+    let gain_map = gain_map_12mp(&photo);
+    let camera = common::camera_jpeg_segments();
+    let iso_version = common::jpeg_segment(0xE2, common::ISO_GAIN_MAP);
+    let iso_parameters = [common::ISO_GAIN_MAP, b"gain map parameters"].concat();
+    let iso_gain_map =
+        common::jpeg_with_segments(&gain_map, &[common::jpeg_segment(0xE2, &iso_parameters)]);
+    let apple_xmp = br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:HDRGainMap="http://ns.apple.com/HDRGainMap/1.0/" HDRGainMap:HDRGainMapVersion="65536"/></rdf:RDF></x:xmpmeta>"#;
+    let apple_xmp = [b"http://ns.adobe.com/xap/1.0/\0".as_slice(), apple_xmp].concat();
+    let apple_gain_map =
+        common::jpeg_with_segments(&gain_map, &[common::jpeg_segment(0xE1, &apple_xmp)]);
+    [
+        (
+            "as Ultra HDR",
+            common::ultra_hdr(&photo, &camera, &gain_map),
+        ),
+        (
+            "as ISO 21496-1",
+            common::with_mpf(
+                &photo,
+                &[camera.clone(), vec![iso_version]].concat(),
+                &[&iso_gain_map],
+            ),
+        ),
+        (
+            "as Apple",
+            common::with_mpf(&photo, &camera, &[&apple_gain_map]),
+        ),
+    ]
 }
 
 /// ADR-0002 and #171: the first tier of an HDR JPEG only blanks its metadata, within 150 ms.
@@ -448,19 +499,25 @@ fn first_tier_blanks_an_hdr_jpegs_metadata_within_150_ms() {
     assert!(median <= FIRST_RESULT_BUDGET, "first tier took {median:?}");
 }
 
-/// #171: the final tier of an HDR JPEG, against the same photo as a plain JPEG. The gain map's
-/// encode and the container rebuild add at most 15% to the time of the primary's search. Prints
-/// sizes, scores and the median time of 3 runs per preset. No time budget.
+/// #171: the final tier of an HDR JPEG in each gain map layout ([`hdr_photos_12mp`]), against
+/// the same photo as a plain JPEG. The gain map's encode and the container rebuild add at most
+/// 15% to the time of the primary's search, with the "Pure-Rust JPEG encoder" setting off and on
+/// (#186). Prints sizes, scores and the median time of 3 runs per preset. No time budget.
 ///
 ///     cargo test --release -p scrunch-engine --test benchmark hdr_jpeg -- --ignored --nocapture
 #[test]
 #[ignore = "benchmark; run in release mode with --ignored --nocapture"]
 fn hdr_jpeg_final_tier_benchmark() {
     let sdr = fixture("photo-12mp.jpg");
-    let hdr = hdr_photo_12mp();
-    println!("| Input | Preset | Input size | Output | Score | Time |");
-    println!("|---|---|---:|---:|---:|---:|");
-    for quality in [Quality::Balanced, Quality::Smallest] {
+    let hdr = hdr_photos_12mp();
+    println!("| Input | Encoder | Preset | Input size | Output | Score | Time |");
+    println!("|---|---|---|---:|---:|---:|---:|");
+    let presets = [Quality::Balanced, Quality::Smallest];
+    for (pure_rust_jpeg, quality) in [false, true]
+        .into_iter()
+        .flat_map(|p| presets.map(|q| (p, q)))
+    {
+        let encoder = if pure_rust_jpeg { "zenjpeg" } else { "jpegli" };
         let options = OptimizeOptions {
             quality,
             time_budget_ms: None,
@@ -469,6 +526,7 @@ fn hdr_jpeg_final_tier_benchmark() {
             pure_rust_png: false,
             own_png_quantizer: false,
             pure_rust_webp: false,
+            pure_rust_jpeg,
         };
         let median = |name: &str, input: &[u8]| {
             let mut runs: Vec<_> = (0..3)
@@ -482,7 +540,7 @@ fn hdr_jpeg_final_tier_benchmark() {
             let (time, result) = runs.swap_remove(1);
             assert!(result.report.changed);
             println!(
-                "| {name} | {quality:?} | {} KB | {} KB | {:.1} | {} ms |",
+                "| {name} | {encoder} | {quality:?} | {} KB | {} KB | {:.1} | {} ms |",
                 input.len() / 1000,
                 result.bytes.len() / 1000,
                 result.report.score,
@@ -491,12 +549,13 @@ fn hdr_jpeg_final_tier_benchmark() {
             time
         };
         let sdr_time = median("photo-12mp.jpg", &sdr);
-        let hdr_time = median("as Ultra HDR", &hdr);
-
-        assert!(
-            hdr_time.as_secs_f64() <= sdr_time.as_secs_f64() * 1.15,
-            "{quality:?}: HDR took {hdr_time:?}, SDR {sdr_time:?}"
-        );
+        for (name, input) in &hdr {
+            let hdr_time = median(name, input);
+            assert!(
+                hdr_time.as_secs_f64() <= sdr_time.as_secs_f64() * 1.15,
+                "{encoder} {quality:?} {name}: HDR took {hdr_time:?}, SDR {sdr_time:?}"
+            );
+        }
     }
 }
 
@@ -580,6 +639,7 @@ fn pure_rust_webp_lossy_benchmark() {
                         pure_rust_png: false,
                         own_png_quantizer: false,
                         pure_rust_webp,
+                        pure_rust_jpeg: false,
                     };
                     let start = Instant::now();
                     let output = convert(input.clone(), ImageFormat::WebP, options).unwrap();
@@ -751,4 +811,124 @@ fn pure_rust_webp_lossless_benchmark() {
         );
     }
     println!("{row}");
+}
+
+/// The fixtures of the JPEG parity bar (#186): the 7 of the pure-Rust encoder survey (#179).
+const JPEG_PARITY_FIXTURES: [&str; 7] = [
+    "photo.png",
+    "photo-12mp.jpg",
+    "photos/sky.jpg",
+    "photos/beach.jpg",
+    "mixed/card-over-photo.png",
+    "screenshots/code@2x.png",
+    "screenshots/article@2x.png",
+];
+
+/// `convert` to JPEG with the "Pure-Rust JPEG encoder" setting as `pure_rust_jpeg` (#186).
+fn convert_to_jpeg(png: &[u8], quality: Quality, pure_rust_jpeg: bool) -> Vec<u8> {
+    let options = OptimizeOptions {
+        quality,
+        time_budget_ms: None,
+        metadata: Default::default(),
+        shrink_hdr: true,
+        pure_rust_png: false,
+        own_png_quantizer: false,
+        pure_rust_webp: false,
+        pure_rust_jpeg,
+    };
+    convert(png.to_vec(), ImageFormat::Jpeg, options).unwrap()
+}
+
+/// The parity bar of the "Pure-Rust JPEG encoder" setting (#186, from the #179 survey): on the
+/// survey's 7 fixtures, each decoded to a PNG as the survey does, `convert` to JPEG with the
+/// setting off (jpegli) and on (zenjpeg). At Balanced and Smallest the total size is within 1%
+/// of jpegli's; one encode (`convert` at Lossless: one encode at quality 95, median of 3) takes
+/// at most 1.5 times as long. Scores are rust-av's SSIMULACRA2 on the output decoded with
+/// zune-jpeg. No time budget.
+///
+///     cargo test --release -p scrunch-engine --test benchmark pure_rust_jpeg \
+///       -- --ignored --nocapture
+#[test]
+#[ignore = "benchmark; run in release mode with --ignored --nocapture"]
+fn pure_rust_jpeg_benchmark() {
+    let inputs: Vec<_> = JPEG_PARITY_FIXTURES
+        .iter()
+        .map(|name| {
+            let rgb = decode_rgb(&fixture(name));
+            let rgba: Vec<u8> = rgb
+                .pixels
+                .chunks(3)
+                .flat_map(|p| [p[0], p[1], p[2], 255])
+                .collect();
+            let png = common::encode_rgba(rgb.width as u32, rgb.height as u32, &rgba);
+            (*name, rgb, png)
+        })
+        .collect();
+    let mut fails = Vec::new();
+    for quality in [Quality::Balanced, Quality::Smallest] {
+        println!("\n{quality:?}\n");
+        println!("| Fixture | jpegli (setting off) | zenjpeg (setting on) |");
+        println!("|---|---:|---:|");
+        let mut totals = [(0usize, Duration::ZERO); 2];
+        for (name, rgb, png) in &inputs {
+            let cells: Vec<String> = [false, true]
+                .into_iter()
+                .zip(&mut totals)
+                .map(|(pure_rust_jpeg, total)| {
+                    let start = Instant::now();
+                    let output = convert_to_jpeg(png, quality, pure_rust_jpeg);
+                    let time = start.elapsed();
+                    let score = ssimulacra2(rgb, &decode_rgb(&output));
+                    *total = (total.0 + output.len(), total.1 + time);
+                    format!(
+                        "{:.1} KB, {score:.1}, {} ms",
+                        output.len() as f64 / 1000.0,
+                        time.as_millis()
+                    )
+                })
+                .collect();
+            println!("| `{name}` | {} |", cells.join(" | "));
+        }
+        let [(jpegli_size, jpegli_time), (zen_size, zen_time)] = totals;
+        let size = zen_size as f64 / jpegli_size as f64 - 1.0;
+        println!(
+            "| **All** | **{:.1} KB, {} ms** | **{:.1} KB ({:+.1}%), {} ms ({:.2}x)** |",
+            jpegli_size as f64 / 1000.0,
+            jpegli_time.as_millis(),
+            zen_size as f64 / 1000.0,
+            size * 100.0,
+            zen_time.as_millis(),
+            zen_time.as_secs_f64() / jpegli_time.as_secs_f64(),
+        );
+        if size > 0.01 {
+            fails.push(format!("{quality:?}: size {:+.1}%", size * 100.0));
+        }
+    }
+
+    println!("\nOne encode at quality 95 (median of 3)\n");
+    println!("| Fixture | jpegli | zenjpeg | Ratio |");
+    println!("|---|---:|---:|---:|");
+    for (name, _, png) in &inputs {
+        let [jpegli, zen] = [false, true].map(|pure_rust_jpeg| {
+            let mut times: Vec<_> = (0..3)
+                .map(|_| {
+                    let start = Instant::now();
+                    convert_to_jpeg(png, Quality::Lossless, pure_rust_jpeg);
+                    start.elapsed()
+                })
+                .collect();
+            times.sort();
+            times[1]
+        });
+        let ratio = zen.as_secs_f64() / jpegli.as_secs_f64();
+        println!(
+            "| `{name}` | {} ms | {} ms | {ratio:.2}x |",
+            jpegli.as_millis(),
+            zen.as_millis()
+        );
+        if ratio > 1.5 {
+            fails.push(format!("{name}: one encode {ratio:.2}x"));
+        }
+    }
+    assert!(fails.is_empty(), "misses the parity bar: {fails:?}");
 }

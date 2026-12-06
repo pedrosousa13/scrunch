@@ -8,7 +8,7 @@ use zune_jpeg::zune_core::colorspace::ColorSpace;
 
 use crate::budget::{Deadline, SIX_K_PIXELS, Step, estimate};
 use crate::jpeg::{self, ICC_TAG, QUALITY_MAX, icc_profile};
-use crate::jpeg_encode::{EncodeSpeed, Image, encode_at};
+use crate::jpeg_encode::{EncodeSpeed, Image, JpegEncoder, encode_at};
 use crate::metadata::EXIF_TAG;
 use crate::score::Scorer;
 use crate::{
@@ -64,7 +64,10 @@ pub fn convert(
     let deadline = Deadline::new(options.time_budget_ms.map(std::time::Duration::from_millis));
     let target = options.quality.min_score();
     match format {
-        ImageFormat::Jpeg => png_to_jpeg(&input, target, &deadline),
+        ImageFormat::Jpeg => {
+            let encoder = JpegEncoder::new(options.pure_rust_jpeg);
+            png_to_jpeg(&input, target, encoder, &deadline)
+        }
         ImageFormat::Png => jpeg_to_png(
             &input,
             target,
@@ -332,6 +335,7 @@ fn cannot(reason: &str) -> EngineError {
 fn png_to_jpeg(
     input: &[u8],
     target: Option<f64>,
+    encoder: JpegEncoder,
     deadline: &Deadline,
 ) -> Result<Vec<u8>, EngineError> {
     let (decoded, facts) = decode_png(input)?;
@@ -365,6 +369,7 @@ fn png_to_jpeg(
             facts.icc_profile.as_deref(),
             target,
             usize::MAX,
+            encoder,
             deadline,
         )
         .candidates
@@ -387,7 +392,7 @@ fn png_to_jpeg(
     };
     let pixels = u64::from(width) * u64::from(height);
     let speed = fallback_speed(deadline, pixels);
-    let encoded = encode_at(&image, QUALITY_MAX, &markers, speed);
+    let encoded = encode_at(&image, QUALITY_MAX, &markers, speed, encoder, deadline);
     encoded.map_err(|_| cannot("the JPEG encoder failed"))
 }
 

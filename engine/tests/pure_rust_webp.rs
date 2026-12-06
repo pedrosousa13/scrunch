@@ -16,6 +16,7 @@ fn options(quality: Quality, pure_rust_webp: bool) -> OptimizeOptions {
         pure_rust_png: false,
         own_png_quantizer: false,
         pure_rust_webp,
+        pure_rust_jpeg: false,
     }
 }
 

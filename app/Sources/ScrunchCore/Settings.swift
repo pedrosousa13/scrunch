@@ -15,6 +15,7 @@ public struct Settings: @unchecked Sendable {
     private static let ownPNGQuantizerKey = "ownPNGQuantizer"
     private static let keepFileDatesAndTagsKey = "keepFileDatesAndTags"
     private static let pureRustWebPKey = "pureRustWebP"
+    private static let pureRustJPEGKey = "pureRustJPEG"
     private static let hotkeyKey = "hotkey"
     private static let showInMenuBarKey = "showInMenuBar"
     private static let showInDockKey = "showInDock"
@@ -161,6 +162,13 @@ public struct Settings: @unchecked Sendable {
     public var pureRustWebP: Bool {
         get { defaults.object(forKey: Self.pureRustWebPKey) as? Bool ?? false }
         nonmutating set { defaults.set(newValue, forKey: Self.pureRustWebPKey) }
+    }
+    /// Settings > Advanced: encode JPEG with zenjpeg, a pure-Rust encoder, instead of jpegli and
+    /// mozjpeg (#186): the quality search, an HDR JPEG's images and conversions to JPEG. The
+    /// lossless rewrite stays with mozjpeg either way. Off unless the user turned it on.
+    public var pureRustJPEG: Bool {
+        get { defaults.object(forKey: Self.pureRustJPEGKey) as? Bool ?? false }
+        nonmutating set { defaults.set(newValue, forKey: Self.pureRustJPEGKey) }
     }
 
     /// The two metadata settings, as every engine request takes them.
