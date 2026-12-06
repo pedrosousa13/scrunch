@@ -315,6 +315,8 @@ public struct ClipboardOptimizer: Sendable {
                 saveFailure = "could not save the shrunk copy"
                 return nil
             }
+            // A file Scrunch wrote for a user file (#115); `save` makes no later change to it.
+            ShrunkMark.mark(copy)
             var onClipboard = run.copies
             onClipboard[index] = ShrunkFile(url: copy, image: data, type: image.type)
             guard let written = await pasteboard.writeFiles(onClipboard, ifChangeCountIs: changeCount) else {
