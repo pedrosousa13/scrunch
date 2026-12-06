@@ -38,10 +38,10 @@ import Testing
 
     private func drop(
         _ urls: [URL], on shrinker: DroppedFileShrinker, as format: OutputFormat,
-        to destination: ShrunkFileDestination = .inPlace
+        to destination: ShrunkFileDestination = .inPlace, quality: QualityPreset = .balanced
     ) async -> DroppedFileShrinker.Result {
         let options = DroppedFileShrinker.Options(
-            quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
+            quality: quality, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
             pureRustJPEG: false, keepFileAttributes: true, destination: destination, outputFormat: format
         )
         return await shrinker.enqueue(urls, options: options).value
@@ -231,6 +231,37 @@ import Testing
             #expect(ResultCapsule(result.outcome) == .skipped(reason: "has transparency"))
             #expect(setup.names == ["Logo.png"])
             #expect(try Data(contentsOf: file) == Fixture.transparentPNG)
+        }
+    }
+
+    /// Lossless never writes a lossy file: JPEG and AVIF output leave the file as it is, and the
+    /// engine is not asked for them.
+    @Test(arguments: [OutputFormat.jpeg, .avif])
+    func losslessDoesNotConvertToALossyFormat(_ format: OutputFormat) async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let engine = ConvertsTo(Data([1]))
+
+            let result = await drop([file], on: setup.shrinker(engine: engine), as: format, quality: .lossless)
+
+            #expect(result.outcome == .skipped(.lossyFormatAtLossless))
+            #expect(ResultCapsule(result.outcome) == .skipped(reason: "lossy format at Lossless"))
+            #expect(setup.names == ["Photo.png"])
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+            #expect(engine.requests.isEmpty)
+        }
+    }
+
+    /// WebP at Lossless is lossless (the engine encodes it so): the file is converted.
+    @Test func losslessConvertsToWebP() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+
+            _ = await drop([file], on: setup.shrinker(), as: .webp, quality: .lossless)
+
+            #expect(setup.names == ["Photo.webp"])
         }
     }
 

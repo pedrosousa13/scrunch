@@ -320,6 +320,7 @@ extension SkipReason {
         case .outputFolderNotFound: return "output folder not found"
         case .hasTransparency: return "has transparency"
         case .convertedFileNotWritten: return "new file not written"
+        case .lossyFormatAtLossless: return "lossy format at Lossless"
         case let .ignoredSourceApp(name): return "\(name) rule"
         }
     }

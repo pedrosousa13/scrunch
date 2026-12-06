@@ -334,11 +334,13 @@ public final class DroppedFileShrinker: Sendable {
     /// Shrinks one file into `target`, another format (#159), with the engine's conversion at the
     /// preset, in the final tier only and with no budget, as a shrink's final search (ADR-0002).
     /// The result is written only when smaller. A JPEG of an image with transparency is never
-    /// made: the file is skipped, not flattened.
+    /// made: the file is skipped, not flattened. At Lossless, nor is a JPEG or AVIF, which the
+    /// engine encodes lossy even then: the file is skipped, not written lossy.
     private func convert(
         _ file: URL, _ input: Data, from type: ImageType, to target: ImageType, options: Options, into folder: OutputTarget?,
         run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
+        if options.quality == .lossless, target.isLossyOutput { return (.skipped(.lossyFormatAtLossless), nil) }
         let converted: Data
         do throws(EngineFailure) {
             converted = try await engine.convert(

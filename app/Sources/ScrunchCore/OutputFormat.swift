@@ -55,4 +55,8 @@ extension ImageType {
     /// Whether the engine decodes this format, as Compare needs: PNG and JPEG. WebP and AVIF
     /// are output only (#159).
     public var isDecodable: Bool { self == .png || self == .jpeg }
+
+    /// Whether the engine's conversion into this format loses detail even at Lossless: JPEG (at
+    /// its top quality) and AVIF (at 95). PNG and WebP are lossless at Lossless.
+    var isLossyOutput: Bool { self == .jpeg || self == .avif }
 }

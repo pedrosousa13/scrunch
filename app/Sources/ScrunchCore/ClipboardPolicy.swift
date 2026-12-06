@@ -96,6 +96,9 @@ public enum SkipReason: Equatable, Sendable {
     /// The file in the new format (#159) could not be written beside its original: the name is
     /// taken, or the sandbox refused it. The original is left as it is.
     case convertedFileNotWritten
+    /// The Lossless preset's output format (#159) is JPEG or AVIF, which lose detail: the file is
+    /// left as it is, never written lossy at Lossless.
+    case lossyFormatAtLossless
     /// A skip rule for the source app; carries the app name from the rule.
     case ignoredSourceApp(String)
 
