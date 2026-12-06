@@ -4,7 +4,7 @@ The parity bar of #186 for zenjpeg 0.8.4 against jpegli (with mozjpeg as its fal
 the [encoder survey](2026-12-05-own-encoders-survey.md) (#179). Scrunch only; no other apps.
 
 - Machine: the rig, AMD Ryzen 5 7600 (6 cores, 12 threads), Linux x86-64, rustc 1.100.0.
-  Release profile. Apple Silicon numbers are still to be measured on the Mac.
+  Release profile. The parity benchmark was run on the Mac too ([Apple Silicon](#apple-silicon)).
 - Commands:
 
   ```sh
@@ -154,6 +154,52 @@ At 85, zenjpeg scores 1.9 to 4.6 higher than jpegli, so 85 stays. At 80, zenjpeg
 smaller than jpegli at 85 and scores higher on two of the three (82.8 against 81.8, 87.0 against
 86.8), lower on `sky` (83.1 against 85.0). A quality per encoder is left for the issue that turns
 the setting on by default.
+
+## Apple Silicon
+
+The parity benchmark (the first command above) on the Mac, on the branch with the app wiring:
+
+- Machine: Apple M3 Pro (12 cores), macOS 27.2.1 (arm64), rustc 1.100.0, release profile.
+- Other work ran on the machine at the same time (load average 13.3 at the start, 11.5 at the
+  end), so the times are high on both sides; the ratios compare runs made side by side.
+
+The bar holds: total size −1.3% at Balanced and +0.3% at Smallest, one encode at most 1.11 times
+jpegli's time.
+
+| Bar | zenjpeg, 4:2:0 (the setting) | Verdict |
+|---|---|---|
+| Total size within 1% of jpegli, Balanced | −1.3% (3089.2 against 3128.8 KB) | met |
+| Total size within 1% of jpegli, Smallest | +0.3% (2003.0 against 1996.5 KB) | met |
+| One encode at most 1.5 times jpegli's time | 1.01 to 1.11 times | met |
+| Search time, all 7 fixtures | 0.98 times (Balanced), 0.98 times (Smallest) | |
+
+**Sizes against the rig.** The note gives sizes to 0.1 KB, so a byte-for-byte check is not
+possible from it. At that precision, 23 of the 28 size cells are the same. The others:
+
+| Preset | Fixture | Encoder | Rig | Mac |
+|---|---|---|---:|---:|
+| Balanced | `photo-12mp.jpg` | jpegli | 1943.4 KB, 81.0 | 1943.5 KB, 81.0 |
+| Balanced | `photo-12mp.jpg` | zenjpeg | 1935.1 KB, 80.8 | 1935.2 KB, 80.8 |
+| Balanced | `screenshots/code@2x.png` | zenjpeg | 159.0 KB, 80.6 | 152.5 KB, 80.2 |
+| Balanced | `screenshots/article@2x.png` | zenjpeg | 137.9 KB, 80.4 | 137.8 KB, 80.3 |
+| Smallest | `photo-12mp.jpg` | zenjpeg | 1303.7 KB, 70.7 | 1303.6 KB, 70.7 |
+
+Both encoders use SIMD paths that differ between x86-64 and arm64, so their output differs a
+little. On `code@2x` at Balanced the zenjpeg search stops at another quality: 4% smaller, still
+above the target. `photos/beach.jpg` at Smallest has the same size on both and scores 70.6 here
+against 70.7.
+
+One encode at quality 95 (median of 3):
+
+| Fixture | jpegli | zenjpeg | Ratio |
+|---|---:|---:|---:|
+| `photo.png` | 78 ms | 82 ms | 1.05× |
+| `photo-12mp.jpg` | 248 ms | 275 ms | 1.11× |
+| `photos/sky.jpg` | 38 ms | 39 ms | 1.04× |
+| `photos/beach.jpg` | 16 ms | 17 ms | 1.05× |
+| `mixed/card-over-photo.png` | 20 ms | 21 ms | 1.07× |
+| `screenshots/code@2x.png` | 32 ms | 32 ms | 1.01× |
+| `screenshots/article@2x.png` | 27 ms | 28 ms | 1.03× |
 
 ## Survey harness
 
