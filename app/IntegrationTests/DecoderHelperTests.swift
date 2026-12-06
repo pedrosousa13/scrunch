@@ -523,7 +523,7 @@ extension XPCEngine {
     ) async throws(EngineFailure) -> OptimizeOutcome {
         try await optimize(
             image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: false,
-            ownPNGQuantizer: false
+            ownPNGQuantizer: false, pureRustJPEG: false
         )
     }
 
@@ -536,7 +536,7 @@ extension XPCEngine {
     ) async throws(EngineFailure) -> Data {
         try await convert(
             image, to: format, quality: quality, metadata: metadata, pureRustPNG: false, ownPNGQuantizer: false,
-            pureRustWebP: false
+            pureRustWebP: false, pureRustJPEG: false
         )
     }
 }

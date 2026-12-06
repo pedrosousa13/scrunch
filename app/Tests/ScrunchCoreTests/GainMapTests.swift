@@ -46,7 +46,7 @@ import Testing
     }
 
     private static func shrink(_ input: Data) throws -> Data {
-        let result = try optimize(input: input, options: OptimizeOptions(quality: .balanced, timeBudgetMs: nil, pureRustPng: false, ownPngQuantizer: false, pureRustWebp: false))
+        let result = try optimize(input: input, options: OptimizeOptions(quality: .balanced, timeBudgetMs: nil, pureRustPng: false, ownPngQuantizer: false, pureRustWebp: false, pureRustJpeg: false))
         #expect(result.report.changed)
         #expect(result.report.unchangedReason == .hdrShrunk)
         #expect(result.bytes.count < input.count)

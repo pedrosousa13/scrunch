@@ -66,6 +66,7 @@ public struct ClipboardOptimizer: Sendable {
     private let shrinkHDR: Bool
     private let pureRustPNG: Bool
     private let ownPNGQuantizer: Bool
+    private let pureRustJPEG: Bool
     private let history: HistoryStore?
     private let copies: ShrunkCopyStore?
 
@@ -93,11 +94,13 @@ public struct ClipboardOptimizer: Sendable {
     ///     makes, the promised formats' conversions included.
     ///   - ownPNGQuantizer: "Own PNG quantizer" (#184), for the final search and the promised
     ///     formats' conversions: the requests that can quantize a PNG.
+    ///   - pureRustJPEG: "Pure-Rust JPEG encoder" (#186), for the final search and the promised
+    ///     formats' conversions: the requests that can encode a JPEG.
     public init(
         pasteboard: any Pasteboard, engine: any Engine, pasteContext: PasteContext? = nil,
         clock: some Clock<Duration> = ContinuousClock(), original: OriginalKeeper? = nil,
         metadata: MetadataPolicy, history: HistoryStore? = nil, copies: ShrunkCopyStore? = nil, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
     ) {
         self.pasteboard = pasteboard
         self.engine = engine
@@ -110,6 +113,7 @@ public struct ClipboardOptimizer: Sendable {
         self.shrinkHDR = shrinkHDR
         self.pureRustPNG = pureRustPNG
         self.ownPNGQuantizer = ownPNGQuantizer
+        self.pureRustJPEG = pureRustJPEG
     }
 
     /// Automatic mode: optimizes only when `ClipboardPolicy` allows it, with the source app's
@@ -229,7 +233,7 @@ public struct ClipboardOptimizer: Sendable {
         let conversions = pasteContext.map {
             CopyConversions(
                 original: input, metadata: metadata, pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer,
-                pureRustWebP: $0.pureRustWebP, engine: engine
+                pureRustWebP: $0.pureRustWebP, pureRustJPEG: pureRustJPEG, engine: engine
             )
         }
         // The copied file the run shrinks, so History's Restore puts it back (#79).
@@ -359,7 +363,7 @@ public struct ClipboardOptimizer: Sendable {
         let final = await cancellingOnNewCopy(since: current.changeCount) { () async throws(EngineFailure) in
             try await engine.optimize(
                 input, quality: quality, metadata: metadata, budget: nil, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG,
-                ownPNGQuantizer: ownPNGQuantizer
+                ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG
             )
         }
         switch final {

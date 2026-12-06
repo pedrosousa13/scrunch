@@ -83,19 +83,22 @@ final class CopyConversions: @unchecked Sendable {
     let ownPNGQuantizer: Bool
     /// "Pure-Rust WebP encoder" (#185), for every conversion to WebP.
     let pureRustWebP: Bool
+    /// "Pure-Rust JPEG encoder" (#186), for every conversion to JPEG.
+    let pureRustJPEG: Bool
     private let engine: any Engine
     private let lock = NSLock()
     private var held: [ConversionRequest: (job: ConversionJob, holders: Int)] = [:]
 
     init(
         original: Data, metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool,
-        engine: any Engine
+        pureRustJPEG: Bool, engine: any Engine
     ) {
         self.original = original
         self.metadata = metadata
         self.pureRustPNG = pureRustPNG
         self.ownPNGQuantizer = ownPNGQuantizer
         self.pureRustWebP = pureRustWebP
+        self.pureRustJPEG = pureRustJPEG
         self.engine = engine
     }
 
@@ -109,13 +112,15 @@ final class CopyConversions: @unchecked Sendable {
             }
             let job = ConversionJob()
             let (engine, original, metadata) = (engine, original, metadata)
-            let (pureRustPNG, ownPNGQuantizer, pureRustWebP) = (pureRustPNG, ownPNGQuantizer, pureRustWebP)
+            let (pureRustPNG, ownPNGQuantizer) = (pureRustPNG, ownPNGQuantizer)
+            let (pureRustWebP, pureRustJPEG) = (pureRustWebP, pureRustJPEG)
             // Detached, so it never runs on the main actor that a paste may be blocking.
             job.task = Task.detached(priority: .userInitiated) {
                 job.finish(
                     try? await engine.convert(
                         original, to: request.type, quality: request.quality, metadata: metadata,
-                        pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer, pureRustWebP: pureRustWebP
+                        pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer, pureRustWebP: pureRustWebP,
+                        pureRustJPEG: pureRustJPEG
                     )
                 )
             }
@@ -196,15 +201,16 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     ///   - metadata: what every format keeps of the original's metadata.
     ///   - pureRustPNG: "Pure-Rust PNG compression" (#183), for every format converted to PNG.
     ///   - ownPNGQuantizer: "Own PNG quantizer" (#184), for every format converted to PNG.
+    ///   - pureRustJPEG: "Pure-Rust JPEG encoder" (#186), for every format converted to JPEG.
     public convenience init(
         original: Data, copied: ImageType, optimized: Data, opaque: Bool,
-        quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, engine: any Engine,
-        context: PasteContext
+        quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        engine: any Engine, context: PasteContext
     ) {
         self.init(
             conversions: CopyConversions(
                 original: original, metadata: metadata, pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer,
-                pureRustWebP: context.pureRustWebP, engine: engine
+                pureRustWebP: context.pureRustWebP, pureRustJPEG: pureRustJPEG, engine: engine
             ),
             copied: copied, optimized: optimized, opaque: opaque, quality: quality, context: context
         )

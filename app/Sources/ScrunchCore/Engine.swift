@@ -80,10 +80,12 @@ public protocol Engine: Sendable {
     /// compression", #183), oxipng deflates with zenflate in place of libdeflate, here and in
     /// `optimizeFast` and `convert`: the same bytes, by another back end. With `ownPNGQuantizer`
     /// on ("Own PNG quantizer", #184), lossy PNG palettes come from the engine's own quantizer
-    /// instead of libimagequant, here and in `convert`.
+    /// instead of libimagequant, here and in `convert`. With `pureRustJPEG` on ("Pure-Rust JPEG
+    /// encoder", #186), JPEGs are encoded by zenjpeg instead of jpegli and mozjpeg, an HDR JPEG's
+    /// images included, here and in `convert`.
     func optimize(
         _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome
     /// The first tier (#28): a fast, lossless result, whatever the preset, with no quality search.
     /// A JPEG only loses the metadata `metadata` removes.
@@ -94,7 +96,7 @@ public protocol Engine: Sendable {
     /// encoded by zenwebp instead of libwebp.
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustWebP: Bool
+        ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> Data
     /// Decodes the first frame of an image to RGBA8.
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage

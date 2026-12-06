@@ -29,6 +29,8 @@ public final class DroppedFileShrinker: Sendable {
         public var pureRustPNG: Bool
         /// "Own PNG quantizer" (#184), for the drop's final searches.
         public var ownPNGQuantizer: Bool
+        /// "Pure-Rust JPEG encoder" (#186), for the drop's final searches.
+        public var pureRustJPEG: Bool
         /// "Keep file dates and tags" (#110): a file written over keeps its Finder **Tags** and
         /// dates; a new file in the output folder gets its original's Tags, creation date and
         /// modification date.
@@ -38,13 +40,14 @@ public final class DroppedFileShrinker: Sendable {
 
         public init(
             quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
-            keepFileAttributes: Bool, destination: ShrunkFileDestination
+            pureRustJPEG: Bool, keepFileAttributes: Bool, destination: ShrunkFileDestination
         ) {
             self.quality = quality
             self.metadata = metadata
             self.shrinkHDR = shrinkHDR
             self.pureRustPNG = pureRustPNG
             self.ownPNGQuantizer = ownPNGQuantizer
+            self.pureRustJPEG = pureRustJPEG
             self.keepFileAttributes = keepFileAttributes
             self.destination = destination
         }
@@ -163,15 +166,15 @@ public final class DroppedFileShrinker: Sendable {
 
     /// Adds files the user sent, by a drop on the menu bar icon or the drop zone (#103, #104) or
     /// Shrink with Scrunch (#107), at the settings all of them use: Settings' preset, metadata
-    /// policy, "Shrink HDR images", "Pure-Rust PNG compression", "Own PNG quantizer", "Keep file
-    /// dates and tags" and Save shrunk files, read now. The one place that makes `Options` from
-    /// Settings, so every source stays the same.
+    /// policy, "Shrink HDR images", "Pure-Rust PNG compression", "Own PNG quantizer", "Pure-Rust
+    /// JPEG encoder", "Keep file dates and tags" and Save shrunk files, read now. The one place
+    /// that makes `Options` from Settings, so every source stays the same.
     @discardableResult
     public func enqueue(_ urls: [URL], settings: Settings) -> Task<Result, Never> {
         enqueue(urls, options: Options(
             quality: settings.quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
             pureRustPNG: settings.pureRustPNGCompression, ownPNGQuantizer: settings.ownPNGQuantizer,
-            keepFileAttributes: settings.keepFileDatesAndTags, destination: settings.destination
+            pureRustJPEG: settings.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags, destination: settings.destination
         ))
     }
 
@@ -257,7 +260,8 @@ public final class DroppedFileShrinker: Sendable {
         let final = await ShrinkTiers.outcome { () async throws(EngineFailure) in
             try await engine.optimize(
                 input, quality: quality, metadata: metadata, budget: nil, shrinkHDR: options.shrinkHDR,
-                pureRustPNG: options.pureRustPNG, ownPNGQuantizer: options.ownPNGQuantizer
+                pureRustPNG: options.pureRustPNG, ownPNGQuantizer: options.ownPNGQuantizer,
+                pureRustJPEG: options.pureRustJPEG
             )
         }
         var hdr: HistoryEntry.HDR?

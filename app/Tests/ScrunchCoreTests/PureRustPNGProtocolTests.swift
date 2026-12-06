@@ -20,7 +20,7 @@ import Testing
 
         _ = try await InProcessHelper(service).engine().optimize(
             Fixture.compressible, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), budget: nil, shrinkHDR: true,
-            pureRustPNG: pureRustPNG, ownPNGQuantizer: false
+            pureRustPNG: pureRustPNG, ownPNGQuantizer: false, pureRustJPEG: false
         )
 
         #expect(seen.withLock { $0 } == [pureRustPNG])
@@ -29,41 +29,44 @@ import Testing
     /// The first tier and a conversion send the flag to the helper too.
     @Test(arguments: [true, false])
     func theFirstTierAndAConversionSendTheFlag(pureRustPNG: Bool) async throws {
-        let helper = RecordsPNGFlags()
+        let helper = RecordsEncoderFlags()
         let engine = InProcessHelper(helper).engine()
 
         _ = try await engine.optimizeFast(Fixture.compressible, metadata: ScrunchCore.MetadataPolicy(), pureRustPNG: pureRustPNG)
         _ = try await engine.convert(
             Fixture.photoJPEG, to: .png, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), pureRustPNG: pureRustPNG,
-            ownPNGQuantizer: false, pureRustWebP: false
+            ownPNGQuantizer: false, pureRustWebP: false, pureRustJPEG: false
         )
 
         #expect(helper.pureRustPNG == [pureRustPNG, pureRustPNG])
     }
 }
 
-/// A helper that records the "Pure-Rust PNG compression" (#183) and "Own PNG quantizer" (#184)
-/// flags of each request that has them.
-final class RecordsPNGFlags: NSObject, DecoderXPC, @unchecked Sendable {
+/// A helper that records the "Pure-Rust PNG compression" (#183), "Own PNG quantizer" (#184) and
+/// "Pure-Rust JPEG encoder" (#186) flags of each request that has them.
+final class RecordsEncoderFlags: NSObject, DecoderXPC, @unchecked Sendable {
     private let lock = NSLock()
     private var pureRustPNGFlags: [Bool] = []
     private var ownPNGQuantizerFlags: [Bool] = []
+    private var pureRustJPEGFlags: [Bool] = []
     var pureRustPNG: [Bool] { lock.withLock { pureRustPNGFlags } }
     var ownPNGQuantizer: [Bool] { lock.withLock { ownPNGQuantizerFlags } }
+    var pureRustJPEG: [Bool] { lock.withLock { pureRustJPEGFlags } }
 
-    private func record(pureRustPNG: Bool, ownPNGQuantizer: Bool? = nil) {
+    private func record(pureRustPNG: Bool, ownPNGQuantizer: Bool? = nil, pureRustJPEG: Bool? = nil) {
         lock.withLock {
             pureRustPNGFlags.append(pureRustPNG)
             if let ownPNGQuantizer { ownPNGQuantizerFlags.append(ownPNGQuantizer) }
+            if let pureRustJPEG { pureRustJPEGFlags.append(pureRustJPEG) }
         }
     }
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
+        shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
-        record(pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer)
+        record(pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG)
         reply(nil, false, ScrunchDecoderProtocol.UnchangedReason.alreadyOptimal.rawValue, nil)
     }
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) { reply() }
@@ -76,10 +79,10 @@ final class RecordsPNGFlags: NSObject, DecoderXPC, @unchecked Sendable {
     }
     func convert(
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustWebP: Bool,
+        ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
         reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
-        record(pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer)
+        record(pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG)
         reply(Data([0x89, 0x50, 0x4E, 0x47]), nil)
     }
     func exitIfIdle() {}
