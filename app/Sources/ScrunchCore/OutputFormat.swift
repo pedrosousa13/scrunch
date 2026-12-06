@@ -40,7 +40,9 @@ public struct FormatChange: Equatable, Sendable {
     public let from: ImageType
     public let to: ImageType
 
-    public init(from: ImageType, to: ImageType) {
+    /// Nil when the file kept its format.
+    public init?(from: ImageType, to: ImageType) {
+        guard from != to else { return nil }
         self.from = from
         self.to = to
     }

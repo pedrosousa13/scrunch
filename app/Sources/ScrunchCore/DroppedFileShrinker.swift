@@ -392,7 +392,7 @@ public final class DroppedFileShrinker: Sendable {
             original: input, originalType: type, optimized: best, optimizedType: target, preset: options.quality, hdr: hdr,
             backup: backup, run: runID
         )
-        let formats = target == type ? nil : FormatChange(from: type, to: target)
+        let formats = FormatChange(from: type, to: target)
         return (
             .replaced(before: input.count, after: best.count, historyEntry: entry, hdr: hdr, formats: formats),
             HistoryStore.UserFileRun(backup: backup, originalType: type)

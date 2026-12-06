@@ -66,9 +66,7 @@ public struct HistoryRowText: Sendable {
     public var hasCompare: Bool { entry.hdr == nil && entry.optimizedType.isDecodable }
 
     /// The formats of a file saved in another format (#159); nil for one that kept its format.
-    private var formats: FormatChange? {
-        entry.originalType == entry.optimizedType ? nil : FormatChange(from: entry.originalType, to: entry.optimizedType)
-    }
+    private var formats: FormatChange? { FormatChange(from: entry.originalType, to: entry.optimizedType) }
 
     private func joined(_ change: String, format: String, showsFormat: Bool, now: Date) -> String {
         ([change] + (showsFormat || formats != nil ? [format] : []) + [RelativeTime.string(entry.date, now: now)])
