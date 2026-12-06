@@ -185,14 +185,15 @@ public final class DroppedFileShrinker: Sendable {
     /// policy, "Shrink HDR images", "Pure-Rust PNG compression", "Own PNG quantizer", "Pure-Rust
     /// JPEG encoder", "Keep file dates and tags", Save shrunk files and "Skip files Scrunch already
     /// shrank", read now. The one place
-    /// that makes `Options` from Settings, so every source stays the same.
+    /// that makes `Options` from Settings, so every source stays the same. `alwaysInPlace`: the
+    /// files of a **Watched folder** (#108) are written in place, whatever Save shrunk files says.
     @discardableResult
-    public func enqueue(_ urls: [URL], settings: Settings) -> Task<Result, Never> {
+    public func enqueue(_ urls: [URL], settings: Settings, alwaysInPlace: Bool = false) -> Task<Result, Never> {
         enqueue(urls, options: Options(
             quality: settings.quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
             pureRustPNG: settings.pureRustPNGCompression, ownPNGQuantizer: settings.ownPNGQuantizer,
             pureRustJPEG: settings.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags,
-            destination: settings.destination, skipShrunkFiles: settings.skipShrunkFiles
+            destination: alwaysInPlace ? .inPlace : settings.destination, skipShrunkFiles: settings.skipShrunkFiles
         ))
     }
 

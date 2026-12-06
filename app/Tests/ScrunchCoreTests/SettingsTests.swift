@@ -388,4 +388,24 @@ import Testing
             #expect(Settings(defaults: defaults).destination == .inPlace)
         }
     }
+
+    @Test func noFolderIsWatchedByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).watchedFolders.isEmpty)
+        }
+    }
+
+    @Test func theWatchedFoldersAreRememberedInOrder() {
+        withPrivateDefaults { defaults in
+            let first = Data([1, 2, 3])
+            let second = Data([4, 5])
+            Settings(defaults: defaults).watchedFolders = [first, second]
+
+            #expect(Settings(defaults: defaults).watchedFolders == [first, second])
+
+            Settings(defaults: defaults).watchedFolders = []
+
+            #expect(Settings(defaults: defaults).watchedFolders.isEmpty)
+        }
+    }
 }

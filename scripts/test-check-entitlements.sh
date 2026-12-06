@@ -148,6 +148,8 @@ if out="$(scripts/check-entitlements.sh 2>&1)"; then pass "source tree"; else fl
 
 echo "--> An app laid out like Scrunch.app passes"
 passes "sandboxed app, network only in Sparkle's downloader" "$(app good)"
+# The good app has app-scoped bookmarks, all that watched folders need (#108). Each other file
+# access key a watched folder could seem to need fails below.
 
 echo "--> Each way to open the network outside the downloader fails"
 fails "network client on the app" "Scrunch.app: $client must not be present" \
@@ -174,7 +176,10 @@ fails "no downloader" "Downloader.xpc: missing" "$(NO_DOWNLOADER=1 app no-downlo
 
 echo "--> The app's entitlements must be exactly the allowlist"
 for key in "$library_validation" com.apple.security.cs.allow-dyld-environment-variables \
-  com.apple.security.cs.allow-unsigned-executable-memory com.apple.security.files.downloads.read-write; do
+  com.apple.security.cs.allow-unsigned-executable-memory com.apple.security.files.downloads.read-write \
+  com.apple.security.files.pictures.read-write \
+  com.apple.security.temporary-exception.files.home-relative-path.read-write \
+  com.apple.security.temporary-exception.files.absolute-path.read-only; do
   fails "app with $key" "Scrunch.app: $key must not be present" \
     "$(APP="$good_app $key" app "app-${key##*.}")"
 done

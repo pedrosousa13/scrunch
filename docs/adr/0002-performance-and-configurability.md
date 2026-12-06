@@ -8,7 +8,8 @@ user file it came from; amended (2026-12-05): the final result has no time limit
 cancel a run; amended (2026-12-05): an HDR JPEG's final result re-encodes its base image and gain
 map; amended (2026-12-05): AppKit callbacks that must answer on the main thread may read file URLs
 from their pasteboard, and General's switches are not in Advanced; amended (2026-12-05): the
-output folder the user chooses is kept as a bookmark
+output folder the user chooses is kept as a bookmark; amended (2026-12-06): the watched folders are
+kept as bookmarks, the only paths watched folders store
 
 ## Context
 
@@ -125,6 +126,15 @@ The maintainer rule (2026-11-28) is "no user info ever".
   record like a backup's, with no original bytes: a bookmark to the new file and its size and
   modification date, so Restore deletes it only while it is unchanged. The watched folders of
   #108 are stored paths in the same way. Budget: choosing the destination adds under 5 ms per file.
+- Amendment (2026-12-06): the maintainer decided (#108) that the user can choose folders to
+  watch, in Settings > General > Watched folders. The bookmarks of the folders the user chose are
+  the only paths kept on disk for this feature: each an app-scoped security-scoped bookmark in the
+  settings, never shown except as the folder's name in Settings, and deleted when the user removes
+  the folder. The names of the files in a watched folder are never stored: Scrunch keeps them in
+  memory only while it watches, to tell a new file from one that was there. A watched file it
+  shrinks gets a backup and History entry like a drop's (#105). Budget: idle stays at about 0% CPU,
+  with a dispatch source on each folder and no polling of its contents; a new file starts within
+  2 s once its size has not changed for 1 s, then gets the usual 150 ms and final tiers.
 - Amendment (2026-12-01): Sparkle update checks are built (#4). They are off until the user turns them on (asked once at first launch, changeable in Settings > Advanced) or picks "Check for Updates…". The app has no network entitlement: Sparkle's sandboxed downloader service makes the request, with system profiling off. This replaces "Today the app makes no network traffic at all" and "not built yet" above: the update check is the only network traffic.
 
 ## Consequences
