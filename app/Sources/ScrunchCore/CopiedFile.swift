@@ -28,8 +28,7 @@ enum CopiedFile {
         guard let values = try? url.resourceValues(forKeys: keys) else { return .skip(.fileNotAvailable) }
         if values.isSymbolicLink == true { return .skip(.fileNotAvailable) }
         let decision = ClipboardPolicy.decideFile(
-            contentType: values.contentType?.identifier, isMarked: skipShrunkFiles && ShrunkMark.isMarked(url),
-            skipsShrunkFiles: skipShrunkFiles
+            contentType: values.contentType?.identifier, isMarked: skipShrunkFiles && ShrunkMark.isMarked(url)
         )
         guard decision == .optimize else { return decision }
         // An iCloud file that is not downloaded: reading it would wait for the download.
