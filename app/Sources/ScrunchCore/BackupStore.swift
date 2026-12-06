@@ -117,9 +117,13 @@ public final class BackupStore: Sendable {
         URL.applicationSupportDirectory.appending(path: "Backups", directoryHint: .isDirectory)
     }
 
-    public init(
+    public convenience init(directory: URL, access: any BackupFileAccess = SecurityScopedFileAccess()) {
+        self.init(directory: directory, access: access, list: BackupStore.names)
+    }
+
+    init(
         directory: URL, access: any BackupFileAccess = SecurityScopedFileAccess(),
-        list: @escaping @Sendable (URL) -> [String] = BackupStore.names
+        list: @escaping @Sendable (URL) -> [String]
     ) {
         self.directory = directory
         self.access = access
@@ -127,7 +131,7 @@ public final class BackupStore: Sendable {
     }
 
     /// The names in `directory`; none when it cannot be read.
-    public static func names(in directory: URL) -> [String] {
+    static func names(in directory: URL) -> [String] {
         (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
     }
 
@@ -304,7 +308,10 @@ public final class BackupStore: Sendable {
     public func deleteAll(keeping kept: Set<ID> = []) {
         // The names first, then the pending backups: a save marks its backup pending before it
         // makes the backup's folder, so a listed folder that History has not claimed is pending
-        // by then. The other order deletes a backup saved between the two (#192).
+        // by then. The other order deletes a backup saved between the two (#192). This relies on
+        // `claim` and the `kept` set being serialized on the `HistoryStore` actor: a `claim` from
+        // outside that actor could take a backup out of `pending` after `kept` was built, and the
+        // backup, in neither set, would be deleted.
         let names = list(directory)
         let keep = kept.union(pending.withLock { $0 } as Set<ID>)
         for name in names where !(UUID(uuidString: name).map(keep.contains) ?? false) {

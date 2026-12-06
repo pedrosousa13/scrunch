@@ -1,5 +1,5 @@
 import Foundation
-import ScrunchCore
+@testable import ScrunchCore
 import Synchronization
 import Testing
 
