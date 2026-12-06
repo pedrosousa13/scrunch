@@ -150,10 +150,10 @@ Recent, History… (⌘Y), Settings… (⌘,), Quit Scrunch (⌘Q).
 - **Cancel Shrinking (#172).** During a run, an item right after the status line stops it. It
   is the same action as Cancel in the Shrinking capsule. It shows only while a run is in
   progress.
-- **Paused.** The glyph is dimmed. The status line becomes "Automatic mode paused" with "Copied images stay as they are. Press ⌃⇧C to shrink one." The switch is on. The hotkey still works.
-- **Watched folders paused (#108).** While paused with a watched folder, a status line under the
-  switch says "Watched folders paused". Images that come into a watched folder while paused are
-  left alone, also after the user resumes.
+- **Paused.** The glyph is dimmed. The Pause Automatic Mode switch is on. The hotkey still
+  works. When at least one folder is in Settings > General > Watched folders (#108), a status line
+  right under the switch says "Watched folders paused"; with no watched folder, no line shows.
+  Images that come into a watched folder while paused are left alone, also after the user resumes.
 - **Hotkey unavailable.** Optimize Clipboard loses its shortcut. A warning row says "Hotkey ⌃⇧C unavailable" and who uses the shortcut: "Another app uses this shortcut.", "macOS uses this shortcut." or "Every app uses this shortcut." The next item is "Choose Another Hotkey…". The glyph stays normal.
 - **Clipboard access (#22).** When automatic mode needs "Always Allow", or macOS denies access, use the same warning row form, with a button to the Paste from Other Apps pane.
 - **Beta (#80).** While the version is below 1.0, a header row above Optimize Clipboard shows
