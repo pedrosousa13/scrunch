@@ -426,6 +426,8 @@ final class AppModel {
         automaticMode = settings.automaticMode
         quality = settings.quality
         pasteTargetFormats = settings.pasteTargetFormats
+        // A local: the closure below would otherwise capture `self` before init has set every
+        // stored property, which Swift refuses.
         let stored = self.settings
         outputFormats = Dictionary(uniqueKeysWithValues: QualityPreset.allCases.map { ($0, stored.outputFormat(for: $0)) })
         appRules = settings.appRules
