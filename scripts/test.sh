@@ -17,6 +17,9 @@
 # GitHub, and the step fails, saying so, when it cannot.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit
+# Build output goes under $SCRUNCH_BUILD_ROOT, outside the checkout (#195).
+source scripts/build-dir.sh
+build_root_mark
 
 if ! command -v cargo-deny >/dev/null; then
   echo "cargo-deny is missing. Install it with: cargo install cargo-deny --locked" >&2
@@ -46,16 +49,16 @@ project=(-project app/Scrunch.xcodeproj -scheme Scrunch -configuration Debug)
 # selects by name only, so the suites are found here, in the files and with the pattern
 # scripts/check-timing-tests.sh checks every such suite against.
 skip_timing=()
-only_timing=()
+timing_suites=()
 while IFS= read -r suite; do
   skip_timing+=("-skip-testing:ScrunchIntegrationTests/$suite")
-  only_timing+=("-only-testing:ScrunchIntegrationTests/$suite")
+  timing_suites+=("$suite")
 done < <(git ls-files -z 'app/IntegrationTests/*.swift' | xargs -0 grep -ohE '^(@[^ ]+ )*struct [A-Za-z0-9_]+TimingTests' | awk '{print $NF}')
-app=build/DerivedData/Build/Products/Debug/Scrunch.app
+app="$SCRUNCH_BUILD_ROOT/DerivedData/Build/Products/Debug/Scrunch.app"
 
 app_build() {
   (cd app && xcodegen generate --quiet) &&
-    xcodebuild "${project[@]}" -derivedDataPath build/DerivedData -quiet build
+    xcodebuild "${project[@]}" -derivedDataPath "$SCRUNCH_BUILD_ROOT/DerivedData" -quiet build
 }
 
 # A separate build: building for testing adds test-only entitlements, such as read access to
@@ -63,9 +66,9 @@ app_build() {
 # The run writes a result bundle; on a failure, the failing tests and their messages are
 # printed from it, as -quiet lists failing Swift Testing tests as blank lines.
 integration_tests() {
-  local bundle=build/IntegrationTests.xcresult status=0
+  local bundle="$SCRUNCH_BUILD_ROOT/IntegrationTests.xcresult" status=0
   rm -rf "$bundle"
-  xcodebuild "${project[@]}" -derivedDataPath build/DerivedDataTests -quiet test \
+  xcodebuild "${project[@]}" -derivedDataPath "$SCRUNCH_BUILD_ROOT/DerivedDataTests" -quiet test \
     -resultBundlePath "$bundle" ${skip_timing[@]+"${skip_timing[@]}"} || status=$?
   if ((status != 0)); then scripts/xcresult-failures.sh "$bundle"; fi
   return "$status"
@@ -142,16 +145,14 @@ advisories() {
 timing() {
   local log status=0 line integration_timing="true"
   # With no timing suite, -only-testing would select nothing and xcodebuild would run them all.
-  if ((${#only_timing[@]})); then
-    local bundle=build/IntegrationTimingTests.xcresult
-    integration_timing="rm -rf $bundle; xcodebuild ${project[*]} -derivedDataPath build/DerivedDataTests -quiet test"
-    integration_timing+=" -resultBundlePath $bundle ${only_timing[*]}"
-    integration_timing+=" || { status=\$?; scripts/xcresult-failures.sh $bundle; exit \$status; }"
+  # The command holds no path: the script finds the build root itself (#195).
+  if ((${#timing_suites[@]})); then
+    printf -v integration_timing '%q ' scripts/integration-timing-tests.sh "${timing_suites[@]}"
   fi
   log="$(mktemp)"
   scripts/timing-step.sh \
     "cargo test --locked --workspace --all-targets --no-fail-fast -- --ignored timing_" \
-    "swift test --package-path app --filter TimingTests --no-parallel" \
+    'swift test --package-path app --scratch-path "$SCRUNCH_BUILD_ROOT/swiftpm" --filter TimingTests --no-parallel' \
     "$integration_timing" \
     | tee "$log" || status=$?
   line="$(scripts/timing-summary.sh "$status" "$log")" || failed=1
@@ -163,6 +164,9 @@ step "Release script (cask rendering, the appcast check, preconditions, what get
 step "Entitlements check (fake apps: the app's allowlist, network only in Sparkle's downloader, signed mode)" scripts/test-check-entitlements.sh
 step "Timing step scripts (load gate, retry, summary and Rust test names)" scripts/test-timing-step.sh
 step "CI wait script (waits for the run of the pushed head, not the latest run)" scripts/test-wait-for-ci.sh
+step "Build root helper (one root per checkout, outside it; SCRUNCH_BUILD_ROOT wins)" scripts/test-build-dir.sh
+step "Integration timing command (a build root with a space; xcodebuild is a stub)" scripts/test-integration-timing.sh
+step "Build root cleanup (this checkout's root; --merged deletes gone and merged checkouts' roots)" scripts/test-clean-build.sh
 step "Engine build lock (concurrent runs wait and reuse; stale locks are taken over)" scripts/test-engine-lock.sh
 step "Temp glob delete hook (rm with a glob in /tmp or \$TMPDIR is blocked, outside a scratchpad)" scripts/test-block-tmp-glob-rm.sh
 step "Line width check (long comment and doc lines a branch adds fail; code, URLs, tables and fenced code pass)" scripts/test-check-line-width.sh
@@ -179,7 +183,8 @@ step "Advisories, bans and sources (engine/fuzz/Cargo.lock; needs network)" \
   advisories --manifest-path engine/fuzz/Cargo.toml --allow advisory-not-detected
 step "Rust tests (includes replaying the fuzz corpus; timing tests run last)" cargo test --locked --workspace
 step "Engine for Swift" scripts/build-engine.sh
-step "Swift tests (timing tests run last)" swift test --package-path app --skip TimingTests
+step "Swift tests (timing tests run last)" swift test --package-path app \
+  --scratch-path "$SCRUNCH_BUILD_ROOT/swiftpm" --skip TimingTests
 step "App build" app_build
 step "Sparkle rejects unsigned and badly signed updates (throwaway key, no keychain)" scripts/release/test-update-signature.sh
 step "Integration tests (inside Scrunch.app, against the real decoder helper)" integration_tests
@@ -191,6 +196,9 @@ timing
 echo
 echo "==> Summary"
 printf '%s\n' "${results[@]}"
+if [[ -d "$app" ]]; then
+  echo "Debug app: $app"
+fi
 if ((failed)); then
   echo "Some steps failed."
   exit 1
