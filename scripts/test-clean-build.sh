@@ -56,11 +56,14 @@ for branch in squashed gone unmerged extra; do g -C "$tmp/repo" push -q origin -
 g -C "$tmp/repo" fetch -q --prune origin
 # fresh: a new branch on main, never pushed. main: the clone itself.
 g -C "$tmp/repo" worktree add -q -b fresh "$tmp/fresh" origin/main
+# empty: a new branch on main, pushed with no commit of its own. It is an ancestor of main.
+g -C "$tmp/repo" worktree add -q -b empty "$tmp/empty" origin/main
+g -C "$tmp/empty" push -q -u origin empty 2>/dev/null
 mkdir "$tmp/vanished"
 
 # root <checkout>: the root made below for that checkout.
 root() { echo "$SCRUNCH_BUILD_BASE/scrunch-$1-test"; }
-for checkout in merged squashed gone unmerged extra open fresh repo vanished; do
+for checkout in merged squashed gone unmerged extra open fresh empty repo vanished; do
   mkdir -p "$(root "$checkout")/target"
   printf '%s\n' "$tmp/$checkout" >"$(root "$checkout")/.checkout"
 done
@@ -76,7 +79,8 @@ for checkout in merged squashed gone vanished; do
   fi
 done
 # unmerged and extra: their upstream is gone, but they have commits that main does not have.
-for checkout in unmerged extra open fresh repo; do
+# empty: pushed, with no commit of its own yet.
+for checkout in unmerged extra open fresh empty repo; do
   if [[ -e "$(root "$checkout")" ]]; then
     pass "--merged kept the root of $checkout"
   else

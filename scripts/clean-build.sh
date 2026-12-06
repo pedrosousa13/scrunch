@@ -13,9 +13,11 @@
 # DerivedData folder}) that has a .checkout marker. It refuses an empty path, /, $HOME, a
 # checkout and any folder that holds one, so a wrong SCRUNCH_BUILD_ROOT cannot delete them.
 # The fuzz corpus is in the checkout (scripts/fuzz.sh), so it is not deleted.
+# The squashed check (see squashed below) writes a commit object to the checkout's repository.
+# No ref points to it, so it is dangling, and git gc deletes it later.
 set -euo pipefail
 source "$(dirname "$0")/build-dir.sh"
-base="${SCRUNCH_BUILD_BASE:-$HOME/Library/Developer/Xcode/DerivedData}"
+base="$_scrunch_build_base"
 
 # physical <dir>: the folder's path with symlinks resolved; fails if it does not exist.
 physical() { [[ -n "$1" ]] && (cd "$1" 2>/dev/null && pwd -P); }
@@ -57,21 +59,33 @@ remove() {
 }
 
 # merged <checkout>: succeeds if the checkout's branch was pushed and then merged into
-# origin/main: the branch is an ancestor of origin/main, or its upstream branch is gone and
-# origin/main has every change on it. A change counts as on origin/main if it has a commit
-# with the same patch (git cherry): one of the branch's commits, or all of them as one
-# squashed commit. A branch whose upstream is gone with a change not on origin/main is kept.
+# origin/main: the branch has a commit since it was made and is an ancestor of origin/main, or
+# its upstream branch is gone and origin/main has every change on it. A change counts as on
+# origin/main if it has a commit with the same patch (git cherry): one of the branch's commits,
+# or all of them as one squashed commit. git cherry skips merge commits, so a branch with one
+# is checked as one squashed commit only. A branch whose upstream is gone with a change not on
+# origin/main is kept. A pushed branch with no commit of its own is an ancestor of origin/main
+# too, so it is kept until its upstream is gone.
 merged() {
-  local branch upstream
+  local branch upstream made
   branch="$(git -C "$1" symbolic-ref --short -q HEAD)" || return 1
   [[ "$branch" != main ]] || return 1
   # A branch made from origin/main tracks main until it is pushed.
   upstream="$(git -C "$1" config "branch.$branch.merge")" || return 1
   [[ "$upstream" != refs/heads/main ]] || return 1
-  git -C "$1" merge-base --is-ancestor "$branch" origin/main 2>/dev/null && return 0
+  # The commit the branch was made at: the oldest entry in its reflog.
+  made="$(git -C "$1" reflog show --format=%H "refs/heads/$branch" 2>/dev/null | tail -n 1)"
+  if [[ -n "$made" && -n "$(git -C "$1" rev-list -n 1 "$made..$branch" 2>/dev/null)" ]] &&
+    git -C "$1" merge-base --is-ancestor "$branch" origin/main 2>/dev/null; then
+    return 0
+  fi
   [[ "$(git -C "$1" for-each-ref --format='%(upstream:track)' "refs/heads/$branch")" == "[gone]" ]] \
     || return 1
-  on_main "$1" "$branch" || on_main "$1" "$(squashed "$1" "$branch")"
+  if [[ -z "$(git -C "$1" rev-list --merges "origin/main..$branch" 2>/dev/null)" ]] &&
+    on_main "$1" "$branch"; then
+    return 0
+  fi
+  on_main "$1" "$(squashed "$1" "$branch")"
 }
 
 # on_main <checkout> <commit>: every commit from origin/main to it has an equal patch there.
@@ -83,7 +97,7 @@ on_main() {
 }
 
 # squashed <checkout> <branch>: a commit, on no branch, with the branch's changes since it
-# left origin/main as one patch, as a squash merge makes.
+# left origin/main as one patch, as a squash merge makes. It writes a dangling commit object.
 squashed() {
   local fork
   fork="$(git -C "$1" merge-base origin/main "$2")" || return 1
