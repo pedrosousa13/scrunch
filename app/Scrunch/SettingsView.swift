@@ -166,6 +166,23 @@ struct GeneralPane: View {
                         }
                     }
                 }
+                LabeledContent {
+                    Button("Add…") { model.addWatchedFolder() }
+                } label: {
+                    Text("Watched folders")
+                    Text("New PNG and JPEG images in these folders shrink in place, like a drop. Pause Automatic Mode pauses them.")
+                }
+                ForEach(model.watchedFolderRows) { row in
+                    HStack {
+                        if let name = row.name {
+                            Label(name, systemImage: "folder")
+                        } else {
+                            WarningRow(notice: WatchedFolders.notFoundNotice)
+                        }
+                        Spacer()
+                        Button("Remove") { model.removeWatchedFolder(row.bookmark) }
+                    }
+                }
                 Toggle(isOn: $model.showResultCapsule) {
                     Text("Show result capsule")
                     Text("Shows the result of each shrink. Restore Original always says what it did.")
@@ -211,6 +228,7 @@ struct GeneralPane: View {
         .navigationTitle("General")
         .onAppear {
             model.refreshOutputFolder()
+            model.refreshWatchedFolders()
             model.refreshPasteAccess()
             model.hotkey.dismissRefusal()
             model.launchAtLogin.refresh()

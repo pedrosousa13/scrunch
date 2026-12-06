@@ -164,6 +164,8 @@ final class AppModel {
         didSet {
             settings.automaticMode = automaticMode
             updateWatcher()
+            // Pause Automatic Mode pauses the watched folders too (#108).
+            if automaticMode { folderWatcher.resume() } else { folderWatcher.pause() }
         }
     }
     /// The macOS paste permission. Checked when the menu or Settings opens, when the app
@@ -211,6 +213,20 @@ final class AppModel {
     private(set) var outputFolderName: String?
     /// A folder is chosen but cannot be found: drops are skipped, and Settings warns.
     var outputFolderMissing: Bool { destination != .inPlace && outputFolderName == nil }
+    /// Settings > General: Watched folders (#108), each as its bookmark, in the order added.
+    var watchedFolders: [Data] {
+        didSet {
+            settings.watchedFolders = watchedFolders
+            if !savingRefreshedBookmark { refreshWatchedFolders() }
+        }
+    }
+    /// One row of Watched folders: the folder's name; nil when it cannot be found.
+    struct WatchedFolderRow: Identifiable {
+        let bookmark: Data
+        let name: String?
+        var id: Data { bookmark }
+    }
+    private(set) var watchedFolderRows: [WatchedFolderRow] = []
     /// Settings > General: shake while dragging to show the drop zone (#104). Applies at once.
     var shakeToShowDropZone: Bool {
         didSet {
@@ -382,6 +398,15 @@ final class AppModel {
         compareEntry: { [history] in await ResultCapsule.compare($0, in: history) }
     )
     @ObservationIgnored private var watcher: ClipboardWatcher?
+    /// Watches the watched folders (#108): a new image in one takes the drop's path, and a folder
+    /// that is gone shows "Folder not found" in Settings.
+    @ObservationIgnored private lazy var folderWatcher = FolderWatcher(
+        onRun: { [weak self] in self?.shrinkFiles($0) },
+        onGone: { [weak self] _ in
+            // After the watcher's own step: finding the folders again may watch one again.
+            Task { @MainActor [weak self] in self?.refreshWatchedFolders() }
+        }
+    )
     @ObservationIgnored private weak var settingsWindow: NSWindow?
     @ObservationIgnored private var settingsWindowObservers: [any NSObjectProtocol] = []
     @ObservationIgnored private var accessMonitor: PasteAccessMonitor?
@@ -400,6 +425,7 @@ final class AppModel {
         shrinkCopiedFiles = settings.shrinkCopiedFiles
         shrinkWithScrunchService = settings.shrinkWithScrunchService
         destination = settings.destination
+        watchedFolders = settings.watchedFolders
         shakeToShowDropZone = settings.shakeToShowDropZone
         optionShowsDropZone = settings.optionShowsDropZone
         shrinkFilesDroppedOnIcon = settings.shrinkFilesDroppedOnIcon
@@ -506,6 +532,9 @@ final class AppModel {
         historyPruneTimer.startOnMainActor { [weak self] in self?.refreshHistory() }
         // A stale bookmark to the output folder is made again at launch (#109).
         refreshOutputFolder()
+        // The watch survives a relaunch (#108); paused automatic mode pauses it.
+        if !automaticMode { folderWatcher.pause() }
+        refreshWatchedFolders()
     }
 
     /// Shows or hides one icon. Hiding the last one waits for the confirmation in Settings,
@@ -713,6 +742,55 @@ final class AppModel {
             destination = .folder(bookmark: fresh)
             savingRefreshedBookmark = false
         }
+    }
+
+    /// Settings > General > Watched folders > Add… (#108): a folder picker with read-write access,
+    /// at the Desktop, where screenshots go unless the user moved them; nothing is watched until
+    /// the user picks a folder. The folder is kept as an app-scoped bookmark.
+    func addWatchedFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Watch"
+        panel.message = "New PNG and JPEG images in this folder shrink in place. The originals are backed up."
+        // The real Desktop, not the sandbox container's.
+        if let home = getpwuid(getuid())?.pointee.pw_dir {
+            panel.directoryURL = URL(filePath: String(cString: home), directoryHint: .isDirectory).appending(path: "Desktop")
+        }
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url,
+              let bookmark = try? SecurityScopedFileAccess().bookmark(for: url) else { return }
+        let found = watchedFolderRows.compactMap { row in OutputFolder.find(row.bookmark)?.url.standardizedFileURL }
+        guard !found.contains(url.standardizedFileURL) else { return }
+        watchedFolders.append(bookmark)
+    }
+
+    func removeWatchedFolder(_ bookmark: Data) {
+        watchedFolders.removeAll { $0 == bookmark }
+    }
+
+    /// Finds the watched folders again from their bookmarks and watches the ones found: at
+    /// launch, when Settings opens, after a change, and after a folder went away. A stale
+    /// bookmark to a folder that is still there is made again and saved.
+    func refreshWatchedFolders() {
+        var bookmarks = watchedFolders
+        var rows: [WatchedFolderRow] = []
+        var urls: [URL] = []
+        for (index, bookmark) in bookmarks.enumerated() {
+            let found = OutputFolder.find(bookmark)
+            if let fresh = found?.refreshedBookmark { bookmarks[index] = fresh }
+            rows.append(WatchedFolderRow(bookmark: bookmarks[index], name: found?.name))
+            if let found { urls.append(found.url) }
+        }
+        if bookmarks != watchedFolders {
+            savingRefreshedBookmark = true
+            watchedFolders = bookmarks
+            savingRefreshedBookmark = false
+        }
+        watchedFolderRows = rows
+        folderWatcher.watch(urls)
     }
 
     /// Makes the menu bar icon accept file drags (#103).
@@ -979,6 +1057,9 @@ struct MenuView: View {
             .controlSize(.small)
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
+            if !model.automaticMode && !model.watchedFolders.isEmpty {
+                status(WatchedFolders.pausedStatus)
+            }
             if model.isOptimizing {
                 status("Optimizing…")
             } else if let outcome = model.lastOutcome,
