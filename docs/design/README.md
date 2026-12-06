@@ -38,6 +38,9 @@ Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-
 - A file entry, from a user file Scrunch wrote over, keeps a backup of the original and a
   bookmark to that file until the entry is pruned, deleted or cleared (#105). The bookmark is
   never shown, and is read only to restore.
+- Watched folders (#108) keep only the bookmark of each folder the user chose, shown as the
+  folder's name in Settings. These are the only paths stored for the feature. The names of the
+  files in a watched folder are never stored.
 - Do not add UI that asks for, shows or exports such data.
 
 ## Materials
@@ -148,6 +151,9 @@ Recent, History… (⌘Y), Settings… (⌘,), Quit Scrunch (⌘Q).
   is the same action as Cancel in the Shrinking capsule. It shows only while a run is in
   progress.
 - **Paused.** The glyph is dimmed. The status line becomes "Automatic mode paused" with "Copied images stay as they are. Press ⌃⇧C to shrink one." The switch is on. The hotkey still works.
+- **Watched folders paused (#108).** While paused with a watched folder, a status line under the
+  switch says "Watched folders paused". Images that come into a watched folder while paused are
+  left alone, also after the user resumes.
 - **Hotkey unavailable.** Optimize Clipboard loses its shortcut. A warning row says "Hotkey ⌃⇧C unavailable" and who uses the shortcut: "Another app uses this shortcut.", "macOS uses this shortcut." or "Every app uses this shortcut." The next item is "Choose Another Hotkey…". The glyph stays normal.
 - **Clipboard access (#22).** When automatic mode needs "Always Allow", or macOS denies access, use the same warning row form, with a button to the Paste from Other Apps pane.
 - **Beta (#80).** While the version is below 1.0, a header row above Optimize Clipboard shows
@@ -376,7 +382,14 @@ General say when and where Scrunch works; every other behavior is a setting in A
   "In a folder you choose…", which opens a folder picker; the folder's name shows below the choice
   with "Change…". When the folder cannot be found, or is in the Trash, a warning row "Output folder
   not found" says files are skipped, and the button reads "Choose…"; a drop or the Service then
-  shows "Skipped: output folder not found". Show result capsule (on), for shrink results only:
+  shows "Skipped: output folder not found". Watched folders (#108): "New PNG and JPEG images in
+  these folders shrink in place, like a drop. Pause Automatic Mode pauses them.", with "Add…",
+  which opens a folder picker at the Desktop; the list is empty by default, and the screenshot
+  folder is watched only if the user adds it. Each folder is a row with its name and "Remove".
+  When a folder cannot be found, its row is the warning row "Folder not found": "New images in it
+  are not shrunk. Remove it, or add the folder again." A new image in a watched folder takes the
+  drop's path and capsule once it has settled; a file Scrunch already shrank is skipped with no
+  capsule. Show result capsule (on), for shrink results only:
   "Shows the result of each shrink. Restore Original always says what it did." Show in menu bar
   (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset. Quit Scrunch, last,
   so a user whose menu bar panel does not open can still quit (#77).
