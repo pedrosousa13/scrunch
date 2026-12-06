@@ -736,7 +736,7 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         let engine = TwoTierEngine(fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false))
 
         _ = await ClipboardOptimizer(
-            pasteboard: pasteboard, engine: engine, pasteContext: PasteContext { nil }, clock: TestClock(), metadata: MetadataPolicy(),
+            pasteboard: pasteboard, engine: engine, pasteContext: PasteContext(pureRustWebP: false) { nil }, clock: TestClock(), metadata: MetadataPolicy(),
             shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: ownPNGQuantizer
         )
             .run(quality: .balanced)
