@@ -153,7 +153,7 @@ timing() {
   log="$(mktemp)"
   scripts/timing-step.sh \
     "cargo test --locked --workspace --all-targets --no-fail-fast -- --ignored timing_" \
-    "swift test --package-path app --filter TimingTests --no-parallel" \
+    'swift test --package-path app --scratch-path "$SCRUNCH_BUILD_ROOT/swiftpm" --filter TimingTests --no-parallel' \
     "$integration_timing" \
     | tee "$log" || status=$?
   line="$(scripts/timing-summary.sh "$status" "$log")" || failed=1
@@ -184,7 +184,8 @@ step "Advisories, bans and sources (engine/fuzz/Cargo.lock; needs network)" \
   advisories --manifest-path engine/fuzz/Cargo.toml --allow advisory-not-detected
 step "Rust tests (includes replaying the fuzz corpus; timing tests run last)" cargo test --locked --workspace
 step "Engine for Swift" scripts/build-engine.sh
-step "Swift tests (timing tests run last)" swift test --package-path app --skip TimingTests
+step "Swift tests (timing tests run last)" swift test --package-path app \
+  --scratch-path "$SCRUNCH_BUILD_ROOT/swiftpm" --skip TimingTests
 step "App build" app_build
 step "Sparkle rejects unsigned and badly signed updates (throwaway key, no keychain)" scripts/release/test-update-signature.sh
 step "Integration tests (inside Scrunch.app, against the real decoder helper)" integration_tests

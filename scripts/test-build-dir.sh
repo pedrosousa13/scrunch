@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Tests scripts/build-dir.sh, the helper that puts a checkout's build output outside it (#195):
 # the root is the same every time for one checkout, different for two checkouts, honours
-# SCRUNCH_BUILD_ROOT, and sets CARGO_TARGET_DIR under it. The checkouts are copies of the helper
-# in a temporary folder, and SCRUNCH_BUILD_BASE points the roots there; nothing here builds.
+# SCRUNCH_BUILD_ROOT, and sets CARGO_TARGET_DIR under it; and the scripts give SwiftPM a scratch
+# path under it. The checkouts are copies of the helper in a temporary folder, and
+# SCRUNCH_BUILD_BASE points the roots there; nothing here builds.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -80,6 +81,23 @@ if [[ "$(cat "$one/.checkout" 2>/dev/null)" == "$(cd "$tmp/one" && pwd -P)" ]]; 
   pass "build_root_mark records the checkout in the root"
 else
   flunk "$one/.checkout does not hold $tmp/one"
+fi
+
+# SwiftPM writes .build next to the package unless told otherwise, so every swift build and
+# swift test that a script runs must pass --scratch-path under the build root. Lines that end
+# in a backslash are joined first, so a command split over two lines counts as one.
+swift_commands="$(for script in scripts/*.sh scripts/release/*.sh; do
+  [[ "$script" == scripts/test-build-dir.sh ]] && continue
+  awk -v f="$script" '/\\$/ { sub(/\\$/, ""); line = line $0; next }
+    { line = line $0; print f ": " line; line = "" }' "$script"
+done | grep -E 'swift (build|test)' || true)"
+if [[ -z "$swift_commands" ]]; then
+  flunk "found no swift build or swift test command in the scripts"
+elif unscoped="$(grep -v -- '--scratch-path "$SCRUNCH_BUILD_ROOT/swiftpm"' <<<"$swift_commands")"
+then
+  flunk "these swift commands do not pass --scratch-path under the build root: $unscoped"
+else
+  pass "every swift build and swift test in the scripts passes --scratch-path under the root"
 fi
 
 exit "$fail"

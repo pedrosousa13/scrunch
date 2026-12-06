@@ -6,7 +6,7 @@
 # private, and their doc links would otherwise go unchecked.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# Cargo builds into $CARGO_TARGET_DIR, outside the checkout (#195).
+# Cargo builds into $CARGO_TARGET_DIR and SwiftPM into swiftpm, under the build root (#195).
 source scripts/build-dir.sh
 build_root_mark
 
@@ -14,6 +14,6 @@ cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --document-private-items
 scripts/build-engine.sh
-swift build --package-path app --build-tests
+swift build --package-path app --scratch-path "$SCRUNCH_BUILD_ROOT/swiftpm" --build-tests
 scripts/check-line-width.sh
 echo "Typecheck passed."
