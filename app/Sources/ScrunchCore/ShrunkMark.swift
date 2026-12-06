@@ -1,10 +1,11 @@
 import Foundation
 
-/// The **Shrunk mark** (#115): an extended attribute Scrunch puts on each file it writes for a
-/// **User file**, in place or as a new file in the **Output folder**. Its value is the file's size
-/// and modification date, to the nanosecond, right after the write, so a file the user edited
-/// since no longer matches. It is a file system attribute, not image **Metadata**: it holds no
-/// name, path, app or user data. Reading it reads none of the file's bytes (ADR-0002: under 1 ms).
+/// The **Shrunk mark** (#115): an extended attribute Scrunch puts on each file it writes, a
+/// **User file** in place, a new file in the **Output folder** or the shrunk copy of a file
+/// copied to the clipboard. Its value is the file's size and modification date, to the
+/// nanosecond, right after the write, so a file the user edited since no longer matches. It is a
+/// file system attribute, not image **Metadata**: it holds no name, path, app or user data.
+/// Reading it reads none of the file's bytes (ADR-0002: under 1 ms).
 public enum ShrunkMark {
     /// The extended attribute's name.
     public static let name = "me.pedrosousa.scrunch.shrunk"

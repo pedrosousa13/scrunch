@@ -88,9 +88,10 @@ not Tags.
 _Avoid_: Labels, keywords, file metadata
 
 **Shrunk mark**:
-An extended attribute Scrunch puts on each file it writes for a **User file**, in place or as a
-new file in the **Output folder** (#115). It records the file's size and modification date right
-after the write, and nothing else: no name, path, app or user data. A file whose mark still
-matches is skipped ("Skipped: already shrunk") unless "Skip files Scrunch already shrank" is off.
-A file edited since no longer matches. Restore removes the mark. It is not **Metadata**.
+An extended attribute Scrunch puts on each file it writes (#115): a **User file** in place, a new
+file in the **Output folder**, or the shrunk copy of a file copied to the clipboard. It records the
+file's size and modification date right after the write, and nothing else: no name, path, app or
+user data. A file whose mark still matches is skipped ("Skipped: already shrunk") unless "Skip
+files Scrunch already shrank" is off. A file edited since no longer matches. Restore removes the
+mark. It is not **Metadata**.
 _Avoid_: Tag, flag, optimized marker

@@ -431,10 +431,10 @@ General say when and where Scrunch works; every other behavior is a setting in A
     modification date back. A new file in the **Output folder** (#109) gets its original's Tags,
     created date and modified date; its Date Added is its own.
   - Skip files Scrunch already shrank (#115), in the Files section after Keep file dates and
-    tags, on by default. Each file Scrunch writes for a **User file**, in place or in the
-    **Output folder**, gets the **Shrunk mark**. A dropped or copied file with a mark that still
-    matches is skipped: "Skipped: already shrunk". Off, such a file shrinks again. Restore removes
-    the mark.
+    tags, on by default. Each file Scrunch writes, a **User file** in place, a new file in
+    the **Output folder** or the shrunk copy of a copied file, gets the **Shrunk mark**. A dropped
+    or copied file with a mark that still matches is skipped: "Skipped: already shrunk". Off, such
+    a file shrinks again. Restore removes the mark.
   - Keep history: 1 day, 7 days (default), 30 days, Until I clear it, Off. One control for History and Restore (#24).
   - Maximum stored: 100 MB, 500 MB (default), 1 GB, 5 GB. The oldest entries go first.
 - **About.** Icon, name with the Beta badge after it, version, the privacy promise in two rows,
