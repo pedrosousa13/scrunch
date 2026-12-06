@@ -78,7 +78,7 @@ final class RecordsEncoderFlags: NSObject, DecoderXPC, @unchecked Sendable {
         reply(nil, false, ScrunchDecoderProtocol.UnchangedReason.alreadyOptimal.rawValue, nil)
     }
     func convert(
-        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
         reply: @escaping @Sendable (Data?, String?) -> Void
     ) {

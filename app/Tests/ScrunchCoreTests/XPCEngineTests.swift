@@ -138,13 +138,13 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func convert(
-        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
         reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         answer {
             self.real.convert(
-                image, format: format, quality: quality, removeLocation: removeLocation,
+                image, format: format, quality: quality, budgetMilliseconds: budgetMilliseconds, removeLocation: removeLocation,
                 keepOtherMetadata: keepOtherMetadata, pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer,
                 pureRustWebP: pureRustWebP, pureRustJPEG: pureRustJPEG, reply: reply
             )
@@ -538,7 +538,7 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func convert(
-        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
         reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
@@ -618,7 +618,7 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func convert(
-        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
         reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
@@ -785,7 +785,7 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {}
     func convert(
-        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
         reply: @escaping @Sendable (Data?, String?) -> Void
     ) {}

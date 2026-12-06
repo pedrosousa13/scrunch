@@ -98,6 +98,26 @@ public protocol Engine: Sendable {
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> Data
+    /// Like `convert`, with `budget`: a paste target's format (#7) has
+    /// `DecoderHelper.optimizerBudget`, and a shrunk file's output format (#159) none, so its
+    /// search runs to its end, as a file's shrink does (ADR-0002). By default `convert`, for
+    /// engines with no time budget.
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+    ) async throws(EngineFailure) -> Data
     /// Decodes the first frame of an image to RGBA8.
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage
+}
+
+public extension Engine {
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+    ) async throws(EngineFailure) -> Data {
+        try await convert(
+            image, to: format, quality: quality, metadata: metadata, pureRustPNG: pureRustPNG,
+            ownPNGQuantizer: ownPNGQuantizer, pureRustWebP: pureRustWebP, pureRustJPEG: pureRustJPEG
+        )
+    }
 }

@@ -41,8 +41,11 @@ import Foundation
     /// Replies with the smallest image in `format` (an `ImageType` raw value) that meets
     /// `quality`, converting when the input is in the other format; or with an error alone.
     /// `pureRustWebP` is "Pure-Rust WebP encoder" (#185): lossy WebP comes from zenwebp.
+    /// `budgetMilliseconds` as for `optimize`, at most `DecoderHelper.optimizerBudget`: a paste
+    /// target's format (#7) has the budget, and a shrunk file's output format (#159) has
+    /// `DecoderHelper.noBudget`, so its search runs to its end, as a file's shrink does.
     func convert(
-        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
         reply: @escaping @Sendable (Data?, String?) -> Void
     )
@@ -124,9 +127,13 @@ public enum DecoderHelper {
 }
 
 /// The image formats Scrunch works with, by pasteboard type identifier.
+/// Only PNG and JPEG are read; WebP and AVIF are output only: what a shrunk file becomes with
+/// an output format chosen in Settings > Formats (#159).
 public enum ImageType: String, CaseIterable, Codable, Sendable {
     case png = "public.png"
     case jpeg = "public.jpeg"
+    case webp = "org.webmproject.webp"
+    case avif = "public.avif"
 }
 
 /// Why the helper left an image as it was.

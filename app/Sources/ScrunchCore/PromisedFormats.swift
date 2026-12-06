@@ -230,7 +230,8 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
         self.conversions = conversions
         optimizedData = optimized
         self.copied = copied
-        promisedTypes = [copied] + ImageType.allCases.filter { $0 != copied && ($0 != .jpeg || opaque) }
+        // PNG and JPEG only: WebP and AVIF are output formats of shrunk files (#159).
+        promisedTypes = [copied] + [ImageType.png, .jpeg].filter { $0 != copied && ($0 != .jpeg || opaque) }
         self.quality = quality
         self.context = context
         optimizedRequest = ConversionRequest(type: copied, quality: quality)

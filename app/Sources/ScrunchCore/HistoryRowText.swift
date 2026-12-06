@@ -68,11 +68,23 @@ public struct HistoryRowText: Sendable {
 }
 
 extension ImageType {
-    /// "PNG", "JPEG".
+    /// "PNG", "JPEG", "WebP", "AVIF".
     public var name: String {
         switch self {
         case .png: return "PNG"
         case .jpeg: return "JPEG"
+        case .webp: return "WebP"
+        case .avif: return "AVIF"
+        }
+    }
+
+    /// The file name extension of a file Scrunch writes in this format (#159).
+    public var fileExtension: String {
+        switch self {
+        case .png: return "png"
+        case .jpeg: return "jpg"
+        case .webp: return "webp"
+        case .avif: return "avif"
         }
     }
 }

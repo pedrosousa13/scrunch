@@ -143,11 +143,13 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func convert(
-        _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
         reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
-        watched {
+        // With no budget the conversion runs to its end (#159), under the search's hang guard.
+        let unlimited = budgetMilliseconds == DecoderHelper.noBudget
+        watched(for: unlimited ? searchWatchdog : watchdog) {
             guard let preset = QualityPreset(rawValue: quality) else {
                 reply(nil, "unknown quality preset \(quality)")
                 return
@@ -156,12 +158,15 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             switch ImageType(rawValue: format) {
             case .png: target = .png
             case .jpeg: target = .jpeg
+            case .webp: target = .webP
+            case .avif: target = .avif
             case nil:
                 reply(nil, "unknown image format \(format)")
                 return
             }
             do {
-                let budget = UInt64(DecoderHelper.optimizerBudget / .milliseconds(1))
+                let most = Int(budgetLimit / .milliseconds(1))
+                let budget = unlimited ? nil : UInt64(max(min(budgetMilliseconds, most), 0))
                 let options = OptimizeOptions(
                     quality: preset.engineQuality, timeBudgetMs: budget,
                     metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata),
