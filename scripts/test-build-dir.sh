@@ -65,6 +65,15 @@ else
   flunk "SCRUNCH_BUILD_ROOT=$tmp/ci/build gave $override"
 fi
 
+# A relative SCRUNCH_BUILD_ROOT is taken from the checkout's root, so a script that changes
+# directory first, such as fuzz.sh, gets the same root as the others.
+relative="$(root_of one SCRUNCH_BUILD_ROOT=ci/build)"
+if [[ "$relative" == "$(cd "$tmp/one" && pwd -P)/ci/build" ]]; then
+  pass "a relative SCRUNCH_BUILD_ROOT is taken from the checkout's root"
+else
+  flunk "SCRUNCH_BUILD_ROOT=ci/build gave $relative, not $tmp/one/ci/build"
+fi
+
 cargo_dir="$(cd / && env -i HOME="$HOME" PATH="$PATH" CARGO_TARGET_DIR=/elsewhere \
   SCRUNCH_BUILD_BASE="$tmp/base" \
   bash -c 'source "$1" && echo "$CARGO_TARGET_DIR"' _ "$tmp/one/scripts/build-dir.sh")"
