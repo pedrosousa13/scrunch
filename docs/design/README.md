@@ -37,7 +37,9 @@ Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-
   Restore can put that file back while Scrunch runs (#79).
 - A file entry, from a user file Scrunch wrote over, keeps a backup of the original and a
   bookmark to that file until the entry is pruned, deleted or cleared (#105). The bookmark is
-  never shown, and is read only to restore.
+  never shown, and is read only to restore. A file saved in place in another format (#159) also
+  keeps its original's file name with the backup, so Restore can put the original back under it;
+  the name is never shown either (ADR-0002).
 - Watched folders (#108) keep only the bookmark of each folder the user chose, shown as the
   folder's name in Settings. These are the only paths stored for the feature. The names of the
   files in a watched folder are never stored.
@@ -211,6 +213,10 @@ capsule"). That setting does not cover Restored (#87).
   clipboard. An HDR image that gets smaller and stays HDR (#171) shows Shrunk too, without Compare.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
+  A file to save in another format (#159) is skipped with "Skipped: has transparency" (JPEG
+  output of an image with transparency), "Skipped: new file not written" (the file in the new
+  format could not be written beside its original) or "Skipped: lossy format at Lossless" (JPEG
+  or AVIF output at Lossless, which would lose detail).
 - **Copied file (#65).** A PNG or JPEG file copied in Finder is shrunk into a new copy, in a
   Scrunch folder in the app's caches. The clipboard gets one item: a file URL to the copy, with
   the original file name, the image data and Scrunch's marker. Pasting into Finder makes a file;
@@ -389,7 +395,9 @@ General say when and where Scrunch works; every other behavior is a setting in A
   When a folder cannot be found, its row is the warning row "Folder not found": "New images in it
   are not shrunk. Remove it, or add the folder again." A new image in a watched folder takes the
   drop's path and capsule once it has settled; a file Scrunch already shrank is skipped with no
-  capsule. Show result capsule (on), for shrink results only:
+  capsule. So is a file Scrunch converted to another format (#159), and the original that Restore
+  puts back beside it, until the user changes that original. Show result capsule (on), for
+  shrink results only:
   "Shows the result of each shrink. Restore Original always says what it did." Show in menu bar
   (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset. Quit Scrunch, last,
   so a user whose menu bar panel does not open can still quit (#77).
