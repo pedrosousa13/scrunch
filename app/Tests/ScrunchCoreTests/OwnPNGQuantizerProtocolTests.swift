@@ -40,9 +40,13 @@ import Testing
         #expect(helper.ownPNGQuantizer == [ownPNGQuantizer])
     }
 
-    /// The helper converts a JPEG to PNG with the flag on, and the result is a PNG.
+    /// The helper converts a JPEG to PNG with the flag on, and the result is a PNG. The request
+    /// timeout and the helper's watchdog are only hang guards here, far past any real conversion,
+    /// so the test does not depend on the machine's speed and stays in the main run.
     @Test func theHelperConvertsToPNGWithTheOwnQuantizer() async throws {
-        let png = try await InProcessHelper(DecoderService()).engine().convert(
+        let hangGuard: Duration = .seconds(300)
+        let helper = InProcessHelper(DecoderService(watchdog: hangGuard))
+        let png = try await helper.engine(timeout: hangGuard).convert(
             Fixture.photoJPEG, to: .png, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), pureRustPNG: false,
             ownPNGQuantizer: true, pureRustWebP: false
         )
