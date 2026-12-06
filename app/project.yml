@@ -18,7 +18,7 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.1.2"
+    MARKETING_VERSION: "0.2.0"
     # Sparkle compares CFBundleVersion to the appcast's sparkle:version, so it must grow with
     # every release: it is the marketing version.
     CURRENT_PROJECT_VERSION: $(MARKETING_VERSION)
