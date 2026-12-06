@@ -45,6 +45,49 @@ import Testing
         }
     }
 
+    /// The shrunk copy of a copied file carries Scrunch's mark (#115); the copied file does not.
+    @Test func theShrunkCopyOfACopiedFileIsMarked() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try write(Fixture.compressible, named: "a.png", in: folder)
+            let pasteboard = FakePasteboard(files: [file])
+            let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+
+            _ = await automatic(optimizer(pasteboard, copies: copies))
+
+            let copy = try #require(await pasteboard.writtenFile)
+            #expect(ShrunkMark.isMarked(copy))
+            #expect(!ShrunkMark.isMarked(file))
+        }
+    }
+
+    /// A copied file Scrunch already shrank, as a drop does (#115), is skipped while "Skip files
+    /// Scrunch already shrank" is on, and shrunk into a copy when it is off.
+    @Test(arguments: [true, false])
+    func aCopiedFileScrunchAlreadyShrankIsSkippedOnlyWithTheSettingOn(_ skipShrunkFiles: Bool) async throws {
+        try await withTemporaryFolder { folder in
+            let file = try write(Fixture.compressible, named: "a.png", in: folder)
+            ShrunkMark.mark(file)
+            let pasteboard = FakePasteboard(files: [file])
+            let optimizer = ClipboardOptimizer(
+                pasteboard: pasteboard, engine: LocalEngine(), clock: TestClock(), metadata: MetadataPolicy(),
+                copies: ShrunkCopyStore(directory: folder.appending(path: "Copies")), shrinkHDR: true, pureRustPNG: false,
+                ownPNGQuantizer: false, pureRustJPEG: false, skipShrunkFiles: skipShrunkFiles
+            )
+
+            let outcome = await automatic(optimizer)
+
+            if skipShrunkFiles {
+                #expect(outcome == .skipped(.alreadyShrunk))
+                #expect(await pasteboard.writeCount == 0)
+            } else {
+                guard case .replaced = outcome else {
+                    Issue.record("expected a shrunk copy, got \(outcome)")
+                    return
+                }
+            }
+        }
+    }
+
     @Test func theHotkeyShrinksACopiedFileToo() async throws {
         try await withTemporaryFolder { folder in
             let file = try write(Fixture.compressible, named: "a.png", in: folder)

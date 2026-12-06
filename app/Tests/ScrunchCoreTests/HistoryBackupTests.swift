@@ -94,6 +94,8 @@ import Testing
             #expect(item.map(\.type) == ["public.file-url", ClipboardPolicy.markerType])
             #expect(url.lastPathComponent == "Original.png")
             #expect(try Data(contentsOf: url) == original)
+            // A restored original is not a file Scrunch shrank, so it carries no mark (#115).
+            #expect(!ShrunkMark.isMarked(url))
             #expect(url.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL.pathComponents
                 == stores.copies.directory.standardizedFileURL.pathComponents)
             if change == "moved" { #expect(try Data(contentsOf: folder.appending(path: "Moved.png")) == shrunk) }

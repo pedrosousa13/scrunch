@@ -505,6 +505,11 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         #expect(ClipboardOutcome.replaced(before: 1_000, after: 1_000).summary == "Metadata removed; same size")
     }
 
+    /// A file Scrunch already shrank (#115) shows in the same form as the capsule's skip.
+    @Test func theStatusLineSaysAFileWasAlreadyShrunk() {
+        #expect(ClipboardOutcome.skipped(.alreadyShrunk).summary == "Skipped: already shrunk")
+    }
+
     /// Only the user's Cancel shows this (#172): a run that pausing automatic mode stops is not
     /// reported at all (`ClipboardWatcherTests.stoppingCancelsTheRunAndStopsPolling`).
     @Test func theStatusLineSaysACancelledRunLeftTheClipboard() {
