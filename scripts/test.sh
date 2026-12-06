@@ -54,12 +54,11 @@ while IFS= read -r suite; do
   skip_timing+=("-skip-testing:ScrunchIntegrationTests/$suite")
   timing_suites+=("$suite")
 done < <(git ls-files -z 'app/IntegrationTests/*.swift' | xargs -0 grep -ohE '^(@[^ ]+ )*struct [A-Za-z0-9_]+TimingTests' | awk '{print $NF}')
-build="$SCRUNCH_BUILD_ROOT"
-app="$build/DerivedData/Build/Products/Debug/Scrunch.app"
+app="$SCRUNCH_BUILD_ROOT/DerivedData/Build/Products/Debug/Scrunch.app"
 
 app_build() {
   (cd app && xcodegen generate --quiet) &&
-    xcodebuild "${project[@]}" -derivedDataPath "$build/DerivedData" -quiet build
+    xcodebuild "${project[@]}" -derivedDataPath "$SCRUNCH_BUILD_ROOT/DerivedData" -quiet build
 }
 
 # A separate build: building for testing adds test-only entitlements, such as read access to
@@ -67,9 +66,9 @@ app_build() {
 # The run writes a result bundle; on a failure, the failing tests and their messages are
 # printed from it, as -quiet lists failing Swift Testing tests as blank lines.
 integration_tests() {
-  local bundle="$build/IntegrationTests.xcresult" status=0
+  local bundle="$SCRUNCH_BUILD_ROOT/IntegrationTests.xcresult" status=0
   rm -rf "$bundle"
-  xcodebuild "${project[@]}" -derivedDataPath "$build/DerivedDataTests" -quiet test \
+  xcodebuild "${project[@]}" -derivedDataPath "$SCRUNCH_BUILD_ROOT/DerivedDataTests" -quiet test \
     -resultBundlePath "$bundle" ${skip_timing[@]+"${skip_timing[@]}"} || status=$?
   if ((status != 0)); then scripts/xcresult-failures.sh "$bundle"; fi
   return "$status"
@@ -197,9 +196,11 @@ timing
 echo
 echo "==> Summary"
 printf '%s\n' "${results[@]}"
+if [[ -d "$app" ]]; then
+  echo "Debug app: $app"
+fi
 if ((failed)); then
   echo "Some steps failed."
   exit 1
 fi
 echo "All tests passed."
-echo "Debug app: $app"

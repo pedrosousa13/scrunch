@@ -14,6 +14,7 @@ jobs:
     env:
       # Build output stays inside the checkout on CI (#195); locally it goes to
       # ~/Library/Developer/Xcode/DerivedData (scripts/build-dir.sh).
+      # Must match the rust-cache workspaces target below (build/target).
       SCRUNCH_BUILD_ROOT: ${{ github.workspace }}/build
     steps:
       # Actions are pinned to commit SHAs (#23); scripts/check-pinned-actions.sh checks it and
@@ -56,7 +57,8 @@ jobs:
           tool: cargo-deny@0.22.2
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # Cargo builds into $SCRUNCH_BUILD_ROOT/target (scripts/build-dir.sh).
+          # Cargo builds into $SCRUNCH_BUILD_ROOT/target (scripts/build-dir.sh). Must match
+          # SCRUNCH_BUILD_ROOT in the job's env above.
           workspaces: ". -> build/target"
       # Before the tests: fmt, clippy and the width check fail in minutes, not after the full
       # run, and the engine and Swift test builds it makes are reused by scripts/test.sh.
