@@ -2,6 +2,9 @@
 //! rebuilds the container, so the output is smaller and still HDR. Checked through the public
 //! entry points, with the container read here, not with the engine's reader. `hdr.rs` runs
 //! these with the "Pure-Rust JPEG encoder" setting off, `hdr_zenjpeg.rs` with it on (#186).
+//!
+//! The crate that includes this module must define `const PURE_RUST_JPEG: bool` at its root:
+//! every case passes it as [`OptimizeOptions::pure_rust_jpeg`].
 
 use crate::common::{self, contains};
 use scrunch_engine::{
