@@ -67,7 +67,10 @@ The original bytes of a **User file**, saved in the app's container before Scrun
 file, with a bookmark to the file and its size, modification date and a hash of its bytes as
 Scrunch left it (#110). Restore writes the original back into the file only while the file is
 unchanged; otherwise it puts the original on the clipboard as a new file. A backup goes with its
-History entry.
+History entry. A file saved in place in another format (#159) is a new file beside its original,
+under the same name with the new extension; the original goes to the backup and is removed. Its
+backup keeps the original's name, and Restore puts the original back under it and removes the
+new file.
 _Avoid_: Undo copy, snapshot
 
 **Output folder**:

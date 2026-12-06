@@ -406,7 +406,12 @@ General say when and where Scrunch works; every other behavior is a setting in A
   benchmark](../benchmarks/2026-11-29-balanced-calibration.md)). The selected card has a tint
   ring and a light tint fill. Below: "How Scrunch picks the size" in plain words, the "Text in
   screenshots stays sharp" switch, and Open Advanced.
-- **Formats.** "When you copy": a format popup per kind of image. "When you paste": "Give each app the best format it accepts" and the format per app.
+- **Formats.** "When you shrink files" (#159): an output format popup per preset (Lossless,
+  Balanced, Smallest): "Same as original" (the default), WebP, AVIF, JPEG or PNG. It applies to
+  dropped files, Shrink with Scrunch and watched folders, never to the clipboard. History, Recent
+  and the capsule show a converted file's two formats: "PNG → WebP". "When you copy": a format
+  popup per kind of image. "When you paste": "Give each app the best format it accepts" and the
+  format per app.
   - Scrunch puts a promise on the clipboard for every image type, the copied type too. It makes the image when an app pastes. This has limits that the UI must not hide (#33):
     - A crash or a force-quit before the first paste loses the image types. The text and other types stay. A normal quit puts the images on the clipboard first.
     - A clipboard manager that reads the clipboard right after the copy gets the formats for the app that is in front at that time. macOS keeps those bytes, so later pastes get the same format.

@@ -180,6 +180,11 @@ final class AppModel {
     var pasteTargetFormats: Bool {
         didSet { settings.pasteTargetFormats = pasteTargetFormats }
     }
+    /// Settings > Formats > "When you shrink files" (#159): the output format per preset.
+    /// Applies from the next file.
+    var outputFormats: [QualityPreset: OutputFormat] {
+        didSet { for (preset, format) in outputFormats { settings.setOutputFormat(format, for: preset) } }
+    }
     /// Settings > Apps: a rule per source app. Applies from the next copy.
     var appRules: [AppRule] {
         didSet { settings.appRules = appRules }
@@ -421,6 +426,7 @@ final class AppModel {
         automaticMode = settings.automaticMode
         quality = settings.quality
         pasteTargetFormats = settings.pasteTargetFormats
+        outputFormats = Dictionary(uniqueKeysWithValues: QualityPreset.allCases.map { ($0, settings.outputFormat(for: $0)) })
         appRules = settings.appRules
         showResultCapsule = settings.showResultCapsule
         shrinkCopiedFiles = settings.shrinkCopiedFiles

@@ -74,6 +74,17 @@ targets:
             NSKeyEquivalent:
               default: J
             NSRequiredContext: {}
+        # A shrunk file saved in place in another format (#159) is written beside its original
+        # under the same name with the new extension, and Restore writes the original back
+        # beside it. The sandbox allows such a sibling only as a related item of a file Scrunch
+        # has access to: these types are declared as related items, with no role and no rank,
+        # so Scrunch opens no image and is never an image's default app.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Image
+            CFBundleTypeRole: None
+            LSHandlerRank: None
+            NSIsRelatedItemType: true
+            LSItemContentTypes: [public.png, public.jpeg, org.webmproject.webp, public.avif]
     entitlements:
       path: Scrunch/Scrunch.entitlements
       properties:

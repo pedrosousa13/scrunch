@@ -163,7 +163,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> Data {
         let milliseconds = budget.map { Int($0 / .milliseconds(1)) } ?? DecoderHelper.noBudget
-        // With no budget (#159) the conversion runs to its end: only the search's hang guard ends it.
+        // With no budget (#159) the conversion runs to its end, under the search's hang guard.
         return try await call(limits: budget == nil ? searchLimits : limits) { helper, finish in
             helper.convert(
                 image, format: format.rawValue, quality: quality.rawValue, budgetMilliseconds: milliseconds,

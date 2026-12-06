@@ -7,7 +7,9 @@ import Synchronization
 /// PNG or JPEG shrinks, every other item is skipped. A shrunk file is written over in the same
 /// file (same inode), only when it got smaller, after its original is saved in the backup
 /// store. Drops run one after another, in the order they came, each file in drop order with its
-/// own full search; there is no cap on the number of files.
+/// own full search; there is no cap on the number of files. With an output format (#159), a file
+/// is saved in that format under its extension instead: beside its original, which goes to the
+/// backup store and is removed, or in the output folder.
 ///
 /// A drop has no source app, so no app rule applies, and paused automatic mode does not stop
 /// it: a drop is the user's own action.
