@@ -426,7 +426,8 @@ final class AppModel {
         automaticMode = settings.automaticMode
         quality = settings.quality
         pasteTargetFormats = settings.pasteTargetFormats
-        outputFormats = Dictionary(uniqueKeysWithValues: QualityPreset.allCases.map { ($0, settings.outputFormat(for: $0)) })
+        let stored = self.settings
+        outputFormats = Dictionary(uniqueKeysWithValues: QualityPreset.allCases.map { ($0, stored.outputFormat(for: $0)) })
         appRules = settings.appRules
         showResultCapsule = settings.showResultCapsule
         shrinkCopiedFiles = settings.shrinkCopiedFiles
