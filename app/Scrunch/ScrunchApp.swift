@@ -205,8 +205,8 @@ final class AppModel {
             if !savingRefreshedBookmark { refreshOutputFolder() }
         }
     }
-    /// Set while `refreshOutputFolder` saves a new bookmark for a stale one, so the save does not
-    /// look the folder up again.
+    /// Set while `refreshOutputFolder` or `refreshWatchedFolders` saves a new bookmark for a stale
+    /// one, so the save does not look the folder up again, and is not taken for the user's change.
     @ObservationIgnored private var savingRefreshedBookmark = false
     /// The chosen output folder's name; nil when files are saved in place, or when the folder
     /// cannot be found (`OutputFolder.find`).
@@ -217,7 +217,8 @@ final class AppModel {
     var watchedFolders: [Data] {
         didSet {
             settings.watchedFolders = watchedFolders
-            if !savingRefreshedBookmark { refreshWatchedFolders() }
+            // The user changed the list: a folder that could not be watched is tried again.
+            if !savingRefreshedBookmark { refreshWatchedFolders(retryingFailed: true) }
         }
     }
     /// One row of Watched folders: the folder's name; nil when it cannot be found.
@@ -773,24 +774,25 @@ final class AppModel {
 
     /// Finds the watched folders again from their bookmarks and watches the ones found: at
     /// launch, when Settings opens, after a change, and after a folder went away. A stale
-    /// bookmark to a folder that is still there is made again and saved.
-    func refreshWatchedFolders() {
+    /// bookmark to a folder that is still there is made again and saved. A folder that could not
+    /// be watched shows "Folder not found", and is tried again only after a relaunch or, with
+    /// `retryingFailed`, when the user changed the list, so a failure never loops.
+    func refreshWatchedFolders(retryingFailed: Bool = false) {
         var bookmarks = watchedFolders
-        var rows: [WatchedFolderRow] = []
-        var urls: [URL] = []
-        for (index, bookmark) in bookmarks.enumerated() {
-            let found = OutputFolder.find(bookmark)
-            if let fresh = found?.refreshedBookmark { bookmarks[index] = fresh }
-            rows.append(WatchedFolderRow(bookmark: bookmarks[index], name: found?.name))
-            if let found { urls.append(found.url) }
+        let found = bookmarks.map { OutputFolder.find($0) }
+        for (index, folder) in found.enumerated() {
+            if let fresh = folder?.refreshedBookmark { bookmarks[index] = fresh }
         }
         if bookmarks != watchedFolders {
             savingRefreshedBookmark = true
             watchedFolders = bookmarks
             savingRefreshedBookmark = false
         }
-        watchedFolderRows = rows
-        folderWatcher.watch(urls)
+        folderWatcher.watch(found.compactMap { $0?.url }, retryingFailed: retryingFailed)
+        watchedFolderRows = zip(bookmarks, found).map { bookmark, folder in
+            let watchable = folder.map { !folderWatcher.isUnwatchable($0.url) } ?? false
+            return WatchedFolderRow(bookmark: bookmark, name: watchable ? folder?.name : nil)
+        }
     }
 
     /// Makes the menu bar icon accept file drags (#103).

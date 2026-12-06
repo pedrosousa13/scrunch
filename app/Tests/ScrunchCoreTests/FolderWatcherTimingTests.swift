@@ -14,6 +14,7 @@ import Testing
         var runs: [URL] = []
         let watcher = FolderWatcher(onRun: { runs += $0 }, onGone: { _ in })
         watcher.watch([folder])
+        defer { watcher.watch([]) }
 
         let start = ContinuousClock.now
         try Data(repeating: 7, count: 1_000).write(to: folder.appending(path: ".Screenshot.png-tmp"))
@@ -28,6 +29,5 @@ import Testing
 
         #expect(runs.map(\.lastPathComponent) == ["Screenshot.png"])
         #expect(elapsed < .seconds(2))
-        watcher.watch([])
     }
 }

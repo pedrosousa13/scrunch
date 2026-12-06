@@ -17,23 +17,33 @@ public final class FolderWatcher {
 
     /// - Parameters:
     ///   - onRun: gets the files to shrink, each once it settled.
-    ///   - onGone: gets a watched folder that is gone; it is no longer watched.
+    ///   - onGone: gets a watched folder that is gone, or cannot be opened or listed, once; it is
+    ///     no longer watched, and not tried again until the user changes the list.
     public init(onRun: @escaping @MainActor ([URL]) -> Void, onGone: @escaping @MainActor (URL) -> Void) {
         self.onRun = onRun
         self.onGone = onGone
     }
 
+    isolated deinit {
+        check?.cancel()
+        for folder in Array(sources.keys) { release(folder) }
+    }
+
     /// Watches exactly `folders`, each resolved from its security-scoped bookmark. A folder
-    /// already watched keeps its state; a new one starts with what is in it left alone.
-    public func watch(_ folders: [URL]) {
+    /// already watched keeps its state; a new one starts with what is in it left alone. A folder
+    /// that could not be watched is not tried again (`isUnwatchable`), unless `retryingFailed`:
+    /// the user changed the list.
+    public func watch(_ folders: [URL], retryingFailed: Bool = false) {
         let wanted = Set(folders)
+        if retryingFailed { model.retryFailed() }
         for folder in sources.keys where !wanted.contains(folder) { stop(folder) }
-        for folder in folders where sources[folder] == nil {
+        for folder in model.unwatchable where !wanted.contains(folder) { model.unwatch(folder) }
+        for folder in folders where sources[folder] == nil && !model.unwatchable.contains(folder) {
             if folder.startAccessingSecurityScopedResource() { scoped.insert(folder) }
             let descriptor = open(folder.path(percentEncoded: false), O_EVTONLY | O_CLOEXEC)
             guard descriptor >= 0 else {
-                stop(folder)
-                onGone(folder)
+                release(folder)
+                handle(model.cannotWatch(folder))
                 continue
             }
             let source = DispatchSource.makeFileSystemObjectSource(
@@ -45,8 +55,13 @@ public final class FolderWatcher {
             source.setCancelHandler { close(descriptor) }
             source.resume()
             sources[folder] = source
-            handle(model.watch(folder, at: clock.now))
+            handle(model.watch(folder))
         }
+    }
+
+    /// Whether `folder` could not be watched: it went away, or could not be opened or listed.
+    public func isUnwatchable(_ folder: URL) -> Bool {
+        model.unwatchable.contains(folder)
     }
 
     /// Paused automatic mode pauses the watched folders too.
@@ -58,22 +73,30 @@ public final class FolderWatcher {
 
     /// Automatic mode is on again; what came while paused is left alone.
     public func resume() {
-        handle(model.resume(at: clock.now))
+        handle(model.resume())
     }
 
     private func changed(_ folder: URL) {
         handle(model.folderChanged(folder, at: clock.now))
     }
 
+    /// Stops watching `folder`, which the user removed from the list.
     private func stop(_ folder: URL) {
         model.unwatch(folder)
+        release(folder)
+    }
+
+    /// Cancels `folder`'s dispatch source and stops the security-scoped access this watcher
+    /// started for it.
+    private func release(_ folder: URL) {
         sources.removeValue(forKey: folder)?.cancel()
         if scoped.remove(folder) != nil { folder.stopAccessingSecurityScopedResource() }
     }
 
     private func handle(_ step: FolderWatch<ContinuousClock.Instant>.Step) {
         for folder in step.gone {
-            stop(folder)
+            // The model already counts it unwatchable; only the source and the access go.
+            release(folder)
             onGone(folder)
         }
         if !step.run.isEmpty { onRun(step.run) }

@@ -35,7 +35,7 @@ import Testing
 
     @Test func aFileThatKeepsGrowingRunsOneSecondAfterItsLastChange() {
         let watch = makeWatch()
-        _ = watch.watch(folder, at: clock.now)
+        _ = watch.watch(folder)
 
         folders.put("Shot.png", in: folder, size: 100)
         var step = watch.folderChanged(folder, at: clock.now)
@@ -63,7 +63,7 @@ import Testing
     /// the rename, and Scrunch's own write over it does not run it again.
     @Test func aTemporaryNameRenamedToPNGRunsOnce() {
         let watch = makeWatch()
-        watch.watch(folder, at: clock.now)
+        watch.watch(folder)
 
         folders.put(".Screenshot 2026-12-06.png-abc", in: folder, size: 300)
         #expect(watch.folderChanged(folder, at: clock.now).next == nil)
@@ -87,7 +87,7 @@ import Testing
     /// and nothing says so.
     @Test func aFileWithTheShrunkMarkIsSkippedSilently() {
         let watch = makeWatch()
-        watch.watch(folder, at: clock.now)
+        watch.watch(folder)
 
         folders.put("Shrunk.png", in: folder, size: 120)
         folders.marked.insert(file("Shrunk.png"))
@@ -103,7 +103,7 @@ import Testing
     /// that came while paused, even after the user resumes. A file after that runs.
     @Test func pausedAutomaticModeRunsNothing() {
         let watch = makeWatch()
-        watch.watch(folder, at: clock.now)
+        watch.watch(folder)
         folders.put("Before.png", in: folder, size: 100)
         _ = watch.folderChanged(folder, at: clock.now)
 
@@ -113,7 +113,7 @@ import Testing
         clock.advance(by: .seconds(2))
         #expect(watch.check(at: clock.now).run.isEmpty)
 
-        #expect(watch.resume(at: clock.now).next == nil)
+        #expect(watch.resume().next == nil)
         clock.advance(by: .seconds(2))
         #expect(watch.check(at: clock.now).run.isEmpty)
 
@@ -127,7 +127,7 @@ import Testing
     /// and nothing in it runs even if a folder comes back at the same place.
     @Test func aRemovedFolderStops() {
         let watch = makeWatch()
-        watch.watch(folder, at: clock.now)
+        watch.watch(folder)
         folders.put("Waiting.png", in: folder, size: 100)
         _ = watch.folderChanged(folder, at: clock.now)
 
@@ -141,6 +141,9 @@ import Testing
         clock.advance(by: .seconds(2))
         #expect(watch.check(at: clock.now).run.isEmpty)
         #expect(watch.folderChanged(folder, at: clock.now).run.isEmpty)
+        // Asked to watch it again, as Settings does after a folder went away: not retried.
+        #expect(watch.watch(folder).gone.isEmpty)
+        #expect(watch.folderChanged(folder, at: clock.now).run.isEmpty)
     }
 
     /// Files already in the folder when watching starts are left alone, also when they change
@@ -149,7 +152,7 @@ import Testing
         folders.put("Old.png", in: folder, size: 100)
         folders.put("Old.jpg", in: folder, size: 100)
         let watch = makeWatch()
-        #expect(watch.watch(folder, at: clock.now).next == nil)
+        #expect(watch.watch(folder).next == nil)
 
         folders.put("Old.png", in: folder, size: 90, modified: 3)
         #expect(watch.folderChanged(folder, at: clock.now).next == nil)
@@ -161,7 +164,7 @@ import Testing
     /// one named like an image), not other formats.
     @Test func hiddenFilesSubfoldersAndOtherFilesAreIgnored() {
         let watch = makeWatch()
-        watch.watch(folder, at: clock.now)
+        watch.watch(folder)
 
         folders.put(".hidden.png", in: folder, size: 100)
         folders.put("Album.png", in: folder, size: 0, isFile: false)
@@ -173,5 +176,77 @@ import Testing
         clock.advance(by: .seconds(1))
 
         #expect(Set(watch.check(at: clock.now).run) == [file("Photo.JPEG"), file("Photo 2.jpg")])
+    }
+
+    /// A file is still being written while it is empty: it runs only once it has bytes, and
+    /// they stay the same for 1 s.
+    @Test func anEmptyFileWaitsUntilItHasBytes() {
+        let watch = makeWatch()
+        watch.watch(folder)
+
+        folders.put("Copy.png", in: folder, size: 0)
+        _ = watch.folderChanged(folder, at: clock.now)
+        clock.advance(by: .seconds(1))
+        #expect(watch.check(at: clock.now).run.isEmpty)
+        clock.advance(by: .seconds(1))
+        let step = watch.check(at: clock.now)
+        #expect(step.run.isEmpty)
+        #expect(step.next == clock.now.advanced(by: .seconds(1)))
+
+        // The bytes come with no event for the folder: the next check sees them.
+        folders.put("Copy.png", in: folder, size: 500, modified: 2)
+        clock.advance(by: .seconds(1))
+        #expect(watch.check(at: clock.now).run.isEmpty)
+        clock.advance(by: .seconds(1))
+        #expect(watch.check(at: clock.now).run == [file("Copy.png")])
+    }
+
+    /// A folder that cannot be listed is reported once and not tried again, so nothing loops;
+    /// it is tried again only when the user changes the list.
+    @Test func aFolderThatCannotBeListedIsReportedOnceAndNotRetried() {
+        let watch = makeWatch()
+        folders.entries[folder] = nil
+
+        #expect(watch.watch(folder).gone == [folder])
+        #expect(watch.unwatchable == [folder])
+        #expect(watch.watch(folder).gone.isEmpty)
+        #expect(watch.folderChanged(folder, at: clock.now).gone.isEmpty)
+        #expect(watch.check(at: clock.now).gone.isEmpty)
+
+        watch.retryFailed()
+        #expect(watch.watch(folder).gone == [folder])
+    }
+
+    /// A folder the adapter cannot open is reported once, and not tried again either.
+    @Test func aFolderThatCannotBeOpenedIsReportedOnceAndNotRetried() {
+        let watch = makeWatch()
+
+        #expect(watch.cannotWatch(folder).gone == [folder])
+        #expect(watch.watch(folder).gone.isEmpty)
+        #expect(watch.unwatchable == [folder])
+
+        // Removed from the list, then added again: tried again.
+        watch.unwatch(folder)
+        #expect(watch.unwatchable.isEmpty)
+        #expect(watch.watch(folder).gone.isEmpty)
+        #expect(watch.unwatchable.isEmpty)
+    }
+
+    /// An empty file that stays empty is checked for a minute, then no more until the folder
+    /// changes, so it cannot keep Scrunch busy (ADR-0002).
+    @Test func anEmptyFileThatStaysEmptyStopsBeingCheckedAfterAMinute() {
+        let watch = makeWatch()
+        watch.watch(folder)
+        folders.put("Empty.png", in: folder, size: 0)
+        var step = watch.folderChanged(folder, at: clock.now)
+        for _ in 0..<60 {
+            guard let next = step.next else { break }
+            clock.advance(by: clock.now.duration(to: next))
+            step = watch.check(at: clock.now)
+        }
+        #expect(step.next == nil)
+
+        folders.put("Empty.png", in: folder, size: 500, modified: 1)
+        #expect(watch.folderChanged(folder, at: clock.now).next == clock.now.advanced(by: .seconds(1)))
     }
 }

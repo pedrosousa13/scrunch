@@ -33,11 +33,24 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
     /// How long a new file's size and modification date must stay the same before it runs.
     public static var settleTime: Duration { .seconds(1) }
 
-    /// A new file waiting to settle: how it looked, and when that last changed.
+    /// How long an empty file that stays empty is checked: after that, only a change in the
+    /// folder looks at it again, so a stray empty file cannot keep Scrunch busy.
+    public static var emptyFileTime: Duration { .seconds(60) }
+
+    /// A new file waiting to settle: how it looked, when that last changed, and since when it has
+    /// not changed (`since` moves on while an empty file waits for its bytes).
     private struct Pending {
         var size: Int64
         var modified: Date
         var since: Instant
+        var unchangedSince: Instant
+
+        init(_ entry: Entry, at now: Instant) {
+            size = entry.size
+            modified = entry.modified
+            since = now
+            unchangedSince = now
+        }
     }
 
     private struct Folder {
@@ -50,6 +63,10 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
     private let isMarked: (URL) -> Bool
     private var folders: [URL: Folder] = [:]
     public private(set) var isPaused = false
+    /// Folders that could not be listed or opened, or went away. Each was reported once, in a
+    /// step's `gone`, and is not tried again until the user changes the list (`unwatch`,
+    /// `retryFailed`), so nothing loops.
+    public private(set) var unwatchable: Set<URL> = []
 
     /// - Parameters:
     ///   - list: the entries at a folder's top level; nil when the folder is gone.
@@ -60,17 +77,30 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
     }
 
     /// Starts watching `folder`. What is in it now is left alone. A folder that is not there is
-    /// gone at once.
+    /// gone at once; one that is `unwatchable` is left as it is.
     @discardableResult
-    public func watch(_ folder: URL, at now: Instant) -> Step {
+    public func watch(_ folder: URL) -> Step {
         var step = Step()
-        start(folder, into: &step)
+        if !unwatchable.contains(folder) { start(folder, into: &step) }
         return finish(step)
     }
 
-    /// Stops watching `folder`, removed from the list by the user.
+    /// The adapter cannot watch `folder` (it cannot be opened): gone, once, and not tried again.
+    public func cannotWatch(_ folder: URL) -> Step {
+        var step = Step()
+        fail(folder, into: &step)
+        return finish(step)
+    }
+
+    /// Stops watching `folder`, removed from the list by the user. Added again, it is tried again.
     public func unwatch(_ folder: URL) {
         folders[folder] = nil
+        unwatchable.remove(folder)
+    }
+
+    /// The user changed the list: every `unwatchable` folder is tried again at its next `watch`.
+    public func retryFailed() {
+        unwatchable.removeAll()
     }
 
     /// Paused automatic mode: nothing runs, and a file waiting to settle never will.
@@ -80,7 +110,7 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
 
     /// Automatic mode is on again. Like a new watch: what came while paused is left alone.
     @discardableResult
-    public func resume(at now: Instant) -> Step {
+    public func resume() -> Step {
         isPaused = false
         var step = Step()
         for folder in folders.keys.sorted(by: Self.order) { start(folder, into: &step) }
@@ -104,34 +134,35 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
     }
 
     private func start(_ folder: URL, into step: inout Step) {
-        guard let entries = list(folder) else {
-            folders[folder] = nil
-            step.gone.append(folder)
-            return
-        }
+        guard let entries = list(folder) else { return fail(folder, into: &step) }
         folders[folder] = Folder(known: Set(entries.map(\.name)))
+    }
+
+    private func fail(_ folder: URL, into step: inout Step) {
+        folders[folder] = nil
+        if unwatchable.insert(folder).inserted { step.gone.append(folder) }
     }
 
     /// Lists `folder` again: notes new files and changes, and adds the files that settled.
     private func look(at folder: URL, now: Instant, into step: inout Step) {
         guard !isPaused, var state = folders[folder] else { return }
-        guard let entries = list(folder) else {
-            folders[folder] = nil
-            step.gone.append(folder)
-            return
-        }
+        guard let entries = list(folder) else { return fail(folder, into: &step) }
         let names = Set(entries.map(\.name))
         // A name that went away runs again when it comes back, as a new file.
         state.known.formIntersection(names)
         state.pending = state.pending.filter { names.contains($0.key) }
         for entry in entries where Self.isImage(entry) && !state.known.contains(entry.name) {
-            guard let pending = state.pending[entry.name] else {
-                state.pending[entry.name] = Pending(size: entry.size, modified: entry.modified, since: now)
+            guard var pending = state.pending[entry.name], pending.size == entry.size, pending.modified == entry.modified
+            else {
+                state.pending[entry.name] = Pending(entry, at: now)
                 continue
             }
-            if pending.size != entry.size || pending.modified != entry.modified {
-                state.pending[entry.name] = Pending(size: entry.size, modified: entry.modified, since: now)
-            } else if pending.since.advanced(by: Self.settleTime) <= now {
+            guard pending.since.advanced(by: Self.settleTime) <= now else { continue }
+            if entry.size == 0 {
+                // Still being written: an empty file runs only once it has bytes.
+                pending.since = now
+                state.pending[entry.name] = pending
+            } else {
                 state.pending[entry.name] = nil
                 state.known.insert(entry.name)
                 let file = folder.appending(path: entry.name, directoryHint: .notDirectory)
@@ -160,6 +191,10 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
 
     private func nextCheck() -> Instant? {
         guard !isPaused else { return nil }
-        return folders.values.flatMap(\.pending.values).map { $0.since.advanced(by: Self.settleTime) }.min()
+        return folders.values.flatMap(\.pending.values).compactMap { pending in
+            let next = pending.since.advanced(by: Self.settleTime)
+            let givenUp = pending.size == 0 && next > pending.unchangedSince.advanced(by: Self.emptyFileTime)
+            return givenUp ? nil : next
+        }.min()
     }
 }
