@@ -87,9 +87,35 @@ machine's speed fail under load. `scripts/test.sh` keeps them apart (#6):
 - Implementer checks: see "Implementer brief" below.
 - `scripts/typecheck.sh`, `scripts/test.sh` and `scripts/release.sh` all rebuild
   `app/Frameworks` through `scripts/build-engine.sh`, which takes the lock
-  `build/.engine.lock` (#8). They can run at once in the same checkout: a second run prints
-  `Waiting for PID N`, then reuses the build the first one finished. A lock left by a killed
-  run is taken over. A wait longer than 30 minutes fails and names the PID that holds the lock.
+  `.engine.lock` in the build root (#8). They can run at once in the same checkout: a second
+  run prints `Waiting for PID N`, then reuses the build the first one finished. A lock left by
+  a killed run is taken over. A wait longer than 30 minutes fails and names the PID that holds
+  the lock.
+
+## Build output
+
+- **Builds go outside the checkout (#195).** Every script that builds sources
+  `scripts/build-dir.sh`, which sets the build root `$SCRUNCH_BUILD_ROOT` to
+  `~/Library/Developer/Xcode/DerivedData/scrunch-<checkout>-<hash>`. The
+  folder name and the hash of the checkout's path keep it the same for one checkout and
+  different for two, so worktrees that build at once do not collide. Microsoft Defender skips
+  that folder; a multi-GB `build/` or `target/` inside a worktree, scanned while several
+  worktrees built, panicked the Mac twice. Set `SCRUNCH_BUILD_ROOT` to use another folder; CI
+  sets it to `build/` in the checkout.
+- **What is in the root:** `DerivedData` (the Debug app, at
+  `DerivedData/Build/Products/Debug/Scrunch.app`; `scripts/test.sh` prints its path at the
+  end), `DerivedDataTests`, the `*.xcresult` bundles, `target` (`CARGO_TARGET_DIR`), `release`,
+  `SourcePackages`, `fuzz` (the fuzz build) and the engine build lock, and `swiftpm`, the
+  Swift package build: the scripts pass `--scratch-path "$SCRUNCH_BUILD_ROOT/swiftpm"` to
+  `swift build` and `swift test`, so no `app/.build` appears. Pass it to a targeted
+  `swift test` too. The fuzz corpus stays in the checkout, in `engine/fuzz/local-corpus`.
+- **Cleaning.** `scripts/clean-build.sh` deletes this checkout's root. At an issue boundary, run
+  `git fetch --prune origin`, then `scripts/clean-build.sh --merged`: it deletes the roots of
+  checkouts that no longer exist or whose branch is merged (it was pushed and is an ancestor of
+  `origin/main`, or its upstream branch is gone and `origin/main` has all its changes). A branch
+  whose upstream is gone but which has a change not on `origin/main` keeps its root. The script
+  deletes only a `scrunch-*` folder directly in the DerivedData folder with a `.checkout`
+  marker; it refuses any other path.
 
 ## Implementer brief
 
