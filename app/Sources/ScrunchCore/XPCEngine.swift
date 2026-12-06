@@ -101,7 +101,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
 
     public func optimize(
         _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
-        pureRustPNG: Bool
+        pureRustPNG: Bool, ownPNGQuantizer: Bool
     ) async throws(EngineFailure) -> OptimizeOutcome {
         let milliseconds = budget.map { Int($0 / .milliseconds(1)) } ?? DecoderHelper.noBudget
         let id = UUID()
@@ -110,7 +110,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
             helper.optimize(
                 image, id: id, quality: quality.rawValue, budgetMilliseconds: milliseconds,
                 removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther, shrinkHDR: shrinkHDR,
-                pureRustPNG: pureRustPNG
+                pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer
             ) { Self.finish(finish, $0, $1, $2, $3) }
         }
     }
@@ -150,13 +150,13 @@ public final class XPCEngine: Engine, @unchecked Sendable {
 
     public func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
-        pureRustWebP: Bool
+        ownPNGQuantizer: Bool, pureRustWebP: Bool
     ) async throws(EngineFailure) -> Data {
         try await call { helper, finish in
             helper.convert(
                 image, format: format.rawValue, quality: quality.rawValue,
                 removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther, pureRustPNG: pureRustPNG,
-                pureRustWebP: pureRustWebP
+                ownPNGQuantizer: ownPNGQuantizer, pureRustWebP: pureRustWebP
             ) { data, error in
                 if let data, error == nil {
                     finish(.success(data))

@@ -232,6 +232,20 @@ import Testing
         }
     }
 
+    @Test func ownPNGQuantizerIsOffByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(!Settings(defaults: defaults).ownPNGQuantizer)
+        }
+    }
+
+    @Test func turningOwnPNGQuantizerOnIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).ownPNGQuantizer = true
+
+            #expect(Settings(defaults: defaults).ownPNGQuantizer)
+        }
+    }
+
     @Test func thePureRustWebPEncoderIsOffByDefault() {
         withPrivateDefaults { defaults in
             #expect(!Settings(defaults: defaults).pureRustWebP)

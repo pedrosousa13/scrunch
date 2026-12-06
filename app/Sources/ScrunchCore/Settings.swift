@@ -12,6 +12,7 @@ public struct Settings: @unchecked Sendable {
     private static let keepOtherMetadataKey = "keepOtherMetadata"
     private static let shrinkHDRImagesKey = "shrinkHDRImages"
     private static let pureRustPNGCompressionKey = "pureRustPNGCompression"
+    private static let ownPNGQuantizerKey = "ownPNGQuantizer"
     private static let keepFileDatesAndTagsKey = "keepFileDatesAndTags"
     private static let pureRustWebPKey = "pureRustWebP"
     private static let hotkeyKey = "hotkey"
@@ -140,6 +141,13 @@ public struct Settings: @unchecked Sendable {
     public var pureRustPNGCompression: Bool {
         get { defaults.object(forKey: Self.pureRustPNGCompressionKey) as? Bool ?? false }
         nonmutating set { defaults.set(newValue, forKey: Self.pureRustPNGCompressionKey) }
+    }
+
+    /// Settings > Advanced: lossy PNG palettes come from Scrunch's own quantizer instead of
+    /// libimagequant (#184). Off unless the user turned it on.
+    public var ownPNGQuantizer: Bool {
+        get { defaults.object(forKey: Self.ownPNGQuantizerKey) as? Bool ?? false }
+        nonmutating set { defaults.set(newValue, forKey: Self.ownPNGQuantizerKey) }
     }
     /// Settings > Advanced: a file Scrunch writes keeps its Finder **Tags**, creation date,
     /// modification date and Date Added (#110). On unless the user turned it off.

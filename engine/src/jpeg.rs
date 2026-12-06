@@ -244,6 +244,7 @@ mod tests {
             metadata: KEEP_ALL,
             shrink_hdr: true,
             pure_rust_png: false,
+            own_png_quantizer: false,
             pure_rust_webp: false,
         };
         let result = optimize(photo(), options);
@@ -289,6 +290,7 @@ mod tests {
             metadata: KEEP_ALL,
             shrink_hdr: true,
             pure_rust_png: false,
+            own_png_quantizer: false,
             pure_rust_webp: false,
         };
 
@@ -318,6 +320,7 @@ mod tests {
             metadata: KEEP_ALL,
             shrink_hdr: true,
             pure_rust_png: false,
+            own_png_quantizer: false,
             pure_rust_webp: false,
         };
         optimize(photo(), options).unwrap()
@@ -405,6 +408,7 @@ mod tests {
                 metadata: KEEP_ALL,
                 shrink_hdr: true,
                 pure_rust_png: false,
+                own_png_quantizer: false,
                 pure_rust_webp: false,
             };
             let result = optimize(input.clone(), options).unwrap();

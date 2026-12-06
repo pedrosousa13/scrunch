@@ -13,6 +13,8 @@ publish.workspace = true
 scrunch-engine = { path = "../../engine" }
 fast-ssim2 = { version = "0.9.1", features = ["rayon"] }
 png = "0.18.1"
+# The stop token the engine's own quantizer (#184) takes.
+enough = "0.4.5"
 zune-jpeg = "0.5.15"
 image-webp = "=0.2.4"
 libwebp-sys = "=0.14.4"
