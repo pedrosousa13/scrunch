@@ -105,11 +105,17 @@ machine's speed fail under load. `scripts/test.sh` keeps them apart (#6):
 - **What is in the root:** `DerivedData` (the Debug app, at
   `DerivedData/Build/Products/Debug/Scrunch.app`; `scripts/test.sh` prints its path at the
   end), `DerivedDataTests`, the `*.xcresult` bundles, `target` (`CARGO_TARGET_DIR`), `release`,
-  `SourcePackages`, `fuzz` and the engine build lock. Swift package builds stay in `app/.build`.
+  `SourcePackages`, `fuzz` (the fuzz build) and the engine build lock, and `swiftpm`, the
+  Swift package build: the scripts pass `--scratch-path "$SCRUNCH_BUILD_ROOT/swiftpm"` to
+  `swift build` and `swift test`, so no `app/.build` appears. Pass it to a targeted
+  `swift test` too. The fuzz corpus stays in the checkout, in `engine/fuzz/local-corpus`.
 - **Cleaning.** `scripts/clean-build.sh` deletes this checkout's root. At an issue boundary, run
   `git fetch --prune origin`, then `scripts/clean-build.sh --merged`: it deletes the roots of
-  checkouts that no longer exist or whose branch is merged (its upstream branch is gone, or it
-  was pushed and is an ancestor of `origin/main`).
+  checkouts that no longer exist or whose branch is merged (it was pushed and is an ancestor of
+  `origin/main`, or its upstream branch is gone and `origin/main` has all its changes). A branch
+  whose upstream is gone but which has a change not on `origin/main` keeps its root. The script
+  deletes only a `scrunch-*` folder directly in the DerivedData folder with a `.checkout`
+  marker; it refuses any other path.
 
 ## Implementer brief
 
