@@ -387,6 +387,9 @@ public final class BackupStore: Sendable {
                 try access.withAccess(toSibling: file, of: converted) {
                     try original.write(to: file, options: .withoutOverwriting)
                     attributes?.apply(to: file)
+                    // After the dates, which it records: a watched folder sees the original come
+                    // back under its name, and must not convert it again.
+                    ShrunkMark.markRestored(file)
                     try? FileManager.default.removeItem(at: converted)
                 }
                 return .restored

@@ -70,7 +70,7 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
 
     /// - Parameters:
     ///   - list: the entries at a folder's top level; nil when the folder is gone.
-    ///   - isMarked: whether a file has Scrunch's **Shrunk mark** (`ShrunkMark.isMarked`).
+    ///   - isMarked: whether Scrunch wrote a file (`FolderWatcher.isScrunchsOwn`).
     public init(list: @escaping (URL) -> [Entry]?, isMarked: @escaping (URL) -> Bool) {
         self.list = list
         self.isMarked = isMarked

@@ -131,6 +131,35 @@ import Testing
         }
     }
 
+    /// In a watched folder (#108), the original that Restore puts back under its name is not new:
+    /// the folder does not shrink and convert it again.
+    @Test func aWatchedFolderLeavesTheRestoredOriginal() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let result = await drop([file], on: setup.shrinker(), as: .webp)
+            await setup.history.finishWrites()
+            let clock = TestClock()
+            let watch = FolderWatch<TestClock.Instant>(
+                list: { folder in
+                    FolderWatcher.list(folder)?.map { .init(name: $0.name, isFile: $0.isFile, size: $0.size, modified: $0.modified) }
+                },
+                isMarked: FolderWatcher.isScrunchsOwn
+            )
+            watch.watch(folder)
+
+            _ = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+            #expect(setup.names == ["Photo.png"])
+            _ = watch.folderChanged(folder, at: clock.now)
+            clock.advance(by: .seconds(1))
+
+            #expect(watch.check(at: clock.now).run.isEmpty)
+            // The user's own change makes it a new file again.
+            try Fixture.compressible.write(to: file)
+            #expect(!FolderWatcher.isScrunchsOwn(file))
+        }
+    }
+
     /// A converted file the user changed since is theirs: Restore leaves it, and puts the
     /// original on the clipboard as a new file.
     @Test func restoreLeavesAConvertedFileThatChangedSince() async throws {
