@@ -69,7 +69,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     public func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, pureRustPNG: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         guard let preset = QualityPreset(rawValue: quality) else {
             return reply(nil, false, nil, "unknown quality preset \(quality)")
@@ -93,7 +94,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 let options = OptimizeOptions(
                     quality: preset.engineQuality, timeBudgetMs: budget,
                     metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata), shrinkHdr: shrinkHDR,
-                    pureRustPng: pureRustPNG,
+                    pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer,
                     pureRustWebp: false
                 )
                 Self.reply(try search(image, options, cancellation), reply.send)
@@ -143,7 +144,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     public func convert(
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        pureRustWebP: Bool, reply: @escaping @Sendable (Data?, String?) -> Void
+        ownPNGQuantizer: Bool, pureRustWebP: Bool,
+        reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         watched {
             guard let preset = QualityPreset(rawValue: quality) else {
@@ -163,7 +165,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 let options = OptimizeOptions(
                     quality: preset.engineQuality, timeBudgetMs: budget,
                     metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata),
-                    pureRustPng: pureRustPNG,
+                    pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer,
                     pureRustWebp: pureRustWebP
                 )
                 reply(try conversion(image, target, options), nil)

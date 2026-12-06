@@ -110,12 +110,14 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, pureRustPNG: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         answer {
             self.real.optimize(
                 image, id: id, quality: quality, budgetMilliseconds: budgetMilliseconds, removeLocation: removeLocation,
-                keepOtherMetadata: keepOtherMetadata, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG, reply: reply
+                keepOtherMetadata: keepOtherMetadata, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG,
+                ownPNGQuantizer: ownPNGQuantizer, reply: reply
             )
         }
     }
@@ -137,12 +139,14 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
 
     func convert(
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        pureRustWebP: Bool, reply: @escaping @Sendable (Data?, String?) -> Void
+        ownPNGQuantizer: Bool, pureRustWebP: Bool,
+        reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         answer {
             self.real.convert(
                 image, format: format, quality: quality, removeLocation: removeLocation,
-                keepOtherMetadata: keepOtherMetadata, pureRustPNG: pureRustPNG, pureRustWebP: pureRustWebP, reply: reply
+                keepOtherMetadata: keepOtherMetadata, pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer,
+                pureRustWebP: pureRustWebP, reply: reply
             )
         }
     }
@@ -508,7 +512,8 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, pureRustPNG: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         lock.withLock {
             searched.append(id)
@@ -534,7 +539,8 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
 
     func convert(
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        pureRustWebP: Bool, reply: @escaping @Sendable (Data?, String?) -> Void
+        ownPNGQuantizer: Bool, pureRustWebP: Bool,
+        reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         reply(nil, "unused")
     }
@@ -613,7 +619,8 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
 
     func convert(
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        pureRustWebP: Bool, reply: @escaping @Sendable (Data?, String?) -> Void
+        ownPNGQuantizer: Bool, pureRustWebP: Bool,
+        reply: @escaping @Sendable (Data?, String?) -> Void
     ) {
         let connection = arrive()
         lock.withLock { stalling[connection, default: 0] += 1 }
@@ -626,7 +633,8 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, pureRustPNG: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         _ = arrive()
         reply(nil, false, UnchangedReason.alreadyOptimal.rawValue, nil)
@@ -768,7 +776,8 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, pureRustPNG: Bool, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {}
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) { reply() }
     func optimizeFast(
@@ -777,7 +786,8 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
     ) {}
     func convert(
         _ image: Data, format: String, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        pureRustWebP: Bool, reply: @escaping @Sendable (Data?, String?) -> Void
+        ownPNGQuantizer: Bool, pureRustWebP: Bool,
+        reply: @escaping @Sendable (Data?, String?) -> Void
     ) {}
 
     #if DEBUG

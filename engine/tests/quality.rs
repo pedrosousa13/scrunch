@@ -3,7 +3,8 @@
 mod common;
 
 use common::{
-    decode_rgb, decode_rgba, fixture, ssimulacra2, ssimulacra2_alpha, window_with_shadow,
+    SCREENSHOTS, decode_rgb, decode_rgba, fixture, ssimulacra2, ssimulacra2_alpha,
+    window_with_shadow,
 };
 use scrunch_engine::{BALANCED_SCORE, MetadataPolicy, OptimizeOptions, Quality, optimize};
 
@@ -11,6 +12,16 @@ use scrunch_engine::{BALANCED_SCORE, MetadataPolicy, OptimizeOptions, Quality, o
 const TOLERANCE: f64 = 0.5;
 
 fn check_meets_target(name: &str, quality: Quality, target: f64) -> usize {
+    check_meets_target_with(name, quality, target, false)
+}
+
+/// [`check_meets_target`], with the own PNG quantizer (#184) when `own_png_quantizer`.
+fn check_meets_target_with(
+    name: &str,
+    quality: Quality,
+    target: f64,
+    own_png_quantizer: bool,
+) -> usize {
     let input = fixture(name);
     let result = optimize(
         input.clone(),
@@ -20,6 +31,7 @@ fn check_meets_target(name: &str, quality: Quality, target: f64) -> usize {
             metadata: Default::default(),
             shrink_hdr: true,
             pure_rust_png: false,
+            own_png_quantizer,
             pure_rust_webp: false,
         },
     )
@@ -54,6 +66,7 @@ fn lossless_keeps_every_fixture_pixel_identical() {
                 metadata: Default::default(),
                 shrink_hdr: true,
                 pure_rust_png: false,
+                own_png_quantizer: false,
                 pure_rust_webp: false,
             },
         )
@@ -74,6 +87,41 @@ fn png_fixtures_meet_balanced_and_smallest_targets() {
     for name in ["screenshot.png", "photo.png"] {
         check_meets_target(name, Quality::Balanced, BALANCED_SCORE);
         check_meets_target(name, Quality::Smallest, 70.0);
+    }
+}
+
+/// The own quantizer (#184) meets the targets too, and the gradient wallpaper of
+/// `screenshot.png` gets a palette at both presets, not the lossless output.
+#[test]
+fn with_the_own_quantizer_png_fixtures_meet_balanced_and_smallest_targets() {
+    let lossless = check_meets_target("screenshot.png", Quality::Lossless, 100.0);
+    for (quality, target) in [
+        (Quality::Balanced, BALANCED_SCORE),
+        (Quality::Smallest, 70.0),
+    ] {
+        let lossy = check_meets_target_with("screenshot.png", quality, target, true);
+        assert!(lossy < lossless / 2, "{quality:?}: {lossy} bytes");
+        check_meets_target_with("photo.png", quality, target, true);
+    }
+}
+
+/// With the own quantizer (#184), every screenshot of the survey's png-quant table (#179), opaque
+/// and as a window with a drop shadow, meets both presets' targets, by the independent score
+/// too. With the test above, this covers every lossy PNG fixture of that table.
+#[test]
+fn with_the_own_quantizer_every_survey_screenshot_meets_balanced_and_smallest_targets() {
+    for (name, _, _) in SCREENSHOTS {
+        for scale in [1, 2] {
+            let name = format!("screenshots/{name}@{scale}x.png");
+            let shadowed = window_with_shadow(&name);
+            for (quality, target) in [
+                (Quality::Balanced, BALANCED_SCORE),
+                (Quality::Smallest, 70.0),
+            ] {
+                check_meets_target_with(&name, quality, target, true);
+                check_meets_target_rgba(&shadowed, quality, target, true);
+            }
+        }
     }
 }
 
@@ -128,6 +176,7 @@ fn lossy_png_keeps_the_pixel_density_so_it_pastes_at_the_same_size() {
             metadata: Default::default(),
             shrink_hdr: true,
             pure_rust_png: false,
+            own_png_quantizer: false,
             pure_rust_webp: false,
         },
     )
@@ -144,12 +193,15 @@ fn lossy_png_keeps_the_pixel_density_so_it_pastes_at_the_same_size() {
 fn a_transparent_png_gets_a_lossy_palette_that_keeps_its_alpha() {
     let input = window_with_shadow("screenshots/settings@1x.png");
     let original = decode_rgba(&input);
-    let lossless = check_meets_target_rgba(&input, Quality::Lossless, 100.0);
-    for (quality, target) in [
-        (Quality::Balanced, BALANCED_SCORE),
-        (Quality::Smallest, 70.0),
+    let lossless = check_meets_target_rgba(&input, Quality::Lossless, 100.0, false);
+    // libimagequant, then the own quantizer (#184).
+    for (quality, target, own) in [
+        (Quality::Balanced, BALANCED_SCORE, false),
+        (Quality::Smallest, 70.0, false),
+        (Quality::Balanced, BALANCED_SCORE, true),
+        (Quality::Smallest, 70.0, true),
     ] {
-        let output = check_meets_target_rgba(&input, quality, target);
+        let output = check_meets_target_rgba(&input, quality, target, own);
         assert!(
             output.len() < lossless.len(),
             "{quality:?}: not smaller than lossless"
@@ -177,8 +229,14 @@ fn a_transparent_png_gets_a_lossy_palette_that_keeps_its_alpha() {
 }
 
 /// Like [`check_meets_target`], for an input with alpha: the score is checked the way the
-/// reference SSIMULACRA2 scores transparent images.
-fn check_meets_target_rgba(input: &[u8], quality: Quality, target: f64) -> Vec<u8> {
+/// reference SSIMULACRA2 scores transparent images. With the own PNG quantizer (#184) when
+/// `own_png_quantizer`.
+fn check_meets_target_rgba(
+    input: &[u8],
+    quality: Quality,
+    target: f64,
+    own_png_quantizer: bool,
+) -> Vec<u8> {
     let result = optimize(
         input.to_vec(),
         OptimizeOptions {
@@ -187,6 +245,7 @@ fn check_meets_target_rgba(input: &[u8], quality: Quality, target: f64) -> Vec<u
             metadata: Default::default(),
             shrink_hdr: true,
             pure_rust_png: false,
+            own_png_quantizer,
             pure_rust_webp: false,
         },
     )
@@ -244,6 +303,7 @@ fn lossy_jpeg_keeps_the_color_profile_and_exif() {
             },
             shrink_hdr: true,
             pure_rust_png: false,
+            own_png_quantizer: false,
             pure_rust_webp: false,
         };
 

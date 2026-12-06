@@ -1,7 +1,9 @@
 //! PNG: lossless recompression with oxipng, and lossy palette quantization with libimagequant
 //! (the pngquant engine) searched for the smallest palette that meets the quality target.
 //! Palettes carry alpha, so transparent images get the lossy search too. On opaque images,
-//! quantette searches as well while the budget has room, and the smaller output is kept.
+//! quantette searches as well while the budget has room, and the smaller output is kept. With
+//! [`crate::OptimizeOptions::own_png_quantizer`] on, the engine's own quantizer (#184) runs
+//! instead of libimagequant.
 
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -57,6 +59,7 @@ const QUANTETTE_TIME_FACTOR: f64 = 1.5;
 const PALETTE_SIZES: [u16; 12] = [2, 4, 8, 16, 24, 32, 48, 64, 96, 128, 192, 256];
 
 /// Returns every candidate found within the budget; the caller keeps the smallest.
+/// `own_png_quantizer` runs the engine's own quantizer instead of libimagequant.
 ///
 /// The pure-Rust decoder reads the whole input once. Only then does oxipng see the bytes, on
 /// its own thread, while this thread searches palettes on the decoded pixels; the slower of
@@ -65,6 +68,7 @@ pub(crate) fn optimize(
     input: &[u8],
     target: Option<f64>,
     pure_rust_png: bool,
+    own_png_quantizer: bool,
     deadline: &Deadline,
 ) -> Result<Search, EngineError> {
     let (decoded, facts) = decode_png(input)?;
@@ -73,8 +77,22 @@ pub(crate) fn optimize(
     let pixels = u64::from(decoded.width) * u64::from(decoded.height);
     let (lossless, lossy) = std::thread::scope(|scope| {
         let lossless = scope.spawn(|| lossless(input, pixels, pure_rust_png, deadline));
-        let lossy =
-            target.map(|target| lossy(input, decoded, &facts, target, pure_rust_png, deadline));
+        let first = if own_png_quantizer {
+            Quantizer::Own
+        } else {
+            Quantizer::Libimagequant
+        };
+        let lossy = target.map(|target| {
+            lossy(
+                input,
+                decoded,
+                &facts,
+                target,
+                first,
+                pure_rust_png,
+                deadline,
+            )
+        });
         let lossless = lossless
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
@@ -265,6 +283,9 @@ pub(crate) enum Quantizer {
     Libimagequant,
     /// quantette's k-means: opaque images only, and only while the budget has room.
     Quantette,
+    /// The engine's own quantizer (#184), instead of libimagequant when the option is on:
+    /// every image, alpha included.
+    Own,
 }
 
 /// A quantized image: palette and one index per pixel.
@@ -326,13 +347,20 @@ impl Trials {
         let quantized = match quantizer {
             Quantizer::Libimagequant => self.quantize_with_libimagequant(size, dither, deadline),
             Quantizer::Quantette => self.quantize_with_quantette(size, dither),
+            Quantizer::Own => self.quantize_with_own(size, dither, deadline),
         };
         // A cancel stops libimagequant between its stages; then, or after quantette, the trial
         // ends before the metric (#11).
         if deadline.stop_if_cancelled() {
             return Ok(None);
         }
-        let quantized = quantized.ok_or(EncodeFailed)?;
+        // The own quantizer returns nothing only when the cancel or the budget stopped it.
+        let Some(quantized) = quantized else {
+            return match quantizer {
+                Quantizer::Own => Ok(None),
+                _ => Err(EncodeFailed),
+            };
+        };
         let pixels = quantized
             .indices
             .iter()
@@ -389,6 +417,23 @@ impl Trials {
         Some(Quantized { palette, indices })
     }
 
+    /// The engine's own quantizer (#184). It stops at its next check once the search is
+    /// cancelled or the budget runs out, and then returns None.
+    fn quantize_with_own(&self, size: u16, dither: bool, deadline: &Deadline) -> Option<Quantized> {
+        #[cfg(test)]
+        hooks::record(Quantizer::Own);
+        let quantized =
+            crate::quantize::quantize(&self.rgba, self.width, self.height, size, dither, deadline)?;
+        Some(Quantized {
+            palette: quantized
+                .palette
+                .iter()
+                .map(|&[r, g, b, a]| RGBA::new(r, g, b, a))
+                .collect(),
+            indices: quantized.indices,
+        })
+    }
+
     /// quantette's k-means, for opaque images only: it has no alpha. Dithering is
     /// Floyd–Steinberg.
     fn quantize_with_quantette(&self, size: u16, dither: bool) -> Option<Quantized> {
@@ -427,10 +472,11 @@ fn stop_when(cancellation: &Cancellation) -> imagequant::ControlFlow {
     }
 }
 
-/// The lossy PNG: the smallest palette that meets `target`, from libimagequant and, on opaque
-/// images while the budget has room, quantette too. Neither quantizer wins everywhere (see
+/// The lossy PNG: the smallest palette that meets `target`, from the `first` quantizer
+/// (libimagequant, or the own quantizer) and, on opaque images while the budget has room,
+/// quantette too. Neither quantizer wins everywhere (see
 /// docs/benchmarks/2026-11-29-libimagequant.md), so this keeps the smaller output. On a tie,
-/// libimagequant's.
+/// the first quantizer's.
 ///
 /// Returns Ok(None) when the image is not eligible (see [`Trials::new`]), nothing passes, or
 /// the budget ran out.
@@ -439,6 +485,7 @@ fn lossy(
     decoded: DecodedImage,
     facts: &PngFacts,
     target: f64,
+    first_quantizer: Quantizer,
     pure_rust_png: bool,
     deadline: &Deadline,
 ) -> Result<Option<Candidate>, EncodeFailed> {
@@ -465,7 +512,7 @@ fn lossy(
             first_trial,
         )
     };
-    let (first, first_time) = timed(|| search(Quantizer::Libimagequant));
+    let (first, first_time) = timed(|| search(first_quantizer));
     #[cfg(test)]
     let first_time = hooks::libimagequant_took().unwrap_or(first_time);
     #[cfg(test)]
@@ -473,7 +520,7 @@ fn lossy(
     #[cfg(not(test))]
     let quantette_off = false;
     // quantette has no alpha. It runs only when a search QUANTETTE_TIME_FACTOR times as long as
-    // libimagequant's still fits; its trials then check the deadline as libimagequant's do.
+    // the first quantizer's still fits; its trials then check the deadline as libimagequant's do.
     // Skipping it is not running out of time, so this asks for the time left without
     // recording a cut-short search.
     let estimate = first_time.mul_f64(QUANTETTE_TIME_FACTOR);
@@ -481,7 +528,7 @@ fn lossy(
     if !trials.opaque() || quantette_off || !fits {
         return first;
     }
-    // Either quantizer failing leaves the other's output. When libimagequant failed and quantette
+    // Either quantizer failing leaves the other's output. When the first failed and quantette
     // found nothing, the failure stands.
     match (first, search(Quantizer::Quantette)) {
         (Ok(first), Ok(second)) => Ok([first, second]
@@ -666,6 +713,7 @@ pub(crate) mod hooks {
     static LIBIMAGEQUANT_TOOK: Mutex<Option<Duration>> = Mutex::new(None);
     static LIBIMAGEQUANT_RUNS: AtomicUsize = AtomicUsize::new(0);
     static QUANTETTE_RUNS: AtomicUsize = AtomicUsize::new(0);
+    static OWN_RUNS: AtomicUsize = AtomicUsize::new(0);
     /// Tests that touch the hooks hold this, so they do not see each other's settings.
     pub static LOCK: Mutex<()> = Mutex::new(());
 
@@ -675,6 +723,7 @@ pub(crate) mod hooks {
         *LIBIMAGEQUANT_TOOK.lock().unwrap_or_else(|e| e.into_inner()) = libimagequant_took;
         LIBIMAGEQUANT_RUNS.store(0, Ordering::SeqCst);
         QUANTETTE_RUNS.store(0, Ordering::SeqCst);
+        OWN_RUNS.store(0, Ordering::SeqCst);
     }
 
     /// Makes every libimagequant quantization fail, until the next [`set`].
@@ -690,6 +739,7 @@ pub(crate) mod hooks {
         match quantizer {
             Quantizer::Libimagequant => LIBIMAGEQUANT_RUNS.load(Ordering::SeqCst),
             Quantizer::Quantette => QUANTETTE_RUNS.load(Ordering::SeqCst),
+            Quantizer::Own => OWN_RUNS.load(Ordering::SeqCst),
         }
     }
 
@@ -705,6 +755,7 @@ pub(crate) mod hooks {
         match quantizer {
             Quantizer::Libimagequant => LIBIMAGEQUANT_RUNS.fetch_add(1, Ordering::SeqCst),
             Quantizer::Quantette => QUANTETTE_RUNS.fetch_add(1, Ordering::SeqCst),
+            Quantizer::Own => OWN_RUNS.fetch_add(1, Ordering::SeqCst),
         };
     }
 }
@@ -726,13 +777,31 @@ mod tests {
     /// Balanced of that time. Fixed, so the quantizer facts below do not move with Balanced (#92).
     const TARGET: f64 = 85.0;
 
+    /// The quantizations a search ran, per quantizer.
+    struct Runs {
+        libimagequant: usize,
+        quantette: usize,
+        own: usize,
+    }
+
+    impl Runs {
+        /// What the hooks counted since the last [`hooks::set`].
+        fn counted() -> Self {
+            Self {
+                libimagequant: hooks::runs(Quantizer::Libimagequant),
+                quantette: hooks::runs(Quantizer::Quantette),
+                own: hooks::runs(Quantizer::Own),
+            }
+        }
+    }
+
     /// The lossy search on `input` at [`TARGET`], under a budget of an hour, with the hooks set;
     /// and the quantizations per quantizer. Holds the hooks' lock while it runs.
     fn lossy_png(
         input: &[u8],
         quantette_off: bool,
         libimagequant_took: Option<Duration>,
-    ) -> (Option<crate::Candidate>, usize, usize) {
+    ) -> (Option<crate::Candidate>, Runs) {
         lossy_png_with(input, quantette_off, libimagequant_took, false)
     }
 
@@ -742,7 +811,25 @@ mod tests {
         quantette_off: bool,
         libimagequant_took: Option<Duration>,
         libimagequant_fails: bool,
-    ) -> (Option<crate::Candidate>, usize, usize) {
+    ) -> (Option<crate::Candidate>, Runs) {
+        lossy_png_from(
+            input,
+            Quantizer::Libimagequant,
+            quantette_off,
+            libimagequant_took,
+            libimagequant_fails,
+        )
+    }
+
+    /// [`lossy_png_with`] with `first` as the first quantizer; the quantizations of
+    /// libimagequant, quantette and the own quantizer.
+    fn lossy_png_from(
+        input: &[u8],
+        first: Quantizer,
+        quantette_off: bool,
+        libimagequant_took: Option<Duration>,
+        libimagequant_fails: bool,
+    ) -> (Option<crate::Candidate>, Runs) {
         let _lock: MutexGuard<'_, ()> = hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner());
         hooks::set(quantette_off, libimagequant_took);
         if libimagequant_fails {
@@ -750,15 +837,12 @@ mod tests {
         }
         let (decoded, facts) = decode_png(input).unwrap();
         let deadline = Deadline::new(Some(HOUR));
-        let found = lossy(input, decoded, &facts, TARGET, false, &deadline)
+        let found = lossy(input, decoded, &facts, TARGET, first, false, &deadline)
             .ok()
             .unwrap();
-        let runs = (
-            hooks::runs(Quantizer::Libimagequant),
-            hooks::runs(Quantizer::Quantette),
-        );
+        let runs = Runs::counted();
         hooks::set(false, None);
-        (found, runs.0, runs.1)
+        (found, runs)
     }
 
     /// The benchmark (docs/benchmarks/2026-11-29-libimagequant.md) has quantette smaller on
@@ -767,12 +851,12 @@ mod tests {
     fn on_opaque_screenshots_the_output_is_never_larger_than_libimagequant_alone() {
         for name in ["code@1x", "chart@1x", "settings@1x"] {
             let input = common::fixture(&format!("screenshots/{name}.png"));
-            let (alone, _, quantette_alone) = lossy_png(&input, true, None);
-            let (both, libimagequant, quantette) = lossy_png(&input, false, None);
+            let (alone, alone_runs) = lossy_png(&input, true, None);
+            let (both, runs) = lossy_png(&input, false, None);
             let (alone, both) = (alone.unwrap(), both.unwrap());
 
-            assert_eq!(quantette_alone, 0, "{name}");
-            assert!(libimagequant > 0 && quantette > 0, "{name}");
+            assert_eq!(alone_runs.quantette, 0, "{name}");
+            assert!(runs.libimagequant > 0 && runs.quantette > 0, "{name}");
             assert!(both.score >= TARGET, "{name}");
             assert!(both.bytes.len() <= alone.bytes.len(), "{name}");
             if name == "settings@1x" {
@@ -791,12 +875,12 @@ mod tests {
     #[test]
     fn when_the_budget_has_no_room_after_libimagequant_quantette_does_not_run() {
         let input = common::fixture("screenshots/code@1x.png");
-        let (alone, _, _) = lossy_png(&input, true, None);
+        let (alone, _) = lossy_png(&input, true, None);
 
-        let (found, libimagequant, quantette) = lossy_png(&input, false, Some(2 * HOUR));
+        let (found, runs) = lossy_png(&input, false, Some(2 * HOUR));
 
-        assert!(libimagequant > 0);
-        assert_eq!(quantette, 0);
+        assert!(runs.libimagequant > 0);
+        assert_eq!(runs.quantette, 0);
         assert_eq!(found.unwrap().bytes, alone.unwrap().bytes);
     }
 
@@ -822,6 +906,7 @@ mod tests {
                 metadata: Default::default(),
                 shrink_hdr: true,
                 pure_rust_png: false,
+                own_png_quantizer: false,
                 pure_rust_webp: false,
             },
         )
@@ -844,6 +929,7 @@ mod tests {
                 metadata: Default::default(),
                 shrink_hdr: true,
                 pure_rust_png: false,
+                own_png_quantizer: false,
                 pure_rust_webp: false,
             },
         )
@@ -869,32 +955,32 @@ mod tests {
     fn quantette_runs_only_when_a_search_longer_than_libimagequant_still_fits() {
         let input = common::fixture("screenshots/code@1x.png");
 
-        let (_, _, quantette) = lossy_png(&input, false, Some(HOUR.mul_f64(0.7)));
+        let (_, runs) = lossy_png(&input, false, Some(HOUR.mul_f64(0.7)));
 
-        assert_eq!(quantette, 0);
+        assert_eq!(runs.quantette, 0);
     }
 
     /// On `code@1x` quantette's output is the smaller, so it is what both quantizers give.
     #[test]
     fn when_libimagequant_fails_on_an_opaque_image_quantette_still_runs() {
         let input = common::fixture("screenshots/code@1x.png");
-        let (both, _, _) = lossy_png(&input, false, None);
+        let (both, _) = lossy_png(&input, false, None);
 
-        let (found, _, quantette) = lossy_png_with(&input, false, None, true);
+        let (found, runs) = lossy_png_with(&input, false, None, true);
 
-        assert!(quantette > 0);
+        assert!(runs.quantette > 0);
         assert_eq!(found.unwrap().bytes, both.unwrap().bytes);
     }
 
     #[test]
     fn a_transparent_image_is_quantized_with_libimagequant_only() {
         let input = common::window_with_shadow("screenshots/code@1x.png");
-        let (alone, _, _) = lossy_png(&input, true, None);
+        let (alone, _) = lossy_png(&input, true, None);
 
-        let (found, libimagequant, quantette) = lossy_png(&input, false, None);
+        let (found, runs) = lossy_png(&input, false, None);
 
-        assert!(libimagequant > 0);
-        assert_eq!(quantette, 0);
+        assert!(runs.libimagequant > 0);
+        assert_eq!(runs.quantette, 0);
         assert_eq!(found.unwrap().bytes, alone.unwrap().bytes);
     }
 
@@ -983,5 +1069,60 @@ mod tests {
                 "budget {budget:?}"
             );
         }
+    }
+
+    /// The own quantizer replaces libimagequant; quantette still runs on opaque images.
+    #[test]
+    fn with_the_own_quantizer_on_libimagequant_does_not_run() {
+        let opaque = common::fixture("screenshots/code@1x.png");
+        let transparent = common::window_with_shadow("screenshots/code@1x.png");
+
+        let (opaque, runs) = lossy_png_from(&opaque, Quantizer::Own, false, None, false);
+        assert!(opaque.unwrap().score >= TARGET);
+        assert_eq!(runs.libimagequant, 0);
+        assert!(runs.own > 0 && runs.quantette > 0);
+
+        let (transparent, runs) = lossy_png_from(&transparent, Quantizer::Own, false, None, false);
+        assert!(transparent.unwrap().score >= TARGET);
+        assert_eq!((runs.libimagequant, runs.quantette), (0, 0));
+        assert!(runs.own > 0);
+    }
+
+    /// A cancel once the own quantizer has started (#184) stops the search out of time: it
+    /// finds nothing, and libimagequant never runs. With no budget, only the cancel stops it;
+    /// left alone, the search of `screenshot.png` runs dozens of trials.
+    #[test]
+    fn a_cancel_during_the_own_quantizer_stops_the_search_out_of_time() {
+        let input = common::fixture("screenshot.png");
+        let _lock: MutexGuard<'_, ()> = hooks::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        hooks::set(false, None);
+        let (decoded, facts) = decode_png(&input).unwrap();
+        let cancellation = crate::Cancellation::new();
+        let deadline = Deadline::cancellable(None, std::sync::Arc::clone(&cancellation));
+
+        let found = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while hooks::runs(Quantizer::Own) == 0 {
+                    std::thread::yield_now();
+                }
+                cancellation.cancel();
+            });
+            lossy(
+                &input,
+                decoded,
+                &facts,
+                TARGET,
+                Quantizer::Own,
+                false,
+                &deadline,
+            )
+        });
+        let runs = Runs::counted();
+        hooks::set(false, None);
+
+        assert!(matches!(found, Ok(None)));
+        assert!(runs.own > 0);
+        assert_eq!(runs.libimagequant, 0);
+        assert!(deadline.cut_short());
     }
 }
