@@ -1,6 +1,11 @@
 import AppKit
 
 /// How Scrunch picks the format for each paste, from Settings.
+///
+/// Of the encoder settings, only "Pure-Rust WebP encoder" travels here, because only the
+/// promised formats' conversions encode WebP. The settings that the final search uses too
+/// ("Pure-Rust PNG compression", "Own PNG quantizer", "Pure-Rust JPEG encoder") are
+/// `ClipboardOptimizer` init parameters.
 public struct PasteContext: Sendable {
     /// How long a paste waits for a format still being made. AppKit asks for promised data
     /// synchronously, usually on the main thread of the app that owns the clipboard (Scrunch),

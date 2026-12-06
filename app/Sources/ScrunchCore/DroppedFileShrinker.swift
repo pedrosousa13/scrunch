@@ -174,7 +174,8 @@ public final class DroppedFileShrinker: Sendable {
         enqueue(urls, options: Options(
             quality: settings.quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
             pureRustPNG: settings.pureRustPNGCompression, ownPNGQuantizer: settings.ownPNGQuantizer,
-            pureRustJPEG: settings.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags, destination: settings.destination
+            pureRustJPEG: settings.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags,
+            destination: settings.destination
         ))
     }
 
