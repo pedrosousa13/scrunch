@@ -144,7 +144,7 @@ import Testing
                 list: { folder in
                     FolderWatcher.list(folder)?.map { .init(name: $0.name, isFile: $0.isFile, size: $0.size, modified: $0.modified) }
                 },
-                isMarked: FolderWatcher.isScrunchsOwn
+                isScrunchsOwn: FolderWatcher.isScrunchsOwn
             )
             watch.watch(folder)
 

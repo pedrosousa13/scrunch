@@ -7,7 +7,7 @@ import Foundation
 @MainActor
 public final class FolderWatcher {
     private let clock = ContinuousClock()
-    private let model = FolderWatch<ContinuousClock.Instant>(list: FolderWatcher.list, isMarked: FolderWatcher.isScrunchsOwn)
+    private let model = FolderWatch<ContinuousClock.Instant>(list: FolderWatcher.list, isScrunchsOwn: FolderWatcher.isScrunchsOwn)
     private let onRun: @MainActor ([URL]) -> Void
     private let onGone: @MainActor (URL) -> Void
     private var sources: [URL: any DispatchSourceFileSystemObject] = [:]

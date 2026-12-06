@@ -372,6 +372,9 @@ struct FormatsPane: View {
                     """)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+                Text("At Lossless, JPEG and AVIF leave files as they are.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Section("When you paste") {
                 Toggle("Give each app the best format it accepts", isOn: $pasteTargetFormats)

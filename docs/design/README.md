@@ -394,7 +394,8 @@ General say when and where Scrunch works; every other behavior is a setting in A
   folder is watched only if the user adds it. Each folder is a row with its name and "Remove".
   When a folder cannot be found, its row is the warning row "Folder not found": "New images in it
   are not shrunk. Remove it, or add the folder again." A new image in a watched folder takes the
-  drop's path and capsule once it has settled; a file Scrunch already shrank is skipped with no
+  drop's path and capsule once it has settled, and is saved in the preset's output format when one
+  is set (#159); a file Scrunch already shrank is skipped with no
   capsule. So is a file Scrunch converted to another format (#159), and the original that Restore
   puts back beside it, until the user changes that original. Show result capsule (on), for
   shrink results only:
@@ -417,7 +418,9 @@ General say when and where Scrunch works; every other behavior is a setting in A
 - **Formats.** "When you shrink files" (#159): an output format popup per preset (Lossless,
   Balanced, Smallest): "Same as original" (the default), WebP, AVIF, JPEG or PNG. It applies to
   dropped files, Shrink with Scrunch and watched folders, never to the clipboard. History, Recent
-  and the capsule show a converted file's two formats: "PNG → WebP". "When you copy": a format
+  and the capsule show a converted file's two formats: "PNG → WebP". A caption under the popups
+  says "At Lossless, JPEG and AVIF leave files as they are.": a lossy format at Lossless skips
+  the file with "Skipped: lossy format at Lossless". "When you copy": a format
   popup per kind of image. "When you paste": "Give each app the best format it accepts" and the
   format per app.
   - Scrunch puts a promise on the clipboard for every image type, the copied type too. It makes the image when an app pastes. This has limits that the UI must not hide (#33):

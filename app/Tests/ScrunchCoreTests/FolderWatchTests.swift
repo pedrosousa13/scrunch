@@ -28,7 +28,7 @@ import Testing
 
     private func makeWatch() -> FolderWatch<TestClock.Instant> {
         folders.entries[folder] = folders.entries[folder] ?? []
-        return FolderWatch(list: { [folders] in folders.entries[$0] }, isMarked: { [folders] in folders.marked.contains($0) })
+        return FolderWatch(list: { [folders] in folders.entries[$0] }, isScrunchsOwn: { [folders] in folders.marked.contains($0) })
     }
 
     private func file(_ name: String) -> URL { folder.appending(path: name, directoryHint: .notDirectory) }
