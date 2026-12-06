@@ -390,30 +390,42 @@ import Testing
             let setup = Setup(folder)
             let first = try setup.file("First.png", Fixture.compressible)
             let second = try setup.file("Second.png", Fixture.compressible)
+            let smaller = Fixture.compressible.prefix(Fixture.compressible.count / 2)
             let (writing, release) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0))
-            let cancelled = Mutex(false)
+            let (cancelStarts, cancelReturned) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0))
             let writes = Mutex(0)
-            let shrinker = setup.shrinker { data, url in
-                if writes.withLock({ $0 += 1; return $0 }) == 1 {
+            let firstWritten = Mutex(false)
+            // The second file's final search waits until Cancel returns, so the run never reaches
+            // the second write before the Cancel, however slowly the Cancel's thread starts (#192).
+            let engine = TwoTierEngine(
+                fast: .changed(smaller, transparent: false), final: .changed(smaller, transparent: false),
+                beforeFinal: { if writes.withLock({ $0 }) > 0 { await wait(cancelReturned) } }
+            )
+            let shrinker = setup.shrinker(engine: engine) { data, url in
+                let number = writes.withLock { $0 += 1; return $0 }
+                if number == 1 {
                     writing.signal()
                     release.wait()
                 }
                 try DroppedFileShrinker.writeInPlace(data, into: url)
+                if number == 1 { firstWritten.withLock { $0 = true } }
             }
 
             let run = shrinker.enqueue([first, second], quality: .balanced, metadata: MetadataPolicy())
-            await withCheckedContinuation { done in DispatchQueue.global().async { writing.wait(); done.resume() } }
+            await wait(writing)
+            let returnedAfterTheWrite = Mutex(false)
             DispatchQueue.global().async {
+                cancelStarts.signal()
                 shrinker.cancel()
-                cancelled.withLock { $0 = true }
+                returnedAfterTheWrite.withLock { $0 = firstWritten.withLock { $0 } }
+                cancelReturned.signal()
             }
-            try await Task.sleep(for: .milliseconds(200))
-            let returnedDuringTheWrite = cancelled.withLock { $0 }
+            await wait(cancelStarts)
             release.signal()
             let result = await run.value
 
-            #expect(!returnedDuringTheWrite)
-            #expect(try Data(contentsOf: first).count < Fixture.compressible.count)
+            #expect(returnedAfterTheWrite.withLock { $0 })
+            #expect(try Data(contentsOf: first) == smaller)
             #expect(try Data(contentsOf: second) == Fixture.compressible)
             #expect(result.userFileRuns.count == 1)
             #expect(writes.withLock { $0 } == 1)
@@ -963,6 +975,11 @@ import Testing
             #expect(result.userFileRuns.isEmpty)
         }
     }
+}
+
+/// Returns once `semaphore` is signalled, without blocking a thread of the cooperative pool.
+private func wait(_ semaphore: DispatchSemaphore) async {
+    await withCheckedContinuation { done in DispatchQueue.global().async { semaphore.wait(); done.resume() } }
 }
 
 private extension ClipboardOutcome {
