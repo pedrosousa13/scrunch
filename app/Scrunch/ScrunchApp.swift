@@ -401,7 +401,7 @@ final class AppModel {
     /// Watches the watched folders (#108): a new image in one takes the drop's path, and a folder
     /// that is gone shows "Folder not found" in Settings.
     @ObservationIgnored private lazy var folderWatcher = FolderWatcher(
-        onRun: { [weak self] in self?.shrinkFiles($0) },
+        onRun: { [weak self] in self?.shrinkFiles($0, alwaysInPlace: true) },
         onGone: { [weak self] _ in
             // After the watcher's own step: finding the folders again may watch one again.
             Task { @MainActor [weak self] in self?.refreshWatchedFolders() }
@@ -815,10 +815,11 @@ final class AppModel {
     /// (#107): queued behind any earlier such request, at the same settings for both
     /// (`DroppedFileShrinker.enqueue(_:settings:)`). Paused automatic mode does not stop them:
     /// it is the user's own action. Returns at once; the engine and the file writes run off the
-    /// main actor.
-    func shrinkFiles(_ urls: [URL]) {
+    /// main actor. `alwaysInPlace`: new images in a watched folder (#108), written in place
+    /// whatever Save shrunk files says.
+    func shrinkFiles(_ urls: [URL], alwaysInPlace: Bool = false) {
         runStarted()
-        let run = sentFileShrinker.enqueue(urls, settings: settings)
+        let run = sentFileShrinker.enqueue(urls, settings: settings, alwaysInPlace: alwaysInPlace)
         Task { [weak self] in
             let result = await run.value
             guard let self else { return }
