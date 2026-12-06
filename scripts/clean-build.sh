@@ -9,35 +9,50 @@
 # .checkout marker, such as Xcode's own DerivedData.
 # Branches are squash merged and deleted on GitHub: run git fetch --prune origin first, so a
 # merged branch's upstream shows as gone.
-# It deletes only a folder inside the base folder (${SCRUNCH_BUILD_BASE:-the DerivedData
-# folder}). It refuses /, $HOME, a checkout and any folder that holds one, so a wrong
-# SCRUNCH_BUILD_ROOT cannot delete them; the fuzz corpus is in the checkout (scripts/fuzz.sh).
+# It deletes only a scrunch-* folder directly in the base folder (${SCRUNCH_BUILD_BASE:-the
+# DerivedData folder}) that has a .checkout marker. It refuses an empty path, /, $HOME, a
+# checkout and any folder that holds one, so a wrong SCRUNCH_BUILD_ROOT cannot delete them.
+# The fuzz corpus is in the checkout (scripts/fuzz.sh), so it is not deleted.
 set -euo pipefail
 source "$(dirname "$0")/build-dir.sh"
 base="${SCRUNCH_BUILD_BASE:-$HOME/Library/Developer/Xcode/DerivedData}"
 
 # physical <dir>: the folder's path with symlinks resolved; fails if it does not exist.
-physical() { (cd "$1" 2>/dev/null && pwd -P); }
+physical() { [[ -n "$1" ]] && (cd "$1" 2>/dev/null && pwd -P); }
 
-# remove <root> <checkout>: deletes the root unless it is not safe to, as described above.
+# refuse <root> <why>: says why the root is not deleted and fails.
+refuse() {
+  echo "Refusing to delete '$1': $2" >&2
+  return 1
+}
+
+# remove <root> [<checkout>]: deletes the root if it is a Scrunch build root, as described
+# above: a scrunch-* folder directly in the base folder, with a .checkout marker, that is not
+# and does not hold a checkout.
 remove() {
-  local root real home base_real checkout
+  local root real base_real checkout
   root="$1"
-  real="$(physical "$root")" || { echo "Nothing to remove at $root"; return 0; }
-  home="$(physical "$HOME" || echo "$HOME")"
-  base_real="$(physical "$base")" || base_real="$base"
+  [[ -n "$root" ]] || refuse "$root" "the path is empty" || return
+  if [[ ! -e "$root" && ! -L "$root" ]]; then
+    echo "Nothing to remove at $root"
+    return 0
+  fi
+  real="$(physical "$root")" || refuse "$root" "it is not a folder" || return
+  base_real="$(physical "$base")" || refuse "$root" "the base folder $base does not exist" || return
+  [[ "$base_real" != / && "$real" != / ]] || refuse "$root" "it is /" || return
+  [[ "$real" != "$(physical "$HOME" || echo "$HOME")" ]] || refuse "$root" "it is \$HOME" || return
+  [[ "$(dirname "$real")" == "$base_real" ]] \
+    || refuse "$root" "it is not a folder directly in $base" || return
+  [[ "$(basename "$real")" == scrunch-* ]] \
+    || refuse "$root" "its name does not start with scrunch-" || return
+  [[ -f "$real/.checkout" ]] || refuse "$root" "it has no .checkout marker" || return
   for checkout in "$_scrunch_checkout" "${2:-$_scrunch_checkout}"; do
     checkout="$(physical "$checkout" || echo "$checkout")"
     if [[ "$checkout" == "$real" || "$checkout" == "$real"/* ]]; then
-      echo "Refusing to delete $root: it is, or holds, the checkout $checkout" >&2
-      return 1
+      refuse "$root" "it is, or holds, the checkout $checkout" || return
     fi
   done
-  if [[ "$real" == / || "$real" == "$home" || "$real" != "$base_real"/* ]]; then
-    echo "Refusing to delete $root: it is not a folder inside $base" >&2
-    return 1
-  fi
-  rm -rf "$root"
+  rm -rf "$real"
   echo "Removed $root"
 }
 
