@@ -78,6 +78,14 @@ except when the user edited, renamed or moved it since: then it is the user's, a
 folder in the Trash counts as not found.
 _Avoid_: Destination folder, export folder
 
+**Watched folder**:
+A folder the user adds in Settings > General > Watched folders (#108). A new PNG or JPEG file at
+its top level (not hidden, not in a subfolder) shrinks in place like a drop, once its size has not
+changed for 1 s. Files already there when Scrunch starts watching are left alone, and so are files
+that come while automatic mode is paused. A file with a matching **Shrunk mark** is skipped with
+no capsule, whatever "Skip files Scrunch already shrank" says.
+_Avoid_: Hot folder, monitored folder, inbox
+
 **Tags**:
 The Finder labels of a file, such as Red or Work: file system attributes, not **Metadata**, and
 not in the image's bytes. With "Keep file dates and tags" on, a **User file** Scrunch writes keeps

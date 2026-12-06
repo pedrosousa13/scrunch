@@ -202,6 +202,28 @@ import Testing
         }
     }
 
+    /// A new image in a **Watched folder** (#108) is written in place, after a backup, even when
+    /// Save shrunk files has an output folder chosen; the folder gets nothing.
+    @Test func aWatchedFileIsWrittenInPlaceEvenWithAnOutputFolderChosen() async throws {
+        let name = "scrunch-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = Settings(defaults: defaults)
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Screenshot.png", Fixture.compressible)
+            let (output, destination) = try outputFolder("Out", in: folder)
+            settings.destination = destination
+
+            let result = await setup.shrinker().enqueue([file], settings: settings, alwaysInPlace: true).value
+
+            #expect(try Data(contentsOf: file).count < Fixture.compressible.count)
+            #expect(folders(in: setup.backups.directory).count == 1)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: output.path).isEmpty)
+            #expect(result.userFileRuns.count == 1)
+        }
+    }
+
     /// "Own PNG quantizer" (#184) reaches the final search, on or off.
     @Test(arguments: [true, false])
     func ownPNGQuantizerReachesTheFinalSearch(ownPNGQuantizer: Bool) async throws {

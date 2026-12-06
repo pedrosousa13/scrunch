@@ -25,6 +25,7 @@ public struct Settings: @unchecked Sendable {
     private static let shrinkCopiedFilesKey = "shrinkCopiedFiles"
     private static let shrinkWithScrunchServiceKey = "shrinkWithScrunchService"
     private static let destinationKey = "destination"
+    private static let watchedFoldersKey = "watchedFolders"
     private static let shakeToShowDropZoneKey = "shakeToShowDropZone"
     private static let optionShowsDropZoneKey = "optionShowsDropZone"
     private static let shrinkFilesDroppedOnIconKey = "shrinkFilesDroppedOnIcon"
@@ -94,6 +95,13 @@ public struct Settings: @unchecked Sendable {
             case let .folder(bookmark): defaults.set(bookmark, forKey: Self.destinationKey)
             }
         }
+    }
+
+    /// Settings > General: Watched folders (#108), each kept as its app-scoped bookmark, in the
+    /// order the user added them. None unless the user added some.
+    public var watchedFolders: [Data] {
+        get { defaults.array(forKey: Self.watchedFoldersKey)?.compactMap { $0 as? Data } ?? [] }
+        nonmutating set { defaults.set(newValue, forKey: Self.watchedFoldersKey) }
     }
 
     /// Settings > General: "Shake while dragging to show drop zone" (#104). On unless the user

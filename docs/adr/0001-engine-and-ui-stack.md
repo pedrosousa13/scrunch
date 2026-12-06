@@ -1,7 +1,7 @@
 # 0001: Engine and UI stack
 
-Status: accepted (2026-11-27). Amended 2026-11-28, 2026-11-29, 2026-11-30, 2026-12-01 and
-2026-12-04 (see the amendments at the end). The license section is superseded by
+Status: accepted (2026-11-27). Amended 2026-11-28, 2026-11-29, 2026-11-30, 2026-12-01,
+2026-12-04 and 2026-12-06 (see the amendments at the end). The license section is superseded by
 [ADR-0003](0003-gpl-license.md).
 
 ## Context
@@ -88,3 +88,16 @@ This note changes the decision above. The text above stays as it was written.
   panel, never to a folder Scrunch chooses. Before each write, the original goes to the backup
   store (#105), so Undo and History can put it back. `scripts/check-entitlements.sh` now requires
   the read-write key and fails on the read-only key or any other new key.
+
+## Amendment (2026-12-06)
+
+- **Watched folders (#108).** Settings > General > Watched folders keeps each folder the user
+  picks in an open panel as an app-scoped security-scoped bookmark, so the watch survives a
+  relaunch. This uses `com.apple.security.files.bookmarks.app-scope`, which the main app already
+  has for backups (#105) and the output folder (#109), and
+  `com.apple.security.files.user-selected.read-write`, so a new image in the folder can be shrunk
+  in place. No other entitlement is added: no temporary exception for a file path (such as the
+  Desktop) and no access to a standard folder (such as Pictures). Scrunch watches only folders the
+  user picked. `scripts/check-entitlements.sh` passes with the app-scope key and fails on any
+  other new key; `scripts/test-check-entitlements.sh` tests the file access keys a watched folder
+  could seem to need.
