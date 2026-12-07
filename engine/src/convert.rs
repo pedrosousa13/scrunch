@@ -42,9 +42,11 @@ const SEGMENT_MAX: usize = 65_533;
 /// refused.
 ///
 /// The output keeps the metadata `options.metadata` keeps: every format carries the EXIF that is
-/// left, and WebP the XMP packet too. WebP and AVIF viewers do not all apply the EXIF orientation (AVIF's are meant to ignore
-/// it), so their pixels are turned upright and the EXIF orientation set to 1. HDR images are refused across formats rather than flattened: an HDR PNG has more range
-/// than an 8-bit JPEG, WebP or AVIF holds, and an HDR JPEG's gain map would be lost.
+/// left, and WebP the XMP packet too. WebP and AVIF viewers do not all apply the EXIF orientation
+/// (AVIF's are meant to ignore it), so their pixels are turned upright and the EXIF orientation
+/// (and the XMP's) set to 1. HDR images are refused across formats rather than flattened: an HDR
+/// PNG has more range than an 8-bit JPEG, WebP or AVIF holds, and an HDR JPEG's gain map would be
+/// lost.
 #[uniffi::export]
 pub fn convert(
     input: Vec<u8>,
