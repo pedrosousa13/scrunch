@@ -13,7 +13,7 @@ import Testing
     @Test(arguments: [true, false])
     func theFlagReachesTheEngine(pureRustPNG: Bool) async throws {
         let seen = Mutex<[Bool]>([])
-        let service = DecoderService(search: { input, options, _ in
+        let service = DecoderService(watchdog: InProcessHelper.hangGuard, search: { input, options, _ in
             seen.withLock { $0.append(options.pureRustPng) }
             return HDRShrinkProtocolTests.result(input, reason: .alreadyOptimal, changed: false)
         })
