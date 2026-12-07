@@ -907,8 +907,7 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
 
     /// The last request timed out or was cancelled, and its helper answered it later: the
     /// helper is free again, so it is asked to exit five minutes after that answer.
-    @Test(arguments: [false, true])
-    func anIdleHelperIsAskedToExitAfterTheLastRequestFailed(cancelled: Bool) async throws {
+    static func anIdleHelperIsAskedToExitAfterTheLastRequestFailed(cancelled: Bool) async throws {
         let (helper, clock) = (IdleExitHelper(), TestClock())
         let engine = helper.engine(clock: clock, timeout: cancelled ? InProcessHelper.hangGuard : .milliseconds(50))
         helper.hold()
@@ -923,6 +922,10 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
         await clock.untilSomethingSleeps()
         clock.advance(by: .seconds(300))
         try await XPCEngineTests.eventually { helper.exitsAskedCount == 1 }
+    }
+
+    @Test func anIdleHelperIsAskedToExitAfterTheLastRequestWasCancelled() async throws {
+        try await Self.anIdleHelperIsAskedToExitAfterTheLastRequestFailed(cancelled: true)
     }
 
     /// A helper that stays after the ask, because another engine's request reached it first,
@@ -945,5 +948,13 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
         await clock.untilSomethingSleeps()
         clock.advance(by: .seconds(300))
         try await XPCEngineTests.eventually { helper.exitsAskedCount == 2 }
+    }
+}
+
+/// The idle-exit tests that depend on a timeout: the request must still be in flight when the
+/// helper receives it, before its 50 ms timeout ends it (#206).
+@Suite struct XPCEngineIdleExitTimingTests {
+    @Test func anIdleHelperIsAskedToExitAfterTheLastRequestTimedOut() async throws {
+        try await XPCEngineIdleExitTests.anIdleHelperIsAskedToExitAfterTheLastRequestFailed(cancelled: false)
     }
 }
