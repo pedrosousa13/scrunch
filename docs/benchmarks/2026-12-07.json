@@ -1,0 +1,992 @@
+{
+  "apps": {
+    "competitor-a": {
+      "not_measured": "Competitor A is missing: its CLI is not at /Applications/<app>.app/Contents/Helpers/<cli>. Install Competitor A (brew install --cask competitor_a) or set COMPETITOR_A."
+    },
+    "scrunch": {
+      "commit": "946d14f",
+      "engine_uncommitted_changes": false
+    },
+    "competitor-b": {
+      "source_commit": "4ada06d",
+      "version": "competitor-b 1.0.0 (oxipng 10 · libimagequant 4 · mozjpeg 4 · libwebp · rav1e (ravif) · OXVG · fast_image_resize)"
+    }
+  },
+  "date": "2026-12-07",
+  "fixtures": [
+    {
+      "format": "PNG",
+      "height": 1800,
+      "icc_profile": false,
+      "input_size": 2432972,
+      "name": "screenshot.png",
+      "results": [
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch balanced 1000 $RUN/in.png $RUN/out.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 1089.7,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 530461,
+          "percent_of_input": 21.8,
+          "score": 82.76,
+          "setting": "Balanced, 1 s budget (app default)",
+          "sizes": [
+            530461,
+            530461,
+            530461,
+            530461,
+            530461
+          ],
+          "times_ms": [
+            1079.0,
+            1093.1,
+            1089.7,
+            1075.9,
+            1089.8
+          ],
+          "view": "default",
+          "width": 2880
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch balanced none $RUN/in.png $RUN/out.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 4052.0,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 430341,
+          "percent_of_input": 17.7,
+          "score": 80.99,
+          "setting": "Balanced, no budget",
+          "sizes": [
+            430341,
+            430341,
+            430341,
+            430341,
+            430341
+          ],
+          "times_ms": [
+            3975.0,
+            4052.0,
+            4020.4,
+            4217.3,
+            4371.2
+          ],
+          "view": "default",
+          "width": 2880
+        },
+        {
+          "app": "Competitor A",
+          "measured": false,
+          "reason": "Competitor A is missing: its CLI is not at /Applications/<app>.app/Contents/Helpers/<cli>. Install Competitor A (brew install --cask competitor_a) or set COMPETITOR_A.",
+          "setting": "default (no flags)",
+          "view": "default"
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -o $RUN/out $RUN/in.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 1398.3,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 363489,
+          "percent_of_input": 14.9,
+          "score": 64.2,
+          "setting": "default (no flags: -q 80, balanced effort)",
+          "sizes": [
+            363489,
+            363489,
+            363489,
+            363489,
+            363489
+          ],
+          "times_ms": [
+            1402.3,
+            1396.3,
+            1409.4,
+            1398.3,
+            1382.0
+          ],
+          "view": "default",
+          "width": 2880
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch smallest 1000 $RUN/in.png $RUN/out.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 1050.3,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 450348,
+          "percent_of_input": 18.5,
+          "score": 78.69,
+          "setting": "Smallest, 1 s budget",
+          "sizes": [
+            450348,
+            450348,
+            450348,
+            450348,
+            450348
+          ],
+          "times_ms": [
+            1050.3,
+            1066.7,
+            1071.5,
+            1043.7,
+            839.9
+          ],
+          "view": "most-aggressive",
+          "width": 2880
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch smallest none $RUN/in.png $RUN/out.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 5527.1,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 325817,
+          "percent_of_input": 13.4,
+          "score": 75.63,
+          "setting": "Smallest, no budget",
+          "sizes": [
+            325817,
+            325817,
+            325817,
+            325817,
+            325817
+          ],
+          "times_ms": [
+            5506.1,
+            5608.3,
+            5527.1,
+            5499.4,
+            5590.8
+          ],
+          "view": "most-aggressive",
+          "width": 2880
+        },
+        {
+          "app": "Competitor A",
+          "measured": false,
+          "reason": "Competitor A is missing: its CLI is not at /Applications/<app>.app/Contents/Helpers/<cli>. Install Competitor A (brew install --cask competitor_a) or set COMPETITOR_A.",
+          "setting": "--compression 100",
+          "view": "most-aggressive"
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -q 65 -e max -o $RUN/out $RUN/in.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 29782.7,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 354395,
+          "percent_of_input": 14.6,
+          "score": 57.44,
+          "setting": "app Smallest preset (-q 65 -e max)",
+          "sizes": [
+            354395,
+            354395,
+            354395,
+            354395,
+            354395
+          ],
+          "times_ms": [
+            33343.4,
+            29037.9,
+            30144.3,
+            29174.7,
+            29782.7
+          ],
+          "view": "most-aggressive",
+          "width": 2880
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -q 1 -e max -o $RUN/out $RUN/in.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 17001.4,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 235693,
+          "percent_of_input": 9.7,
+          "score": -4.92,
+          "setting": "-q 1 -e max (CLI minimum)",
+          "sizes": [
+            235693,
+            235693,
+            235693,
+            235693,
+            235693
+          ],
+          "times_ms": [
+            19035.4,
+            16448.3,
+            16634.7,
+            17001.4,
+            18945.5
+          ],
+          "view": "most-aggressive",
+          "width": 2880
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch lossless 1000 $RUN/in.png $RUN/out.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 748.4,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 1441106,
+          "percent_of_input": 59.2,
+          "score": 100.0,
+          "setting": "Lossless, 1 s budget",
+          "sizes": [
+            1441106,
+            1441106,
+            1441106,
+            1441106,
+            1441106
+          ],
+          "times_ms": [
+            748.4,
+            756.8,
+            743.0,
+            754.2,
+            746.7
+          ],
+          "view": "lossless",
+          "width": 2880
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch lossless none $RUN/in.png $RUN/out.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 2337.4,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 1266937,
+          "percent_of_input": 52.1,
+          "score": 100.0,
+          "setting": "Lossless, no budget",
+          "sizes": [
+            1266937,
+            1266937,
+            1266937,
+            1266937,
+            1266937
+          ],
+          "times_ms": [
+            2341.5,
+            2334.9,
+            2339.4,
+            2331.9,
+            2337.4
+          ],
+          "view": "lossless",
+          "width": 2880
+        },
+        {
+          "app": "Competitor A",
+          "measured": false,
+          "reason": "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change Competitor A's settings",
+          "setting": "lossless",
+          "view": "lossless"
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -l -o $RUN/out $RUN/in.png",
+          "height": 1800,
+          "measured": true,
+          "median_ms": 2935.9,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 1273641,
+          "percent_of_input": 52.3,
+          "score": 100.0,
+          "setting": "-l",
+          "sizes": [
+            1273641,
+            1273641,
+            1273641,
+            1273641,
+            1273641
+          ],
+          "times_ms": [
+            2911.7,
+            2953.4,
+            3051.2,
+            2926.6,
+            2935.9
+          ],
+          "view": "lossless",
+          "width": 2880
+        }
+      ],
+      "width": 2880
+    },
+    {
+      "format": "PNG",
+      "height": 1440,
+      "icc_profile": false,
+      "input_size": 5134393,
+      "name": "photo.png",
+      "results": [
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch balanced 1000 $RUN/in.png $RUN/out.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 734.9,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 4839976,
+          "percent_of_input": 94.3,
+          "score": 100.0,
+          "setting": "Balanced, 1 s budget (app default)",
+          "sizes": [
+            4839976,
+            4839976,
+            4839976,
+            4839976,
+            4839976
+          ],
+          "times_ms": [
+            734.9,
+            727.8,
+            729.2,
+            756.2,
+            749.9
+          ],
+          "view": "default",
+          "width": 1920
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch balanced none $RUN/in.png $RUN/out.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 2035.7,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 1429821,
+          "percent_of_input": 27.8,
+          "score": 81.3,
+          "setting": "Balanced, no budget",
+          "sizes": [
+            1429821,
+            1429821,
+            1429821,
+            1429821,
+            1429821
+          ],
+          "times_ms": [
+            2125.2,
+            2192.2,
+            2035.7,
+            2030.7,
+            2034.6
+          ],
+          "view": "default",
+          "width": 1920
+        },
+        {
+          "app": "Competitor A",
+          "measured": false,
+          "reason": "Competitor A is missing: its CLI is not at /Applications/<app>.app/Contents/Helpers/<cli>. Install Competitor A (brew install --cask competitor_a) or set COMPETITOR_A.",
+          "setting": "default (no flags)",
+          "view": "default"
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -o $RUN/out $RUN/in.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 885.1,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 1459227,
+          "percent_of_input": 28.4,
+          "score": 76.57,
+          "setting": "default (no flags: -q 80, balanced effort)",
+          "sizes": [
+            1459227,
+            1459227,
+            1459227,
+            1459227,
+            1459227
+          ],
+          "times_ms": [
+            884.9,
+            869.8,
+            885.1,
+            946.9,
+            1031.1
+          ],
+          "view": "default",
+          "width": 1920
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch smallest 1000 $RUN/in.png $RUN/out.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 440.1,
+          "notes": [
+            "size varies between runs: 1715084 to 4839976 bytes"
+          ],
+          "output_format": "PNG",
+          "output_size": 4839976,
+          "percent_of_input": 94.3,
+          "score": 100.0,
+          "setting": "Smallest, 1 s budget",
+          "sizes": [
+            4839976,
+            4839976,
+            1715084,
+            4839976,
+            4839976
+          ],
+          "times_ms": [
+            440.1,
+            387.5,
+            933.5,
+            472.4,
+            435.1
+          ],
+          "view": "most-aggressive",
+          "width": 1920
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch smallest none $RUN/in.png $RUN/out.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 3384.9,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 1204462,
+          "percent_of_input": 23.5,
+          "score": 73.7,
+          "setting": "Smallest, no budget",
+          "sizes": [
+            1204462,
+            1204462,
+            1204462,
+            1204462,
+            1204462
+          ],
+          "times_ms": [
+            3384.9,
+            3378.2,
+            3415.8,
+            3400.9,
+            3126.5
+          ],
+          "view": "most-aggressive",
+          "width": 1920
+        },
+        {
+          "app": "Competitor A",
+          "measured": false,
+          "reason": "Competitor A is missing: its CLI is not at /Applications/<app>.app/Contents/Helpers/<cli>. Install Competitor A (brew install --cask competitor_a) or set COMPETITOR_A.",
+          "setting": "--compression 100",
+          "view": "most-aggressive"
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -q 65 -e max -o $RUN/out $RUN/in.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 12646.1,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 1141298,
+          "percent_of_input": 22.2,
+          "score": 69.61,
+          "setting": "app Smallest preset (-q 65 -e max)",
+          "sizes": [
+            1141298,
+            1141298,
+            1141298,
+            1141298,
+            1141298
+          ],
+          "times_ms": [
+            12188.5,
+            12175.4,
+            12646.1,
+            12771.0,
+            13190.2
+          ],
+          "view": "most-aggressive",
+          "width": 1920
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -q 1 -e max -o $RUN/out $RUN/in.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 5946.9,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 484386,
+          "percent_of_input": 9.4,
+          "score": 7.28,
+          "setting": "-q 1 -e max (CLI minimum)",
+          "sizes": [
+            484386,
+            484386,
+            484386,
+            484386,
+            484386
+          ],
+          "times_ms": [
+            5946.9,
+            6146.8,
+            5826.2,
+            5807.7,
+            6030.9
+          ],
+          "view": "most-aggressive",
+          "width": 1920
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch lossless 1000 $RUN/in.png $RUN/out.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 307.7,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 4839976,
+          "percent_of_input": 94.3,
+          "score": 100.0,
+          "setting": "Lossless, 1 s budget",
+          "sizes": [
+            4839976,
+            4839976,
+            4839976,
+            4839976,
+            4839976
+          ],
+          "times_ms": [
+            308.1,
+            298.2,
+            306.2,
+            313.0,
+            307.7
+          ],
+          "view": "lossless",
+          "width": 1920
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch lossless none $RUN/in.png $RUN/out.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 703.2,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 4725296,
+          "percent_of_input": 92.0,
+          "score": 100.0,
+          "setting": "Lossless, no budget",
+          "sizes": [
+            4725296,
+            4725296,
+            4725296,
+            4725296,
+            4725296
+          ],
+          "times_ms": [
+            698.8,
+            703.2,
+            701.4,
+            706.0,
+            709.4
+          ],
+          "view": "lossless",
+          "width": 1920
+        },
+        {
+          "app": "Competitor A",
+          "measured": false,
+          "reason": "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change Competitor A's settings",
+          "setting": "lossless",
+          "view": "lossless"
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -l -o $RUN/out $RUN/in.png",
+          "height": 1440,
+          "measured": true,
+          "median_ms": 1120.3,
+          "notes": [],
+          "output_format": "PNG",
+          "output_size": 4722395,
+          "percent_of_input": 92.0,
+          "score": 100.0,
+          "setting": "-l",
+          "sizes": [
+            4722395,
+            4722395,
+            4722395,
+            4722395,
+            4722395
+          ],
+          "times_ms": [
+            1127.3,
+            1119.0,
+            1120.3,
+            1125.0,
+            1119.1
+          ],
+          "view": "lossless",
+          "width": 1920
+        }
+      ],
+      "width": 1920
+    },
+    {
+      "format": "JPEG",
+      "height": 3024,
+      "icc_profile": true,
+      "input_size": 2519375,
+      "name": "photo-12mp.jpg",
+      "results": [
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch balanced 1000 $RUN/in.jpg $RUN/out.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 1237.9,
+          "notes": [],
+          "output_format": "JPEG",
+          "output_size": 2367016,
+          "percent_of_input": 94.0,
+          "score": 100.0,
+          "setting": "Balanced, 1 s budget (app default)",
+          "sizes": [
+            2367016,
+            2367016,
+            2367016,
+            2367016,
+            2367016
+          ],
+          "times_ms": [
+            1255.5,
+            1237.8,
+            1238.0,
+            1234.2,
+            1237.9
+          ],
+          "view": "default",
+          "width": 4032
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch balanced none $RUN/in.jpg $RUN/out.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 6677.8,
+          "notes": [],
+          "output_format": "JPEG",
+          "output_size": 1943953,
+          "percent_of_input": 77.2,
+          "score": 80.98,
+          "setting": "Balanced, no budget",
+          "sizes": [
+            1943953,
+            1943953,
+            1943953,
+            1943953,
+            1943953
+          ],
+          "times_ms": [
+            6677.8,
+            6190.9,
+            6607.4,
+            7742.4,
+            6808.6
+          ],
+          "view": "default",
+          "width": 4032
+        },
+        {
+          "app": "Competitor A",
+          "measured": false,
+          "reason": "Competitor A is missing: its CLI is not at /Applications/<app>.app/Contents/Helpers/<cli>. Install Competitor A (brew install --cask competitor_a) or set COMPETITOR_A.",
+          "setting": "default (no flags)",
+          "view": "default"
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -o $RUN/out $RUN/in.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 2014.3,
+          "notes": [],
+          "output_format": "JPEG",
+          "output_size": 1678286,
+          "percent_of_input": 66.6,
+          "score": 77.42,
+          "setting": "default (no flags: -q 80, balanced effort)",
+          "sizes": [
+            1678286,
+            1678286,
+            1678286,
+            1678286,
+            1678286
+          ],
+          "times_ms": [
+            2034.5,
+            2052.8,
+            2014.3,
+            2001.6,
+            2008.7
+          ],
+          "view": "default",
+          "width": 4032
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch smallest 1000 $RUN/in.jpg $RUN/out.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 1318.1,
+          "notes": [],
+          "output_format": "JPEG",
+          "output_size": 2367016,
+          "percent_of_input": 94.0,
+          "score": 100.0,
+          "setting": "Smallest, 1 s budget",
+          "sizes": [
+            2367016,
+            2367016,
+            2367016,
+            2367016,
+            2367016
+          ],
+          "times_ms": [
+            1341.6,
+            1334.7,
+            1318.1,
+            1140.7,
+            1307.8
+          ],
+          "view": "most-aggressive",
+          "width": 4032
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch smallest none $RUN/in.jpg $RUN/out.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 5651.1,
+          "notes": [],
+          "output_format": "JPEG",
+          "output_size": 1348324,
+          "percent_of_input": 53.5,
+          "score": 71.68,
+          "setting": "Smallest, no budget",
+          "sizes": [
+            1348324,
+            1348324,
+            1348324,
+            1348324,
+            1348324
+          ],
+          "times_ms": [
+            5620.1,
+            5887.3,
+            5651.1,
+            5623.8,
+            6131.6
+          ],
+          "view": "most-aggressive",
+          "width": 4032
+        },
+        {
+          "app": "Competitor A",
+          "measured": false,
+          "reason": "Competitor A is missing: its CLI is not at /Applications/<app>.app/Contents/Helpers/<cli>. Install Competitor A (brew install --cask competitor_a) or set COMPETITOR_A.",
+          "setting": "--compression 100",
+          "view": "most-aggressive"
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -q 65 -e max -o $RUN/out $RUN/in.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 2222.1,
+          "notes": [],
+          "output_format": "JPEG",
+          "output_size": 1678286,
+          "percent_of_input": 66.6,
+          "score": 77.42,
+          "setting": "app Smallest preset (-q 65 -e max)",
+          "sizes": [
+            1678286,
+            1678286,
+            1678286,
+            1678286,
+            1678286
+          ],
+          "times_ms": [
+            2225.2,
+            2161.2,
+            1959.9,
+            2222.1,
+            2981.3
+          ],
+          "view": "most-aggressive",
+          "width": 4032
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -q 1 -e max -o $RUN/out $RUN/in.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 1964.0,
+          "notes": [],
+          "output_format": "JPEG",
+          "output_size": 1678286,
+          "percent_of_input": 66.6,
+          "score": 77.42,
+          "setting": "-q 1 -e max (CLI minimum)",
+          "sizes": [
+            1678286,
+            1678286,
+            1678286,
+            1678286,
+            1678286
+          ],
+          "times_ms": [
+            1991.6,
+            1969.8,
+            1959.5,
+            1964.0,
+            1962.5
+          ],
+          "view": "most-aggressive",
+          "width": 4032
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch lossless 1000 $RUN/in.jpg $RUN/out.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 799.7,
+          "notes": [],
+          "output_format": "JPEG",
+          "output_size": 2367016,
+          "percent_of_input": 94.0,
+          "score": 100.0,
+          "setting": "Lossless, 1 s budget",
+          "sizes": [
+            2367016,
+            2367016,
+            2367016,
+            2367016,
+            2367016
+          ],
+          "times_ms": [
+            802.9,
+            799.6,
+            799.7,
+            798.3,
+            800.1
+          ],
+          "view": "lossless",
+          "width": 4032
+        },
+        {
+          "app": "Scrunch",
+          "command": "scrunch-bench scrunch lossless none $RUN/in.jpg $RUN/out.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 803.2,
+          "notes": [],
+          "output_format": "JPEG",
+          "output_size": 2367016,
+          "percent_of_input": 94.0,
+          "score": 100.0,
+          "setting": "Lossless, no budget",
+          "sizes": [
+            2367016,
+            2367016,
+            2367016,
+            2367016,
+            2367016
+          ],
+          "times_ms": [
+            811.3,
+            801.5,
+            797.6,
+            803.2,
+            803.3
+          ],
+          "view": "lossless",
+          "width": 4032
+        },
+        {
+          "app": "Competitor A",
+          "measured": false,
+          "reason": "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change Competitor A's settings",
+          "setting": "lossless",
+          "view": "lossless"
+        },
+        {
+          "app": "Competitor B",
+          "command": "competitor-b -l -o $RUN/out $RUN/in.jpg",
+          "height": 3024,
+          "measured": true,
+          "median_ms": 757.4,
+          "notes": [],
+          "output_format": "JPEG",
+          "output_size": 2367016,
+          "percent_of_input": 94.0,
+          "score": 100.0,
+          "setting": "-l",
+          "sizes": [
+            2367016,
+            2367016,
+            2367016,
+            2367016,
+            2367016
+          ],
+          "times_ms": [
+            761.5,
+            757.4,
+            755.5,
+            755.3,
+            767.3
+          ],
+          "view": "lossless",
+          "width": 4032
+        }
+      ],
+      "width": 4032
+    }
+  ],
+  "machine": {
+    "chip": "",
+    "macos": "",
+    "macos_build": "",
+    "ram_gb": 0
+  },
+  "metric": "SSIMULACRA2, rust-av ssimulacra2 crate 0.5.1, every output against the original fixture",
+  "runs": 5,
+  "scrunch_app_budget_ms": 1000
+}
