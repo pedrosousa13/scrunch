@@ -160,7 +160,7 @@ This list comes from the dependency tree of the engine, the only Rust code in th
 | serde | 1.0.229 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
 | serde_core | 1.0.229 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
 | serde_derive | 1.0.229 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
-| serde_json | 1.0.154 | MIT OR Apache-2.0 | https://github.com/serde-rs/json |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | https://github.com/serde-rs/json |
 | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
 | simd-adler32 | 0.3.10 | MIT | https://github.com/mcountryman/simd-adler32 |
 | simd_helpers | 0.1.1 | MIT | https://github.com/lu-zero/simd_helpers |
@@ -5411,7 +5411,7 @@ DEALINGS IN THE SOFTWARE.
 
 #### MIT License (MIT)
 
-Used by: adler2 2.0.1, anyhow 1.0.105, async-trait 0.1.92, camino 1.2.6, cargo-platform 0.3.3, cargo_metadata 0.23.1, fastrand 2.5.0, itoa 1.0.19, once_cell 1.21.4, paste 1.0.15, pastey 0.1.1, pastey 0.2.3, proc-macro2 1.0.107, quote 1.0.47, ref-cast-impl 1.0.27, ref-cast 1.0.27, rustix 1.1.6, rustversion 1.0.23, semver 1.0.28, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.154, syn 2.0.119, syn 3.0.10, thiserror-impl 2.0.21, thiserror 2.0.21, unicode-ident 1.0.27, zerocopy 0.7.35, zmij 1.0.23
+Used by: adler2 2.0.1, anyhow 1.0.105, async-trait 0.1.92, camino 1.2.6, cargo-platform 0.3.3, cargo_metadata 0.23.1, fastrand 2.5.0, itoa 1.0.19, once_cell 1.21.4, paste 1.0.15, pastey 0.1.1, pastey 0.2.3, proc-macro2 1.0.107, quote 1.0.47, ref-cast-impl 1.0.27, ref-cast 1.0.27, rustix 1.1.6, rustversion 1.0.23, semver 1.0.28, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.157, syn 2.0.119, syn 3.0.10, thiserror-impl 2.0.21, thiserror 2.0.21, unicode-ident 1.0.27, zerocopy 0.7.35, zmij 1.0.23
 
 ```text
 Permission is hereby granted, free of charge, to any

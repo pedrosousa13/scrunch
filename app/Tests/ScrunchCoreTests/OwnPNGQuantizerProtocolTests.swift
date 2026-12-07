@@ -13,7 +13,7 @@ import Testing
     @Test(arguments: [true, false])
     func theFlagReachesTheEngine(ownPNGQuantizer: Bool) async throws {
         let seen = Mutex<[Bool]>([])
-        let service = DecoderService(search: { input, options, _ in
+        let service = DecoderService(watchdog: InProcessHelper.hangGuard, search: { input, options, _ in
             seen.withLock { $0.append(options.ownPngQuantizer) }
             return HDRShrinkProtocolTests.result(input, reason: .alreadyOptimal, changed: false)
         })
@@ -44,9 +44,8 @@ import Testing
     /// timeout and the helper's watchdog are only hang guards here, far past any real conversion,
     /// so the test does not depend on the machine's speed and stays in the main run.
     @Test func theHelperConvertsToPNGWithTheOwnQuantizer() async throws {
-        let hangGuard: Duration = .seconds(300)
-        let helper = InProcessHelper(DecoderService(watchdog: hangGuard))
-        let png = try await helper.engine(timeout: hangGuard).convert(
+        let helper = InProcessHelper(DecoderService(watchdog: InProcessHelper.hangGuard))
+        let png = try await helper.engine(timeout: InProcessHelper.hangGuard).convert(
             Fixture.photoJPEG, to: .png, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), pureRustPNG: false,
             ownPNGQuantizer: true, pureRustWebP: false, pureRustJPEG: false
         )

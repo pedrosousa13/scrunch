@@ -12,7 +12,7 @@ import Testing
     @Test(arguments: [true, false])
     func theFlagReachesTheEngine(pureRustJPEG: Bool) async throws {
         let seen = Mutex<[Bool]>([])
-        let service = DecoderService(search: { input, options, _ in
+        let service = DecoderService(watchdog: InProcessHelper.hangGuard, search: { input, options, _ in
             seen.withLock { $0.append(options.pureRustJpeg) }
             return HDRShrinkProtocolTests.result(input, reason: .alreadyOptimal, changed: false)
         })
@@ -29,7 +29,7 @@ import Testing
     @Test(arguments: [true, false])
     func theFlagReachesTheEnginesConversion(pureRustJPEG: Bool) async throws {
         let seen = Mutex<[Bool]>([])
-        let service = DecoderService(conversion: { input, _, options in
+        let service = DecoderService(watchdog: InProcessHelper.hangGuard, conversion: { input, _, options in
             seen.withLock { $0.append(options.pureRustJpeg) }
             return input
         })
@@ -64,9 +64,8 @@ import Testing
     /// timeout and the helper's watchdog are only hang guards here, far past any real conversion,
     /// so the test does not depend on the machine's speed and stays in the main run.
     @Test func theHelperConvertsToJPEGWithThePureRustEncoder() async throws {
-        let hangGuard: Duration = .seconds(300)
-        let helper = InProcessHelper(DecoderService(watchdog: hangGuard))
-        let jpeg = try await helper.engine(timeout: hangGuard).convert(
+        let helper = InProcessHelper(DecoderService(watchdog: InProcessHelper.hangGuard))
+        let jpeg = try await helper.engine(timeout: InProcessHelper.hangGuard).convert(
             Fixture.compressible, to: .jpeg, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), pureRustPNG: false,
             ownPNGQuantizer: false, pureRustWebP: false, pureRustJPEG: true
         )

@@ -10,15 +10,21 @@ final class InProcessHelper: NSObject, NSXPCListenerDelegate, @unchecked Sendabl
     private let listener = NSXPCListener.anonymous()
     private let exported: NSObject
 
-    init(_ exported: NSObject = DecoderService()) {
+    /// A limit far past any real request, however slow the machine: it only stops a test that
+    /// hangs. Limits that a test does not check use it, so the test does not depend on speed
+    /// (#206).
+    static let hangGuard: Duration = .seconds(300)
+
+    init(_ exported: NSObject = DecoderService(watchdog: hangGuard)) {
         self.exported = exported
         super.init()
         listener.delegate = self
         listener.resume()
     }
 
-    /// An in-process helper never exits, so by default do not wait for it after a timeout.
-    func engine(timeout: Duration = XPCEngine.defaultTimeout, helperWatchdog: Duration = .zero) -> XPCEngine {
+    /// An in-process helper never exits, so by default do not wait for it after a timeout. The
+    /// request timeout is a hang guard unless the test gives one.
+    func engine(timeout: Duration = hangGuard, helperWatchdog: Duration = .zero) -> XPCEngine {
         // The engine keeps the helper alive: the listener holds its delegate weakly.
         XPCEngine(timeout: timeout, helperWatchdog: helperWatchdog, searchWatchdog: helperWatchdog) {
             NSXPCConnection(listenerEndpoint: self.listener.endpoint)
@@ -84,7 +90,7 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
     /// Answers the first request; it keeps that request's reply, so XPC does not complain that
     /// the reply was dropped.
     private var first: (@Sendable () -> Void)?
-    private let real = DecoderService()
+    private let real = DecoderService(watchdog: InProcessHelper.hangGuard)
 
     /// Whether the first request has arrived.
     var holdsTheFirst: Bool { lock.withLock { held } }
@@ -341,7 +347,7 @@ extension XPCEngineTests {
     /// Cancels a request the helper does not answer. Returns how long it took to fail.
     static func cancelARequest() async throws -> Duration {
         let helper = StallsOnce()
-        let engine = InProcessHelper(helper).engine(timeout: .seconds(30))
+        let engine = InProcessHelper(helper).engine()
 
         let start = ContinuousClock.now
         let task = Task { try await engine.optimize(Fixture.compressible, quality: .balanced, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget) }
@@ -359,7 +365,7 @@ extension XPCEngineTests {
     /// Cancels a request that waits for a stuck helper to exit. Returns how long it took to fail.
     static func cancelARequestWaitingForAStuckHelper() async throws -> Duration {
         // The helper never exits, so the next request would wait the whole watchdog.
-        let engine = InProcessHelper(StallsOnce()).engine(timeout: .milliseconds(200), helperWatchdog: .seconds(30))
+        let engine = InProcessHelper(StallsOnce()).engine(timeout: .milliseconds(200), helperWatchdog: InProcessHelper.hangGuard)
         await #expect(throws: EngineFailure.timedOut) { try await engine.decode(Fixture.minimal) }
 
         let start = ContinuousClock.now
@@ -380,7 +386,7 @@ extension XPCEngineTests {
     static func requestAfterACancelledRequestTheHelperFinishes() async throws -> Duration {
         // The helper never exits, so waiting for it would take the whole watchdog.
         let helper = StallsOnce()
-        let engine = InProcessHelper(helper).engine(helperWatchdog: .seconds(30))
+        let engine = InProcessHelper(helper).engine(helperWatchdog: InProcessHelper.hangGuard)
         let task = Task { try await engine.decode(Fixture.minimal) }
         try await eventually { helper.holdsTheFirst }
         task.cancel()
@@ -407,7 +413,7 @@ extension XPCEngineTests {
         // the search has used its budget. The budget is long, so the search is still running
         // when the cancel lands, however busy the machine.
         let budget = DecoderServiceTests.longBudget
-        let engine = InProcessHelper(DecoderServiceTests.longSearches()).engine(timeout: budget * 3, helperWatchdog: .seconds(30))
+        let engine = InProcessHelper(DecoderServiceTests.longSearches()).engine(helperWatchdog: InProcessHelper.hangGuard)
         let image = Fixture.screenshot
         let task = Task { try await engine.optimize(image, quality: .smallest, metadata: MetadataPolicy(), budget: budget) }
         try await Task.sleep(for: .milliseconds(100))
@@ -561,9 +567,10 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
 }
 
 extension XPCEngineTests {
-    /// Waits until `condition` holds, for at most 5 s.
+    /// Waits until `condition` holds. Gives up only after a hang guard, so it does not depend on
+    /// the machine's speed (#206).
     static func eventually(_ condition: () -> Bool) async throws {
-        let giveUp = ContinuousClock.now + .seconds(5)
+        let giveUp = ContinuousClock.now + InProcessHelper.hangGuard
         while !condition() {
             try #require(ContinuousClock.now < giveUp, "timed out")
             try await Task.sleep(for: .milliseconds(5))
@@ -574,7 +581,7 @@ extension XPCEngineTests {
     /// search alone (#42).
     @Test func cancellingASearchAsksTheHelperToEndThatSearchAlone() async throws {
         let helper = AnswersWhenCancelled()
-        let engine = InProcessHelper(helper).engine(helperWatchdog: .seconds(30))
+        let engine = InProcessHelper(helper).engine(helperWatchdog: InProcessHelper.hangGuard)
         let first = Task { try await engine.optimize(Fixture.minimal, quality: .smallest, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget) }
         try await Self.eventually { helper.searches.count == 1 }
         let second = Task { try await engine.optimize(Fixture.minimal, quality: .smallest, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget) }
@@ -675,7 +682,7 @@ extension XPCEngineTests {
     /// opened a new connection and got stuck again; they must wait again, not open another.
     @Test func noRequestReachesTheHelperWhileARetiredRequestStillRunsThere() async {
         let helper = BusyHelper(stall: .milliseconds(20))
-        let engine = InProcessHelper(helper).engine(timeout: .milliseconds(1), helperWatchdog: .seconds(30))
+        let engine = InProcessHelper(helper).engine(timeout: .milliseconds(1), helperWatchdog: InProcessHelper.hangGuard)
 
         await withTaskGroup(of: Void.self) { group in
             for worker in 0..<400 {
@@ -720,8 +727,8 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
         listener.resume()
     }
 
-    func engine(clock: TestClock, timeout: Duration = XPCEngine.defaultTimeout) -> XPCEngine {
-        XPCEngine(timeout: timeout, idleTimeout: .seconds(300), idleClock: clock) {
+    func engine(clock: TestClock, timeout: Duration = InProcessHelper.hangGuard) -> XPCEngine {
+        XPCEngine(timeout: timeout, helperWatchdog: InProcessHelper.hangGuard, idleTimeout: .seconds(300), idleClock: clock) {
             NSXPCConnection(listenerEndpoint: self.listener.endpoint)
         }
     }
@@ -900,10 +907,9 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
 
     /// The last request timed out or was cancelled, and its helper answered it later: the
     /// helper is free again, so it is asked to exit five minutes after that answer.
-    @Test(arguments: [false, true])
-    func anIdleHelperIsAskedToExitAfterTheLastRequestFailed(cancelled: Bool) async throws {
+    static func anIdleHelperIsAskedToExitAfterTheLastRequestFailed(cancelled: Bool) async throws {
         let (helper, clock) = (IdleExitHelper(), TestClock())
-        let engine = helper.engine(clock: clock, timeout: cancelled ? .seconds(30) : .milliseconds(50))
+        let engine = helper.engine(clock: clock, timeout: cancelled ? InProcessHelper.hangGuard : .milliseconds(50))
         helper.hold()
         let request = Task { try await engine.decode(Fixture.minimal) }
         try await XPCEngineTests.eventually { helper.requestCount == 1 }
@@ -916,6 +922,10 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
         await clock.untilSomethingSleeps()
         clock.advance(by: .seconds(300))
         try await XPCEngineTests.eventually { helper.exitsAskedCount == 1 }
+    }
+
+    @Test func anIdleHelperIsAskedToExitAfterTheLastRequestWasCancelled() async throws {
+        try await Self.anIdleHelperIsAskedToExitAfterTheLastRequestFailed(cancelled: true)
     }
 
     /// A helper that stays after the ask, because another engine's request reached it first,
@@ -938,5 +948,13 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
         await clock.untilSomethingSleeps()
         clock.advance(by: .seconds(300))
         try await XPCEngineTests.eventually { helper.exitsAskedCount == 2 }
+    }
+}
+
+/// The idle-exit tests that depend on a timeout: the request must still be in flight when the
+/// helper receives it, before its 50 ms timeout ends it (#206).
+@Suite struct XPCEngineIdleExitTimingTests {
+    @Test func anIdleHelperIsAskedToExitAfterTheLastRequestTimedOut() async throws {
+        try await XPCEngineIdleExitTests.anIdleHelperIsAskedToExitAfterTheLastRequestFailed(cancelled: false)
     }
 }
