@@ -168,13 +168,13 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     public func convert(
         _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        reply: @escaping @Sendable (Data?, String?, String?) -> Void
     ) {
         // With no budget the conversion runs to its end (#159), under the search's hang guard.
         let unlimited = budgetMilliseconds == DecoderHelper.noBudget
         watched(for: unlimited ? searchWatchdog : watchdog) {
             guard let preset = QualityPreset(rawValue: quality) else {
-                reply(nil, "unknown quality preset \(quality)")
+                reply(nil, nil, "unknown quality preset \(quality)")
                 return
             }
             let target: ImageFormat
@@ -185,10 +185,19 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             case .avif: target = .avif
             // HEIC is not an output format (#161): Settings > Formats offers none.
             case .heic, nil:
-                reply(nil, "unknown image format \(format)")
+                reply(nil, nil, "unknown image format \(format)")
                 return
             }
             do {
+                // The engine converts a HEIC from a lossless PNG of it that ImageIO writes here,
+                // with its color profile and metadata (#161).
+                var image = image
+                if ImageType(signatureOf: image) == .heic {
+                    switch try HEIC.png(of: image) {
+                    case let .png(png): image = png
+                    case let .unchanged(reason): return reply(nil, reason.rawValue, nil)
+                    }
+                }
                 let most = Int(budgetLimit / .milliseconds(1))
                 let budget = unlimited ? nil : UInt64(max(min(budgetMilliseconds, most), 0))
                 let options = OptimizeOptions(
@@ -197,9 +206,9 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                     pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer,
                     pureRustWebp: pureRustWebP, pureRustJpeg: pureRustJPEG
                 )
-                reply(try conversion(image, target, options), nil)
+                reply(try conversion(image, target, options), nil, nil)
             } catch {
-                reply(nil, Self.message(error))
+                reply(nil, nil, Self.message(error))
             }
         }
     }

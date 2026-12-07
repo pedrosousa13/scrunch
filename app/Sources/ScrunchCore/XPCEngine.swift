@@ -169,9 +169,11 @@ public final class XPCEngine: Engine, @unchecked Sendable {
                 image, format: format.rawValue, quality: quality.rawValue, budgetMilliseconds: milliseconds,
                 removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther, pureRustPNG: pureRustPNG,
                 ownPNGQuantizer: ownPNGQuantizer, pureRustWebP: pureRustWebP, pureRustJPEG: pureRustJPEG
-            ) { data, error in
+            ) { data, reason, error in
                 if let data, error == nil {
                     finish(.success(data))
+                } else if error == nil, let reason = reason.flatMap(UnchangedReason.init(rawValue:)) {
+                    finish(.failure(.unchanged(reason)))
                 } else {
                     finish(.failure(.rejected(error ?? "the decoder sent no image")))
                 }

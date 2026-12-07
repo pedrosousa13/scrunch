@@ -514,6 +514,43 @@ import Testing
         }
     }
 
+    /// A copied HEIC file (#161) is shrunk by the decoder helper, as the app's engine does it,
+    /// into a HEIC copy. Its format comes from its bytes, whatever its name says.
+    @Test(arguments: ["photo.heic", "mislabeled.jpg", "mislabeled.png"])
+    func aCopiedHEICFileIsShrunkIntoAHEICCopy(_ name: String) async throws {
+        try await withTemporaryFolder { folder in
+            let file = try write(Fixture.photoHEIC, named: name, in: folder)
+            let pasteboard = FakePasteboard(files: [file])
+            let helper = InProcessHelper()
+            let optimizer = ClipboardOptimizer(
+                pasteboard: pasteboard, engine: helper.engine(), clock: TestClock(), metadata: MetadataPolicy(),
+                copies: ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            )
+
+            let outcome = await automatic(optimizer)
+
+            let copy = try #require(await pasteboard.writtenFile)
+            let written = try Data(contentsOf: copy)
+            #expect(outcome == .replaced(before: Fixture.photoHEIC.count, after: written.count))
+            #expect(written.count < Fixture.photoHEIC.count)
+            #expect(await pasteboard.imageType == .heic)
+            #expect(copy.lastPathComponent == name)
+            #expect(try Data(contentsOf: file) == Fixture.photoHEIC)
+        }
+    }
+
+    /// A JPEG with a HEIC name is judged by its bytes too.
+    @Test func aJPEGWithAHEICNameKeepsItsFormat() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try write(Fixture.photoJPEG, named: "wrong.heic", in: folder)
+            let pasteboard = FakePasteboard(files: [file])
+
+            _ = await automatic(optimizer(pasteboard, copies: ShrunkCopyStore(directory: folder.appending(path: "Copies"))))
+
+            #expect(await pasteboard.imageType == .jpeg)
+        }
+    }
+
     @Test func aJPEGWithAPNGNameKeepsItsFormat() async throws {
         try await withTemporaryFolder { folder in
             let file = try write(Fixture.photoJPEG, named: "wrong.png", in: folder)

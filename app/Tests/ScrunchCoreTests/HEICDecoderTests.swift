@@ -123,6 +123,56 @@ import UniformTypeIdentifiers
         #expect(Fixture.hasLocation(shrunk))
     }
 
+    /// The helper's `convert` reply with no budget, as a file's output format (#159) sends it:
+    /// the image, the reason it stays, and the error.
+    func convert(_ image: Data, to format: ImageType, quality: QualityPreset = .balanced) async
+        -> (data: Data?, reason: String?, error: String?)
+    {
+        await withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                service.convert(
+                    image, format: format.rawValue, quality: quality.rawValue, budgetMilliseconds: DecoderHelper.noBudget,
+                    removeLocation: true, keepOtherMetadata: false, pureRustPNG: false, ownPNGQuantizer: false,
+                    pureRustWebP: false, pureRustJPEG: false
+                ) { done.resume(returning: ($0, $1, $2)) }
+            }
+        }
+    }
+
+    /// With another output format (#159), the engine's encoder for it makes the file, from the
+    /// pixels the helper decoded: turned upright by the orientation, without the location.
+    @Test(arguments: [ImageType.webp, .png, .jpeg, .avif])
+    func aHEICConvertsToAnotherFormat(_ format: ImageType) async throws {
+        let (data, reason, error) = await convert(Fixture.photoHEIC, to: format)
+
+        let converted = try #require(data)
+        #expect(reason == nil && error == nil)
+        #expect(Self.type(converted) == format.rawValue)
+        #expect(!Fixture.hasLocation(converted))
+        // Orientation 6 shows the 256 × 192 stored image as 192 × 256: the engine keeps the
+        // orientation where the format has EXIF, and else turns the pixels upright.
+        let properties = Self.properties(converted)
+        let (width, height) = (properties[kCGImagePropertyPixelWidth] as? Int ?? 0, properties[kCGImagePropertyPixelHeight] as? Int ?? 0)
+        let turned = (5...8).contains(properties[kCGImagePropertyOrientation] as? Int ?? 1)
+        #expect(turned ? (height, width) == (192, 256) : (width, height) == (192, 256))
+    }
+
+    /// An HDR HEIC is not converted and flattened: it stays as it is, as for its own format.
+    @Test(arguments: [Fixture.isoGainMapHEIC, Fixture.pqHEIC])
+    func anHDRHEICIsNotConverted(_ image: Data) async {
+        let (data, reason, error) = await convert(image, to: .webp)
+
+        #expect(data == nil && error == nil)
+        #expect(reason == UnchangedReason.hdr.rawValue)
+    }
+
+    @Test func anAnimatedHEICIsNotConverted() async {
+        let (data, reason, error) = await convert(Fixture.animatedHEIC, to: .webp)
+
+        #expect(data == nil && error == nil)
+        #expect(reason == UnchangedReason.animated.rawValue)
+    }
+
     /// An HDR HEIC stays as it is ("Skipped: HDR image"): encoding it again would flatten it.
     @Test(arguments: [Fixture.isoGainMapHEIC, Fixture.pqHEIC])
     func anHDRHEICStaysAsItIs(_ image: Data) async {
@@ -147,6 +197,26 @@ import UniformTypeIdentifiers
 
         #expect(await optimize(truncated, quality: .balanced).error != nil)
         #expect(await decode(truncated).error != nil)
+    }
+
+    /// The HEIC files of the engine's fuzz corpus, as the helper reads them: every request
+    /// answers, with an image, a reason or an error, and never crashes the helper.
+    @Test func everyHEICInTheFuzzCorpusIsAnsweredWithoutACrash() async throws {
+        let corpus = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../../engine/fuzz/corpus/untrusted_input").standardized
+        let files = try FileManager.default.contentsOfDirectory(at: corpus, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "heic" }
+        #expect(files.count >= 2)
+        for file in files {
+            let image = try Data(contentsOf: file)
+            for quality in QualityPreset.allCases {
+                let (data, reason, error) = await optimize(image, quality: quality)
+                #expect((data != nil) != (reason != nil || error != nil), "\(file.lastPathComponent)")
+            }
+            let (data, reason, error) = await convert(image, to: .webp)
+            #expect((data != nil) != (reason != nil || error != nil), "\(file.lastPathComponent)")
+            _ = await decode(image)
+        }
     }
 
     @Test func aHEICDecodesToItsStoredSizeAndColors() async throws {

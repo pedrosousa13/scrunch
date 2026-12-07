@@ -39,7 +39,9 @@ import Foundation
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     )
     /// Replies with the smallest image in `format` (an `ImageType` raw value) that meets
-    /// `quality`, converting when the input is in the other format; or with an error alone.
+    /// `quality`, converting when the input is in another format; or with no data and an
+    /// `UnchangedReason` raw value when the image stays as it is: an HDR HEIC (`hdr`), which
+    /// another format would flatten, or an animated one (`animated`, #161); or with an error alone.
     /// `pureRustWebP` is "Pure-Rust WebP encoder" (#185): lossy WebP comes from zenwebp.
     /// `budgetMilliseconds` as for `optimize`, at most `DecoderHelper.optimizerBudget`: a paste
     /// target's format (#7) has the budget, and a shrunk file's output format (#159) has
@@ -47,7 +49,7 @@ import Foundation
     func convert(
         _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        reply: @escaping @Sendable (Data?, String?, String?) -> Void
     )
     /// Exits the helper when it has no request in flight, and otherwise does nothing; there is
     /// no reply. The app sends it after `DecoderHelper.idleTimeout` with no request, and sends

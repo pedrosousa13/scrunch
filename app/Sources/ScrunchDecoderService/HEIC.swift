@@ -262,4 +262,33 @@ enum HEIC {
             try? HEIC.pixels(of: HEIC.open(image)).rgba
         }
     }
+
+    /// What a conversion starts from: a PNG of the HEIC, or why it stays as it is.
+    enum Conversion {
+        case png(Data)
+        case unchanged(ScrunchDecoderProtocol.UnchangedReason)
+    }
+
+    /// The HEIC's first image as a PNG, for the engine to convert into another format (#159):
+    /// every pixel as decoded, with the color profile and all the metadata (EXIF, XMP), which the
+    /// engine's conversion then keeps or removes by the policy and turns upright by the
+    /// orientation. An animated or HDR HEIC is not converted: another format would keep one frame,
+    /// or flatten it to SDR.
+    static func png(of data: Data) throws -> Conversion {
+        let opened = try open(data)
+        if opened.animated { return .unchanged(.animated) }
+        guard let image = CGImageSourceCreateImageAtIndex(opened.source, 0, nil) else {
+            throw Failure(message: "not a valid HEIC: the image does not decode")
+        }
+        if isHDR(opened.source, image) { return .unchanged(.hdr) }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, ImageType.png.rawValue as CFString, 1, nil) else {
+            throw Failure(message: "cannot convert: no PNG encoder")
+        }
+        CGImageDestinationAddImageAndMetadata(
+            destination, image, CGImageSourceCopyMetadataAtIndex(opened.source, 0, nil), nil
+        )
+        guard CGImageDestinationFinalize(destination) else { throw Failure(message: "cannot convert: the PNG encoder failed") }
+        return .png(output as Data)
+    }
 }
