@@ -12,7 +12,7 @@ import Testing
     @Test(arguments: [true, false])
     func thePureRustWebPFlagReachesTheEngine(pureRustWebP: Bool) async throws {
         let seen = Mutex<[Bool]>([])
-        let service = DecoderService(conversion: { input, _, options in
+        let service = DecoderService(watchdog: InProcessHelper.hangGuard, conversion: { input, _, options in
             seen.withLock { $0.append(options.pureRustWebp) }
             return input
         })

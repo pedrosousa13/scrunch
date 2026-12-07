@@ -11,7 +11,8 @@ final class InProcessHelper: NSObject, NSXPCListenerDelegate, @unchecked Sendabl
     private let exported: NSObject
 
     /// A limit far past any real request, however slow the machine: it only stops a test that
-    /// hangs. Tests that do not check a timeout use it, so they do not depend on speed (#206).
+    /// hangs. Limits that a test does not check use it, so the test does not depend on speed
+    /// (#206).
     static let hangGuard: Duration = .seconds(300)
 
     init(_ exported: NSObject = DecoderService(watchdog: hangGuard)) {
@@ -89,7 +90,7 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
     /// Answers the first request; it keeps that request's reply, so XPC does not complain that
     /// the reply was dropped.
     private var first: (@Sendable () -> Void)?
-    private let real = DecoderService()
+    private let real = DecoderService(watchdog: InProcessHelper.hangGuard)
 
     /// Whether the first request has arrived.
     var holdsTheFirst: Bool { lock.withLock { held } }
