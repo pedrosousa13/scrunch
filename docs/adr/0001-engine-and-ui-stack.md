@@ -1,8 +1,8 @@
 # 0001: Engine and UI stack
 
 Status: accepted (2026-11-27). Amended 2026-11-28, 2026-11-29, 2026-11-30, 2026-12-01,
-2026-12-04 and 2026-12-06 (see the amendments at the end). The license section is superseded by
-[ADR-0003](0003-gpl-license.md).
+2026-12-04, 2026-12-06 and 2026-12-07 (see the amendments at the end). The license section is
+superseded by [ADR-0003](0003-gpl-license.md).
 
 ## Context
 
@@ -101,3 +101,18 @@ This note changes the decision above. The text above stays as it was written.
   user picked. `scripts/check-entitlements.sh` passes with the app-scope key and fails on any
   other new key; `scripts/test-check-entitlements.sh` tests the file access keys a watched folder
   could seem to need.
+
+## Amendment (2026-12-07)
+
+- **HEIC input (#161).** HEIC files are decoded and encoded with ImageIO, in the decoder helper
+  only (`app/Sources/ScrunchDecoderService/HEIC.swift`): the first untrusted input that is not
+  decoded in pure Rust. This narrows "Decoding untrusted input" for HEIC, by the maintainer's
+  decision of 2026-12-04; the app process still never parses the bytes, and
+  `scripts/check-decode-sources.sh` and `scripts/check-engine-isolation.sh` still pass. Before
+  ImageIO reads a HEIC, the helper checks that its top-level boxes are not cut short and that its
+  size is within the engine's limits. The engine's quality search and SSIMULACRA2 metric pick the
+  HEVC quality: the helper hands the engine the decoded pixels and an encoder (`search_foreign`,
+  a UniFFI foreign trait), so HEIC meets the same targets as JPEG. ImageIO's HEVC encoder has no
+  lossless mode, so at Lossless and in the first tier a HEIC only has its metadata replaced, its
+  image data copied as it is. An HDR or animated HEIC is left as it is. Another output format
+  starts from a lossless PNG of the HEIC that ImageIO writes in the helper.
