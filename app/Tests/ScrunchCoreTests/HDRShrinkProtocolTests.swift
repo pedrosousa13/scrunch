@@ -13,7 +13,7 @@ import Testing
     @Test(arguments: [true, false])
     func theShrinkHDRFlagReachesTheEngine(shrinkHDR: Bool) async throws {
         let seen = Mutex<[Bool]>([])
-        let service = DecoderService(search: { input, options, _ in
+        let service = DecoderService(watchdog: InProcessHelper.hangGuard, search: { input, options, _ in
             seen.withLock { $0.append(options.shrinkHdr) }
             return Self.result(input, reason: .alreadyOptimal, changed: false)
         })
@@ -31,7 +31,9 @@ import Testing
         let sameSize = Data(repeating: 7, count: input.count)
         let smaller = Data(repeating: 7, count: input.count / 2)
         let engine = { (bytes: Data, reason: ScrunchEngine.UnchangedReason) in
-            InProcessHelper(DecoderService(search: { _, _, _ in Self.result(bytes, reason: reason, changed: true) })).engine()
+            InProcessHelper(DecoderService(watchdog: InProcessHelper.hangGuard, search: { _, _, _ in
+                Self.result(bytes, reason: reason, changed: true)
+            })).engine()
         }
 
         let shrunk = try await engine(sameSize, .hdrShrunk).optimize(input, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), budget: nil)
