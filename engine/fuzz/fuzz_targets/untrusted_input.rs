@@ -5,7 +5,7 @@
 use libfuzzer_sys::fuzz_target;
 use scrunch_engine::{
     ImageFormat, MetadataPolicy, OptimizeOptions, Quality, convert, decode, optimize,
-    optimize_fast,
+    optimize_fast, search_foreign_from_bytes,
 };
 
 fuzz_target!(|data: &[u8]| {
@@ -33,4 +33,7 @@ fuzz_target!(|data: &[u8]| {
     for format in [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP, ImageFormat::Avif] {
         let _ = convert(data.to_vec(), format, options.clone());
     }
+    // A HEIC's quality search (#161): its size, pixels, color profile and encoder outputs come
+    // from ImageIO in the helper, so from the file; here from the input.
+    search_foreign_from_bytes(data);
 });

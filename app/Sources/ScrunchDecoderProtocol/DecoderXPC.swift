@@ -39,7 +39,9 @@ import Foundation
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     )
     /// Replies with the smallest image in `format` (an `ImageType` raw value) that meets
-    /// `quality`, converting when the input is in the other format; or with an error alone.
+    /// `quality`, converting when the input is in another format; or with no data and an
+    /// `UnchangedReason` raw value when the image stays as it is: an HDR HEIC (`hdr`), which
+    /// another format would flatten, or an animated one (`animated`, #161); or with an error alone.
     /// `pureRustWebP` is "Pure-Rust WebP encoder" (#185): lossy WebP comes from zenwebp.
     /// `budgetMilliseconds` as for `optimize`, at most `DecoderHelper.optimizerBudget`: a paste
     /// target's format (#7) has the budget, and a shrunk file's output format (#159) has
@@ -47,7 +49,7 @@ import Foundation
     func convert(
         _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        reply: @escaping @Sendable (Data?, String?, String?) -> Void
     )
     /// Exits the helper when it has no request in flight, and otherwise does nothing; there is
     /// no reply. The app sends it after `DecoderHelper.idleTimeout` with no request, and sends
@@ -127,13 +129,60 @@ public enum DecoderHelper {
 }
 
 /// The image formats Scrunch works with, by pasteboard type identifier.
-/// Only PNG and JPEG are read; WebP and AVIF are output only: what a shrunk file becomes with
-/// an output format chosen in Settings > Formats (#159).
+/// PNG, JPEG and HEIC (#161) are read; WebP and AVIF are output only: what a shrunk file becomes
+/// with an output format chosen in Settings > Formats (#159). HEIC is read from files only, never
+/// from a clipboard image (#114).
 public enum ImageType: String, CaseIterable, Codable, Sendable {
     case png = "public.png"
     case jpeg = "public.jpeg"
     case webp = "org.webmproject.webp"
     case avif = "public.avif"
+    case heic = "public.heic"
+}
+
+extension ImageType {
+    /// The format Scrunch reads that `data` is in, from its first bytes: PNG, JPEG or HEIC. Nil for
+    /// anything else. It reads only the signature, never the image: the helper decodes it.
+    public init?(signatureOf data: Data) {
+        let bytes = [UInt8](data.prefix(Self.signatureBytes))
+        if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
+            self = .png
+        } else if bytes.starts(with: [0xFF, 0xD8, 0xFF]) {
+            self = .jpeg
+        } else if Self.isHEIC(bytes) {
+            self = .heic
+        } else {
+            return nil
+        }
+    }
+
+    /// How many bytes the signature check reads at most: a file type box with a few brands.
+    private static let signatureBytes = 64
+
+    /// The HEVC brands of a HEIF file type box (ISO/IEC 23008-12): a HEIC image, or an image
+    /// sequence (an animated HEIC).
+    private static let heicBrands: Set<String> = ["heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs"]
+
+    /// Whether `bytes` start with an ISO base media file type box ("ftyp") whose major brand is a
+    /// HEIC brand, or the general HEIF brand ("mif1", "msf1") with a HEIC brand among the
+    /// compatible ones. An AVIF file is HEIF too, with AV1 brands: it is not HEIC.
+    private static func isHEIC(_ bytes: [UInt8]) -> Bool {
+        guard bytes.count >= 12, String(decoding: bytes[4..<8], as: UTF8.self) == "ftyp" else { return false }
+        let size = Int(bytes[0..<4].bigEndianValue)
+        func brand(at offset: Int) -> String { String(decoding: bytes[offset..<offset + 4], as: UTF8.self) }
+        let major = brand(at: 8)
+        if heicBrands.contains(major) { return true }
+        guard major == "mif1" || major == "msf1" else { return false }
+        // The compatible brands follow the major brand and the minor version.
+        let end = min(size, bytes.count)
+        return stride(from: 16, to: end - 3, by: 4).contains { heicBrands.contains(brand(at: $0)) }
+    }
+}
+
+extension Sequence<UInt8> {
+    /// The bytes read as one unsigned big-endian number, as ISO base media file boxes store their
+    /// sizes. Only the last 8 bytes count when there are more.
+    public var bigEndianValue: UInt64 { reduce(0) { $0 << 8 | UInt64($1) } }
 }
 
 /// Why the helper left an image as it was.
@@ -145,7 +194,8 @@ public enum UnchangedReason: String, Sendable {
     /// The encoder failed before anything smaller was found.
     case encodeFailed
     /// An HDR JPEG that stays as it is, or comes back at the same size with the metadata the
-    /// policy removes blanked where it is.
+    /// policy removes blanked where it is. An HDR HEIC (#161) always stays as it is: Scrunch
+    /// cannot encode it again and keep its HDR.
     case hdr
     /// An HDR JPEG that came back smaller and still HDR: its primary image and gain map
     /// re-encoded (#171).
@@ -153,6 +203,9 @@ public enum UnchangedReason: String, Sendable {
     /// An HDR JPEG whose metadata, blanked where it was, took with it what makes the image HDR:
     /// the image that comes back, at the same size, shows as SDR.
     case hdrFlattened
+    /// An animated image: a HEIC image sequence, or a HEIC file with more than one image (#161).
+    /// It stays as it is: Scrunch never keeps one frame of it.
+    case animated
 }
 
 /// What optimized and converted images keep of the original's metadata, from Settings >

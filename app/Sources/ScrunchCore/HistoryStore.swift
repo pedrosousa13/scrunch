@@ -521,7 +521,7 @@ public actor HistoryStore {
     private func load() -> [HistoryEntry] {
         if let loaded { return loaded }
         let data = try? Data(contentsOf: indexFile)
-        loaded = data.flatMap { try? JSONDecoder().decode([HistoryEntry].self, from: $0) } ?? []
+        loaded = data.flatMap { try? JSONDecoder().decode([LenientEntry].self, from: $0) }?.compactMap(\.value) ?? []
         applyRetention()
         return loaded ?? []
     }
@@ -578,6 +578,16 @@ public actor HistoryStore {
         for name in names where name != indexFile.lastPathComponent {
             let id = name.split(separator: ".", maxSplits: 1).first.map(String.init) ?? name
             if !kept.contains(id) { try? FileManager.default.removeItem(at: directory.appending(path: name)) }
+        }
+    }
+
+    /// One entry of the index, or nil when it does not decode: an entry of a type this version
+    /// does not know, as a later version may write (#161), is left out, and the others are kept.
+    private struct LenientEntry: Decodable {
+        let value: HistoryEntry?
+
+        init(from decoder: any Decoder) throws {
+            value = try? HistoryEntry(from: decoder)
         }
     }
 

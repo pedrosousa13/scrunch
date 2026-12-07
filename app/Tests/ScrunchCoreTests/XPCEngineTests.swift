@@ -146,7 +146,7 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
     func convert(
         _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        reply: @escaping @Sendable (Data?, String?, String?) -> Void
     ) {
         answer {
             self.real.convert(
@@ -546,9 +546,9 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     func convert(
         _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        reply: @escaping @Sendable (Data?, String?, String?) -> Void
     ) {
-        reply(nil, "unused")
+        reply(nil, nil, "unused")
     }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
@@ -627,14 +627,14 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
     func convert(
         _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        reply: @escaping @Sendable (Data?, String?, String?) -> Void
     ) {
         let connection = arrive()
         lock.withLock { stalling[connection, default: 0] += 1 }
         let (seconds, attoseconds) = stall.components
         DispatchQueue.global().asyncAfter(deadline: .now() + Double(seconds) + Double(attoseconds) / 1e18) {
             self.lock.withLock { self.stalling[connection, default: 1] -= 1 }
-            reply(image, nil)
+            reply(image, nil, nil)
         }
     }
 
@@ -794,7 +794,7 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
     func convert(
         _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        reply: @escaping @Sendable (Data?, String?, String?) -> Void
     ) {}
 
     #if DEBUG

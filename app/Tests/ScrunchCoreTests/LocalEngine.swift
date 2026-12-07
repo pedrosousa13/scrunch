@@ -44,11 +44,13 @@ struct LocalEngine: Engine {
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy,
         pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> Data {
-        let target: ImageFormat = switch format {
-        case .png: .png
-        case .jpeg: .jpeg
-        case .webp: .webP
-        case .avif: .avif
+        let target: ImageFormat
+        switch format {
+        case .png: target = .png
+        case .jpeg: target = .jpeg
+        case .webp: target = .webP
+        case .avif: target = .avif
+        case .heic: throw .rejected("HEIC is not an output format")
         }
         do {
             let options = OptimizeOptions(

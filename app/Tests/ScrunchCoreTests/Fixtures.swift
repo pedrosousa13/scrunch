@@ -11,6 +11,46 @@ enum Fixture {
     /// 256x192 JPEG saved at quality 100, with EXIF: shrinks at every lossy preset.
     static let photoJPEG = load("photo", "jpg")
 
+    /// 256x192 HEIC in Display P3 at ImageIO's top quality (#161): `photoJPEG` with a red 16x16
+    /// square (191, 64, 64) in the top left corner and a blue one (64, 64, 191) in the top right.
+    /// EXIF orientation 6, a GPS location and a lens model. 87 KB. Drawn with Core Graphics and
+    /// saved by ImageIO by `engine/tests/fixtures/make-heic.swift`, run in `Fixtures`:
+    /// `swift ../../../../engine/tests/fixtures/make-heic.swift photo.jpg photo.heic`. Part of
+    /// this repository.
+    static let photoHEIC = load("photo", "heic")
+
+    /// `isoGainMapJPEG`'s SDR image and ISO gain map, saved as an HDR HEIC (#161).
+    static let isoGainMapHEIC = drawGainMapHEIC()
+
+    /// `photoHEIC`'s image in the PQ color space (BT.2100), an HDR HEIC with no gain map (#161).
+    static let pqHEIC = heic([decodedHEIC(photoHEIC)], space: CGColorSpace(name: CGColorSpace.itur_2100_PQ)!)
+
+    /// Two frames of `photoHEIC` as a HEIC image sequence: an animated HEIC (#161).
+    static let animatedHEIC = heic(Array(repeating: decodedHEIC(photoHEIC), count: 2), type: "public.heics")
+
+    /// `photoHEIC` with XMP that has a location nested in it (#161): an IPTC `LocationCreated`
+    /// structure with a GPS latitude and a city, and a `LocationShown` list of one structure with
+    /// a GPS longitude. Its EXIF GPS location and lens model stay.
+    static let nestedLocationHEIC = addNestedLocation(photoHEIC)
+
+    /// 256x192 grayscale HEIC in Generic Gray Gamma 2.2 at ImageIO's top quality (#161): a
+    /// horizontal ramp from black to white, with a mid gray (128) square of 32x32 in the middle.
+    static let grayHEIC = drawGrayHEIC()
+
+    /// The names of the GPS tags ImageIO finds anywhere in `image`'s metadata, nested or not.
+    static func locationTags(_ image: Data) -> [String] {
+        guard let source = CGImageSourceCreateWithData(image as CFData, nil),
+              let metadata = CGImageSourceCopyMetadataAtIndex(source, 0, nil)
+        else { return [] }
+        var names: [String] = []
+        let options = [kCGImageMetadataEnumerateRecursively: true] as CFDictionary
+        CGImageMetadataEnumerateTagsUsingBlock(metadata, nil, options) { path, _ in
+            if (path as String).uppercased().contains("GPS") { names.append(path as String) }
+            return true
+        }
+        return names
+    }
+
     /// 64x64 PNG saved by ImageIO, transparent but for a red square in the middle.
     static let transparentPNG = drawTransparent()
 
@@ -101,6 +141,54 @@ enum Fixture {
         return data as Data
     }
 
+    private static func drawGrayHEIC() -> Data {
+        let (width, height) = (256, 192)
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+            space: CGColorSpace(name: CGColorSpace.genericGrayGamma2_2)!, bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+        let pixels = context.data!.bindMemory(to: UInt8.self, capacity: width * height)
+        for y in 0..<height {
+            for x in 0..<width {
+                let square = (112..<144).contains(x) && (80..<112).contains(y)
+                pixels[y * width + x] = square ? 128 : UInt8(x)
+            }
+        }
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, UTType.heic.identifier as CFString, 1, nil)!
+        let options = [kCGImageDestinationLossyCompressionQuality: 1.0] as CFDictionary
+        CGImageDestinationAddImage(destination, context.makeImage()!, options)
+        precondition(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    private static func addNestedLocation(_ heic: Data) -> Data {
+        let iptc = "http://iptc.org/std/Iptc4xmpExt/2008-02-29/" as CFString
+        func tag(_ namespace: CFString, _ prefix: CFString, _ name: String, _ type: CGImageMetadataType, _ value: CFTypeRef)
+            -> CGImageMetadataTag
+        {
+            CGImageMetadataTagCreate(namespace, prefix, name as CFString, type, value)!
+        }
+        let exif = (kCGImageMetadataNamespaceExif, kCGImageMetadataPrefixExif)
+        let created = tag(iptc, "Iptc4xmpExt" as CFString, "LocationCreated", .structure, [
+            "GPSLatitude": tag(exif.0, exif.1, "GPSLatitude", .string, "38,42.0N" as CFString),
+            "City": tag(iptc, "Iptc4xmpExt" as CFString, "City", .string, "Lisbon" as CFString),
+        ] as CFDictionary)
+        let shownPlace = tag(iptc, "Iptc4xmpExt" as CFString, "LocationShown", .structure, [
+            "GPSLongitude": tag(exif.0, exif.1, "GPSLongitude", .string, "9,6.0W" as CFString),
+        ] as CFDictionary)
+        let shown = tag(iptc, "Iptc4xmpExt" as CFString, "LocationShown", .arrayUnordered, [shownPlace] as CFArray)
+        let metadata = CGImageMetadataCreateMutable()
+        precondition(CGImageMetadataRegisterNamespaceForPrefix(metadata, iptc, "Iptc4xmpExt" as CFString, nil))
+        precondition(CGImageMetadataSetTagWithPath(metadata, nil, "Iptc4xmpExt:LocationCreated" as CFString, created))
+        precondition(CGImageMetadataSetTagWithPath(metadata, nil, "Iptc4xmpExt:LocationShown" as CFString, shown))
+        let source = CGImageSourceCreateWithData(heic as CFData, nil)!
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, UTType.heic.identifier as CFString, 1, nil)!
+        let options: [CFString: Any] = [kCGImageDestinationMetadata: metadata, kCGImageDestinationMergeMetadata: true]
+        precondition(CGImageDestinationCopyImageSource(destination, source, options as CFDictionary, nil))
+        return data as Data
+    }
+
     /// Text-like rows over a flat background with a gradient strip.
     private static func drawScreenshot(width: Int, height: Int) -> Data {
         let context = CGContext(
@@ -148,6 +236,32 @@ enum Fixture {
         // Content headroom tells ImageIO that values above 1 are HDR, to keep in the gain map.
         let image = CGImageCreateCopyWithContentHeadroom(4, context.makeImage()!)!
         CGImageDestinationAddImage(destination, image, options as CFDictionary)
+        precondition(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    private static func decodedHEIC(_ data: Data) -> CGImage {
+        CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(data as CFData, nil)!, 0, nil)!
+    }
+
+    /// `images` saved by ImageIO as `type`, HEIC unless given, each redrawn in `space` when given.
+    private static func heic(_ images: [CGImage], type: String = UTType.heic.identifier, space: CGColorSpace? = nil) -> Data {
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, type as CFString, images.count, nil)!
+        for image in images {
+            CGImageDestinationAddImage(destination, space.map { image.copy(colorSpace: $0)! } ?? image, nil)
+        }
+        precondition(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    private static func drawGainMapHEIC() -> Data {
+        let source = CGImageSourceCreateWithData(isoGainMapJPEG as CFData, nil)!
+        let gainMap = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeISOGainMap)!
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, UTType.heic.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, CGImageSourceCreateImageAtIndex(source, 0, nil)!, nil)
+        CGImageDestinationAddAuxiliaryDataInfo(destination, kCGImageAuxiliaryDataTypeISOGainMap, gainMap)
         precondition(CGImageDestinationFinalize(destination))
         return data as Data
     }
