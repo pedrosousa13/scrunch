@@ -7,6 +7,9 @@ import ScrunchEngine
 /// HEIC input (#161), read with ImageIO. It runs in the decoder helper only, as every decode of
 /// untrusted bytes does (ADR-0001, #156): the app never parses a HEIC file.
 enum HEIC {
+    /// Whether `data` takes the HEIC path, by its signature: the one place each request decides.
+    static func isInput(_ data: Data) -> Bool { ImageType(signatureOf: data) == .heic }
+
     /// Why a HEIC file cannot be read, as the helper says it.
     struct Failure: Error {
         let message: String
@@ -46,16 +49,16 @@ enum HEIC {
     /// Whether the file's top-level boxes (ISO/IEC 14496-12) end exactly at the end of `data`,
     /// none cut short. Reads only the box headers.
     static func topLevelBoxesFit(_ data: Data) -> Bool {
-        let bytes = data.indices
+        let indices = data.indices
         func number(_ start: Int, _ count: Int) -> UInt64 {
-            data[(data.startIndex + start)..<(data.startIndex + start + count)].reduce(0) { $0 << 8 | UInt64($1) }
+            data[(data.startIndex + start)..<(data.startIndex + start + count)].bigEndianValue
         }
         var offset = 0
-        while offset < bytes.count {
-            guard bytes.count - offset >= 8 else { return false }
+        while offset < indices.count {
+            guard indices.count - offset >= 8 else { return false }
             var size = number(offset, 4)
             if size == 1 {
-                guard bytes.count - offset >= 16 else { return false }
+                guard indices.count - offset >= 16 else { return false }
                 size = number(offset + 8, 8)
                 guard size >= 16 else { return false }
             } else if size == 0 {
@@ -64,7 +67,7 @@ enum HEIC {
             } else if size < 8 {
                 return false
             }
-            guard size <= UInt64(bytes.count - offset) else { return false }
+            guard size <= UInt64(indices.count - offset) else { return false }
             offset += Int(size)
         }
         return offset > 0
@@ -82,10 +85,29 @@ enum HEIC {
 
     /// The first image of `opened`, stored as it is: the orientation does not turn it.
     static func pixels(of opened: Opened) throws(Failure) -> Pixels {
-        guard let image = CGImageSourceCreateImageAtIndex(opened.source, 0, nil) else {
-            throw Failure(message: "not a valid HEIC: the image does not decode")
-        }
-        return try pixels(of: image)
+        try pixels(of: firstImage(of: opened))
+    }
+
+    static func firstImage(of opened: Opened) throws(Failure) -> CGImage {
+        guard let image = CGImageSourceCreateImageAtIndex(opened.source, 0, nil) else { throw doesNotDecode }
+        return image
+    }
+
+    static let doesNotDecode = Failure(message: "not a valid HEIC: the image does not decode")
+
+    /// The first image of a HEIC that Scrunch may change, or why the file stays as it is: an
+    /// animated or HDR HEIC is never shrunk or converted.
+    enum Still {
+        case image(CGImage, source: CGImageSource)
+        case unchanged(ScrunchDecoderProtocol.UnchangedReason)
+    }
+
+    static func still(_ data: Data) throws(Failure) -> Still {
+        let opened = try open(data)
+        if opened.animated { return .unchanged(.animated) }
+        let image = try firstImage(of: opened)
+        if isHDR(opened.source, image) { return .unchanged(.hdr) }
+        return .image(image, source: opened.source)
     }
 
     static func pixels(of image: CGImage) throws(Failure) -> Pixels {
@@ -110,16 +132,15 @@ enum HEIC {
             }
             return true
         }
-        guard drawn else { throw Failure(message: "not a valid HEIC: the image does not decode") }
+        guard drawn else { throw doesNotDecode }
         return Pixels(rgba: rgba, width: width, height: height, profile: space.copyICCData() as Data?)
     }
 
-    /// What `optimize` found: a smaller HEIC, or why the file stays as it is.
-    struct Outcome {
-        let image: Data?
-        let reason: ScrunchDecoderProtocol.UnchangedReason?
-        /// The image has an alpha channel, so it may have a pixel that is not fully opaque.
-        let transparent: Bool
+    /// What `optimize` found: a smaller HEIC, and whether the image has an alpha channel (so it
+    /// may have a pixel that is not fully opaque); or why the file stays as it is.
+    enum Outcome {
+        case shrunk(Data, transparent: Bool)
+        case unchanged(ScrunchDecoderProtocol.UnchangedReason)
     }
 
     /// Shrinks a HEIC and keeps it HEIC. An animated or HDR one stays as it is. Every result
@@ -133,20 +154,19 @@ enum HEIC {
         _ data: Data, quality: Quality?, policy: ScrunchEngine.MetadataPolicy, budgetMilliseconds: UInt64?,
         cancellation: Cancellation
     ) throws -> Outcome {
-        let opened = try open(data)
-        if opened.animated { return Outcome(image: nil, reason: .animated, transparent: false) }
-        guard let image = CGImageSourceCreateImageAtIndex(opened.source, 0, nil) else {
-            throw Failure(message: "not a valid HEIC: the image does not decode")
+        let (image, source): (CGImage, CGImageSource)
+        switch try still(data) {
+        case let .image(still, stillSource): (image, source) = (still, stillSource)
+        case let .unchanged(reason): return .unchanged(reason)
         }
-        if isHDR(opened.source, image) { return Outcome(image: nil, reason: .hdr, transparent: false) }
         let transparent = ![.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
-        let metadata = metadata(of: opened.source, policy: policy)
-        var best = rewritten(opened.source, metadata: metadata, removeLocation: policy.removeLocation)
+        let metadata = metadata(of: source, policy: policy)
+        var best = rewritten(source, metadata: metadata, removeLocation: policy.removeLocation)
             .flatMap { $0.count < data.count ? $0 : nil }
         var reason = ScrunchDecoderProtocol.UnchangedReason.alreadyOptimal
         if let quality, quality != .lossless {
             let pixels = try pixels(of: image)
-            let codec = Codec(image: image, metadata: metadata, auxiliary: auxiliary(of: opened.source))
+            let codec = Codec(image: image, metadata: metadata, auxiliary: auxiliary(of: source))
             let found = try searchForeign(
                 image: ForeignImage(
                     width: UInt32(pixels.width), height: UInt32(pixels.height), rgba: pixels.rgba, iccProfile: pixels.profile
@@ -160,7 +180,7 @@ enum HEIC {
                 reason = ScrunchDecoderProtocol.UnchangedReason(found.unchangedReason)
             }
         }
-        return Outcome(image: best, reason: best == nil ? reason : nil, transparent: transparent)
+        return best.map { .shrunk($0, transparent: transparent) } ?? .unchanged(reason)
     }
 
     /// An **HDR image**: a gain map (Apple's or ISO 21496-1), or a PQ or HLG color space.
@@ -197,7 +217,7 @@ enum HEIC {
     /// The HEIC with its metadata replaced by `metadata`, its image data copied as it is.
     static func rewritten(_ source: CGImageSource, metadata: CGImageMetadata, removeLocation: Bool) -> Data? {
         let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(output, heic, 1, nil) else { return nil }
+        guard let destination = CGImageDestinationCreateWithData(output, heicTypeIdentifier, 1, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageDestinationMetadata: metadata, kCGImageDestinationMergeMetadata: false,
             kCGImageMetadataShouldExcludeGPS: removeLocation,
@@ -212,7 +232,7 @@ enum HEIC {
         _ image: CGImage, quality: Double, metadata: CGImageMetadata, auxiliary: [(CFString, CFDictionary)]
     ) -> Data? {
         let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(output, heic, 1, nil) else { return nil }
+        guard let destination = CGImageDestinationCreateWithData(output, heicTypeIdentifier, 1, nil) else { return nil }
         // The orientation tag in `metadata` alone does not reach a new image: it goes in the
         // properties too.
         let orientation = CGImageMetadataCopyTagMatchingImageProperty(
@@ -238,7 +258,7 @@ enum HEIC {
         return types.compactMap { type in CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, type).map { (type, $0) } }
     }
 
-    static var heic: CFString { ImageType.heic.rawValue as CFString }
+    static var heicTypeIdentifier: CFString { ImageType.heic.rawValue as CFString }
 
     /// ImageIO's HEVC encoder, for the engine's quality search.
     private final class Codec: ForeignCodec, @unchecked Sendable {
@@ -275,18 +295,17 @@ enum HEIC {
     /// orientation. An animated or HDR HEIC is not converted: another format would keep one frame,
     /// or flatten it to SDR.
     static func png(of data: Data) throws -> Conversion {
-        let opened = try open(data)
-        if opened.animated { return .unchanged(.animated) }
-        guard let image = CGImageSourceCreateImageAtIndex(opened.source, 0, nil) else {
-            throw Failure(message: "not a valid HEIC: the image does not decode")
+        let (image, source): (CGImage, CGImageSource)
+        switch try still(data) {
+        case let .image(still, stillSource): (image, source) = (still, stillSource)
+        case let .unchanged(reason): return .unchanged(reason)
         }
-        if isHDR(opened.source, image) { return .unchanged(.hdr) }
         let output = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(output, ImageType.png.rawValue as CFString, 1, nil) else {
             throw Failure(message: "cannot convert: no PNG encoder")
         }
         CGImageDestinationAddImageAndMetadata(
-            destination, image, CGImageSourceCopyMetadataAtIndex(opened.source, 0, nil), nil
+            destination, image, CGImageSourceCopyMetadataAtIndex(source, 0, nil), nil
         )
         guard CGImageDestinationFinalize(destination) else { throw Failure(message: "cannot convert: the PNG encoder failed") }
         return .png(output as Data)

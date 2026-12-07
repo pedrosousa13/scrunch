@@ -168,7 +168,7 @@ extension ImageType {
     /// compatible ones. An AVIF file is HEIF too, with AV1 brands: it is not HEIC.
     private static func isHEIC(_ bytes: [UInt8]) -> Bool {
         guard bytes.count >= 12, String(decoding: bytes[4..<8], as: UTF8.self) == "ftyp" else { return false }
-        let size = bytes[0..<4].reduce(0) { $0 << 8 | Int($1) }
+        let size = Int(bytes[0..<4].bigEndianValue)
         func brand(at offset: Int) -> String { String(decoding: bytes[offset..<offset + 4], as: UTF8.self) }
         let major = brand(at: 8)
         if heicBrands.contains(major) { return true }
@@ -177,6 +177,12 @@ extension ImageType {
         let end = min(size, bytes.count)
         return stride(from: 16, to: end - 3, by: 4).contains { heicBrands.contains(brand(at: $0)) }
     }
+}
+
+extension Sequence<UInt8> {
+    /// The bytes read as one unsigned big-endian number, as ISO base media file boxes store their
+    /// sizes. Only the last 8 bytes count when there are more.
+    public var bigEndianValue: UInt64 { reduce(0) { $0 << 8 | UInt64($1) } }
 }
 
 /// Why the helper left an image as it was.
