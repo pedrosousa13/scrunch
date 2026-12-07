@@ -235,6 +235,64 @@ pub(crate) fn jpeg_metadata_segments(input: &[u8]) -> Vec<(u8, Vec<u8>)> {
         .collect()
 }
 
+/// The XMP packet of a PNG (an iTXt chunk with the keyword "XML:com.adobe.xmp", inflated when
+/// compressed) or of a JPEG (the APP1 XMP segment; the parts of a long packet, ExtendedXMP, are
+/// left out), for another format to carry. Only called on input that was stripped by the
+/// policy, so it is there only when the policy keeps it.
+pub(crate) fn xmp(format: ImageFormat, input: &[u8]) -> Option<Vec<u8>> {
+    if format != ImageFormat::Png {
+        let jpeg = walk_jpeg(input)?;
+        return jpeg.segments().find_map(|(marker, data)| {
+            matches!(Segment::of(marker, data), Segment::Xmp)
+                .then(|| data[XMP_TAG.len()..].to_vec())
+        });
+    }
+    const KEYWORD: &[u8] = b"XML:com.adobe.xmp\0";
+    png_chunks(input)?.into_iter().find_map(|chunk| {
+        let rest = (chunk.name == b"iTXt")
+            .then(|| chunk.data.strip_prefix(KEYWORD))
+            .flatten()?;
+        // The compression flag and method, then the language and the translated keyword, each
+        // ending in NUL, then the text.
+        let (&compressed, mut text) = rest.split_first()?;
+        text = text.get(1..)?;
+        for _ in 0..2 {
+            text = text.get(find(text, b"\0")? + 1..)?;
+        }
+        match compressed {
+            0 => Some(text.to_vec()),
+            _ => miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(text, PNG_TEXT_MAX).ok(),
+        }
+    })
+}
+
+/// The XMP packet with each `tiff:Orientation` value, an attribute's or an element's, set to 1,
+/// for pixels turned upright by it, as [`upright_exif`] does for the EXIF.
+pub(crate) fn upright_xmp(xmp: &[u8]) -> Vec<u8> {
+    const NAME: &[u8] = b"tiff:Orientation";
+    let mut xmp = xmp.to_vec();
+    let mut at = 0;
+    while let Some(found) = find(&xmp[at..], NAME) {
+        let end = at + found + NAME.len();
+        let value = match xmp.get(end) {
+            Some(b'=') => xmp
+                .get(end + 1)
+                .filter(|q| b"\"'".contains(q))
+                .map(|_| end + 2),
+            Some(b'>') => Some(end + 1),
+            _ => None,
+        };
+        if let Some(value) = value
+            && xmp.get(value).is_some_and(|b| (b'2'..=b'8').contains(b))
+            && xmp.get(value + 1).is_some_and(|b| b"\"'<".contains(b))
+        {
+            xmp[value] = b'1';
+        }
+        at = end;
+    }
+    xmp
+}
+
 /// A JPEG is HDR when it carries a gain map: XMP in the hdrgm namespace or Apple's gain map
 /// namespace, or an ISO 21496-1 segment, in the primary image or any image after it. A
 /// Multi-Picture Format index alone is not: cameras write one for their previews.
