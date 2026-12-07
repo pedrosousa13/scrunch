@@ -47,30 +47,34 @@ enum HEIC {
     }
 
     /// Whether the file's top-level boxes (ISO/IEC 14496-12) end exactly at the end of `data`,
-    /// none cut short. Reads only the box headers.
+    /// none cut short, and one of them is the media data box ("mdat"), which holds the image
+    /// data: a file cut right before it has whole boxes, and ImageIO reads it without an error,
+    /// all gray. Reads only the box headers.
     static func topLevelBoxesFit(_ data: Data) -> Bool {
         let indices = data.indices
         func number(_ start: Int, _ count: Int) -> UInt64 {
             data[(data.startIndex + start)..<(data.startIndex + start + count)].bigEndianValue
         }
         var offset = 0
+        var mediaData = false
         while offset < indices.count {
             guard indices.count - offset >= 8 else { return false }
             var size = number(offset, 4)
+            mediaData = mediaData || number(offset + 4, 4) == 0x6D64_6174  // "mdat"
             if size == 1 {
                 guard indices.count - offset >= 16 else { return false }
                 size = number(offset + 8, 8)
                 guard size >= 16 else { return false }
             } else if size == 0 {
                 // The last box, to the end of the file.
-                return true
+                return mediaData
             } else if size < 8 {
                 return false
             }
             guard size <= UInt64(indices.count - offset) else { return false }
             offset += Int(size)
         }
-        return offset > 0
+        return mediaData
     }
 
     /// Decoded pixels: 8-bit RGBA, unpremultiplied, rows top to bottom with no padding, in the
