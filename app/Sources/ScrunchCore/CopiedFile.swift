@@ -14,14 +14,14 @@ enum CopiedFile {
         if case let .skip(reason) = check(url, skipShrunkFiles: skipShrunkFiles) { return .skipped(reason) }
         guard let data = contents(of: url) else { return .skipped(.fileNotAvailable) }
         // The format the bytes are in, which the engine keeps; the name's extension can be wrong.
-        if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return .image(data, .png) }
-        if data.starts(with: [0xFF, 0xD8, 0xFF]) { return .image(data, .jpeg) }
-        return .skipped(.unsupportedImage)
+        guard let type = ImageType(signatureOf: data) else { return .skipped(.unsupportedImage) }
+        return .image(data, type)
     }
 
-    /// Whether the file at `url` may be a PNG or a JPEG to read, from what the file system says
-    /// about it, without reading it: `.optimize`, or `.skip` with the reason (#73). A file with
-    /// Scrunch's mark that still matches (`ShrunkMark`) is skipped while `skipShrunkFiles` is on.
+    /// Whether the file at `url` may be a PNG, a JPEG or a HEIC (#161) to read, from what the file
+    /// system says about it, without reading it: `.optimize`, or `.skip` with the reason (#73). A
+    /// file with Scrunch's mark that still matches (`ShrunkMark`) is skipped while
+    /// `skipShrunkFiles` is on.
     static func check(_ url: URL, skipShrunkFiles: Bool = true) -> ClipboardDecision {
         guard url.isFileURL else { return .skip(.fileNotAvailable) }
         let keys: Set<URLResourceKey> = [.contentTypeKey, .isSymbolicLinkKey, .ubiquitousItemDownloadingStatusKey]

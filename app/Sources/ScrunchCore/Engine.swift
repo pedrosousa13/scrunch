@@ -59,6 +59,9 @@ public enum EngineFailure: Error, Equatable, Sendable {
     case helperFailed(String)
     /// The calling task was cancelled; the request was abandoned.
     case cancelled
+    /// A conversion the helper did not make, so the image stays as it is: an HDR or animated
+    /// HEIC (#161), which another format would flatten or cut to one frame.
+    case unchanged(UnchangedReason)
 
     public var reason: String {
         switch self {
@@ -66,6 +69,7 @@ public enum EngineFailure: Error, Equatable, Sendable {
         case .timedOut: return "the decoder took too long"
         case let .helperFailed(message): return "the decoder stopped: \(message)"
         case .cancelled: return "cancelled"
+        case let .unchanged(reason): return "left as it is: \(reason.rawValue)"
         }
     }
 }

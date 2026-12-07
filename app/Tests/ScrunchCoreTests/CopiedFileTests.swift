@@ -514,6 +514,68 @@ import Testing
         }
     }
 
+    /// A copied HEIC file (#161) is shrunk by the decoder helper, as the app's engine does it,
+    /// into a HEIC copy. Its format comes from its bytes, whatever its name says: a `.heif` name
+    /// (`public.heif`) is read as a `.heic` one is.
+    @Test(arguments: ["photo.heic", "photo.heif", "mislabeled.jpg", "mislabeled.png"])
+    func aCopiedHEICFileIsShrunkIntoAHEICCopy(_ name: String) async throws {
+        try await withTemporaryFolder { folder in
+            let file = try write(Fixture.photoHEIC, named: name, in: folder)
+            let pasteboard = FakePasteboard(files: [file])
+            let helper = InProcessHelper()
+            let optimizer = ClipboardOptimizer(
+                pasteboard: pasteboard, engine: helper.engine(), clock: TestClock(), metadata: MetadataPolicy(),
+                copies: ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            )
+
+            let outcome = await automatic(optimizer)
+
+            let copy = try #require(await pasteboard.writtenFile)
+            let written = try Data(contentsOf: copy)
+            #expect(outcome == .replaced(before: Fixture.photoHEIC.count, after: written.count))
+            #expect(written.count < Fixture.photoHEIC.count)
+            #expect(await pasteboard.imageType == .heic)
+            #expect(copy.lastPathComponent == name)
+            #expect(try Data(contentsOf: file) == Fixture.photoHEIC)
+        }
+    }
+
+    /// A file type box's brands decide whether a HEIF file is a HEIC, whatever its name or type
+    /// (`public.heic` or `public.heif`): an HEVC brand as the major brand, or the general HEIF
+    /// brand with an HEVC brand among the compatible ones. HEIF with AV1 (AVIF) or JPEG images
+    /// is not HEIC.
+    @Test(arguments: [
+        ("heic", ["mif1", "heic"], ImageType?.some(.heic)),
+        ("heix", ["mif1", "heix"], .heic),
+        ("mif1", ["mif1", "heic"], .heic),
+        ("mif1", ["miaf", "MiHE", "heix"], .heic),
+        ("msf1", ["msf1", "hevc"], .heic),
+        ("hevc", ["msf1", "hevc"], .heic),
+        ("mif1", ["mif1"], nil),
+        ("mif1", ["mif1", "avif"], nil),
+        ("avif", ["mif1", "avif"], nil),
+        ("mif1", ["mif1", "jpeg"], nil),
+    ])
+    func aHEIFFileIsHEICByItsBrands(_ major: String, _ compatible: [String], _ expected: ImageType?) {
+        let size = 16 + 4 * compatible.count
+        var box = Data([0, 0, 0, UInt8(size)]) + Data("ftyp\(major)".utf8) + Data([0, 0, 0, 0])
+        for brand in compatible { box += Data(brand.utf8) }
+
+        #expect(ImageType(signatureOf: box + Data(count: 100)) == expected)
+    }
+
+    /// A JPEG with a HEIC name is judged by its bytes too.
+    @Test func aJPEGWithAHEICNameKeepsItsFormat() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try write(Fixture.photoJPEG, named: "wrong.heic", in: folder)
+            let pasteboard = FakePasteboard(files: [file])
+
+            _ = await automatic(optimizer(pasteboard, copies: ShrunkCopyStore(directory: folder.appending(path: "Copies"))))
+
+            #expect(await pasteboard.imageType == .jpeg)
+        }
+    }
+
     @Test func aJPEGWithAPNGNameKeepsItsFormat() async throws {
         try await withTemporaryFolder { folder in
             let file = try write(Fixture.photoJPEG, named: "wrong.png", in: folder)

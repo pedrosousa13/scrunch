@@ -80,6 +80,43 @@ private let optimized = Data(repeating: 3, count: 200)
         }
     }
 
+    /// A HEIC entry (#161) is stored under its type identifier and survives a reload.
+    @Test func aHEICEntrySurvivesAReloadUnderItsTypeIdentifier() async throws {
+        try await withHistoryDirectory { directory in
+            let recorded = try #require(await store(directory).record(
+                original: original, originalType: .heic, optimized: optimized, optimizedType: .heic, preset: .balanced
+            ))
+
+            #expect(await store(directory).pruneAndList() == [recorded])
+            let index = try String(decoding: Data(contentsOf: directory.appending(path: "index.json")), as: UTF8.self)
+            #expect(index.contains(#""originalType":"public.heic""#))
+        }
+    }
+
+    /// An entry of a type this version does not know, as a later version may write (#161), does
+    /// not take the other entries with it: they are still listed.
+    @Test func anEntryOfAnUnknownTypeLeavesTheOtherEntriesListed() async throws {
+        try await withHistoryDirectory { directory in
+            let (known, unknown) = (UUID(), UUID())
+            let index = """
+            [{"id":"\(unknown.uuidString)","date":800000000,"preset":"balanced","originalType":"public.jpeg-xl",\
+            "originalSize":1000,"optimizedType":"public.jpeg-xl","optimizedSize":200},\
+            {"id":"\(known.uuidString)","date":800000000,"preset":"balanced","originalType":"public.png",\
+            "originalSize":1000,"optimizedType":"public.png","optimizedSize":200}]
+            """
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data(index.utf8).write(to: directory.appending(path: "index.json"))
+            for id in [known, unknown] {
+                try original.write(to: directory.appending(path: "\(id.uuidString).original"))
+                try optimized.write(to: directory.appending(path: "\(id.uuidString).optimized"))
+            }
+
+            let entries = await store(directory).pruneAndList()
+
+            #expect(entries.map(\.id) == [known])
+        }
+    }
+
     @Test func anHDREntryKeepsItsHDROutcomeAcrossAReload() async throws {
         try await withHistoryDirectory { directory in
             let recorded = try #require(await store(directory).record(

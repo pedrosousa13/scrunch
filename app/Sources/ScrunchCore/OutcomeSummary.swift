@@ -17,6 +17,7 @@ extension ClipboardOutcome {
         case .unchanged(_, .hdr), .unchanged(_, .hdrFlattened): return "HDR image; clipboard left as is"
         // Never: a shrunk HDR image is `replaced`.
         case .unchanged(_, .hdrShrunk): return "HDR image; clipboard left as is"
+        case .unchanged(_, .animated): return "Animated image; left as is"
         case .hdrMetadataRemoved: return "HDR image; metadata removed"
         case .hdrFlattened: return "HDR image; metadata removed, HDR lost"
         case .noImage: return "No PNG or JPEG on the clipboard"

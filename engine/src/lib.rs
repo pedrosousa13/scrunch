@@ -15,6 +15,7 @@ mod budget;
 mod color;
 mod content;
 mod convert;
+mod foreign;
 mod hdr;
 mod jpeg;
 mod jpeg_encode;
@@ -34,6 +35,9 @@ use std::sync::Arc;
 pub use budget::Cancellation;
 use budget::Deadline;
 pub use convert::convert;
+#[doc(hidden)]
+pub use foreign::search_foreign_from_bytes;
+pub use foreign::{ForeignCodec, ForeignImage, ForeignSearch, search_foreign};
 use jpeg_encode::JpegEncoder;
 #[doc(hidden)]
 pub use png_search::{compressions_running, palette_trial};
@@ -271,6 +275,9 @@ pub enum EngineError {
     /// [`convert()`] cannot make this image in the asked format.
     #[error("cannot convert the image: {reason}")]
     CannotConvert { reason: String },
+    /// Pixels handed to [`search_foreign`] do not match their size.
+    #[error("the image is not valid: {reason}")]
+    InvalidImage { reason: String },
 }
 
 /// Decoded pixels: 8-bit RGBA, unpremultiplied, rows top to bottom with no padding.

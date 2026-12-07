@@ -91,9 +91,16 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 // Never more than the watchdog allows for.
                 let most = Int(budgetLimit / .milliseconds(1))
                 let budget = unlimited ? nil : UInt64(max(min(budgetMilliseconds, most) - waitedMilliseconds, 0))
+                let metadata = Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
+                if HEIC.isInput(image) {
+                    let outcome = try HEIC.optimize(
+                        image, quality: preset.engineQuality, policy: metadata, budgetMilliseconds: budget,
+                        cancellation: cancellation
+                    )
+                    return Self.reply(outcome, reply.send)
+                }
                 let options = OptimizeOptions(
-                    quality: preset.engineQuality, timeBudgetMs: budget,
-                    metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata), shrinkHdr: shrinkHDR,
+                    quality: preset.engineQuality, timeBudgetMs: budget, metadata: metadata, shrinkHdr: shrinkHDR,
                     pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer,
                     pureRustWebp: false, pureRustJpeg: pureRustJPEG
                 )
@@ -119,6 +126,13 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         watched {
             do {
                 let metadata = Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
+                // A HEIC's fast step only removes the metadata the policy removes (#161).
+                if HEIC.isInput(image) {
+                    let outcome = try HEIC.optimize(
+                        image, quality: nil, policy: metadata, budgetMilliseconds: nil, cancellation: Cancellation()
+                    )
+                    return Self.reply(outcome, reply)
+                }
                 Self.reply(try ScrunchEngine.optimizeFast(input: image, metadata: metadata, pureRustPng: pureRustPNG), reply)
             } catch {
                 reply(nil, false, nil, Self.message(error))
@@ -142,16 +156,24 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         }
     }
 
+    /// Replies with a HEIC's outcome: the smaller HEIC, or why it stays as it is.
+    private static func reply(_ outcome: HEIC.Outcome, _ reply: @Sendable (Data?, Bool, String?, String?) -> Void) {
+        switch outcome {
+        case let .shrunk(image, transparent): reply(image, transparent, nil, nil)
+        case let .unchanged(reason): reply(nil, false, reason.rawValue, nil)
+        }
+    }
+
     public func convert(
         _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        reply: @escaping @Sendable (Data?, String?, String?) -> Void
     ) {
         // With no budget the conversion runs to its end (#159), under the search's hang guard.
         let unlimited = budgetMilliseconds == DecoderHelper.noBudget
         watched(for: unlimited ? searchWatchdog : watchdog) {
             guard let preset = QualityPreset(rawValue: quality) else {
-                reply(nil, "unknown quality preset \(quality)")
+                reply(nil, nil, "unknown quality preset \(quality)")
                 return
             }
             let target: ImageFormat
@@ -160,11 +182,21 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             case .jpeg: target = .jpeg
             case .webp: target = .webP
             case .avif: target = .avif
-            case nil:
-                reply(nil, "unknown image format \(format)")
+            // HEIC is not an output format (#161): Settings > Formats offers none.
+            case .heic, nil:
+                reply(nil, nil, "unknown image format \(format)")
                 return
             }
             do {
+                // The engine converts a HEIC from a lossless PNG of it that ImageIO writes here,
+                // with its color profile and metadata (#161).
+                var image = image
+                if HEIC.isInput(image) {
+                    switch try HEIC.png(of: image) {
+                    case let .png(png): image = png
+                    case let .unchanged(reason): return reply(nil, reason.rawValue, nil)
+                    }
+                }
                 let most = Int(budgetLimit / .milliseconds(1))
                 let budget = unlimited ? nil : UInt64(max(min(budgetMilliseconds, most), 0))
                 let options = OptimizeOptions(
@@ -173,9 +205,9 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                     pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer,
                     pureRustWebp: pureRustWebP, pureRustJpeg: pureRustJPEG
                 )
-                reply(try conversion(image, target, options), nil)
+                reply(try conversion(image, target, options), nil, nil)
             } catch {
-                reply(nil, Self.message(error))
+                reply(nil, nil, Self.message(error))
             }
         }
     }
@@ -186,6 +218,15 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     public func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
         watched {
+            if HEIC.isInput(image) {
+                do throws(HEIC.Failure) {
+                    let pixels = try HEIC.pixels(of: HEIC.open(image))
+                    reply(pixels.rgba, pixels.width, pixels.height, nil)
+                } catch {
+                    reply(nil, 0, 0, error.message)
+                }
+                return
+            }
             do {
                 let decoded = try ScrunchEngine.decode(input: image)
                 reply(decoded.rgba, Int(decoded.width), Int(decoded.height), nil)
@@ -245,6 +286,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         case EngineError.UnsupportedFormat: return "not an image format Scrunch decodes"
         case let EngineError.ImageTooLarge(width, height): return "image is \(width)×\(height), too large"
         case let EngineError.CannotConvert(reason): return "cannot convert: \(reason)"
+        case let failure as HEIC.Failure: return failure.message
         default: return "engine error: \(error.localizedDescription)"
         }
     }

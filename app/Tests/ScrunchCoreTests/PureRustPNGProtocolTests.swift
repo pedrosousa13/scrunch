@@ -80,10 +80,10 @@ final class RecordsEncoderFlags: NSObject, DecoderXPC, @unchecked Sendable {
     func convert(
         _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, String?) -> Void
+        reply: @escaping @Sendable (Data?, String?, String?) -> Void
     ) {
         record(pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG)
-        reply(Data([0x89, 0x50, 0x4E, 0x47]), nil)
+        reply(Data([0x89, 0x50, 0x4E, 0x47]), nil, nil)
     }
     func exitIfIdle() {}
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) { reply(nil, 0, 0, "unused") }
