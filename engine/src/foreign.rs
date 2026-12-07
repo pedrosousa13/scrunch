@@ -37,8 +37,6 @@ pub struct ForeignSearch {
     /// The smallest output that meets the quality and is smaller than the size limit; None when
     /// there is none.
     pub bytes: Option<Vec<u8>>,
-    /// Its SSIMULACRA2 score against the input.
-    pub score: f64,
     /// Why there is no output: set when `bytes` is None.
     pub unchanged_reason: Option<UnchangedReason>,
 }
@@ -116,7 +114,6 @@ pub fn search_foreign(
     Ok(match best {
         Some(best) => ForeignSearch {
             bytes: Some(best.bytes),
-            score: best.score,
             unchanged_reason: None,
         },
         None if search.encode_failed => unchanged(UnchangedReason::EncodeFailed),
@@ -130,7 +127,6 @@ pub fn search_foreign(
 fn unchanged(reason: UnchangedReason) -> ForeignSearch {
     ForeignSearch {
         bytes: None,
-        score: 100.0,
         unchanged_reason: Some(reason),
     }
 }
