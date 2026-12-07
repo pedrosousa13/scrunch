@@ -3,7 +3,8 @@ import ScrunchCore
 import Testing
 
 /// Runs inside Scrunch.app: its Info.plist declares the "Shrink with Scrunch" Service (#107),
-/// for PNG, JPEG and HEIC (#161) files, with ⌘⇧J as its default shortcut, on a port of its own build.
+/// for PNG, JPEG and HEIC (#161) files, with ⌘⇧J as its default shortcut, on a port of its own
+/// build.
 @Suite struct ShrinkServiceTests {
     @Test func theAppDeclaresTheShrinkWithScrunchService() throws {
         #expect(Bundle.main.bundleURL.lastPathComponent == "Scrunch.app")

@@ -107,12 +107,20 @@ This note changes the decision above. The text above stays as it was written.
 - **HEIC input (#161).** HEIC files are decoded and encoded with ImageIO, in the decoder helper
   only (`app/Sources/ScrunchDecoderService/HEIC.swift`): the first untrusted input that is not
   decoded in pure Rust. This narrows "Decoding untrusted input" for HEIC, by the maintainer's
-  decision of 2026-12-04; the app process still never parses the bytes, and
+  decision of 2026-12-04. The app process never decodes the image: to tell a HEIC from a PNG or a
+  JPEG, it reads only the signature in the first 64 bytes of the file, the file type box ("ftyp")
+  and its brands (`ImageType(signatureOf:)`), as it reads the PNG and JPEG signatures.
   `scripts/check-decode-sources.sh` and `scripts/check-engine-isolation.sh` still pass. Before
-  ImageIO reads a HEIC, the helper checks that its top-level boxes are not cut short and that its
-  size is within the engine's limits. The engine's quality search and SSIMULACRA2 metric pick the
-  HEVC quality: the helper hands the engine the decoded pixels and an encoder (`search_foreign`,
-  a UniFFI foreign trait), so HEIC meets the same targets as JPEG. ImageIO's HEVC encoder has no
-  lossless mode, so at Lossless and in the first tier a HEIC only has its metadata replaced, its
-  image data copied as it is. An HDR or animated HEIC is left as it is. Another output format
-  starts from a lossless PNG of the HEIC that ImageIO writes in the helper.
+  ImageIO reads a HEIC, the helper checks that its top-level boxes are not cut short, that one of
+  them is the media data box, and that its size is within the engine's limits. A seeded fuzz pass
+  (`HEICInputFuzzTests`) drives these checks and ImageIO's open and decode. The engine's quality
+  search and SSIMULACRA2 metric pick the HEVC quality: the helper hands the engine the decoded
+  pixels and an encoder (`search_foreign`, a UniFFI foreign trait), so HEIC meets the same targets
+  as JPEG. ImageIO's HEVC encoder has no lossless mode, so at Lossless and in the first tier a
+  HEIC only has its metadata replaced, its image data copied as it is. An HDR or animated HEIC is
+  left as it is. Another output format starts from a lossless PNG of the HEIC that ImageIO writes
+  in the helper.
+- **HEIC budget (#161, ADR-0002).** On a 12 MP HEIC, the first tier (the Lossless metadata
+  rewrite) gives its result within 150 ms; it measured 2 to 4 ms on an M3 Pro. The final tier is
+  the preset's full search, with no time limit (#172). `HEICTimingTests` checks the 150 ms in the
+  Timing step.

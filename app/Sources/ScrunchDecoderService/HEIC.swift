@@ -5,7 +5,8 @@ import ScrunchDecoderProtocol
 import ScrunchEngine
 
 /// HEIC input (#161), read with ImageIO. It runs in the decoder helper only, as every decode of
-/// untrusted bytes does (ADR-0001, #156): the app never parses a HEIC file.
+/// untrusted bytes does (ADR-0001, #156): the app reads only the file type box in the first 64
+/// bytes (`ImageType(signatureOf:)`), never the image.
 enum HEIC {
     /// Whether `data` takes the HEIC path, by its signature: the one place each request decides.
     static func isInput(_ data: Data) -> Bool { ImageType(signatureOf: data) == .heic }

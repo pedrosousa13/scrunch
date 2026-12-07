@@ -78,6 +78,29 @@ import UniformTypeIdentifiers
         #expect(!Fixture.hasLocation(shrunk))
     }
 
+    /// The helper's `optimizeFast` reply, as the first tier sends it: the image, the reason it
+    /// stays, and the error.
+    func optimizeFast(_ image: Data) async -> (data: Data?, reason: String?, error: String?) {
+        await withCheckedContinuation { done in
+            service.optimizeFast(image, removeLocation: true, keepOtherMetadata: false, pureRustPNG: false) {
+                done.resume(returning: ($0, $2, $3))
+            }
+        }
+    }
+
+    /// The first tier's fast lossless step for a HEIC (ADR-0002): its metadata rewritten, the
+    /// location gone, every pixel kept.
+    @Test func theFirstTierRemovesTheLocationAndKeepsEveryPixel() async throws {
+        let (data, reason, error) = await optimizeFast(Fixture.photoHEIC)
+
+        let shrunk = try #require(data)
+        #expect(reason == nil && error == nil)
+        #expect(Self.type(shrunk) == "public.heic")
+        #expect(!Fixture.hasLocation(shrunk))
+        let (before, after) = (await decode(Fixture.photoHEIC), await decode(shrunk))
+        #expect(Self.largestDifference(before.rgba, after.rgba) == 0)
+    }
+
     /// At Balanced and Smallest the engine's quality search picks the HEVC quality: smaller than
     /// the Lossless result, and still HEIC that looks the same.
     @Test(arguments: [QualityPreset.balanced, .smallest])
@@ -269,5 +292,41 @@ import UniformTypeIdentifiers
         // In the image's own color space, Display P3, as the engine decodes PNG and JPEG.
         #expect(Self.near(Self.pixel(decoded.rgba, width: 256, 8, 8), [191, 64, 64, 255]))
         #expect(Self.near(Self.pixel(decoded.rgba, width: 256, 247, 8), [64, 64, 191, 255]))
+    }
+}
+
+/// The HEIC budget that depends on the machine's speed (ADR-0001's 2026-12-07 amendment,
+/// ADR-0002): the first tier's fast lossless step on a 12 MP HEIC within 150 ms. A suite whose
+/// name ends in `TimingTests` runs only in scripts/test.sh's Timing step.
+@Suite struct HEICTimingTests {
+    /// The 12 MP photo fixture (4032x3024, Display P3) saved as HEIC by ImageIO, with a GPS
+    /// location for the first tier to remove.
+    static let photo12MP: Data = {
+        let jpeg = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../../engine/tests/fixtures/photo-12mp.jpg").standardized
+        return Fixture.withLocation(try! Data(contentsOf: jpeg), as: .heic)
+    }()
+
+    @Test func theFirstTierOfA12MPHEICTakesUnder150ms() async throws {
+        let service = DecoderService()
+        let tests = HEICDecoderTests()
+        #expect(HEICDecoderTests.type(Self.photo12MP) == "public.heic")
+        #expect(HEICDecoderTests.properties(Self.photo12MP)[kCGImagePropertyPixelWidth] as? Int == 4032)
+        #expect(Fixture.hasLocation(Self.photo12MP))
+        // Once to warm ImageIO up, as a helper that already answered a request is.
+        _ = await tests.optimizeFast(Self.photo12MP)
+
+        let start = ContinuousClock.now
+        let (data, _, error) = await withCheckedContinuation { done in
+            service.optimizeFast(Self.photo12MP, removeLocation: true, keepOtherMetadata: false, pureRustPNG: false) {
+                done.resume(returning: ($0, $2, $3))
+            }
+        }
+        let elapsed = ContinuousClock.now - start
+
+        #expect(error == nil)
+        let shrunk = try #require(data)
+        #expect(!Fixture.hasLocation(shrunk))
+        #expect(elapsed < .milliseconds(150), "\(elapsed)")
     }
 }
