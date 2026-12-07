@@ -31,6 +31,10 @@ enum Fixture {
     /// a GPS longitude. Its EXIF GPS location and lens model stay.
     static let nestedLocationHEIC = addNestedLocation(photoHEIC)
 
+    /// 256x192 grayscale HEIC in Generic Gray Gamma 2.2 at ImageIO's top quality (#161): a
+    /// horizontal ramp from black to white, with a mid gray (128) square of 32x32 in the middle.
+    static let grayHEIC = drawGrayHEIC()
+
     /// The names of the GPS tags ImageIO finds anywhere in `image`'s metadata, nested or not.
     static func locationTags(_ image: Data) -> [String] {
         guard let source = CGImageSourceCreateWithData(image as CFData, nil),
@@ -131,6 +135,26 @@ enum Fixture {
         let data = NSMutableData()
         let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)!
         CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        precondition(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    private static func drawGrayHEIC() -> Data {
+        let (width, height) = (256, 192)
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+            space: CGColorSpace(name: CGColorSpace.genericGrayGamma2_2)!, bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+        let pixels = context.data!.bindMemory(to: UInt8.self, capacity: width * height)
+        for y in 0..<height {
+            for x in 0..<width {
+                let square = (112..<144).contains(x) && (80..<112).contains(y)
+                pixels[y * width + x] = square ? 128 : UInt8(x)
+            }
+        }
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, UTType.heic.identifier as CFString, 1, nil)!
+        let options = [kCGImageDestinationLossyCompressionQuality: 1.0] as CFDictionary
+        CGImageDestinationAddImage(destination, context.makeImage()!, options)
         precondition(CGImageDestinationFinalize(destination))
         return data as Data
     }

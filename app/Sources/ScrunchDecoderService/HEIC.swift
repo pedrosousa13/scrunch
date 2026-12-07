@@ -75,7 +75,9 @@ enum HEIC {
 
     /// Decoded pixels: 8-bit RGBA, unpremultiplied, rows top to bottom with no padding, in the
     /// image's own RGB color space (sRGB for any other), as the engine decodes PNG and JPEG; and
-    /// that color space's ICC profile.
+    /// that color space's ICC profile. A grayscale HEIC is drawn in sRGB, and so is every
+    /// candidate of its quality search, which keeps the gray space: the score compares the two
+    /// after the same conversion, so it matches what the output shows.
     struct Pixels {
         let rgba: Data
         let width: Int

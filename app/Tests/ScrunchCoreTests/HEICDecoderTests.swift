@@ -101,6 +101,28 @@ import UniformTypeIdentifiers
         #expect(properties[kCGImagePropertyProfileName] as? String == "Display P3")
     }
 
+    /// A grayscale HEIC keeps its gray color profile, and decodes to the same grays: the quality
+    /// search scores the input and every candidate after the same conversion to RGB, so the score
+    /// matches what the output shows. (At Lossless it has no metadata to remove, so it stays.)
+    @Test(arguments: [QualityPreset.balanced, .smallest])
+    func aGrayHEICKeepsItsProfileAndItsGrays(_ quality: QualityPreset) async throws {
+        let source = Self.properties(Fixture.grayHEIC)
+        #expect(source[kCGImagePropertyColorModel] as? String == "Gray")
+
+        let (data, reason, error) = await optimize(Fixture.grayHEIC, quality: quality)
+
+        let shrunk = try #require(data, "\(String(describing: reason)) \(String(describing: error))")
+        let properties = Self.properties(shrunk)
+        #expect(properties[kCGImagePropertyColorModel] as? String == "Gray")
+        #expect(properties[kCGImagePropertyProfileName] as? String == source[kCGImagePropertyProfileName] as? String)
+        let (before, after) = (await decode(Fixture.grayHEIC), await decode(shrunk))
+        #expect(after.error == nil)
+        #expect((after.width, after.height) == (256, 192))
+        let middle = Self.pixel(after.rgba, width: 256, 128, 96)
+        #expect(Self.near(middle, Self.pixel(before.rgba, width: 256, 128, 96), tolerance: 6))
+        #expect(middle[0] == middle[1] && middle[1] == middle[2], "\(middle)")
+    }
+
     @Test(arguments: [QualityPreset.lossless, .balanced])
     func removeLocationRemovesTheGPSDataAndOtherMetadataGoesByDefault(_ quality: QualityPreset) async throws {
         let shrunk = try #require(await optimize(Fixture.photoHEIC, quality: quality).data)
