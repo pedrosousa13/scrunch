@@ -5,10 +5,11 @@ import Testing
 
 /// A fuzz pass over the Swift code that reads untrusted HEIC bytes (#161): the signature check
 /// (`ImageType(signatureOf:)`), the box check (`HEIC.topLevelBoxesFit`) and ImageIO's open and
-/// decode behind it (`HEIC.open`, `HEIC.still`, `HEIC.pixels`). Seeded random bytes and mutations
-/// of the HEIC fixtures and fuzz corpus files: truncations, bit flips and box size edits. Each
-/// input must be answered without a crash, and the answers must be sane. Deterministic: the
-/// same seed gives the same inputs on every run, and no assertion depends on time.
+/// decode behind it (`HEIC.open`, `HEIC.still`, `ImageIOInput.pixels`). Seeded random bytes and
+/// mutations of the HEIC fixtures and fuzz corpus files: truncations, bit flips and box size
+/// edits. Each input must be answered without a crash, and the answers must be sane.
+/// Deterministic: the same seed gives the same inputs on every run, and no assertion depends on
+/// time.
 @Suite struct HEICInputFuzzTests {
     /// SplitMix64: a small seeded generator, so every run makes the same inputs.
     struct Seeded: RandomNumberGenerator {
@@ -60,8 +61,8 @@ import Testing
         // Nothing with a cut-short box is opened.
         #expect(fits, "\(label())")
         #expect(opened.width > 0 && opened.height > 0, "\(label())")
-        #expect(opened.width <= HEIC.maximumDimension && opened.height <= HEIC.maximumDimension, "\(label())")
-        if case let .image(image, _) = try? HEIC.still(data), let pixels = try? HEIC.pixels(of: image) {
+        #expect(opened.width <= ImageIOInput.maximumDimension && opened.height <= ImageIOInput.maximumDimension, "\(label())")
+        if case let .image(image, _) = try? HEIC.still(data), let pixels = try? ImageIOInput.pixels(of: image, format: "HEIC") {
             #expect(pixels.rgba.count == pixels.width * pixels.height * 4, "\(label())")
         }
         return true

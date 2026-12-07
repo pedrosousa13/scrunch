@@ -19,6 +19,18 @@ enum Fixture {
     /// this repository.
     static let photoHEIC = load("photo", "heic")
 
+    /// `photoHEIC`'s pixels as a 256x192 lossless WebP (#162), at libwebp's fastest level so the
+    /// engine's own lossless encode is smaller, with its Display P3 profile and its EXIF:
+    /// orientation 6, a GPS location and a lens model. 92 KB. Made by
+    /// `engine/tests/fixtures/make-webp.swift` with libwebp's tools (ImageIO does not write WebP),
+    /// run in `Fixtures`:
+    /// `swift ../../../../engine/tests/fixtures/make-webp.swift photo.heic photo.webp animated.webp`.
+    /// Part of this repository.
+    static let photoWebP = load("photo", "webp")
+
+    /// Two 16x12 frames from `photoHEIC` as a lossless animated WebP (#162), made with `photoWebP`.
+    static let animatedWebP = load("animated", "webp")
+
     /// `isoGainMapJPEG`'s SDR image and ISO gain map, saved as an HDR HEIC (#161).
     static let isoGainMapHEIC = drawGainMapHEIC()
 

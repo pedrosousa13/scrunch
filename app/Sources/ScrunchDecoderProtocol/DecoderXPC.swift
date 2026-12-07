@@ -41,7 +41,8 @@ import Foundation
     /// Replies with the smallest image in `format` (an `ImageType` raw value) that meets
     /// `quality`, converting when the input is in another format; or with no data and an
     /// `UnchangedReason` raw value when the image stays as it is: an HDR HEIC (`hdr`), which
-    /// another format would flatten, or an animated one (`animated`, #161); or with an error alone.
+    /// another format would flatten, or an animated HEIC or WebP (`animated`, #161, #162); or with
+    /// an error alone.
     /// `pureRustWebP` is "Pure-Rust WebP encoder" (#185): lossy WebP comes from zenwebp.
     /// `budgetMilliseconds` as for `optimize`, at most `DecoderHelper.optimizerBudget`: a paste
     /// target's format (#7) has the budget, and a shrunk file's output format (#159) has
@@ -129,9 +130,9 @@ public enum DecoderHelper {
 }
 
 /// The image formats Scrunch works with, by pasteboard type identifier.
-/// PNG, JPEG and HEIC (#161) are read; WebP and AVIF are output only: what a shrunk file becomes
-/// with an output format chosen in Settings > Formats (#159). HEIC is read from files only, never
-/// from a clipboard image (#114).
+/// PNG, JPEG, HEIC (#161) and WebP (#162) are read; AVIF is output only: what a shrunk file
+/// becomes with an output format chosen in Settings > Formats (#159), as WebP can be too. HEIC
+/// and WebP are read from files only, never from a clipboard image (#114).
 public enum ImageType: String, CaseIterable, Codable, Sendable {
     case png = "public.png"
     case jpeg = "public.jpeg"
@@ -141,8 +142,8 @@ public enum ImageType: String, CaseIterable, Codable, Sendable {
 }
 
 extension ImageType {
-    /// The format Scrunch reads that `data` is in, from its first bytes: PNG, JPEG or HEIC. Nil for
-    /// anything else. It reads only the signature, never the image: the helper decodes it.
+    /// The format Scrunch reads that `data` is in, from its first bytes: PNG, JPEG, HEIC or WebP.
+    /// Nil for anything else. It reads only the signature, never the image: the helper decodes it.
     public init?(signatureOf data: Data) {
         let bytes = [UInt8](data.prefix(Self.signatureBytes))
         if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
@@ -151,6 +152,9 @@ extension ImageType {
             self = .jpeg
         } else if Self.isHEIC(bytes) {
             self = .heic
+        } else if bytes.count >= 12, bytes.starts(with: Array("RIFF".utf8)), bytes[8..<12].elementsEqual("WEBP".utf8) {
+            // A RIFF file whose form type is WebP; the size between them is the helper's to check.
+            self = .webp
         } else {
             return nil
         }
@@ -203,8 +207,8 @@ public enum UnchangedReason: String, Sendable {
     /// An HDR JPEG whose metadata, blanked where it was, took with it what makes the image HDR:
     /// the image that comes back, at the same size, shows as SDR.
     case hdrFlattened
-    /// An animated image: a HEIC image sequence, or a HEIC file with more than one image (#161).
-    /// It stays as it is: Scrunch never keeps one frame of it.
+    /// An animated image: a HEIC image sequence, or a HEIC file with more than one image (#161),
+    /// or an animated WebP (#162). It stays as it is: Scrunch never keeps one frame of it.
     case animated
 }
 
