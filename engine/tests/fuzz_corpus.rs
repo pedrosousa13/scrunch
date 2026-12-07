@@ -1,8 +1,8 @@
 //! Replays the committed fuzz corpus through the engine: every input must return, not panic.
 //! The corpus has valid images too, so every encoder runs.
 use scrunch_engine::{
-    ImageFormat, MetadataPolicy, OptimizeOptions, Quality, convert, decode, optimize, optimize_fast,
-    search_foreign_from_bytes,
+    ImageFormat, MetadataPolicy, OptimizeOptions, Quality, convert, decode, optimize,
+    optimize_fast, search_foreign_from_bytes,
 };
 
 #[test]

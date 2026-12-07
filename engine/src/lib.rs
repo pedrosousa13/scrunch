@@ -35,9 +35,9 @@ use std::sync::Arc;
 pub use budget::Cancellation;
 use budget::Deadline;
 pub use convert::convert;
-pub use foreign::{ForeignCodec, ForeignImage, ForeignSearch, search_foreign};
 #[doc(hidden)]
 pub use foreign::search_foreign_from_bytes;
+pub use foreign::{ForeignCodec, ForeignImage, ForeignSearch, search_foreign};
 use jpeg_encode::JpegEncoder;
 #[doc(hidden)]
 pub use png_search::{compressions_running, palette_trial};

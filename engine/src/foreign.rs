@@ -144,11 +144,15 @@ pub fn search_foreign_from_bytes(data: &[u8]) {
     impl ForeignCodec for Echo {
         fn encode(&self, quality: u8) -> Option<Vec<u8>> {
             let end = usize::from(quality).min(self.0.len());
-            (quality % 7 != 0).then(|| self.0[..end].to_vec())
+            (!quality.is_multiple_of(7)).then(|| self.0[..end].to_vec())
         }
         fn decode(&self, image: Vec<u8>) -> Option<Vec<u8>> {
             // The right length for most outputs, so the metric runs; wrong for a few.
-            let length = if image.len() % 5 == 0 { self.0.len() / 2 } else { self.0.len() };
+            let length = if image.len().is_multiple_of(5) {
+                self.0.len() / 2
+            } else {
+                self.0.len()
+            };
             (!image.is_empty()).then(|| image.iter().cycle().take(length).copied().collect())
         }
     }
