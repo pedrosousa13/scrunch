@@ -236,8 +236,8 @@ private struct ResultCapsuleView: View {
         GlassEffectContainer {
             HStack(spacing: 6) {
                 switch content {
-                case let .shrunk(before, after, change):
-                    ShrunkSizes(before: before, after: after, change: change)
+                case let .shrunk(before, after, change, formats):
+                    ShrunkSizes(before: before, after: after, change: change, formats: formats)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(content.accessibilityLabel)
                         .accessibilityFocused($focused, equals: .result)
@@ -361,22 +361,25 @@ private struct ResultCapsuleView: View {
     }
 }
 
-/// The sizes in the Shrunk capsule: "2.4 MB → **380 KB** −84%". Onboarding's preview uses it too.
+/// The sizes in the Shrunk capsule: "2.4 MB → **380 KB** −84%", then "PNG → WebP" for a file
+/// saved in another format (#159). Onboarding's preview uses it too.
 struct ShrunkSizes: View {
     let before: String
     let after: String
     let change: String
+    let formats: FormatChange?
 
-    init(before: String, after: String, change: String) {
+    init(before: String, after: String, change: String, formats: FormatChange? = nil) {
         self.before = before
         self.after = after
         self.change = change
+        self.formats = formats
     }
 
     /// The sizes of a Shrunk capsule; nil for any other capsule.
     init?(_ capsule: ResultCapsule) {
-        guard case let .shrunk(before, after, change) = capsule else { return nil }
-        self.init(before: before, after: after, change: change)
+        guard case let .shrunk(before, after, change, formats) = capsule else { return nil }
+        self.init(before: before, after: after, change: change, formats: formats)
     }
 
     var body: some View {
@@ -384,6 +387,7 @@ struct ShrunkSizes: View {
             Text("\(before) →").font(.callout).foregroundStyle(.secondary)
             Text(after).font(.title3.bold())
             Text(change).font(.callout).foregroundStyle(.secondary)
+            if let formats { Text(formats.label).font(.callout).foregroundStyle(.secondary) }
         }
         .monospacedDigit()
     }

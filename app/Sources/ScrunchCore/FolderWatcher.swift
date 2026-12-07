@@ -7,7 +7,7 @@ import Foundation
 @MainActor
 public final class FolderWatcher {
     private let clock = ContinuousClock()
-    private let model = FolderWatch<ContinuousClock.Instant>(list: FolderWatcher.list, isMarked: ShrunkMark.isMarked)
+    private let model = FolderWatch<ContinuousClock.Instant>(list: FolderWatcher.list, isScrunchsOwn: FolderWatcher.isScrunchsOwn)
     private let onRun: @MainActor ([URL]) -> Void
     private let onGone: @MainActor (URL) -> Void
     private var sources: [URL: any DispatchSourceFileSystemObject] = [:]
@@ -108,6 +108,13 @@ public final class FolderWatcher {
                 handle(model.check(at: clock.now))
             }
         }
+    }
+
+    /// Whether Scrunch wrote `file` and it is as Scrunch left it: it has the Shrunk mark, or it
+    /// is an original that Restore put back beside a converted file (#159). A watched folder
+    /// does not run it.
+    nonisolated static func isScrunchsOwn(_ file: URL) -> Bool {
+        ShrunkMark.isMarked(file) || ShrunkMark.isRestored(file)
     }
 
     /// The entries at `folder`'s top level; nil when it is gone. Reads names, sizes and dates

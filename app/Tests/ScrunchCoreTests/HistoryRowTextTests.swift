@@ -53,4 +53,29 @@ import Testing
         #expect(!text.hasCompare)
         #expect(text.copyAgainHelp == "Put the smaller image on the clipboard again")
     }
+
+    /// A file saved in another format (#159) shows both formats, in History and in Recent. No
+    /// Compare for WebP or AVIF, which the engine does not decode.
+    @Test func aConvertedEntryShowsBothFormats() {
+        let text = HistoryRowText(HistoryEntry(
+            id: UUID(), date: now, preset: .balanced, originalType: .png, originalSize: 2_400_000, optimizedType: .webp,
+            optimizedSize: 380_000
+        ))
+
+        #expect(text.detail(showsFormat: true, now: now) == "−84%, PNG → WebP, just now")
+        #expect(text.detail(showsFormat: false, now: now) == "−84%, PNG → WebP, just now")
+        #expect(text.spokenDetail(showsFormat: true, now: now) == "84 percent smaller, PNG to WebP, just now")
+        #expect(!text.hasCompare)
+    }
+
+    /// PNG and JPEG both decode, so a JPEG saved as PNG keeps Compare.
+    @Test func aFileConvertedToPNGKeepsCompare() {
+        let text = HistoryRowText(HistoryEntry(
+            id: UUID(), date: now, preset: .balanced, originalType: .jpeg, originalSize: 2_400_000, optimizedType: .png,
+            optimizedSize: 380_000
+        ))
+
+        #expect(text.detail(showsFormat: false, now: now) == "−84%, JPEG → PNG, just now")
+        #expect(text.hasCompare)
+    }
 }

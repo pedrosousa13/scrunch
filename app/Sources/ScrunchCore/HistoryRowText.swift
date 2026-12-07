@@ -3,7 +3,9 @@ import Foundation
 /// The text of a History or Recent row (docs/design/README.md, "History"): "2.4 MB → **380 KB**",
 /// then "−84%, PNG, just now". An HDR entry with its metadata removed (#13) is the same size on
 /// both sides, so it shows its HDR outcome where a shrink shows the percent change: "HDR lost,
-/// JPEG, just now". An HDR entry that got smaller (#171) shows both: "−84%, HDR kept, JPEG".
+/// JPEG, just now". An HDR entry that got smaller (#171) shows both: "−84%, HDR kept, JPEG". A
+/// file saved in another format (#159) shows both formats, in History and in Recent: "−84%,
+/// PNG → WebP, just now".
 public struct HistoryRowText: Sendable {
     public let entry: HistoryEntry
 
@@ -25,9 +27,10 @@ public struct HistoryRowText: Sendable {
     /// An HDR entry is the same size on both sides but when it got smaller (#171).
     private var isSmaller: Bool { entry.optimizedSize < entry.originalSize }
 
-    /// "−84%, PNG, just now"; the format only in History.
+    /// "−84%, PNG, just now"; the format only in History, but both formats of a converted file
+    /// everywhere.
     public func detail(showsFormat: Bool, now: Date) -> String {
-        joined(change, showsFormat: showsFormat, now: now)
+        joined(change, format: formats?.label ?? entry.optimizedType.name, showsFormat: showsFormat, now: now)
     }
 
     /// "84 percent smaller, PNG, just now": no minus sign for VoiceOver.
@@ -38,7 +41,7 @@ public struct HistoryRowText: Sendable {
         case .kept? where isSmaller: "\(percent), HDR kept"
         default: change
         }
-        return joined(spoken, showsFormat: showsFormat, now: now)
+        return joined(spoken, format: formats?.spokenLabel ?? entry.optimizedType.name, showsFormat: showsFormat, now: now)
     }
 
     /// What VoiceOver reads for the sizes: "Shrunk from 2.4 megabytes to 380 kilobytes, 84
@@ -58,21 +61,37 @@ public struct HistoryRowText: Sendable {
     /// Compare shows the two images side by side to judge a lossy change. It shows decoded
     /// pixels, which do not show the HDR, so an HDR entry has no Compare: one with its metadata
     /// removed would look the same on both sides, and one that got smaller (#171) would be
-    /// judged without its HDR.
-    public var hasCompare: Bool { entry.hdr == nil }
+    /// judged without its HDR. A file saved as WebP or AVIF (#159) has none either: the engine
+    /// does not decode those.
+    public var hasCompare: Bool { entry.hdr == nil && entry.optimizedType.isDecodable }
 
-    private func joined(_ change: String, showsFormat: Bool, now: Date) -> String {
-        ([change] + (showsFormat ? [entry.optimizedType.name] : []) + [RelativeTime.string(entry.date, now: now)])
+    /// The formats of a file saved in another format (#159); nil for one that kept its format.
+    private var formats: FormatChange? { FormatChange(from: entry.originalType, to: entry.optimizedType) }
+
+    private func joined(_ change: String, format: String, showsFormat: Bool, now: Date) -> String {
+        ([change] + (showsFormat || formats != nil ? [format] : []) + [RelativeTime.string(entry.date, now: now)])
             .joined(separator: ", ")
     }
 }
 
 extension ImageType {
-    /// "PNG", "JPEG".
+    /// "PNG", "JPEG", "WebP", "AVIF".
     public var name: String {
         switch self {
         case .png: return "PNG"
         case .jpeg: return "JPEG"
+        case .webp: return "WebP"
+        case .avif: return "AVIF"
+        }
+    }
+
+    /// The file name extension of a file Scrunch writes in this format (#159).
+    public var fileExtension: String {
+        switch self {
+        case .png: return "png"
+        case .jpeg: return "jpg"
+        case .webp: return "webp"
+        case .avif: return "avif"
         }
     }
 }

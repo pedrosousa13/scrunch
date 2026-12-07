@@ -34,9 +34,9 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         let watchdog: Duration
     }
 
-    /// For every request but an `optimize` with no budget.
+    /// For every request but an `optimize` or a `convert` with no budget.
     private let limits: Limits
-    /// For an `optimize` with no budget (#172): hang guards.
+    /// For an `optimize` (#172) or a `convert` (#159) with no budget: hang guards.
     private let searchLimits: Limits
     private let makeConnection: @Sendable () -> NSXPCConnection
     private let lock = NSLock()
@@ -152,9 +152,21 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> Data {
-        try await call { helper, finish in
+        try await convert(
+            image, to: format, quality: quality, metadata: metadata, budget: DecoderHelper.optimizerBudget,
+            pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer, pureRustWebP: pureRustWebP, pureRustJPEG: pureRustJPEG
+        )
+    }
+
+    public func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+    ) async throws(EngineFailure) -> Data {
+        let milliseconds = budget.map { Int($0 / .milliseconds(1)) } ?? DecoderHelper.noBudget
+        // With no budget (#159) the conversion runs to its end, under the search's hang guard.
+        return try await call(limits: budget == nil ? searchLimits : limits) { helper, finish in
             helper.convert(
-                image, format: format.rawValue, quality: quality.rawValue,
+                image, format: format.rawValue, quality: quality.rawValue, budgetMilliseconds: milliseconds,
                 removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther, pureRustPNG: pureRustPNG,
                 ownPNGQuantizer: ownPNGQuantizer, pureRustWebP: pureRustWebP, pureRustJPEG: pureRustJPEG
             ) { data, error in

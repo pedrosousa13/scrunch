@@ -59,7 +59,7 @@ import Testing
         let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy(), copies: copies, shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false)
             .runAutomatic(sourceApp: "com.apple.finder", rules: ClipboardRules(), quality: .balanced)
 
-        guard case let .replaced(beforeSize, afterSize, _, _) = outcome else {
+        guard case let .replaced(beforeSize, afterSize, _, _, _) = outcome else {
             Issue.record("expected a shrunk copy, got \(outcome)")
             return
         }
