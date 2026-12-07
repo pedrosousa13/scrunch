@@ -166,7 +166,9 @@ enum HEIC {
         var reason = ScrunchDecoderProtocol.UnchangedReason.alreadyOptimal
         if let quality, quality != .lossless {
             let pixels = try pixels(of: image)
-            let codec = Codec(image: image, metadata: metadata, auxiliary: auxiliary(of: source))
+            let codec = Codec(
+                image: image, metadata: metadata, removeLocation: policy.removeLocation, auxiliary: auxiliary(of: source)
+            )
             let found = try searchForeign(
                 image: ForeignImage(
                     width: UInt32(pixels.width), height: UInt32(pixels.height), rgba: pixels.rgba, iccProfile: pixels.profile
@@ -192,16 +194,16 @@ enum HEIC {
 
     /// The metadata of the first image that `policy` keeps, with its orientation always. The
     /// **Location** is every tag whose name has "GPS" in it: EXIF's GPS data, wherever ImageIO
-    /// reads it. The color profile is in the image, not in this metadata.
+    /// reads it, also nested in an XMP structure or list. The color profile is in the image, not
+    /// in this metadata.
     static func metadata(of source: CGImageSource, policy: ScrunchEngine.MetadataPolicy) -> CGImageMetadata {
         let kept = CGImageMetadataCreateMutable()
         if let original = CGImageSourceCopyMetadataAtIndex(source, 0, nil) {
             CGImageMetadataEnumerateTagsUsingBlock(original, nil, nil) { path, tag in
-                let name = CGImageMetadataTagCopyName(tag).map { $0 as String } ?? ""
-                let location = name.uppercased().contains("GPS")
-                if location ? !policy.removeLocation : policy.keepOther {
-                    CGImageMetadataSetTagWithPath(kept, nil, path, tag)
-                }
+                let keptTag = isLocation(tag)
+                    ? (policy.removeLocation ? nil : tag)
+                    : (policy.keepOther ? (policy.removeLocation ? withoutLocation(tag) : tag) : nil)
+                if let keptTag { CGImageMetadataSetTagWithPath(kept, nil, path, keptTag) }
                 return true
             }
         }
@@ -212,6 +214,38 @@ enum HEIC {
             kept, kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFOrientation, orientation as CFNumber
         )
         return kept
+    }
+
+    static func isLocation(_ tag: CGImageMetadataTag) -> Bool {
+        (CGImageMetadataTagCopyName(tag) as String?)?.uppercased().contains("GPS") ?? false
+    }
+
+    /// `tag` with every location tag inside it removed, at any depth; nil when it is one. A
+    /// structure or list is made again from what it keeps: ImageIO crashes when it removes a
+    /// nested tag by its path.
+    static func withoutLocation(_ tag: CGImageMetadataTag) -> CGImageMetadataTag? {
+        if isLocation(tag) { return nil }
+        let type = CGImageMetadataTagGetType(tag)
+        let value: CFTypeRef
+        switch type {
+        case .structure:
+            guard let fields = CGImageMetadataTagCopyValue(tag) as? [String: AnyObject] else { return tag }
+            value = fields.compactMapValues { field in metadataTag(field).map { withoutLocation($0) } ?? field } as CFDictionary
+        case .arrayOrdered, .arrayUnordered, .alternateArray, .alternateText:
+            guard let items = CGImageMetadataTagCopyValue(tag) as? [AnyObject] else { return tag }
+            value = items.compactMap { item in metadataTag(item).map { withoutLocation($0) } ?? item } as CFArray
+        default:
+            return tag
+        }
+        guard let namespace = CGImageMetadataTagCopyNamespace(tag), let prefix = CGImageMetadataTagCopyPrefix(tag),
+              let name = CGImageMetadataTagCopyName(tag)
+        else { return nil }
+        return CGImageMetadataTagCreate(namespace, prefix, name, type, value)
+    }
+
+    /// `object` as a metadata tag, when it is one.
+    private static func metadataTag(_ object: AnyObject) -> CGImageMetadataTag? {
+        CFGetTypeID(object) == CGImageMetadataTagGetTypeID() ? (object as! CGImageMetadataTag) : nil
     }
 
     /// The HEIC with its metadata replaced by `metadata`, its image data copied as it is.
@@ -229,7 +263,8 @@ enum HEIC {
     /// The image encoded as HEIC at `quality`, 0 to 1, with `metadata` and the auxiliary images
     /// (depth, mattes) of the original.
     static func encoded(
-        _ image: CGImage, quality: Double, metadata: CGImageMetadata, auxiliary: [(CFString, CFDictionary)]
+        _ image: CGImage, quality: Double, metadata: CGImageMetadata, removeLocation: Bool,
+        auxiliary: [(CFString, CFDictionary)]
     ) -> Data? {
         let output = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(output, heicTypeIdentifier, 1, nil) else { return nil }
@@ -240,6 +275,7 @@ enum HEIC {
         ).flatMap { CGImageMetadataTagCopyValue($0) }.flatMap { ($0 as? NSNumber)?.intValue ?? ($0 as? String).flatMap(Int.init) } ?? 1
         let options: [CFString: Any] = [
             kCGImageDestinationLossyCompressionQuality: quality, kCGImagePropertyOrientation: orientation,
+            kCGImageMetadataShouldExcludeGPS: removeLocation,
         ]
         CGImageDestinationAddImageAndMetadata(destination, image, metadata, options as CFDictionary)
         for (type, info) in auxiliary { CGImageDestinationAddAuxiliaryDataInfo(destination, type, info) }
@@ -266,16 +302,21 @@ enum HEIC {
         // concurrently.
         let image: CGImage
         let metadata: CGImageMetadata
+        let removeLocation: Bool
         let auxiliary: [(CFString, CFDictionary)]
 
-        init(image: CGImage, metadata: CGImageMetadata, auxiliary: [(CFString, CFDictionary)]) {
+        init(image: CGImage, metadata: CGImageMetadata, removeLocation: Bool, auxiliary: [(CFString, CFDictionary)]) {
             self.image = image
             self.metadata = metadata
+            self.removeLocation = removeLocation
             self.auxiliary = auxiliary
         }
 
         func encode(quality: UInt8) -> Data? {
-            HEIC.encoded(image, quality: Double(quality) / 100, metadata: metadata, auxiliary: auxiliary)
+            HEIC.encoded(
+                image, quality: Double(quality) / 100, metadata: metadata, removeLocation: removeLocation,
+                auxiliary: auxiliary
+            )
         }
 
         func decode(image: Data) -> Data? {

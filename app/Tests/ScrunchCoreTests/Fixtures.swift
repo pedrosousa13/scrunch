@@ -26,6 +26,25 @@ enum Fixture {
     /// Two frames of `photoHEIC` as a HEIC image sequence: an animated HEIC (#161).
     static let animatedHEIC = heic(Array(repeating: decodedHEIC(photoHEIC), count: 2), type: "public.heics")
 
+    /// `photoHEIC` with XMP that has a location nested in it (#161): an IPTC `LocationCreated`
+    /// structure with a GPS latitude and a city, and a `LocationShown` list of one structure with
+    /// a GPS longitude. Its EXIF GPS location and lens model stay.
+    static let nestedLocationHEIC = addNestedLocation(photoHEIC)
+
+    /// The names of the GPS tags ImageIO finds anywhere in `image`'s metadata, nested or not.
+    static func locationTags(_ image: Data) -> [String] {
+        guard let source = CGImageSourceCreateWithData(image as CFData, nil),
+              let metadata = CGImageSourceCopyMetadataAtIndex(source, 0, nil)
+        else { return [] }
+        var names: [String] = []
+        let options = [kCGImageMetadataEnumerateRecursively: true] as CFDictionary
+        CGImageMetadataEnumerateTagsUsingBlock(metadata, nil, options) { path, _ in
+            if (path as String).uppercased().contains("GPS") { names.append(path as String) }
+            return true
+        }
+        return names
+    }
+
     /// 64x64 PNG saved by ImageIO, transparent but for a red square in the middle.
     static let transparentPNG = drawTransparent()
 
@@ -113,6 +132,34 @@ enum Fixture {
         let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)!
         CGImageDestinationAddImage(destination, context.makeImage()!, nil)
         precondition(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    private static func addNestedLocation(_ heic: Data) -> Data {
+        let iptc = "http://iptc.org/std/Iptc4xmpExt/2008-02-29/" as CFString
+        func tag(_ namespace: CFString, _ prefix: CFString, _ name: String, _ type: CGImageMetadataType, _ value: CFTypeRef)
+            -> CGImageMetadataTag
+        {
+            CGImageMetadataTagCreate(namespace, prefix, name as CFString, type, value)!
+        }
+        let exif = (kCGImageMetadataNamespaceExif, kCGImageMetadataPrefixExif)
+        let created = tag(iptc, "Iptc4xmpExt" as CFString, "LocationCreated", .structure, [
+            "GPSLatitude": tag(exif.0, exif.1, "GPSLatitude", .string, "38,42.0N" as CFString),
+            "City": tag(iptc, "Iptc4xmpExt" as CFString, "City", .string, "Lisbon" as CFString),
+        ] as CFDictionary)
+        let shownPlace = tag(iptc, "Iptc4xmpExt" as CFString, "LocationShown", .structure, [
+            "GPSLongitude": tag(exif.0, exif.1, "GPSLongitude", .string, "9,6.0W" as CFString),
+        ] as CFDictionary)
+        let shown = tag(iptc, "Iptc4xmpExt" as CFString, "LocationShown", .arrayUnordered, [shownPlace] as CFArray)
+        let metadata = CGImageMetadataCreateMutable()
+        precondition(CGImageMetadataRegisterNamespaceForPrefix(metadata, iptc, "Iptc4xmpExt" as CFString, nil))
+        precondition(CGImageMetadataSetTagWithPath(metadata, nil, "Iptc4xmpExt:LocationCreated" as CFString, created))
+        precondition(CGImageMetadataSetTagWithPath(metadata, nil, "Iptc4xmpExt:LocationShown" as CFString, shown))
+        let source = CGImageSourceCreateWithData(heic as CFData, nil)!
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, UTType.heic.identifier as CFString, 1, nil)!
+        let options: [CFString: Any] = [kCGImageDestinationMetadata: metadata, kCGImageDestinationMergeMetadata: true]
+        precondition(CGImageDestinationCopyImageSource(destination, source, options as CFDictionary, nil))
         return data as Data
     }
 

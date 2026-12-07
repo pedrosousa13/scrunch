@@ -117,6 +117,24 @@ import UniformTypeIdentifiers
         #expect(exif?[kCGImagePropertyExifLensModel] as? String == "Test lens")
     }
 
+    /// A location nested in XMP structures goes too, at every preset, while the rest of the
+    /// metadata stays: Remove location strips GPS wherever it is.
+    @Test(arguments: [QualityPreset.lossless, .balanced, .smallest])
+    func removeLocationRemovesGPSNestedInXMP(_ quality: QualityPreset) async throws {
+        #expect(Fixture.locationTags(Fixture.nestedLocationHEIC).count >= 2)
+
+        let shrunk = try #require(await optimize(Fixture.nestedLocationHEIC, quality: quality, keepOther: true).data)
+
+        #expect(Fixture.locationTags(shrunk) == [])
+        #expect(!Fixture.hasLocation(shrunk))
+        let source = try #require(CGImageSourceCreateWithData(shrunk as CFData, nil))
+        let metadata = try #require(CGImageSourceCopyMetadataAtIndex(source, 0, nil))
+        let city = CGImageMetadataCopyStringValueWithPath(metadata, nil, "Iptc4xmpExt:LocationCreated.Iptc4xmpExt:City" as CFString)
+        #expect(city as String? == "Lisbon")
+        let exif = Self.properties(shrunk)[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        #expect(exif?[kCGImagePropertyExifLensModel] as? String == "Test lens")
+    }
+
     @Test func withRemoveLocationOffTheLocationStays() async throws {
         let shrunk = try #require(await optimize(Fixture.photoHEIC, quality: .balanced, removeLocation: false).data)
 
