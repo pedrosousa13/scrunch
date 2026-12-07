@@ -1,18 +1,17 @@
 import Foundation
 import ScrunchDecoderProtocol
 @testable import ScrunchDecoderService
+import ScrunchEngine
 import Testing
 
 /// A fuzz pass over the Swift code that reads untrusted WebP bytes (#162): the signature check
 /// (`ImageType(signatureOf:)`), the chunk check (`WebP.chunksFit`) and ImageIO's open and decode
-/// behind it (`WebP.open`, `WebP.still`, `WebP.pixels`), and the PNG the engine converts from
-/// (`WebP.png`). Seeded random bytes and mutations of the WebP fixtures and fuzz corpus files:
-/// truncations, bit flips, and RIFF and chunk size edits. Each input must be answered without a
-/// crash, and the answers must be sane. Deterministic: the same seed gives the same inputs on
-/// every run, and no assertion depends on time.
+/// behind it (`ImageIOInput.open`, `ImageIOInput.still`, `ImageIOInput.pixels`), and the PNG the
+/// engine converts from (`ImageIOInput.png`). Seeded random bytes and mutations of the WebP
+/// fixtures and fuzz corpus files: truncations, bit flips, and RIFF and chunk size edits. Each
+/// input must be answered without a crash, and the answers must be sane. Deterministic: the same
+/// seed gives the same inputs on every run, and no assertion depends on time.
 @Suite struct WebPInputFuzzTests {
-    typealias Seeded = HEICInputFuzzTests.Seeded
-
     /// The WebP files the mutations start from: the app's fixtures and the engine's fuzz corpus.
     static let seeds: [(name: String, data: Data)] = {
         let corpus = URL(filePath: #filePath).deletingLastPathComponent()
@@ -49,16 +48,18 @@ import Testing
             #expect(data.dropFirst(8).prefix(4) == Data("WEBP".utf8), "\(label())")
         }
         let fits = WebP.chunksFit(data)
-        guard let opened = try? WebP.open(data) else { return false }
+        guard let opened = try? ImageIOInput.open(data, as: .webp) else { return false }
         // Nothing with a cut-short chunk is opened.
         #expect(fits, "\(label())")
         #expect(opened.width > 0 && opened.height > 0, "\(label())")
         #expect(opened.width <= ImageIOInput.maximumDimension && opened.height <= ImageIOInput.maximumDimension, "\(label())")
-        if case let .image(image, _) = try? WebP.still(data),
-           let pixels = try? ImageIOInput.pixels(of: image, format: "WebP") {
+        if case let .image(image, _) = try? ImageIOInput.still(data, as: .webp),
+           let pixels = try? ImageIOInput.pixels(of: image, format: .webp) {
             #expect(pixels.rgba.count == pixels.width * pixels.height * 4, "\(label())")
         }
-        if case let .png(png)? = try? WebP.png(of: data) {
+        if case let .png(png)? = try? ImageIOInput.png(
+               of: data, as: .webp, policy: ScrunchEngine.MetadataPolicy(removeLocation: false, keepOther: true)
+           ) {
             #expect(ImageType(signatureOf: png) == .png, "\(label())")
         }
         return true

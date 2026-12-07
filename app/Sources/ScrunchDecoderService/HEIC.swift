@@ -8,16 +8,6 @@ import ScrunchEngine
 /// untrusted bytes does (ADR-0001, #156): the app reads only the file type box in the first 64
 /// bytes (`ImageType(signatureOf:)`), never the image.
 enum HEIC {
-    /// Whether `data` takes the HEIC path, by its signature: the one place each request decides.
-    static func isInput(_ data: Data) -> Bool { ImageType(signatureOf: data) == .heic }
-
-    static func open(_ data: Data) throws(ImageIOInput.Failure) -> ImageIOInput.Opened {
-        // ImageIO decodes a truncated HEIC without an error, the missing part gray: such a file
-        // must not be written over its original.
-        guard topLevelBoxesFit(data) else { throw ImageIOInput.Failure(message: "not a valid HEIC: the file is cut short") }
-        return try ImageIOInput.open(data, format: "HEIC")
-    }
-
     /// Whether the file's top-level boxes (ISO/IEC 14496-12) end exactly at the end of `data`,
     /// none cut short, and one of them is the media data box ("mdat"), which holds the image
     /// data: a file cut right before it has whole boxes, and ImageIO reads it without an error,
@@ -49,21 +39,6 @@ enum HEIC {
         return mediaData
     }
 
-    /// The first image of `opened`, stored as it is: the orientation does not turn it.
-    static func pixels(of opened: ImageIOInput.Opened) throws(ImageIOInput.Failure) -> ImageIOInput.Pixels {
-        try ImageIOInput.pixels(of: ImageIOInput.firstImage(of: opened, format: "HEIC"), format: "HEIC")
-    }
-
-    /// The first image of a HEIC that Scrunch may change, or why the file stays as it is: an
-    /// animated or HDR HEIC is never shrunk or converted.
-    static func still(_ data: Data) throws(ImageIOInput.Failure) -> ImageIOInput.Still {
-        let opened = try open(data)
-        if opened.animated { return .unchanged(.animated) }
-        let image = try ImageIOInput.firstImage(of: opened, format: "HEIC")
-        if isHDR(opened.source, image) { return .unchanged(.hdr) }
-        return .image(image, source: opened.source)
-    }
-
     /// Shrinks a HEIC and keeps it HEIC. An animated or HDR one stays as it is. Every result
     /// keeps the **Color profile** and the **Orientation**, and only the **Metadata** `policy`
     /// keeps. With no `quality`, as for the first tier, or at Lossless, the image is not encoded
@@ -76,17 +51,17 @@ enum HEIC {
         cancellation: Cancellation
     ) throws -> ImageIOInput.Outcome {
         let (image, source): (CGImage, CGImageSource)
-        switch try still(data) {
+        switch try ImageIOInput.still(data, as: .heic) {
         case let .image(still, stillSource): (image, source) = (still, stillSource)
         case let .unchanged(reason): return .unchanged(reason)
         }
         let transparent = ImageIOInput.hasAlpha(image)
-        let metadata = metadata(of: source, policy: policy)
+        let metadata = ImageIOInput.metadata(of: source, policy: policy)
         var best = rewritten(source, metadata: metadata, removeLocation: policy.removeLocation)
             .flatMap { $0.count < data.count ? $0 : nil }
         var reason = ScrunchDecoderProtocol.UnchangedReason.alreadyOptimal
         if let quality, quality != .lossless {
-            let pixels = try ImageIOInput.pixels(of: image, format: "HEIC")
+            let pixels = try ImageIOInput.pixels(of: image, format: .heic)
             let codec = Codec(
                 image: image, metadata: metadata, removeLocation: policy.removeLocation, auxiliary: auxiliary(of: source)
             )
@@ -111,62 +86,6 @@ enum HEIC {
         let gainMaps = [kCGImageAuxiliaryDataTypeHDRGainMap, kCGImageAuxiliaryDataTypeISOGainMap]
         if gainMaps.contains(where: { CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, $0) != nil }) { return true }
         return image.colorSpace.map(CGColorSpaceUsesITUR_2100TF) ?? false
-    }
-
-    /// The metadata of the first image that `policy` keeps, with its orientation always. The
-    /// **Location** is every tag whose name has "GPS" in it: EXIF's GPS data, wherever ImageIO
-    /// reads it, also nested in an XMP structure or list. The color profile is in the image, not
-    /// in this metadata.
-    static func metadata(of source: CGImageSource, policy: ScrunchEngine.MetadataPolicy) -> CGImageMetadata {
-        let kept = CGImageMetadataCreateMutable()
-        if let original = CGImageSourceCopyMetadataAtIndex(source, 0, nil) {
-            CGImageMetadataEnumerateTagsUsingBlock(original, nil, nil) { path, tag in
-                let keptTag = isLocation(tag)
-                    ? (policy.removeLocation ? nil : tag)
-                    : (policy.keepOther ? (policy.removeLocation ? withoutLocation(tag) : tag) : nil)
-                if let keptTag { CGImageMetadataSetTagWithPath(kept, nil, path, keptTag) }
-                return true
-            }
-        }
-        // Always set, so the metadata is never empty: ImageIO would keep all of the original's.
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        let orientation = properties?[kCGImagePropertyOrientation] as? Int ?? 1
-        CGImageMetadataSetValueMatchingImageProperty(
-            kept, kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFOrientation, orientation as CFNumber
-        )
-        return kept
-    }
-
-    static func isLocation(_ tag: CGImageMetadataTag) -> Bool {
-        (CGImageMetadataTagCopyName(tag) as String?)?.uppercased().contains("GPS") ?? false
-    }
-
-    /// `tag` with every location tag inside it removed, at any depth; nil when it is one. A
-    /// structure or list is made again from what it keeps: ImageIO crashes when it removes a
-    /// nested tag by its path.
-    static func withoutLocation(_ tag: CGImageMetadataTag) -> CGImageMetadataTag? {
-        if isLocation(tag) { return nil }
-        let type = CGImageMetadataTagGetType(tag)
-        let value: CFTypeRef
-        switch type {
-        case .structure:
-            guard let fields = CGImageMetadataTagCopyValue(tag) as? [String: AnyObject] else { return tag }
-            value = fields.compactMapValues { field in metadataTag(field).map { withoutLocation($0) } ?? field } as CFDictionary
-        case .arrayOrdered, .arrayUnordered, .alternateArray, .alternateText:
-            guard let items = CGImageMetadataTagCopyValue(tag) as? [AnyObject] else { return tag }
-            value = items.compactMap { item in metadataTag(item).map { withoutLocation($0) } ?? item } as CFArray
-        default:
-            return tag
-        }
-        guard let namespace = CGImageMetadataTagCopyNamespace(tag), let prefix = CGImageMetadataTagCopyPrefix(tag),
-              let name = CGImageMetadataTagCopyName(tag)
-        else { return nil }
-        return CGImageMetadataTagCreate(namespace, prefix, name, type, value)
-    }
-
-    /// `object` as a metadata tag, when it is one.
-    private static func metadataTag(_ object: AnyObject) -> CGImageMetadataTag? {
-        CFGetTypeID(object) == CGImageMetadataTagGetTypeID() ? (object as! CGImageMetadataTag) : nil
     }
 
     /// The HEIC with its metadata replaced by `metadata`, its image data copied as it is.
@@ -241,17 +160,7 @@ enum HEIC {
         }
 
         func decode(image: Data) -> Data? {
-            try? HEIC.pixels(of: HEIC.open(image)).rgba
-        }
-    }
-
-    /// The HEIC's first image as a PNG, for the engine to convert into another format (#159), as
-    /// `ImageIOInput.png` makes it. An animated or HDR HEIC is not converted: another format would
-    /// keep one frame, or flatten it to SDR.
-    static func png(of data: Data) throws -> ImageIOInput.Conversion {
-        switch try still(data) {
-        case let .image(image, source): return .png(try ImageIOInput.png(of: image, source: source))
-        case let .unchanged(reason): return .unchanged(reason)
+            try? ImageIOInput.pixels(of: image, as: .heic).rgba
         }
     }
 }

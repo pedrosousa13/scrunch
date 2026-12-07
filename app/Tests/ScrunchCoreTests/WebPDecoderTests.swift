@@ -131,6 +131,47 @@ import Testing
         #expect(exif?[kCGImagePropertyExifLensModel] as? String == "Test lens")
     }
 
+    /// `Fixture.photoWebP` with an XMP packet that has a keyword (Dublin Core's subject), which
+    /// no EXIF tag holds, in an "XMP " chunk after the image data, flagged in the VP8X header.
+    static let photoWithXMP: Data = {
+        let xmp = Data(
+            #"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">"#.utf8
+        ) + Data(
+            #"<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">"#.utf8
+        ) + Data(#"<dc:subject><rdf:Bag><rdf:li>Test keyword</rdf:li></rdf:Bag></dc:subject>"#.utf8)
+            + Data("</rdf:Description></rdf:RDF></x:xmpmeta>".utf8)
+        func littleEndian(_ value: Int) -> Data { withUnsafeBytes(of: UInt32(value).littleEndian) { Data($0) } }
+        var webp = Fixture.photoWebP
+        webp += Data("XMP ".utf8) + littleEndian(xmp.count) + xmp + (xmp.count % 2 == 1 ? Data([0]) : Data())
+        // The VP8X flags byte: XMP is 0x04.
+        webp[webp.startIndex + 20] |= 0x04
+        webp.replaceSubrange((webp.startIndex + 4)..<(webp.startIndex + 8), with: littleEndian(webp.count - 8))
+        return webp
+    }()
+
+    /// The keyword in `image`'s XMP, as ImageIO reads it.
+    static func keyword(_ image: Data) -> String? {
+        let source = CGImageSourceCreateWithData(image as CFData, nil)!
+        let metadata = CGImageSourceCopyMetadataAtIndex(source, 0, nil)
+        let tag = metadata.flatMap { CGImageMetadataCopyTagWithPath($0, nil, "dc:subject[0]" as CFString) }
+        return tag.flatMap { CGImageMetadataTagCopyValue($0) as? String }
+    }
+
+    /// **Keep other metadata** keeps the XMP as it does for a JPEG, the location removed from it.
+    @Test(arguments: [QualityPreset.lossless, .balanced])
+    func keepOtherMetadataKeepsTheXMP(_ quality: QualityPreset) async throws {
+        #expect(Self.keyword(Self.photoWithXMP) == "Test keyword")
+        #expect(Fixture.hasLocation(Self.photoWithXMP))
+
+        let kept = try #require(await optimize(Self.photoWithXMP, quality: quality, keepOther: true).data)
+        #expect(Self.keyword(kept) == "Test keyword")
+        #expect(!Fixture.hasLocation(kept))
+        #expect(Self.shownSize(kept) == (192, 256))
+
+        let removed = try #require(await optimize(Self.photoWithXMP, quality: quality).data)
+        #expect(Self.keyword(removed) == nil)
+    }
+
     @Test func withRemoveLocationOffTheLocationStays() async throws {
         let shrunk = try #require(await optimize(Fixture.photoWebP, quality: .balanced, removeLocation: false).data)
 

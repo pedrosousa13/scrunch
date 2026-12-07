@@ -92,23 +92,22 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 let most = Int(budgetLimit / .milliseconds(1))
                 let budget = unlimited ? nil : UInt64(max(min(budgetMilliseconds, most) - waitedMilliseconds, 0))
                 let metadata = Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
-                if HEIC.isInput(image) {
-                    let outcome = try HEIC.optimize(
-                        image, quality: preset.engineQuality, policy: metadata, budgetMilliseconds: budget,
-                        cancellation: cancellation
-                    )
-                    return Self.reply(outcome, reply.send)
-                }
                 let options = OptimizeOptions(
                     quality: preset.engineQuality, timeBudgetMs: budget, metadata: metadata, shrinkHdr: shrinkHDR,
                     pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer,
                     pureRustWebp: false, pureRustJpeg: pureRustJPEG
                 )
+                switch ImageIOInput.format(of: image) {
+                case .heic?:
+                    let outcome = try HEIC.optimize(
+                        image, quality: preset.engineQuality, policy: metadata, budgetMilliseconds: budget,
+                        cancellation: cancellation
+                    )
+                    Self.reply(outcome, reply.send)
                 // A WebP is decoded here and encoded again by the engine's WebP encoder (#162).
-                if WebP.isInput(image) {
-                    return Self.reply(try WebP.optimize(image, options: options, conversion: conversion), reply.send)
+                case .webp?: Self.reply(try WebP.optimize(image, options: options, conversion: conversion), reply.send)
+                default: Self.reply(try search(image, options, cancellation), reply.send)
                 }
-                Self.reply(try search(image, options, cancellation), reply.send)
             } catch {
                 reply.send(nil, false, nil, Self.message(error))
             }
@@ -130,18 +129,17 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         watched {
             do {
                 let metadata = Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
+                switch ImageIOInput.format(of: image) {
                 // A HEIC's fast step only removes the metadata the policy removes (#161).
-                if HEIC.isInput(image) {
+                case .heic?:
                     let outcome = try HEIC.optimize(
                         image, quality: nil, policy: metadata, budgetMilliseconds: nil, cancellation: Cancellation()
                     )
-                    return Self.reply(outcome, reply)
-                }
+                    Self.reply(outcome, reply)
                 // A WebP has no fast lossless step (#162): only the final tier encodes it again.
-                if WebP.isInput(image) {
-                    return reply(nil, false, ScrunchDecoderProtocol.UnchangedReason.alreadyOptimal.rawValue, nil)
+                case .webp?: reply(nil, false, ScrunchDecoderProtocol.UnchangedReason.alreadyOptimal.rawValue, nil)
+                default: Self.reply(try ScrunchEngine.optimizeFast(input: image, metadata: metadata, pureRustPng: pureRustPNG), reply)
                 }
-                Self.reply(try ScrunchEngine.optimizeFast(input: image, metadata: metadata, pureRustPng: pureRustPNG), reply)
             } catch {
                 reply(nil, false, nil, Self.message(error))
             }
@@ -196,20 +194,21 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 return
             }
             do {
+                let metadata = Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
                 // The engine converts a HEIC or a WebP from a lossless PNG of it that ImageIO
-                // writes here, with its color profile and metadata (#161, #162).
+                // writes here, with its color profile and the metadata the policy keeps (#161,
+                // #162).
                 var image = image
-                let png = HEIC.isInput(image) ? try HEIC.png(of: image) : WebP.isInput(image) ? try WebP.png(of: image) : nil
-                switch png {
-                case let .png(png)?: image = png
-                case let .unchanged(reason)?: return reply(nil, reason.rawValue, nil)
-                case nil: break
+                if let format = ImageIOInput.format(of: image) {
+                    switch try ImageIOInput.png(of: image, as: format, policy: metadata) {
+                    case let .png(png): image = png
+                    case let .unchanged(reason): return reply(nil, reason.rawValue, nil)
+                    }
                 }
                 let most = Int(budgetLimit / .milliseconds(1))
                 let budget = unlimited ? nil : UInt64(max(min(budgetMilliseconds, most), 0))
                 let options = OptimizeOptions(
-                    quality: preset.engineQuality, timeBudgetMs: budget,
-                    metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata),
+                    quality: preset.engineQuality, timeBudgetMs: budget, metadata: metadata,
                     pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer,
                     pureRustWebp: pureRustWebP, pureRustJpeg: pureRustJPEG
                 )
@@ -226,10 +225,9 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     public func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
         watched {
-            let heic = HEIC.isInput(image)
-            if heic || WebP.isInput(image) {
+            if let format = ImageIOInput.format(of: image) {
                 do throws(ImageIOInput.Failure) {
-                    let pixels = heic ? try HEIC.pixels(of: HEIC.open(image)) : try WebP.pixels(of: WebP.open(image))
+                    let pixels = try ImageIOInput.pixels(of: image, as: format)
                     reply(pixels.rgba, pixels.width, pixels.height, nil)
                 } catch {
                     reply(nil, 0, 0, error.message)

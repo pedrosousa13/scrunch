@@ -10,14 +10,6 @@ import ScrunchEngine
 /// own WebP encoder (libwebp), from a lossless PNG of the decoded image: ImageIO does not write
 /// WebP.
 enum WebP {
-    /// Whether `data` takes the WebP path, by its signature: the one place each request decides.
-    static func isInput(_ data: Data) -> Bool { ImageType(signatureOf: data) == .webp }
-
-    static func open(_ data: Data) throws(ImageIOInput.Failure) -> ImageIOInput.Opened {
-        guard chunksFit(data) else { throw ImageIOInput.Failure(message: "not a valid WebP: the file is cut short") }
-        return try ImageIOInput.open(data, format: "WebP")
-    }
-
     /// Whether `data` is a whole RIFF file of form type WebP: its RIFF size ends exactly at the end
     /// of `data`, its chunks fit in it, none cut short, and one of them holds image data (a "VP8 ",
     /// "VP8L" or animation frame chunk). Reads only the chunk headers.
@@ -44,49 +36,26 @@ enum WebP {
         return imageData
     }
 
-    /// The first image of `opened`, stored as it is: the orientation does not turn it.
-    static func pixels(of opened: ImageIOInput.Opened) throws(ImageIOInput.Failure) -> ImageIOInput.Pixels {
-        try ImageIOInput.pixels(of: ImageIOInput.firstImage(of: opened, format: "WebP"), format: "WebP")
-    }
-
-    /// The image of a WebP that Scrunch may change, or why the file stays as it is: an animated
-    /// WebP is never shrunk or converted.
-    static func still(_ data: Data) throws(ImageIOInput.Failure) -> ImageIOInput.Still {
-        let opened = try open(data)
-        if opened.animated { return .unchanged(.animated) }
-        return .image(try ImageIOInput.firstImage(of: opened, format: "WebP"), source: opened.source)
-    }
-
     /// Shrinks a WebP and keeps it WebP, with the engine's conversion (`conversion`) to WebP at
     /// `options`: lossless for a graphic and at Lossless, the preset's SSIMULACRA2 quality search
     /// for a photo, as for a PNG saved as WebP (#159). It keeps the **Color profile**, the
-    /// **Metadata** the policy keeps of the EXIF, and the **Orientation**, the pixels turned
-    /// upright. The result only when it is smaller than `data`. The time spent making the PNG
-    /// comes off the budget.
+    /// **Metadata** the policy keeps of the EXIF and the XMP, and the **Orientation**, the pixels
+    /// turned upright. The result only when it is smaller than `data`. The time spent making the
+    /// PNG comes off the budget.
     static func optimize(
         _ data: Data, options: OptimizeOptions, conversion: DecoderService.Conversion
     ) throws -> ImageIOInput.Outcome {
         let start = ContinuousClock.now
-        switch try still(data) {
+        switch try ImageIOInput.still(data, as: .webp) {
         case let .unchanged(reason): return .unchanged(reason)
         case let .image(image, source):
-            let png = try ImageIOInput.png(of: image, source: source)
+            let png = try ImageIOInput.png(of: image, source: source, policy: options.metadata)
             var options = options
             let spent = UInt64((ContinuousClock.now - start) / .milliseconds(1))
             options.timeBudgetMs = options.timeBudgetMs.map { $0 > spent ? $0 - spent : 0 }
             let webp = try conversion(png, .webP, options)
             guard webp.count < data.count else { return .unchanged(.alreadyOptimal) }
             return .shrunk(webp, transparent: ImageIOInput.hasAlpha(image))
-        }
-    }
-
-    /// The WebP's image as a PNG, for the engine to convert into another format (#159), as
-    /// `ImageIOInput.png` makes it. An animated WebP is not converted: another format would keep
-    /// one frame.
-    static func png(of data: Data) throws -> ImageIOInput.Conversion {
-        switch try still(data) {
-        case let .image(image, source): return .png(try ImageIOInput.png(of: image, source: source))
-        case let .unchanged(reason): return .unchanged(reason)
         }
     }
 }

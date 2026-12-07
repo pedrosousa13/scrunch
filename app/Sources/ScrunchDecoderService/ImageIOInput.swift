@@ -2,10 +2,11 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import ScrunchDecoderProtocol
+import ScrunchEngine
 
-/// What the inputs the decoder helper reads with ImageIO share: HEIC (#161) and WebP (#162). Each
-/// format checks its own container before ImageIO reads it; this opens it, decodes its first
-/// image and writes the PNG the engine converts from.
+/// What the inputs the decoder helper reads with ImageIO share: HEIC (#161) and WebP (#162). This
+/// checks the container with the format's own check (`HEIC.topLevelBoxesFit`, `WebP.chunksFit`),
+/// opens it with ImageIO, decodes its first image and writes the PNG the engine converts from.
 enum ImageIOInput {
     /// Why a file cannot be read, as the helper says it.
     struct Failure: Error {
@@ -27,28 +28,47 @@ enum ImageIOInput {
         let animated: Bool
     }
 
-    /// Opens `data`, a file in `format` ("HEIC", "WebP") whose container its format has checked.
-    static func open(_ data: Data, format: String) throws(Failure) -> Opened {
+    /// The input format `data` is in when ImageIO reads it, HEIC or WebP, by its signature: the one
+    /// place each request decides. Nil for any other, which the engine reads.
+    static func format(of data: Data) -> ImageType? {
+        switch ImageType(signatureOf: data) {
+        case .heic: .heic
+        case .webp: .webp
+        default: nil
+        }
+    }
+
+    /// The name of `format` in the helper's messages.
+    static func name(_ format: ImageType) -> String {
+        format == .heic ? "HEIC" : "WebP"
+    }
+
+    /// Opens `data`, a file in `format`, once its container is checked: ImageIO decodes a cut
+    /// short file without an error, the missing part gray, and such a file must not be written
+    /// over its original.
+    static func open(_ data: Data, as format: ImageType) throws(Failure) -> Opened {
+        let whole = format == .heic ? HEIC.topLevelBoxesFit(data) : WebP.chunksFit(data)
+        guard whole else { throw Failure(message: "not a valid \(name(format)): the file is cut short") }
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               CGImageSourceGetStatus(source) == .statusComplete, CGImageSourceGetCount(source) > 0,
               CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int, width > 0, height > 0
-        else { throw Failure(message: "not a valid \(format)") }
+        else { throw Failure(message: "not a valid \(name(format))") }
         guard width <= maximumDimension, height <= maximumDimension, width * height <= maximumPixels else {
             throw Failure(message: "image is \(width)×\(height), too large")
         }
         return Opened(source: source, width: width, height: height, animated: CGImageSourceGetCount(source) > 1)
     }
 
-    static func firstImage(of opened: Opened, format: String) throws(Failure) -> CGImage {
+    static func firstImage(of opened: Opened, format: ImageType) throws(Failure) -> CGImage {
         guard let image = CGImageSourceCreateImageAtIndex(opened.source, 0, nil) else { throw doesNotDecode(format) }
         return image
     }
 
-    static func doesNotDecode(_ format: String) -> Failure {
-        Failure(message: "not a valid \(format): the image does not decode")
+    static func doesNotDecode(_ format: ImageType) -> Failure {
+        Failure(message: "not a valid \(name(format)): the image does not decode")
     }
 
     /// Decoded pixels: 8-bit RGBA, unpremultiplied, rows top to bottom with no padding, in the
@@ -63,8 +83,14 @@ enum ImageIOInput {
         let profile: Data?
     }
 
+    /// The first image of `data`, a file in `format`, stored as it is: the orientation does not
+    /// turn it.
+    static func pixels(of data: Data, as format: ImageType) throws(Failure) -> Pixels {
+        try pixels(of: firstImage(of: open(data, as: format), format: format), format: format)
+    }
+
     /// `image`'s pixels, stored as they are: the orientation does not turn them.
-    static func pixels(of image: CGImage, format: String) throws(Failure) -> Pixels {
+    static func pixels(of image: CGImage, format: ImageType) throws(Failure) -> Pixels {
         let (width, height) = (image.width, image.height)
         let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
         var rgba = Data(count: width * height * 4)
@@ -102,6 +128,16 @@ enum ImageIOInput {
         case unchanged(ScrunchDecoderProtocol.UnchangedReason)
     }
 
+    /// The first image of `data`, a file in `format`, that Scrunch may change, or why the file
+    /// stays as it is: an animated file, or an HDR HEIC, would lose frames or range.
+    static func still(_ data: Data, as format: ImageType) throws(Failure) -> Still {
+        let opened = try open(data, as: format)
+        if opened.animated { return .unchanged(.animated) }
+        let image = try firstImage(of: opened, format: format)
+        if format == .heic, HEIC.isHDR(opened.source, image) { return .unchanged(.hdr) }
+        return .image(image, source: opened.source)
+    }
+
     /// What shrinking a file found: a smaller file in its format, and whether the image has an
     /// alpha channel (`hasAlpha`); or why the file stays as it is.
     enum Outcome {
@@ -115,19 +151,85 @@ enum ImageIOInput {
         case unchanged(ScrunchDecoderProtocol.UnchangedReason)
     }
 
-    /// `image`, the first image of `source`, as a PNG for the engine to convert into another
-    /// format (#159): every pixel as decoded, with the color profile and all the metadata (EXIF,
-    /// XMP), which the engine's conversion then keeps or removes by the policy and turns upright
-    /// by the orientation.
-    static func png(of image: CGImage, source: CGImageSource) throws(Failure) -> Data {
+    /// The first image of `data`, a file in `format`, as a PNG for the engine to convert into
+    /// another format (#159), or why the file stays as it is (`still`): every pixel as decoded,
+    /// with the color profile and the metadata `policy` keeps (`metadata`), which the engine's
+    /// conversion turns upright by the orientation.
+    static func png(
+        of data: Data, as format: ImageType, policy: ScrunchEngine.MetadataPolicy
+    ) throws -> Conversion {
+        switch try still(data, as: format) {
+        case let .image(image, source): return .png(try png(of: image, source: source, policy: policy))
+        case let .unchanged(reason): return .unchanged(reason)
+        }
+    }
+
+    /// `image`, the first image of `source`, as a PNG with the metadata `policy` keeps: the
+    /// location is removed here tag by tag, as ImageIO writes the EXIF into the XMP too, and the
+    /// engine would otherwise drop the whole XMP for the location in it.
+    static func png(of image: CGImage, source: CGImageSource, policy: ScrunchEngine.MetadataPolicy) throws(Failure) -> Data {
         let output = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(output, ImageType.png.rawValue as CFString, 1, nil) else {
             throw Failure(message: "cannot convert: no PNG encoder")
         }
-        CGImageDestinationAddImageAndMetadata(
-            destination, image, CGImageSourceCopyMetadataAtIndex(source, 0, nil), nil
-        )
+        CGImageDestinationAddImageAndMetadata(destination, image, metadata(of: source, policy: policy), nil)
         guard CGImageDestinationFinalize(destination) else { throw Failure(message: "cannot convert: the PNG encoder failed") }
         return output as Data
+    }
+
+    /// The metadata of the first image that `policy` keeps, with its orientation always. The
+    /// **Location** is every tag whose name has "GPS" in it: EXIF's GPS data, wherever ImageIO
+    /// reads it, also nested in an XMP structure or list. The color profile is in the image, not
+    /// in this metadata.
+    static func metadata(of source: CGImageSource, policy: ScrunchEngine.MetadataPolicy) -> CGImageMetadata {
+        let kept = CGImageMetadataCreateMutable()
+        if let original = CGImageSourceCopyMetadataAtIndex(source, 0, nil) {
+            CGImageMetadataEnumerateTagsUsingBlock(original, nil, nil) { path, tag in
+                let keptTag = isLocation(tag)
+                    ? (policy.removeLocation ? nil : tag)
+                    : (policy.keepOther ? (policy.removeLocation ? withoutLocation(tag) : tag) : nil)
+                if let keptTag { CGImageMetadataSetTagWithPath(kept, nil, path, keptTag) }
+                return true
+            }
+        }
+        // Always set, so the metadata is never empty: ImageIO would keep all of the original's.
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let orientation = properties?[kCGImagePropertyOrientation] as? Int ?? 1
+        CGImageMetadataSetValueMatchingImageProperty(
+            kept, kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFOrientation, orientation as CFNumber
+        )
+        return kept
+    }
+
+    static func isLocation(_ tag: CGImageMetadataTag) -> Bool {
+        (CGImageMetadataTagCopyName(tag) as String?)?.uppercased().contains("GPS") ?? false
+    }
+
+    /// `tag` with every location tag inside it removed, at any depth; nil when it is one. A
+    /// structure or list is made again from what it keeps: ImageIO crashes when it removes a
+    /// nested tag by its path.
+    static func withoutLocation(_ tag: CGImageMetadataTag) -> CGImageMetadataTag? {
+        if isLocation(tag) { return nil }
+        let type = CGImageMetadataTagGetType(tag)
+        let value: CFTypeRef
+        switch type {
+        case .structure:
+            guard let fields = CGImageMetadataTagCopyValue(tag) as? [String: AnyObject] else { return tag }
+            value = fields.compactMapValues { field in metadataTag(field).map { withoutLocation($0) } ?? field } as CFDictionary
+        case .arrayOrdered, .arrayUnordered, .alternateArray, .alternateText:
+            guard let items = CGImageMetadataTagCopyValue(tag) as? [AnyObject] else { return tag }
+            value = items.compactMap { item in metadataTag(item).map { withoutLocation($0) } ?? item } as CFArray
+        default:
+            return tag
+        }
+        guard let namespace = CGImageMetadataTagCopyNamespace(tag), let prefix = CGImageMetadataTagCopyPrefix(tag),
+              let name = CGImageMetadataTagCopyName(tag)
+        else { return nil }
+        return CGImageMetadataTagCreate(namespace, prefix, name, type, value)
+    }
+
+    /// `object` as a metadata tag, when it is one.
+    private static func metadataTag(_ object: AnyObject) -> CGImageMetadataTag? {
+        CFGetTypeID(object) == CGImageMetadataTagGetTypeID() ? (object as! CGImageMetadataTag) : nil
     }
 }

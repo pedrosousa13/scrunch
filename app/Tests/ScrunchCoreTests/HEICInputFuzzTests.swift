@@ -5,24 +5,12 @@ import Testing
 
 /// A fuzz pass over the Swift code that reads untrusted HEIC bytes (#161): the signature check
 /// (`ImageType(signatureOf:)`), the box check (`HEIC.topLevelBoxesFit`) and ImageIO's open and
-/// decode behind it (`HEIC.open`, `HEIC.still`, `ImageIOInput.pixels`). Seeded random bytes and
-/// mutations of the HEIC fixtures and fuzz corpus files: truncations, bit flips and box size
-/// edits. Each input must be answered without a crash, and the answers must be sane.
+/// decode behind it (`ImageIOInput.open`, `ImageIOInput.still`, `ImageIOInput.pixels`). Seeded
+/// random bytes and mutations of the HEIC fixtures and fuzz corpus files: truncations, bit flips
+/// and box size edits. Each input must be answered without a crash, and the answers must be sane.
 /// Deterministic: the same seed gives the same inputs on every run, and no assertion depends on
 /// time.
 @Suite struct HEICInputFuzzTests {
-    /// SplitMix64: a small seeded generator, so every run makes the same inputs.
-    struct Seeded: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-            return z ^ (z >> 31)
-        }
-    }
-
     /// The HEIC files the mutations start from: the app's fixtures and the engine's fuzz corpus.
     static let seeds: [(name: String, data: Data)] = {
         let corpus = URL(filePath: #filePath).deletingLastPathComponent()
@@ -57,12 +45,13 @@ import Testing
         // HEIC only from a file type box at the start.
         if type == .heic { #expect(data.count >= 12 && data.prefix(8).suffix(4) == Data("ftyp".utf8), "\(label())") }
         let fits = HEIC.topLevelBoxesFit(data)
-        guard let opened = try? HEIC.open(data) else { return false }
+        guard let opened = try? ImageIOInput.open(data, as: .heic) else { return false }
         // Nothing with a cut-short box is opened.
         #expect(fits, "\(label())")
         #expect(opened.width > 0 && opened.height > 0, "\(label())")
         #expect(opened.width <= ImageIOInput.maximumDimension && opened.height <= ImageIOInput.maximumDimension, "\(label())")
-        if case let .image(image, _) = try? HEIC.still(data), let pixels = try? ImageIOInput.pixels(of: image, format: "HEIC") {
+        if case let .image(image, _) = try? ImageIOInput.still(data, as: .heic),
+           let pixels = try? ImageIOInput.pixels(of: image, format: .heic) {
             #expect(pixels.rgba.count == pixels.width * pixels.height * 4, "\(label())")
         }
         return true
