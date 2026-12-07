@@ -91,9 +91,16 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 // Never more than the watchdog allows for.
                 let most = Int(budgetLimit / .milliseconds(1))
                 let budget = unlimited ? nil : UInt64(max(min(budgetMilliseconds, most) - waitedMilliseconds, 0))
+                let metadata = Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
+                if ImageType(signatureOf: image) == .heic {
+                    let outcome = try HEIC.optimize(
+                        image, quality: preset.engineQuality, policy: metadata, budgetMilliseconds: budget,
+                        cancellation: cancellation
+                    )
+                    return Self.reply(outcome, reply.send)
+                }
                 let options = OptimizeOptions(
-                    quality: preset.engineQuality, timeBudgetMs: budget,
-                    metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata), shrinkHdr: shrinkHDR,
+                    quality: preset.engineQuality, timeBudgetMs: budget, metadata: metadata, shrinkHdr: shrinkHDR,
                     pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer,
                     pureRustWebp: false, pureRustJpeg: pureRustJPEG
                 )
@@ -119,6 +126,13 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         watched {
             do {
                 let metadata = Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
+                // A HEIC's fast step only removes the metadata the policy removes (#161).
+                if ImageType(signatureOf: image) == .heic {
+                    let outcome = try HEIC.optimize(
+                        image, quality: nil, policy: metadata, budgetMilliseconds: nil, cancellation: Cancellation()
+                    )
+                    return Self.reply(outcome, reply)
+                }
                 Self.reply(try ScrunchEngine.optimizeFast(input: image, metadata: metadata, pureRustPng: pureRustPNG), reply)
             } catch {
                 reply(nil, false, nil, Self.message(error))
@@ -139,6 +153,15 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             reply(result.bytes, result.transparent, [.hdr, .hdrShrunk, .hdrFlattened].contains(reason) ? reason.rawValue : nil, nil)
         } else {
             reply(nil, false, reason.rawValue, nil)
+        }
+    }
+
+    /// Replies with a HEIC's outcome: the smaller HEIC, or why it stays as it is.
+    private static func reply(_ outcome: HEIC.Outcome, _ reply: @Sendable (Data?, Bool, String?, String?) -> Void) {
+        if let image = outcome.image {
+            reply(image, outcome.transparent, nil, nil)
+        } else {
+            reply(nil, false, (outcome.reason ?? .alreadyOptimal).rawValue, nil)
         }
     }
 
@@ -187,6 +210,15 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     public func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
         watched {
+            if ImageType(signatureOf: image) == .heic {
+                do throws(HEIC.Failure) {
+                    let pixels = try HEIC.pixels(of: HEIC.open(image))
+                    reply(pixels.rgba, pixels.width, pixels.height, nil)
+                } catch {
+                    reply(nil, 0, 0, error.message)
+                }
+                return
+            }
             do {
                 let decoded = try ScrunchEngine.decode(input: image)
                 reply(decoded.rgba, Int(decoded.width), Int(decoded.height), nil)
@@ -246,6 +278,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         case EngineError.UnsupportedFormat: return "not an image format Scrunch decodes"
         case let EngineError.ImageTooLarge(width, height): return "image is \(width)×\(height), too large"
         case let EngineError.CannotConvert(reason): return "cannot convert: \(reason)"
+        case let failure as HEIC.Failure: return failure.message
         default: return "engine error: \(error.localizedDescription)"
         }
     }

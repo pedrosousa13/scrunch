@@ -250,6 +250,8 @@ pub(crate) enum Step {
     WebpEncode,
     /// One AVIF encode.
     AvifEncode,
+    /// One HEIC encode by ImageIO's HEVC encoder, in the decoder helper (#161).
+    HeicEncode,
 }
 
 /// The pixels of a 6K display, 6016 × 3384: the largest screenshot a Mac makes.
@@ -300,6 +302,9 @@ impl Step {
             Step::WebpEncode => (45, 45),
             // Quality 95: noise 144 to 153, the fixtures 23 to 43.
             Step::AvifEncode => (150, 155),
+            // ImageIO on an M3 Pro (#161, load average 3 to 4), 12 MP: the photo fixture 5 to
+            // 9, noise 5 to 14 at qualities 30 to 100.
+            Step::HeicEncode => (15, 15),
         }
     }
 }
@@ -326,7 +331,7 @@ mod tests {
 
     use super::{Deadline, LAST_STEP_SLACK, Step, estimate};
 
-    const STEPS: [Step; 9] = [
+    const STEPS: [Step; 10] = [
         Step::Compression,
         Step::PaletteCompression,
         Step::PaletteTrial,
@@ -336,6 +341,7 @@ mod tests {
         Step::JpegFallback,
         Step::WebpEncode,
         Step::AvifEncode,
+        Step::HeicEncode,
     ];
     /// ADR-0002's budget to the final result.
     const BUDGET: Duration = Duration::from_secs(1);

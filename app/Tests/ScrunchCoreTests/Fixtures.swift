@@ -11,6 +11,20 @@ enum Fixture {
     /// 256x192 JPEG saved at quality 100, with EXIF: shrinks at every lossy preset.
     static let photoJPEG = load("photo", "jpg")
 
+    /// 256x192 HEIC in Display P3 at ImageIO's top quality (#161): `photoJPEG` with a red 16x16
+    /// square (191, 64, 64) in the top left corner and a blue one (64, 64, 191) in the top right. EXIF orientation
+    /// 6, a GPS location and a lens model. Drawn by `engine/tests/fixtures/make-heic.swift`.
+    static let photoHEIC = load("photo", "heic")
+
+    /// `isoGainMapJPEG`'s SDR image and ISO gain map, saved as an HDR HEIC (#161).
+    static let isoGainMapHEIC = drawGainMapHEIC()
+
+    /// `photoHEIC`'s image in the PQ color space (BT.2100), an HDR HEIC with no gain map (#161).
+    static let pqHEIC = heic([decodedHEIC(photoHEIC)], space: CGColorSpace(name: CGColorSpace.itur_2100_PQ)!)
+
+    /// Two frames of `photoHEIC` as a HEIC image sequence: an animated HEIC (#161).
+    static let animatedHEIC = heic(Array(repeating: decodedHEIC(photoHEIC), count: 2), type: "public.heics")
+
     /// 64x64 PNG saved by ImageIO, transparent but for a red square in the middle.
     static let transparentPNG = drawTransparent()
 
@@ -148,6 +162,32 @@ enum Fixture {
         // Content headroom tells ImageIO that values above 1 are HDR, to keep in the gain map.
         let image = CGImageCreateCopyWithContentHeadroom(4, context.makeImage()!)!
         CGImageDestinationAddImage(destination, image, options as CFDictionary)
+        precondition(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    private static func decodedHEIC(_ data: Data) -> CGImage {
+        CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(data as CFData, nil)!, 0, nil)!
+    }
+
+    /// `images` saved by ImageIO as `type`, HEIC unless given, each redrawn in `space` when given.
+    private static func heic(_ images: [CGImage], type: String = UTType.heic.identifier, space: CGColorSpace? = nil) -> Data {
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, type as CFString, images.count, nil)!
+        for image in images {
+            CGImageDestinationAddImage(destination, space.map { image.copy(colorSpace: $0)! } ?? image, nil)
+        }
+        precondition(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    private static func drawGainMapHEIC() -> Data {
+        let source = CGImageSourceCreateWithData(isoGainMapJPEG as CFData, nil)!
+        let gainMap = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeISOGainMap)!
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, UTType.heic.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, CGImageSourceCreateImageAtIndex(source, 0, nil)!, nil)
+        CGImageDestinationAddAuxiliaryDataInfo(destination, kCGImageAuxiliaryDataTypeISOGainMap, gainMap)
         precondition(CGImageDestinationFinalize(destination))
         return data as Data
     }

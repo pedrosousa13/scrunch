@@ -1,0 +1,265 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import ScrunchDecoderProtocol
+import ScrunchEngine
+
+/// HEIC input (#161), read with ImageIO. It runs in the decoder helper only, as every decode of
+/// untrusted bytes does (ADR-0001, #156): the app never parses a HEIC file.
+enum HEIC {
+    /// Why a HEIC file cannot be read, as the helper says it.
+    struct Failure: Error {
+        let message: String
+    }
+
+    /// The engine's limits (`MAX_DIMENSION`, `MAX_PIXELS` in engine/src/lib.rs), checked before
+    /// any pixel is decoded.
+    static let maximumDimension = 65_535
+    static let maximumPixels = 100_000_000
+
+    /// A HEIC file opened with ImageIO, its first image not decoded yet.
+    struct Opened {
+        let source: CGImageSource
+        let width: Int
+        let height: Int
+        /// The file has more than one image, as an image sequence (an animated HEIC) has.
+        let animated: Bool
+    }
+
+    static func open(_ data: Data) throws(Failure) -> Opened {
+        // ImageIO decodes a truncated HEIC without an error, the missing part gray: such a file
+        // must not be written over its original.
+        guard topLevelBoxesFit(data) else { throw Failure(message: "not a valid HEIC: the file is cut short") }
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              CGImageSourceGetStatus(source) == .statusComplete, CGImageSourceGetCount(source) > 0,
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int, width > 0, height > 0
+        else { throw Failure(message: "not a valid HEIC") }
+        guard width <= maximumDimension, height <= maximumDimension, width * height <= maximumPixels else {
+            throw Failure(message: "image is \(width)×\(height), too large")
+        }
+        return Opened(source: source, width: width, height: height, animated: CGImageSourceGetCount(source) > 1)
+    }
+
+    /// Whether the file's top-level boxes (ISO/IEC 14496-12) end exactly at the end of `data`,
+    /// none cut short. Reads only the box headers.
+    static func topLevelBoxesFit(_ data: Data) -> Bool {
+        let bytes = data.indices
+        func number(_ start: Int, _ count: Int) -> UInt64 {
+            data[(data.startIndex + start)..<(data.startIndex + start + count)].reduce(0) { $0 << 8 | UInt64($1) }
+        }
+        var offset = 0
+        while offset < bytes.count {
+            guard bytes.count - offset >= 8 else { return false }
+            var size = number(offset, 4)
+            if size == 1 {
+                guard bytes.count - offset >= 16 else { return false }
+                size = number(offset + 8, 8)
+                guard size >= 16 else { return false }
+            } else if size == 0 {
+                // The last box, to the end of the file.
+                return true
+            } else if size < 8 {
+                return false
+            }
+            guard size <= UInt64(bytes.count - offset) else { return false }
+            offset += Int(size)
+        }
+        return offset > 0
+    }
+
+    /// Decoded pixels: 8-bit RGBA, unpremultiplied, rows top to bottom with no padding, in the
+    /// image's own RGB color space (sRGB for any other), as the engine decodes PNG and JPEG; and
+    /// that color space's ICC profile.
+    struct Pixels {
+        let rgba: Data
+        let width: Int
+        let height: Int
+        let profile: Data?
+    }
+
+    /// The first image of `opened`, stored as it is: the orientation does not turn it.
+    static func pixels(of opened: Opened) throws(Failure) -> Pixels {
+        guard let image = CGImageSourceCreateImageAtIndex(opened.source, 0, nil) else {
+            throw Failure(message: "not a valid HEIC: the image does not decode")
+        }
+        return try pixels(of: image)
+    }
+
+    static func pixels(of image: CGImage) throws(Failure) -> Pixels {
+        let (width, height) = (image.width, image.height)
+        let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        var rgba = Data(count: width * height * 4)
+        let drawn = rgba.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.setBlendMode(.copy)
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            // Core Graphics keeps premultiplied pixels only.
+            let bytes = buffer.bindMemory(to: UInt8.self)
+            for start in stride(from: 0, to: bytes.count, by: 4) {
+                let alpha = Int(bytes[start + 3])
+                guard alpha != 255, alpha != 0 else { continue }
+                for channel in start..<start + 3 {
+                    bytes[channel] = UInt8(min(255, (Int(bytes[channel]) * 255 + alpha / 2) / alpha))
+                }
+            }
+            return true
+        }
+        guard drawn else { throw Failure(message: "not a valid HEIC: the image does not decode") }
+        return Pixels(rgba: rgba, width: width, height: height, profile: space.copyICCData() as Data?)
+    }
+
+    /// What `optimize` found: a smaller HEIC, or why the file stays as it is.
+    struct Outcome {
+        let image: Data?
+        let reason: ScrunchDecoderProtocol.UnchangedReason?
+        /// The image has an alpha channel, so it may have a pixel that is not fully opaque.
+        let transparent: Bool
+    }
+
+    /// Shrinks a HEIC and keeps it HEIC. An animated or HDR one stays as it is. Every result
+    /// keeps the **Color profile** and the **Orientation**, and only the **Metadata** `policy`
+    /// keeps. With no `quality`, as for the first tier, or at Lossless, the image is not encoded
+    /// again: ImageIO's HEVC encoder has no lossless mode, so the only change is the metadata
+    /// removed, and every pixel stays. At Balanced and Smallest the engine's quality search picks
+    /// the encoder quality that meets the preset's SSIMULACRA2 target, as for JPEG. The result is
+    /// the smallest of these, and only when it is smaller than `data`.
+    static func optimize(
+        _ data: Data, quality: Quality?, policy: ScrunchEngine.MetadataPolicy, budgetMilliseconds: UInt64?,
+        cancellation: Cancellation
+    ) throws -> Outcome {
+        let opened = try open(data)
+        if opened.animated { return Outcome(image: nil, reason: .animated, transparent: false) }
+        guard let image = CGImageSourceCreateImageAtIndex(opened.source, 0, nil) else {
+            throw Failure(message: "not a valid HEIC: the image does not decode")
+        }
+        if isHDR(opened.source, image) { return Outcome(image: nil, reason: .hdr, transparent: false) }
+        let transparent = ![.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+        let metadata = metadata(of: opened.source, policy: policy)
+        var best = rewritten(opened.source, metadata: metadata, removeLocation: policy.removeLocation)
+            .flatMap { $0.count < data.count ? $0 : nil }
+        var reason = ScrunchDecoderProtocol.UnchangedReason.alreadyOptimal
+        if let quality, quality != .lossless {
+            let pixels = try pixels(of: image)
+            let codec = Codec(image: image, metadata: metadata, auxiliary: auxiliary(of: opened.source))
+            let found = try searchForeign(
+                image: ForeignImage(
+                    width: UInt32(pixels.width), height: UInt32(pixels.height), rgba: pixels.rgba, iccProfile: pixels.profile
+                ),
+                sizeLimit: UInt64(best?.count ?? data.count), quality: quality, timeBudgetMs: budgetMilliseconds, codec: codec,
+                cancellation: cancellation
+            )
+            if let bytes = found.bytes {
+                best = bytes
+            } else {
+                reason = ScrunchDecoderProtocol.UnchangedReason(found.unchangedReason)
+            }
+        }
+        return Outcome(image: best, reason: best == nil ? reason : nil, transparent: transparent)
+    }
+
+    /// An **HDR image**: a gain map (Apple's or ISO 21496-1), or a PQ or HLG color space.
+    static func isHDR(_ source: CGImageSource, _ image: CGImage) -> Bool {
+        let gainMaps = [kCGImageAuxiliaryDataTypeHDRGainMap, kCGImageAuxiliaryDataTypeISOGainMap]
+        if gainMaps.contains(where: { CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, $0) != nil }) { return true }
+        return image.colorSpace.map(CGColorSpaceUsesITUR_2100TF) ?? false
+    }
+
+    /// The metadata of the first image that `policy` keeps, with its orientation always. The
+    /// **Location** is every tag whose name has "GPS" in it: EXIF's GPS data, wherever ImageIO
+    /// reads it. The color profile is in the image, not in this metadata.
+    static func metadata(of source: CGImageSource, policy: ScrunchEngine.MetadataPolicy) -> CGImageMetadata {
+        let kept = CGImageMetadataCreateMutable()
+        if let original = CGImageSourceCopyMetadataAtIndex(source, 0, nil) {
+            CGImageMetadataEnumerateTagsUsingBlock(original, nil, nil) { path, tag in
+                let name = CGImageMetadataTagCopyName(tag).map { $0 as String } ?? ""
+                let location = name.uppercased().contains("GPS")
+                if location ? !policy.removeLocation : policy.keepOther {
+                    CGImageMetadataSetTagWithPath(kept, nil, path, tag)
+                }
+                return true
+            }
+        }
+        // Always set, so the metadata is never empty: ImageIO would keep all of the original's.
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let orientation = properties?[kCGImagePropertyOrientation] as? Int ?? 1
+        CGImageMetadataSetValueMatchingImageProperty(
+            kept, kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFOrientation, orientation as CFNumber
+        )
+        return kept
+    }
+
+    /// The HEIC with its metadata replaced by `metadata`, its image data copied as it is.
+    static func rewritten(_ source: CGImageSource, metadata: CGImageMetadata, removeLocation: Bool) -> Data? {
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, heic, 1, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageDestinationMetadata: metadata, kCGImageDestinationMergeMetadata: false,
+            kCGImageMetadataShouldExcludeGPS: removeLocation,
+        ]
+        guard CGImageDestinationCopyImageSource(destination, source, options as CFDictionary, nil) else { return nil }
+        return output as Data
+    }
+
+    /// The image encoded as HEIC at `quality`, 0 to 1, with `metadata` and the auxiliary images
+    /// (depth, mattes) of the original.
+    static func encoded(
+        _ image: CGImage, quality: Double, metadata: CGImageMetadata, auxiliary: [(CFString, CFDictionary)]
+    ) -> Data? {
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, heic, 1, nil) else { return nil }
+        // The orientation tag in `metadata` alone does not reach a new image: it goes in the
+        // properties too.
+        let orientation = CGImageMetadataCopyTagMatchingImageProperty(
+            metadata, kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFOrientation
+        ).flatMap { CGImageMetadataTagCopyValue($0) }.flatMap { ($0 as? NSNumber)?.intValue ?? ($0 as? String).flatMap(Int.init) } ?? 1
+        let options: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: quality, kCGImagePropertyOrientation: orientation,
+        ]
+        CGImageDestinationAddImageAndMetadata(destination, image, metadata, options as CFDictionary)
+        for (type, info) in auxiliary { CGImageDestinationAddAuxiliaryDataInfo(destination, type, info) }
+        return CGImageDestinationFinalize(destination) ? output as Data : nil
+    }
+
+    /// The auxiliary images an output keeps, so a portrait photo keeps its depth and mattes.
+    /// Gain maps are not among them: an HDR image is never encoded again.
+    static func auxiliary(of source: CGImageSource) -> [(CFString, CFDictionary)] {
+        let types = [
+            kCGImageAuxiliaryDataTypeDepth, kCGImageAuxiliaryDataTypeDisparity, kCGImageAuxiliaryDataTypePortraitEffectsMatte,
+            kCGImageAuxiliaryDataTypeSemanticSegmentationSkinMatte, kCGImageAuxiliaryDataTypeSemanticSegmentationHairMatte,
+            kCGImageAuxiliaryDataTypeSemanticSegmentationTeethMatte, kCGImageAuxiliaryDataTypeSemanticSegmentationGlassesMatte,
+            kCGImageAuxiliaryDataTypeSemanticSegmentationSkyMatte,
+        ]
+        return types.compactMap { type in CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, type).map { (type, $0) } }
+    }
+
+    static var heic: CFString { ImageType.heic.rawValue as CFString }
+
+    /// ImageIO's HEVC encoder, for the engine's quality search.
+    private final class Codec: ForeignCodec, @unchecked Sendable {
+        // Read only, from the search's threads: ImageIO encodes and decodes a CGImage
+        // concurrently.
+        let image: CGImage
+        let metadata: CGImageMetadata
+        let auxiliary: [(CFString, CFDictionary)]
+
+        init(image: CGImage, metadata: CGImageMetadata, auxiliary: [(CFString, CFDictionary)]) {
+            self.image = image
+            self.metadata = metadata
+            self.auxiliary = auxiliary
+        }
+
+        func encode(quality: UInt8) -> Data? {
+            HEIC.encoded(image, quality: Double(quality) / 100, metadata: metadata, auxiliary: auxiliary)
+        }
+
+        func decode(image: Data) -> Data? {
+            try? HEIC.pixels(of: HEIC.open(image)).rgba
+        }
+    }
+}
