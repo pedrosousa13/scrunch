@@ -5,7 +5,8 @@
 // ImageIO's HEVC encoder from meeting Balanced below its top quality. It has an EXIF orientation of
 // 6 (turned 90° clockwise), a GPS location and a lens model, so the metadata policy has something
 // to keep and to remove.
-// Usage: swift make-heic.swift photo.jpg photo.heic
+// Usage, in app/Tests/ScrunchCoreTests/Fixtures (the fixture is documented in Fixtures.swift):
+// swift ../../../../engine/tests/fixtures/make-heic.swift photo.jpg photo.heic
 import CoreGraphics
 import Foundation
 import ImageIO

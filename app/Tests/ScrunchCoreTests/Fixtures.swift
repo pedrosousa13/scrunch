@@ -13,8 +13,10 @@ enum Fixture {
 
     /// 256x192 HEIC in Display P3 at ImageIO's top quality (#161): `photoJPEG` with a red 16x16
     /// square (191, 64, 64) in the top left corner and a blue one (64, 64, 191) in the top right.
-    /// EXIF orientation 6, a GPS location and a lens model. Drawn by
-    /// `engine/tests/fixtures/make-heic.swift`.
+    /// EXIF orientation 6, a GPS location and a lens model. 87 KB. Drawn with Core Graphics and
+    /// saved by ImageIO by `engine/tests/fixtures/make-heic.swift`, run in `Fixtures`:
+    /// `swift ../../../../engine/tests/fixtures/make-heic.swift photo.jpg photo.heic`. Part of
+    /// this repository.
     static let photoHEIC = load("photo", "heic")
 
     /// `isoGainMapJPEG`'s SDR image and ISO gain map, saved as an HDR HEIC (#161).
