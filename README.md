@@ -28,10 +28,9 @@ Headline: Scrunch does not beat Clop or Squish on size where the quality is comp
   apples-to-apples.
 - At about the same quality, Scrunch Smallest ties Clop's default on the photo PNG, is 9% bigger than Squish's default there, and loses to Clop on the synthetic screenshot (22% bigger at a lower score, with the app's 1 s budget).
 - At the most aggressive settings, Clop and Squish make smaller files at much lower scores. The exception is the JPEG, where Squish ignored `-q` and its file is bigger than Scrunch Smallest.
-- Losslessly, Scrunch and the competitors are within 0.5% on PNG. On the JPEG, the Lossless
-  preset now saves 6% at SSIMULACRA2 100, the same size, to the byte, as the one
-  competitor lossless mode that could be measured
-  ([2026-12-07 rerun](docs/benchmarks/2026-12-07.md)).
+- Losslessly, Scrunch and the one measured competitor are within 0.5% on PNG. On the JPEG, the
+  Lossless preset now saves 6% at SSIMULACRA2 100, the same size, to the byte, as that
+  competitor's lossless mode ([2026-12-07 rerun](docs/benchmarks/2026-12-07.md)).
 - Speed: with the app's 1 s budget Scrunch takes 0.05 to 1.07 s; Smallest on the PNGs hits the budget, which cuts the search short. With no budget it is slower than both competitors' defaults (1.6 to 3.2 s), except Balanced on the photo PNG.
 
 ## Releasing
