@@ -44,7 +44,12 @@ struct LocalEngine: Engine {
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy,
         pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> Data {
-        let target: ImageFormat = format == .png ? .png : .jpeg
+        let target: ImageFormat = switch format {
+        case .png: .png
+        case .jpeg: .jpeg
+        case .webp: .webP
+        case .avif: .avif
+        }
         do {
             let options = OptimizeOptions(
                 quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata), pureRustPng: pureRustPNG,
@@ -57,7 +62,12 @@ struct LocalEngine: Engine {
     }
 
     func decode(_ image: Data) async throws(EngineFailure) -> ScrunchCore.DecodedImage {
-        fatalError("not used")
+        do {
+            let decoded = try ScrunchEngine.decode(input: image)
+            return ScrunchCore.DecodedImage(width: Int(decoded.width), height: Int(decoded.height), rgba: decoded.rgba)
+        } catch {
+            throw .rejected("\(error)")
+        }
     }
 
     private static func engine(_ metadata: ScrunchCore.MetadataPolicy) -> ScrunchEngine.MetadataPolicy {

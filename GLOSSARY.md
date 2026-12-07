@@ -67,7 +67,10 @@ The original bytes of a **User file**, saved in the app's container before Scrun
 file, with a bookmark to the file and its size, modification date and a hash of its bytes as
 Scrunch left it (#110). Restore writes the original back into the file only while the file is
 unchanged; otherwise it puts the original on the clipboard as a new file. A backup goes with its
-History entry.
+History entry. A file saved in place in another format (#159) is a new file beside its original,
+under the same name with the new extension; the original goes to the backup and is removed. Its
+backup keeps the original's name, and Restore puts the original back under it and removes the
+new file.
 _Avoid_: Undo copy, snapshot
 
 **Output folder**:
@@ -83,7 +86,8 @@ A folder the user adds in Settings > General > Watched folders (#108). A new PNG
 its top level (not hidden, not in a subfolder) shrinks in place like a drop, once its size has not
 changed for 1 s. Files already there when Scrunch starts watching are left alone, and so are files
 that come while automatic mode is paused. A file with a matching **Shrunk mark** is skipped with
-no capsule, whatever "Skip files Scrunch already shrank" says.
+no capsule, whatever "Skip files Scrunch already shrank" says. So is an original that Restore puts
+back beside a converted file (#159), until the user changes that original.
 _Avoid_: Hot folder, monitored folder, inbox
 
 **Tags**:
@@ -97,9 +101,12 @@ _Avoid_: Labels, keywords, file metadata
 
 **Shrunk mark**:
 An extended attribute Scrunch puts on each file it writes (#115): a **User file** in place, a new
-file in the **Output folder**, or the shrunk copy of a file copied to the clipboard. It records the
+file in the **Output folder**, a file converted to another format beside its original (#159), or
+the shrunk copy of a file copied to the clipboard. It records the
 file's size and modification date right after the write, and nothing else: no name, path, app or
 user data. A file whose mark still matches is skipped ("Skipped: already shrunk") unless "Skip
 files Scrunch already shrank" is off. A file edited since no longer matches. Restore removes the
-mark. It is not **Metadata**.
+mark. An original that Restore puts back beside a converted file gets a separate restored
+attribute with the same record, so a watched folder does not convert it again; a drop still
+shrinks it. It is not **Metadata**.
 _Avoid_: Tag, flag, optimized marker

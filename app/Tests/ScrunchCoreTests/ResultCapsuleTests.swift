@@ -254,6 +254,23 @@ import Testing
             }
         }
     }
+
+    /// A file saved in another format (#159): the Shrunk capsule shows both formats, and says
+    /// them to VoiceOver. No Compare for WebP, which the engine does not decode.
+    @Test func aConvertedFileShowsBothFormats() {
+        let formats = FormatChange(from: .png, to: .webp)
+        let outcome = ClipboardOutcome.replaced(
+            before: 2_400_000, after: 380_000, historyEntry: UUID(), formats: formats
+        )
+        let capsule = ResultCapsule(outcome)
+
+        #expect(capsule == .shrunk(before: "2.4 MB", after: "380 KB", change: "−84%", formats: formats))
+        #expect(capsule?.accessibilityLabel == "Shrunk from 2.4 megabytes to 380 kilobytes, 84 percent smaller, PNG to WebP")
+        #expect(!outcome.offersCompare)
+        #expect(ClipboardOutcome.replaced(
+            before: 2, after: 1, historyEntry: UUID(), formats: FormatChange(from: .jpeg, to: .png)
+        ).offersCompare)
+    }
 }
 
 private func shrunk(_ run: HistoryEntry.ID) -> ClipboardOutcome {

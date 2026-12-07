@@ -17,7 +17,7 @@ import Testing
                 .run(quality: .smallest)
             await history.finishWrites()
 
-            guard case let .replaced(before, after, _, _) = outcome else {
+            guard case let .replaced(before, after, _, _, _) = outcome else {
                 Issue.record("expected a shrink, got \(outcome)")
                 return
             }

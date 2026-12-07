@@ -60,7 +60,7 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
     }
 
     private let list: (URL) -> [Entry]?
-    private let isMarked: (URL) -> Bool
+    private let isScrunchsOwn: (URL) -> Bool
     private var folders: [URL: Folder] = [:]
     public private(set) var isPaused = false
     /// Folders that could not be listed or opened, or went away. Each was reported once, in a
@@ -70,10 +70,11 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
 
     /// - Parameters:
     ///   - list: the entries at a folder's top level; nil when the folder is gone.
-    ///   - isMarked: whether a file has Scrunch's **Shrunk mark** (`ShrunkMark.isMarked`).
-    public init(list: @escaping (URL) -> [Entry]?, isMarked: @escaping (URL) -> Bool) {
+    ///   - isScrunchsOwn: whether Scrunch wrote a file or Restore put it back
+    ///     (`FolderWatcher.isScrunchsOwn`).
+    public init(list: @escaping (URL) -> [Entry]?, isScrunchsOwn: @escaping (URL) -> Bool) {
         self.list = list
-        self.isMarked = isMarked
+        self.isScrunchsOwn = isScrunchsOwn
     }
 
     /// Starts watching `folder`. What is in it now is left alone. A folder that is not there is
@@ -168,7 +169,7 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
                 let file = folder.appending(path: entry.name, directoryHint: .notDirectory)
                 // Scrunch wrote it: skipped with no capsule, whatever "Skip files Scrunch already
                 // shrank" says, so a watched folder never runs its own writes again.
-                if !isMarked(file) { step.run.append(file) }
+                if !isScrunchsOwn(file) { step.run.append(file) }
             }
         }
         folders[folder] = state

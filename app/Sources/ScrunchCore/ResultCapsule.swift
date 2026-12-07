@@ -8,8 +8,9 @@ public enum ResultCapsule: Equatable, Sendable {
     /// system progress view (#64), then Cancel, which stops the run (#172). As tall as Shrunk,
     /// so the button fits. It turns into the run's result.
     case shrinking
-    /// "2.4 MB → **380 KB**", with the percent change, and Undo.
-    case shrunk(before: String, after: String, change: String)
+    /// "2.4 MB → **380 KB**", with the percent change, and Undo. `formats` when the shrunk file
+    /// was saved in another format (#159): "PNG → WebP" beside the percent change.
+    case shrunk(before: String, after: String, change: String, formats: FormatChange? = nil)
     /// Several copied files (#73): "Shrunk 3 of 5", "**3.7 MB** saved", and Undo. No Compare:
     /// each file is its own History entry.
     case shrunkFiles(shrunk: Int, of: Int, saved: String)
@@ -106,12 +107,13 @@ public enum ResultCapsule: Equatable, Sendable {
     /// Nil when the outcome shows no capsule.
     public init?(_ outcome: ClipboardOutcome) {
         switch outcome {
-        case let .replaced(before, after, _, _) where after == before:
+        case let .replaced(before, after, _, _, _) where after == before:
             // No size change to show; the status line says metadata was removed.
             return nil
-        case let .replaced(before, after, _, _):
+        case let .replaced(before, after, _, _, formats):
             self = .shrunk(
-                before: FileSize.string(before), after: FileSize.string(after), change: FileSize.change(from: before, to: after)
+                before: FileSize.string(before), after: FileSize.string(after), change: FileSize.change(from: before, to: after),
+                formats: formats
             )
         case let .filesReplaced(shrunk, files, before, after):
             self = .shrunkFiles(shrunk: shrunk, of: files, saved: FileSize.string(before - after))
@@ -132,9 +134,10 @@ public enum ResultCapsule: Equatable, Sendable {
     /// What VoiceOver reads and announces: the sizes in words, no arrow or minus sign.
     public var accessibilityLabel: String {
         switch self {
-        case let .shrunk(before, after, change):
+        case let .shrunk(before, after, change, formats):
             let percent = change.trimmingCharacters(in: CharacterSet(charactersIn: "−%"))
-            return "Shrunk from \(Self.spoken(before)) to \(Self.spoken(after)), \(percent) percent smaller"
+            let shrunk = "Shrunk from \(Self.spoken(before)) to \(Self.spoken(after)), \(percent) percent smaller"
+            return formats.map { "\(shrunk), \($0.spokenLabel)" } ?? shrunk
         case let .shrunkFiles(shrunk, files, saved):
             return "Shrunk \(shrunk) of \(files) files, \(Self.spoken(saved)) saved"
         case let .alreadyOptimal(size):
@@ -315,6 +318,9 @@ extension SkipReason {
         case .optimizedByScrunch: return "already optimized"
         case .alreadyShrunk: return "already shrunk"
         case .outputFolderNotFound: return "output folder not found"
+        case .hasTransparency: return "has transparency"
+        case .convertedFileNotWritten: return "new file not written"
+        case .lossyFormatAtLossless: return "lossy format at Lossless"
         case let .ignoredSourceApp(name): return "\(name) rule"
         }
     }

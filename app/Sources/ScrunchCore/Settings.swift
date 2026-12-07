@@ -29,6 +29,7 @@ public struct Settings: @unchecked Sendable {
     private static let shakeToShowDropZoneKey = "shakeToShowDropZone"
     private static let optionShowsDropZoneKey = "optionShowsDropZone"
     private static let shrinkFilesDroppedOnIconKey = "shrinkFilesDroppedOnIcon"
+    private static func outputFormatKey(_ preset: QualityPreset) -> String { "outputFormat.\(preset.rawValue)" }
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
@@ -102,6 +103,17 @@ public struct Settings: @unchecked Sendable {
     public var watchedFolders: [Data] {
         get { defaults.array(forKey: Self.watchedFoldersKey)?.compactMap { $0 as? Data } ?? [] }
         nonmutating set { defaults.set(newValue, forKey: Self.watchedFoldersKey) }
+    }
+
+    /// Settings > Formats > "When you shrink files" (#159): the format files shrunk at `preset`
+    /// are saved in. Same as original unless the user chose another, and when the stored value
+    /// cannot be read.
+    public func outputFormat(for preset: QualityPreset) -> OutputFormat {
+        defaults.string(forKey: Self.outputFormatKey(preset)).flatMap(OutputFormat.init) ?? .sameAsOriginal
+    }
+
+    public func setOutputFormat(_ format: OutputFormat, for preset: QualityPreset) {
+        defaults.set(format.rawValue, forKey: Self.outputFormatKey(preset))
     }
 
     /// Settings > General: "Shake while dragging to show drop zone" (#104). On unless the user

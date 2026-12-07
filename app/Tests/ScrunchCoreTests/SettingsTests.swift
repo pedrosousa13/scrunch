@@ -408,4 +408,47 @@ import Testing
             #expect(Settings(defaults: defaults).watchedFolders.isEmpty)
         }
     }
+
+    // MARK: Output format of shrunk files (#159)
+
+    @Test func everyPresetKeepsTheFormatOfShrunkFilesByDefault() {
+        withPrivateDefaults { defaults in
+            for preset in QualityPreset.allCases {
+                #expect(Settings(defaults: defaults).outputFormat(for: preset) == .sameAsOriginal)
+            }
+        }
+    }
+
+    @Test func eachPresetRemembersItsOwnOutputFormat() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).setOutputFormat(.webp, for: .balanced)
+            Settings(defaults: defaults).setOutputFormat(.avif, for: .smallest)
+
+            #expect(Settings(defaults: defaults).outputFormat(for: .lossless) == .sameAsOriginal)
+            #expect(Settings(defaults: defaults).outputFormat(for: .balanced) == .webp)
+            #expect(Settings(defaults: defaults).outputFormat(for: .smallest) == .avif)
+
+            Settings(defaults: defaults).setOutputFormat(.sameAsOriginal, for: .balanced)
+
+            #expect(Settings(defaults: defaults).outputFormat(for: .balanced) == .sameAsOriginal)
+        }
+    }
+
+    @Test func anUnknownStoredOutputFormatFallsBackToSameAsOriginal() {
+        withPrivateDefaults { defaults in
+            defaults.set("jpeg-xl", forKey: "outputFormat.balanced")
+
+            #expect(Settings(defaults: defaults).outputFormat(for: .balanced) == .sameAsOriginal)
+        }
+    }
+
+    /// "Same as original" keeps each file's format; any other choice is the format of every file.
+    @Test func theOutputFormatGivesTheTypeOfEachShrunkFile() {
+        #expect(OutputFormat.sameAsOriginal.type(for: .png) == .png)
+        #expect(OutputFormat.sameAsOriginal.type(for: .jpeg) == .jpeg)
+        #expect(OutputFormat.webp.type(for: .png) == .webp)
+        #expect(OutputFormat.avif.type(for: .jpeg) == .avif)
+        #expect(OutputFormat.jpeg.type(for: .png) == .jpeg)
+        #expect(OutputFormat.png.type(for: .jpeg) == .png)
+    }
 }

@@ -67,7 +67,7 @@ import Testing
             #expect(written.starts(with: [0x89, 0x50, 0x4E, 0x47]))
             #expect(inode(of: file) == before)
             #expect(backedUpAtWrite.withLock { $0 } == Fixture.compressible)
-            guard case let .replaced(beforeSize, afterSize, entry, _) = result.outcome else {
+            guard case let .replaced(beforeSize, afterSize, entry, _, _) = result.outcome else {
                 Issue.record("expected replaced, got \(result.outcome)")
                 return
             }
@@ -610,7 +610,7 @@ import Testing
             #expect(written.count < Fixture.compressible.count)
             #expect(written.starts(with: [0x89, 0x50, 0x4E, 0x47]))
             #expect(folders(in: output) == ["Photo.png"])
-            guard case let .replaced(_, afterSize, entry, _) = result.outcome else {
+            guard case let .replaced(_, afterSize, entry, _, _) = result.outcome else {
                 Issue.record("expected replaced, got \(result.outcome)")
                 return
             }

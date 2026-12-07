@@ -37,7 +37,7 @@ struct SettingsView: View {
             switch model.settingsPane ?? .general {
             case .general: GeneralPane(model: model)
             case .quality: QualityPane(quality: $model.quality)
-            case .formats: FormatsPane(pasteTargetFormats: $model.pasteTargetFormats)
+            case .formats: FormatsPane(pasteTargetFormats: $model.pasteTargetFormats, outputFormats: $model.outputFormats)
             case .apps: AppsPane(rules: $model.appRules)
             case .advanced: AdvancedPane(model: model)
             case .about: AboutPane()
@@ -348,12 +348,34 @@ struct QualityPane: View {
     }
 }
 
-/// Settings > Formats: only "When you paste" for now; the format per kind and per app come later.
+/// Settings > Formats: "When you shrink files", the output format per preset (#159), and "When
+/// you paste"; the format per kind and per app come later.
 struct FormatsPane: View {
     @Binding var pasteTargetFormats: Bool
+    @Binding var outputFormats: [QualityPreset: OutputFormat]
 
     var body: some View {
         Form {
+            Section("When you shrink files") {
+                ForEach(QualityPreset.allCases, id: \.self) { preset in
+                    Picker(preset.title, selection: outputFormat(for: preset)) {
+                        ForEach(OutputFormat.allCases, id: \.self) { format in
+                            Text(format.title).tag(format)
+                            if format == .sameAsOriginal { Divider() }
+                        }
+                    }
+                }
+                Text("""
+                    For dropped files, Shrink with Scrunch and watched folders. A file in another \
+                    format is saved under the new extension, only when it is smaller. Images on \
+                    the clipboard keep their format.
+                    """)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                Text("At Lossless, JPEG and AVIF leave files as they are.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Section("When you paste") {
                 Toggle("Give each app the best format it accepts", isOn: $pasteTargetFormats)
                 Text("""
@@ -366,6 +388,10 @@ struct FormatsPane: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Formats")
+    }
+
+    private func outputFormat(for preset: QualityPreset) -> Binding<OutputFormat> {
+        Binding { outputFormats[preset] ?? .sameAsOriginal } set: { outputFormats[preset] = $0 }
     }
 }
 

@@ -1,0 +1,64 @@
+import Foundation
+
+/// Settings > Formats > "When you shrink files" (#159): the format a shrunk file is saved in, one
+/// per preset. It applies to files only (drops, the drop zone, Shrink with Scrunch and watched
+/// folders); clipboard images keep their format and the paste-target formats (#7).
+public enum OutputFormat: String, CaseIterable, Sendable {
+    /// Each file keeps its own format. The default.
+    case sameAsOriginal
+    case webp
+    case avif
+    case jpeg
+    case png
+
+    /// The type a shrunk file of type `original` is saved as.
+    public func type(for original: ImageType) -> ImageType {
+        switch self {
+        case .sameAsOriginal: return original
+        case .webp: return .webp
+        case .avif: return .avif
+        case .jpeg: return .jpeg
+        case .png: return .png
+        }
+    }
+
+    /// What the popup in Settings shows.
+    public var title: String {
+        switch self {
+        case .sameAsOriginal: return "Same as original"
+        case .webp: return "WebP"
+        case .avif: return "AVIF"
+        case .jpeg: return "JPEG"
+        case .png: return "PNG"
+        }
+    }
+}
+
+/// A shrunk file saved in another format than its original's (#159), as History, Recent and the
+/// capsule show it: "PNG → WebP".
+public struct FormatChange: Equatable, Sendable {
+    public let from: ImageType
+    public let to: ImageType
+
+    /// Nil when the file kept its format.
+    public init?(from: ImageType, to: ImageType) {
+        guard from != to else { return nil }
+        self.from = from
+        self.to = to
+    }
+
+    /// "PNG → WebP".
+    public var label: String { "\(from.name) → \(to.name)" }
+    /// "PNG to WebP", for VoiceOver.
+    public var spokenLabel: String { "\(from.name) to \(to.name)" }
+}
+
+extension ImageType {
+    /// Whether the engine decodes this format, as Compare needs: PNG and JPEG. WebP and AVIF
+    /// are output only (#159).
+    public var isDecodable: Bool { self == .png || self == .jpeg }
+
+    /// Whether the engine's conversion into this format loses detail even at Lossless: JPEG (at
+    /// its top quality) and AVIF (at 95). PNG and WebP are lossless at Lossless.
+    var isLossyOutput: Bool { self == .jpeg || self == .avif }
+}
