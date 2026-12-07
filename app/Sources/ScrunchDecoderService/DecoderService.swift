@@ -160,7 +160,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             case .jpeg: target = .jpeg
             case .webp: target = .webP
             case .avif: target = .avif
-            case nil:
+            // HEIC is not an output format (#161): Settings > Formats offers none.
+            case .heic, nil:
                 reply(nil, "unknown image format \(format)")
                 return
             }

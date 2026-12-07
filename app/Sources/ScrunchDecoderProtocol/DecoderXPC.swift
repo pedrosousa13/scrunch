@@ -127,13 +127,15 @@ public enum DecoderHelper {
 }
 
 /// The image formats Scrunch works with, by pasteboard type identifier.
-/// Only PNG and JPEG are read; WebP and AVIF are output only: what a shrunk file becomes with
-/// an output format chosen in Settings > Formats (#159).
+/// PNG, JPEG and HEIC (#161) are read; WebP and AVIF are output only: what a shrunk file becomes
+/// with an output format chosen in Settings > Formats (#159). HEIC is read from files only, never
+/// from a clipboard image (#114).
 public enum ImageType: String, CaseIterable, Codable, Sendable {
     case png = "public.png"
     case jpeg = "public.jpeg"
     case webp = "org.webmproject.webp"
     case avif = "public.avif"
+    case heic = "public.heic"
 }
 
 /// Why the helper left an image as it was.
