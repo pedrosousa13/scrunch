@@ -113,7 +113,7 @@ import Testing
 
     /// A PNG or JPEG with Scrunch's mark that still matches is skipped (#115). With "Skip files
     /// Scrunch already shrank" off, the mark is not read (`CopiedFileTests`).
-    @Test(arguments: ["public.png", "public.jpeg", "public.heic"])
+    @Test(arguments: ["public.png", "public.jpeg", "public.heic", "public.heif"])
     func aMarkedImageFileIsSkipped(_ type: String) {
         #expect(ClipboardPolicy.decideFile(contentType: type, isMarked: true) == .skip(.alreadyShrunk))
         #expect(ClipboardPolicy.decideFile(contentType: type, isMarked: false) == .optimize)

@@ -22,6 +22,7 @@
 				<string>org.webmproject.webp</string>
 				<string>public.avif</string>
 				<string>public.heic</string>
+				<string>public.heif</string>
 			</array>
 			<key>NSIsRelatedItemType</key>
 			<true/>
@@ -67,6 +68,7 @@
 				<string>public.png</string>
 				<string>public.jpeg</string>
 				<string>public.heic</string>
+				<string>public.heif</string>
 			</array>
 		</dict>
 	</array>
