@@ -196,8 +196,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 return
             }
             do {
-                // The engine converts a HEIC or a WebP from a lossless PNG of it that ImageIO writes
-                // here, with its color profile and metadata (#161, #162).
+                // The engine converts a HEIC or a WebP from a lossless PNG of it that ImageIO
+                // writes here, with its color profile and metadata (#161, #162).
                 var image = image
                 let png = HEIC.isInput(image) ? try HEIC.png(of: image) : WebP.isInput(image) ? try WebP.png(of: image) : nil
                 switch png {

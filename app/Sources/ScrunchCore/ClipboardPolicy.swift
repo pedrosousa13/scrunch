@@ -172,9 +172,9 @@ public enum ClipboardPolicy {
 
     /// For `.optimizeFile`, and for a dropped file: decides from the type of the file, or nil
     /// when it cannot be read. `.optimize` means a PNG, a JPEG, a HEIC (#161) or a WebP (#162)
-    /// file; reading the file then decides its format from its bytes (`CopiedFile.read`). A file of these types that
-    /// `isMarked` (`ShrunkMark`, #115) is skipped. The caller reads the mark only while "Skip
-    /// files Scrunch already shrank" is on, so with it off `isMarked` is false.
+    /// file; reading the file then decides its format from its bytes (`CopiedFile.read`). A file
+    /// of these types that `isMarked` (`ShrunkMark`, #115) is skipped. The caller reads the mark
+    /// only while "Skip files Scrunch already shrank" is on, so with it off `isMarked` is false.
     public static func decideFile(contentType: String?, isMarked: Bool = false) -> ClipboardDecision {
         guard let identifier = contentType, let type = UTType(identifier) else { return .skip(.fileNotAvailable) }
         // A package, such as an app, shows as one file in Finder.
