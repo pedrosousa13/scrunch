@@ -178,4 +178,24 @@ import Testing
         #expect(await optimize(truncated, quality: .balanced).error != nil)
         #expect(await decode(truncated).error != nil)
     }
+
+    /// The AVIF files of the engine's fuzz corpus, as the helper reads them: every request
+    /// answers, with an image, a reason or an error, and never crashes the helper.
+    @Test func everyAVIFInTheFuzzCorpusIsAnsweredWithoutACrash() async throws {
+        let corpus = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../../engine/fuzz/corpus/untrusted_input").standardized
+        let files = try FileManager.default.contentsOfDirectory(at: corpus, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "avif" }
+        #expect(files.count >= 4)
+        for file in files {
+            let image = try Data(contentsOf: file)
+            for quality in QualityPreset.allCases {
+                let (data, reason, error) = await optimize(image, quality: quality)
+                #expect((data != nil) != (reason != nil || error != nil), "\(file.lastPathComponent)")
+            }
+            let (data, reason, error) = await heic.convert(image, to: .png)
+            #expect((data != nil) != (reason != nil || error != nil), "\(file.lastPathComponent)")
+            _ = await decode(image)
+        }
+    }
 }
