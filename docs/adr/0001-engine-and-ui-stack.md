@@ -124,3 +124,23 @@ This note changes the decision above. The text above stays as it was written.
   rewrite) gives its result within 150 ms; it measured 2 to 4 ms on an M3 Pro. The final tier is
   the preset's full search, with no time limit (#172). `HEICTimingTests` checks the 150 ms in the
   Timing step.
+- **WebP input (#162).** WebP files are decoded with ImageIO, in the decoder helper only
+  (`app/Sources/ScrunchDecoderService/WebP.swift`), as HEIC files are, by the maintainer's
+  decision of 2026-12-04. The app process never decodes the image: to tell a
+  WebP from the other formats, it reads only the RIFF signature in the first 12 bytes of the file
+  ("RIFF", a size, "WEBP"; `ImageType(signatureOf:)`). `scripts/check-decode-sources.sh` and
+  `scripts/check-engine-isolation.sh` still pass. Before ImageIO reads a WebP, the helper checks
+  that the RIFF size ends at the end of the file, that no chunk is cut short, that one chunk holds
+  image data, and that the image is within the engine's limits. A seeded fuzz pass
+  (`WebPInputFuzzTests`) drives these checks, ImageIO's open and decode, and the PNG written from
+  them. ImageIO does not write WebP, so the engine encodes the result with its own WebP encoder
+  (libwebp, from #159), from a lossless PNG of the decoded image that ImageIO writes in the
+  helper with the color profile and metadata: lossless for a graphic and at Lossless, the preset's
+  SSIMULACRA2 quality search for a photo. The EXIF orientation is applied to the pixels, as for
+  any conversion to WebP, and of the metadata only the EXIF and the XMP the policy keeps are kept,
+  both with the orientation set to 1. An animated WebP is left as it is.
+- **WebP budget (#162, ADR-0002).** A WebP has no fast lossless step, so the first tier gives no
+  result. The final tier is the preset's full search, with no time limit (#172): on a 12 MP WebP
+  it took 4.5 to 5 s on an M3 Pro (load average 2), of which 0.6 s is ImageIO's decode and the
+  PNG, about the time of a 12 MP photo converted to WebP (#159). Under a budget (a copied file),
+  the PNG's time comes off the engine's budget.

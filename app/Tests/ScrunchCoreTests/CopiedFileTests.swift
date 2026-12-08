@@ -540,6 +540,40 @@ import Testing
         }
     }
 
+    /// A copied WebP file (#162) is shrunk by the decoder helper into a WebP copy. Its format
+    /// comes from its bytes (the RIFF signature), whatever its name says.
+    @Test(arguments: ["photo.webp", "mislabeled.png", "mislabeled.jpg"])
+    func aCopiedWebPFileIsShrunkIntoAWebPCopy(_ name: String) async throws {
+        try await withTemporaryFolder { folder in
+            let file = try write(Fixture.photoWebP, named: name, in: folder)
+            let pasteboard = FakePasteboard(files: [file])
+            let helper = InProcessHelper()
+            let optimizer = ClipboardOptimizer(
+                pasteboard: pasteboard, engine: helper.engine(), clock: TestClock(), metadata: MetadataPolicy(),
+                copies: ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            )
+
+            let outcome = await automatic(optimizer)
+
+            let copy = try #require(await pasteboard.writtenFile)
+            let written = try Data(contentsOf: copy)
+            #expect(outcome == .replaced(before: Fixture.photoWebP.count, after: written.count))
+            #expect(written.count < Fixture.photoWebP.count)
+            #expect(await pasteboard.imageType == .webp)
+            #expect(written.prefix(4) == Data("RIFF".utf8) && written.dropFirst(8).prefix(4) == Data("WEBP".utf8))
+            #expect(try Data(contentsOf: file) == Fixture.photoWebP)
+        }
+    }
+
+    /// WebP is a RIFF file whose form type is "WEBP"; another RIFF file (a WAVE sound, an AVI
+    /// video) is not an image Scrunch reads.
+    @Test(arguments: [("WEBP", ImageType?.some(.webp)), ("WAVE", nil), ("AVI ", nil), ("webp", nil)])
+    func aRIFFFileIsWebPByItsFormType(_ form: String, _ expected: ImageType?) {
+        let header = Data("RIFF".utf8) + Data([100, 0, 0, 0]) + Data(form.utf8) + Data("VP8L".utf8)
+
+        #expect(ImageType(signatureOf: header + Data(count: 100)) == expected)
+    }
+
     /// A file type box's brands decide whether a HEIF file is a HEIC, whatever its name or type
     /// (`public.heic` or `public.heif`): an HEVC brand as the major brand, or the general HEIF
     /// brand with an HEVC brand among the compatible ones. HEIF with AV1 (AVIF) or JPEG images

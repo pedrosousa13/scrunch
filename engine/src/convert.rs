@@ -42,9 +42,11 @@ const SEGMENT_MAX: usize = 65_533;
 /// refused.
 ///
 /// The output keeps the metadata `options.metadata` keeps: every format carries the EXIF that is
-/// left. WebP and AVIF viewers do not all apply the EXIF orientation (AVIF's are meant to ignore
-/// it), so their pixels are turned upright and the EXIF orientation set to 1. HDR images are refused across formats rather than flattened: an HDR PNG has more range
-/// than an 8-bit JPEG, WebP or AVIF holds, and an HDR JPEG's gain map would be lost.
+/// left, and WebP the XMP packet too. WebP and AVIF viewers do not all apply the EXIF orientation
+/// (AVIF's are meant to ignore it), so their pixels are turned upright and the EXIF orientation
+/// (and the XMP's) set to 1. HDR images are refused across formats rather than flattened: an HDR
+/// PNG has more range than an 8-bit JPEG, WebP or AVIF holds, and an HDR JPEG's gain map would be
+/// lost.
 #[uniffi::export]
 pub fn convert(
     input: Vec<u8>,
@@ -85,7 +87,9 @@ pub fn convert(
             }
             let encoder = webp::LossyEncoder::new(options.pure_rust_webp);
             let output = to_webp(&image, icc.as_deref(), target, encoder, &deadline)?;
-            if icc.is_none() && exif.is_none() {
+            // Upright as the EXIF is: WebP output never asks a viewer to turn it.
+            let xmp = metadata::xmp(source, &input).map(|xmp| metadata::upright_xmp(&xmp));
+            if icc.is_none() && exif.is_none() && xmp.is_none() {
                 return Ok(output);
             }
             let alpha = image.rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 255);
@@ -94,11 +98,12 @@ pub fn convert(
                 &output,
                 icc.as_deref(),
                 exif.as_deref(),
+                xmp.as_deref(),
                 width,
                 height,
                 alpha,
             )
-            .ok_or_else(|| cannot("the color profile or EXIF could not be added to the WebP"))
+            .ok_or_else(|| cannot("the color profile, EXIF or XMP could not be added to the WebP"))
         }
         ImageFormat::Avif => {
             let (image, icc, exif) = upright_rgba(&input, source)?;
