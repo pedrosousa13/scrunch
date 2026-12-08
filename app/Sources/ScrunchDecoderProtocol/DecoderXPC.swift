@@ -130,20 +130,21 @@ public enum DecoderHelper {
 }
 
 /// The image formats Scrunch works with, by pasteboard type identifier.
-/// PNG, JPEG, HEIC (#161), WebP (#162) and AVIF (#163) are read; WebP and AVIF are also what a
-/// shrunk file becomes with an output format chosen in Settings > Formats (#159). HEIC, WebP and
-/// AVIF are read from files only, never from a clipboard image (#114).
+/// PNG, JPEG, HEIC (#161), WebP (#162), AVIF (#163) and TIFF (#164) are read; WebP and AVIF are
+/// also what a shrunk file becomes with an output format chosen in Settings > Formats (#159).
+/// HEIC, WebP, AVIF and TIFF are read from files only, never from a clipboard image (#114).
 public enum ImageType: String, CaseIterable, Codable, Sendable {
     case png = "public.png"
     case jpeg = "public.jpeg"
     case webp = "org.webmproject.webp"
     case avif = "public.avif"
     case heic = "public.heic"
+    case tiff = "public.tiff"
 }
 
 extension ImageType {
-    /// The format Scrunch reads that `data` is in, from its first bytes: PNG, JPEG, HEIC, WebP or
-    /// AVIF. Nil for anything else. It reads only the signature, never the image: the helper
+    /// The format Scrunch reads that `data` is in, from its first bytes: PNG, JPEG, HEIC, WebP,
+    /// AVIF or TIFF. Nil for anything else. It reads only the signature, never the image: the helper
     /// decodes it.
     public init?(signatureOf data: Data) {
         let bytes = [UInt8](data.prefix(Self.signatureBytes))
@@ -158,6 +159,8 @@ extension ImageType {
             self = .webp
         } else if Self.hasBrand(bytes, in: Self.avifBrands) {
             self = .avif
+        } else if Self.tiffHeaders.contains(where: bytes.starts(with:)) {
+            self = .tiff
         } else {
             return nil
         }
@@ -165,6 +168,12 @@ extension ImageType {
 
     /// How many bytes the signature check reads at most: a file type box with a few brands.
     private static let signatureBytes = 64
+
+    /// A TIFF's first 4 bytes: the byte order, little-endian ("II") or big-endian ("MM"), then 42
+    /// in that order, or 43 for a BigTIFF. The directories behind them are the helper's to check.
+    private static let tiffHeaders: [[UInt8]] = [
+        [0x49, 0x49, 0x2A, 0x00], [0x4D, 0x4D, 0x00, 0x2A], [0x49, 0x49, 0x2B, 0x00], [0x4D, 0x4D, 0x00, 0x2B],
+    ]
 
     /// The HEVC brands of a HEIF file type box (ISO/IEC 23008-12): a HEIC image, or an image
     /// sequence (an animated HEIC).

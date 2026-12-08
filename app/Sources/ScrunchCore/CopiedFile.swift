@@ -18,8 +18,8 @@ enum CopiedFile {
         return .image(data, type)
     }
 
-    /// Whether the file at `url` may be a PNG, a JPEG, a HEIC (#161), a WebP (#162) or an AVIF
-    /// (#163) to read, from what the file system says about it, without reading it: `.optimize`,
+    /// Whether the file at `url` may be a PNG, a JPEG, a HEIC (#161), a WebP (#162), an AVIF
+    /// (#163) or a TIFF (#164) to read, from what the file system says about it, without reading it: `.optimize`,
     /// or `.skip` with the reason (#73). A file with Scrunch's mark that still matches
     /// (`ShrunkMark`) is skipped while `skipShrunkFiles` is on.
     static func check(_ url: URL, skipShrunkFiles: Bool = true) -> ClipboardDecision {

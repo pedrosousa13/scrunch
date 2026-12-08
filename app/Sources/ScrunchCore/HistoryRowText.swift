@@ -75,7 +75,7 @@ public struct HistoryRowText: Sendable {
 }
 
 extension ImageType {
-    /// "PNG", "JPEG", "WebP", "AVIF", "HEIC".
+    /// "PNG", "JPEG", "WebP", "AVIF", "HEIC", "TIFF".
     public var name: String {
         switch self {
         case .png: return "PNG"
@@ -83,6 +83,7 @@ extension ImageType {
         case .webp: return "WebP"
         case .avif: return "AVIF"
         case .heic: return "HEIC"
+        case .tiff: return "TIFF"
         }
     }
 
@@ -94,6 +95,7 @@ extension ImageType {
         case .webp: return "webp"
         case .avif: return "avif"
         case .heic: return "heic"
+        case .tiff: return "tiff"
         }
     }
 }

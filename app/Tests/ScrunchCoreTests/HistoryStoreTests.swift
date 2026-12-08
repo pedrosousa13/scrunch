@@ -93,6 +93,19 @@ private let optimized = Data(repeating: 3, count: 200)
         }
     }
 
+    /// A TIFF entry (#164) is stored under its type identifier and survives a reload.
+    @Test func aTIFFEntrySurvivesAReloadUnderItsTypeIdentifier() async throws {
+        try await withHistoryDirectory { directory in
+            let recorded = try #require(await store(directory).record(
+                original: original, originalType: .tiff, optimized: optimized, optimizedType: .tiff, preset: .lossless
+            ))
+
+            #expect(await store(directory).pruneAndList() == [recorded])
+            let index = try String(decoding: Data(contentsOf: directory.appending(path: "index.json")), as: UTF8.self)
+            #expect(index.contains(#""originalType":"public.tiff""#))
+        }
+    }
+
     /// An entry of a type this version does not know, as a later version may write (#161), does
     /// not take the other entries with it: they are still listed.
     @Test func anEntryOfAnUnknownTypeLeavesTheOtherEntriesListed() async throws {
