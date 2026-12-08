@@ -174,7 +174,7 @@ fn the_metadata_policy_gives_the_same_chunks_with_the_setting_on_and_off() {
                 remove_location: false,
                 keep_other: true,
             },
-            ["VP8X", "ICCP", "VP8 ", "EXIF"].as_slice(),
+            ["VP8X", "ICCP", "VP8 ", "EXIF", "XMP "].as_slice(),
         ),
         (
             MetadataPolicy::default(),
@@ -213,8 +213,8 @@ fn vp8x_flags(webp: &[u8]) -> u8 {
     webp[20]
 }
 
-/// Alpha, an ICC profile and EXIF together with zenwebp's bitstream: the VP8X flags name each
-/// chunk that is there, ICCP comes before ALPH, and EXIF follows the metadata policy.
+/// Alpha, an ICC profile, EXIF and XMP together with zenwebp's bitstream: the VP8X flags name
+/// each chunk that is there, ICCP comes before ALPH, and EXIF and XMP follow the metadata policy.
 #[test]
 fn with_the_setting_alpha_icc_and_exif_give_the_right_chunks_and_flags() {
     let input = photo_with_metadata_and(|x| if x < 32 { 0 } else { 255 });
@@ -224,8 +224,8 @@ fn with_the_setting_alpha_icc_and_exif_give_the_right_chunks_and_flags() {
                 remove_location: false,
                 keep_other: true,
             },
-            ["VP8X", "ICCP", "ALPH", "VP8 ", "EXIF"].as_slice(),
-            0x20 | 0x10 | 0x08,
+            ["VP8X", "ICCP", "ALPH", "VP8 ", "EXIF", "XMP "].as_slice(),
+            0x20 | 0x10 | 0x08 | 0x04,
         ),
         (
             MetadataPolicy::default(),

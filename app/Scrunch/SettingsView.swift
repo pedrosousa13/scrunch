@@ -129,7 +129,7 @@ struct GeneralPane: View {
                 HotkeyWarning(hotkey: model.hotkey)
                 Toggle(isOn: $model.shrinkCopiedFiles) {
                     Text("Shrink copied image files")
-                    Text("A copied PNG, JPEG or HEIC file is shrunk into a new copy. The original file stays as it is.")
+                    Text("A copied PNG, JPEG, HEIC or WebP file is shrunk into a new copy. The original file stays as it is.")
                 }
                 Toggle(isOn: $model.shrinkFilesDroppedOnIcon) {
                     Text("Shrink files dropped on the menu bar icon")
@@ -145,7 +145,7 @@ struct GeneralPane: View {
                 }
                 Toggle(isOn: $model.shrinkWithScrunchService) {
                     Text("\(ShrinkService.title()) in Finder")
-                    Text("Right-click PNG, JPEG or HEIC files, or press ⌘⇧J, to shrink them. Change the shortcut, or hide the menu item, in System Settings > Keyboard > Keyboard Shortcuts > Services.")
+                    Text("Right-click PNG, JPEG, HEIC or WebP files, or press ⌘⇧J, to shrink them. Change the shortcut, or hide the menu item, in System Settings > Keyboard > Keyboard Shortcuts > Services.")
                 }
                 Picker(selection: saveChoice) {
                     Text("In place (original backed up)").tag(SaveChoice.inPlace)
@@ -170,7 +170,7 @@ struct GeneralPane: View {
                     Button("Add…") { model.addWatchedFolder() }
                 } label: {
                     Text("Watched folders")
-                    Text("New PNG, JPEG and HEIC images in these folders shrink in place, like a drop. Pause Automatic Mode pauses them.")
+                    Text("New PNG, JPEG, HEIC and WebP images in these folders shrink in place, like a drop. Pause Automatic Mode pauses them.")
                 }
                 ForEach(model.watchedFolderRows) { row in
                     HStack {

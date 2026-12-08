@@ -398,3 +398,144 @@ fn webp_and_avif_carry_the_exif_the_policy_keeps() {
     assert!(common::exif_tags(&webp).is_empty());
     assert_eq!(avif_exif(&avif), None);
 }
+
+/// A WebP's chunks after the RIFF header: each name and its data.
+fn webp_chunks(webp: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
+    assert_eq!(&webp[..4], b"RIFF");
+    assert_eq!(&webp[8..12], b"WEBP");
+    let mut chunks = Vec::new();
+    let mut at = 12;
+    while at + 8 <= webp.len() {
+        let name: [u8; 4] = webp[at..at + 4].try_into().unwrap();
+        let size = u32::from_le_bytes(webp[at + 4..at + 8].try_into().unwrap()) as usize;
+        chunks.push((name, webp[at + 8..at + 8 + size].to_vec()));
+        at += 8 + size + size % 2;
+    }
+    assert_eq!(at, webp.len());
+    chunks
+}
+
+/// The WebP's chunk names, in order.
+fn webp_chunk_names(webp: &[u8]) -> Vec<String> {
+    webp_chunks(webp)
+        .iter()
+        .map(|(name, _)| String::from_utf8_lossy(name).into_owned())
+        .collect()
+}
+
+/// The VP8X flag for an XMP chunk.
+const WEBP_XMP_FLAG: u8 = 0x04;
+
+/// The XMP chunk's data and whether the VP8X header says it is there.
+fn webp_xmp(webp: &[u8]) -> (Option<Vec<u8>>, bool) {
+    let chunks = webp_chunks(webp);
+    let flagged = chunks
+        .iter()
+        .find(|(name, _)| name == b"VP8X")
+        .is_some_and(|(_, data)| data[0] & WEBP_XMP_FLAG != 0);
+    let xmp = chunks.into_iter().find(|(name, _)| name == b"XMP ");
+    (xmp.map(|(_, data)| data), flagged)
+}
+
+/// A PNG with an XMP packet in an iTXt chunk, as ImageIO writes one.
+fn png_with_xmp(xmp: &[u8]) -> Vec<u8> {
+    let text = [b"XML:com.adobe.xmp\0\0\0\0\0".as_slice(), xmp].concat();
+    common::png_with_chunks(&rotated_photo_png(), &[common::png_chunk(b"iTXt", &text)])
+}
+
+fn keeping(remove_location: bool, keep_other: bool) -> OptimizeOptions {
+    OptimizeOptions {
+        metadata: MetadataPolicy {
+            remove_location,
+            keep_other,
+        },
+        ..options(Quality::Lossless)
+    }
+}
+
+/// With other metadata kept, a WebP carries the XMP in an "XMP " chunk after the image data and
+/// the EXIF, flagged in the VP8X header, as the WebP container specification lays it out.
+#[test]
+fn webp_carries_the_xmp_the_policy_keeps() {
+    let packet = common::xmp(false);
+    let webp = convert(
+        png_with_xmp(&packet),
+        ImageFormat::WebP,
+        keeping(true, true),
+    )
+    .unwrap();
+
+    let names = webp_chunk_names(&webp);
+    assert_eq!(names.first().map(String::as_str), Some("VP8X"), "{names:?}");
+    assert_eq!(&names[names.len() - 2..], ["EXIF", "XMP "], "{names:?}");
+    assert_eq!(webp_xmp(&webp), (Some(packet.clone()), true));
+    assert!(common::exif_tags(&webp).contains(&exif::Tag::Make));
+
+    // From a JPEG too.
+    let jpeg = convert(
+        rotated_photo_png(),
+        ImageFormat::Jpeg,
+        options(Quality::Lossless),
+    )
+    .unwrap();
+    let segment = [b"http://ns.adobe.com/xap/1.0/\0".as_slice(), &packet].concat();
+    let jpeg = common::jpeg_with_segments(&jpeg, &[common::jpeg_segment(0xE1, &segment)]);
+    let webp = convert(jpeg, ImageFormat::WebP, keeping(true, true)).unwrap();
+    assert_eq!(webp_xmp(&webp), (Some(packet), true));
+}
+
+/// XMP with a location goes with **Remove location**, as it does from a JPEG; it stays when the
+/// location is kept too. By default, no XMP is kept.
+#[test]
+fn webp_drops_xmp_as_the_policy_says() {
+    let located = common::xmp(true);
+    let webp = convert(
+        png_with_xmp(&located),
+        ImageFormat::WebP,
+        keeping(true, true),
+    )
+    .unwrap();
+    assert_eq!(webp_xmp(&webp), (None, false));
+    assert!(!common::contains(&webp, b"GPS"));
+
+    let webp = convert(
+        png_with_xmp(&located),
+        ImageFormat::WebP,
+        keeping(false, true),
+    )
+    .unwrap();
+    assert_eq!(webp_xmp(&webp), (Some(located), true));
+
+    let webp = convert(
+        png_with_xmp(&common::xmp(false)),
+        ImageFormat::WebP,
+        options(Quality::Lossless),
+    )
+    .unwrap();
+    assert_eq!(webp_xmp(&webp), (None, false));
+}
+
+/// The pixels of a WebP are turned upright, so an orientation in its XMP says 1 too, as the
+/// EXIF's does: ImageIO writes the EXIF's orientation into the XMP it makes.
+#[test]
+fn the_xmp_orientation_is_upright_in_webp() {
+    for (stored, upright) in [
+        (
+            r#"<rdf:Description xmlns:tiff="http://ns.adobe.com/tiff/1.0/" tiff:Orientation="6"/>"#,
+            r#"<rdf:Description xmlns:tiff="http://ns.adobe.com/tiff/1.0/" tiff:Orientation="1"/>"#,
+        ),
+        (
+            "<tiff:Orientation>6</tiff:Orientation><tiff:Make>6</tiff:Make>",
+            "<tiff:Orientation>1</tiff:Orientation><tiff:Make>6</tiff:Make>",
+        ),
+    ] {
+        let webp = convert(
+            png_with_xmp(stored.as_bytes()),
+            ImageFormat::WebP,
+            keeping(false, true),
+        )
+        .unwrap();
+
+        assert_eq!(webp_xmp(&webp).0.as_deref(), Some(upright.as_bytes()));
+    }
+}
