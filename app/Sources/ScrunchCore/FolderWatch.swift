@@ -184,8 +184,8 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
     private static func order(_ a: URL, _ b: URL) -> Bool { a.path < b.path }
 
     /// A PNG, JPEG, HEIC (#161), WebP (#162), AVIF (#163) or TIFF (#164) file at the top level,
-    /// by its name, not hidden. A file still being written under a temporary name (a screenshot before its
-    /// rename, a download) does not count.
+    /// by its name, not hidden. A file still being written under a temporary name (a screenshot
+    /// before its rename, a download) does not count.
     private static func isImage(_ entry: Entry) -> Bool {
         guard entry.isFile, !entry.name.hasPrefix(".") else { return false }
         return ["png", "jpg", "jpeg", "heic", "heif", "webp", "avif", "tiff", "tif"].contains((entry.name as NSString).pathExtension.lowercased())

@@ -144,8 +144,8 @@ public enum ImageType: String, CaseIterable, Codable, Sendable {
 
 extension ImageType {
     /// The format Scrunch reads that `data` is in, from its first bytes: PNG, JPEG, HEIC, WebP,
-    /// AVIF or TIFF. Nil for anything else. It reads only the signature, never the image: the helper
-    /// decodes it.
+    /// AVIF or TIFF. Nil for anything else. It reads only the signature, never the image: the
+    /// helper decodes it.
     public init?(signatureOf data: Data) {
         let bytes = [UInt8](data.prefix(Self.signatureBytes))
         if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47]) {

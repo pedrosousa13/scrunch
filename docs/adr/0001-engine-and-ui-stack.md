@@ -167,3 +167,31 @@ This note changes the decision above. The text above stays as it was written.
   (photo-12mp.jpg saved by avifenc at quality 90) it took 6.1 s at Balanced and 4.6 s at Smallest
   on an M3 Pro under a load average of 10 to 12. Under a budget (a copied file), the PNG's time
   comes off the engine's budget.
+
+## Amendment (2026-12-08)
+
+- **TIFF input (#164).** TIFF files are decoded and written with ImageIO, in the decoder helper
+  only (`app/Sources/ScrunchDecoderService/TIFF.swift` and `ImageIOInput`), as HEIC, WebP and
+  AVIF files are, by the maintainer's decision of 2026-12-04. The app process never decodes the
+  image: to tell a TIFF from the other formats, it reads only the header in the first 4 bytes of
+  the file, the byte order and 42, or 43 for a BigTIFF (`ImageType(signatureOf:)`).
+  `scripts/check-decode-sources.sh` and `scripts/check-engine-isolation.sh` still pass. Before
+  ImageIO reads a TIFF, the helper checks that its first image file directory, every value it
+  points to and every strip or tile of the image fit in the file, and that the head of the next
+  directory does: ImageIO decodes a TIFF cut short in its image data without an error, the
+  missing pixels gray. A file that ImageIO reads as a camera raw image is not a TIFF. A seeded
+  fuzz pass (`TIFFInputFuzzTests`) drives these checks, ImageIO's open and decode, the PNG written
+  from them and the TIFF written again. With "Same as original", a TIFF stays lossless at every
+  preset: ImageIO writes the decoded image again with LZW and with Deflate, and the smaller is
+  kept when it is smaller than the original. ImageIO ignores the compression for an image added
+  with its metadata, so the helper writes the compressed image first, then copies it as it is with
+  the metadata the policy keeps. Every pixel, the color profile and the orientation tag stay. A
+  TIFF with more than one page is left as it is ("Skipped: multi-page image"), and so is one with
+  a PQ or HLG profile. ImageIO gives a TIFF no frame delays, so Scrunch cannot tell an animated
+  TIFF from a multi-page one: both are multi-page. Another output format starts from a lossless
+  PNG of the TIFF that ImageIO writes in the helper, as for HEIC.
+- **TIFF budget (#164, ADR-0002).** A TIFF has no fast lossless step within 150 ms: LZW alone
+  took about 240 ms on a 12 MP image, so the first tier gives no result. The final tier has no
+  time limit (#172): on a 12 MP uncompressed TIFF (photo-12mp.jpg saved by ImageIO, 36.6 MB) it
+  took 0.9 s at every preset on an M3 Pro under a load average of 5, to a 15.1 MB LZW TIFF.
+  The TIFF write takes no budget: the app sends a file's shrink with none.

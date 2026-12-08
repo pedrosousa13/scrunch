@@ -170,7 +170,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         }
     }
 
-    /// Replies with a HEIC's, a WebP's, an AVIF's or a TIFF's outcome: the smaller file, or why it stays as it is.
+    /// Replies with a HEIC's, a WebP's, an AVIF's or a TIFF's outcome: the smaller file, or why it
+    /// stays as it is.
     private static func reply(_ outcome: ImageIOInput.Outcome, _ reply: @Sendable (Data?, Bool, String?, String?) -> Void) {
         switch outcome {
         case let .shrunk(image, transparent): reply(image, transparent, nil, nil)

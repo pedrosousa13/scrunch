@@ -46,7 +46,7 @@ the JPEG's size and every byte of its images: the **Metadata** that the **Metada
 is overwritten with zeros or spaces where it is. When that **Metadata** takes the gain map or its
 settings with it, Scrunch reports that the image lost its HDR. An HDR HEIC or AVIF (a gain map, or a
 PQ or HLG profile) stays as it is, "Skipped: HDR image": Scrunch cannot encode it again and keep its
-HDR (#161, #163).
+HDR (#161, #163). So does a TIFF with a PQ or HLG profile (#164).
 _Avoid_: Wide-range image
 
 ### Files
@@ -58,10 +58,10 @@ to the clipboard is not a user file: Scrunch never writes over it.
 _Avoid_: Source file, input file
 
 **Shrink with Scrunch**:
-The Finder Service that shrinks the selected PNG, JPEG, HEIC, WebP and AVIF files, as a drop on the
-menu bar icon does, in place or into the output folder, from Finder's right-click menu, the Services
-menu or ⌘⇧J. Settings > General can turn it off; macOS still lists it then, and it shrinks nothing.
-"Shrink with Scrunch Debug" in the Debug build.
+The Finder Service that shrinks the selected PNG, JPEG, HEIC, WebP, AVIF and TIFF files, as a drop
+on the menu bar icon does, in place or into the output folder, from Finder's right-click menu, the
+Services menu or ⌘⇧J. Settings > General can turn it off; macOS still lists it then, and it shrinks
+nothing. "Shrink with Scrunch Debug" in the Debug build.
 _Avoid_: Quick Action, Finder extension
 
 **Backup**:
@@ -84,12 +84,13 @@ folder in the Trash counts as not found.
 _Avoid_: Destination folder, export folder
 
 **Watched folder**:
-A folder the user adds in Settings > General > Watched folders (#108). A new PNG, JPEG, HEIC, WebP
-or AVIF file at its top level (not hidden, not in a subfolder) shrinks in place like a drop, once
-its size has not changed for 1 s. Files already there when Scrunch starts watching are left alone,
-and so are files that come while automatic mode is paused. A file with a matching **Shrunk mark**
-is skipped with no capsule, whatever "Skip files Scrunch already shrank" says. So is an original
-that Restore puts back beside a converted file (#159), until the user changes that original.
+A folder the user adds in Settings > General > Watched folders (#108). A new PNG, JPEG, HEIC, WebP,
+AVIF or TIFF file at its top level (not hidden, not in a subfolder) shrinks in place like a drop,
+once its size has not changed for 1 s. Files already there when Scrunch starts watching are left
+alone, and so are files that come while automatic mode is paused. A file with a matching **Shrunk
+mark** is skipped with no capsule, whatever "Skip files Scrunch already shrank" says. So is an
+original that Restore puts back beside a converted file (#159), until the user changes that
+original.
 _Avoid_: Hot folder, monitored folder, inbox
 
 **Tags**:
