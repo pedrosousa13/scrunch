@@ -46,7 +46,7 @@ the JPEG's size and every byte of its images: the **Metadata** that the **Metada
 is overwritten with zeros or spaces where it is. When that **Metadata** takes the gain map or its
 settings with it, Scrunch reports that the image lost its HDR. An HDR HEIC or AVIF (a gain map, or a
 PQ or HLG profile) stays as it is, "Skipped: HDR image": Scrunch cannot encode it again and keep its
-HDR (#161, #163). So does a TIFF with a PQ or HLG profile (#164).
+HDR (#161, #163). So does a TIFF with a gain map or a PQ or HLG profile (#164).
 _Avoid_: Wide-range image
 
 ### Files

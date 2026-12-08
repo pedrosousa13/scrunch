@@ -33,7 +33,7 @@ import Testing
         // The stored pixels, not turned by the orientation, as for PNG and JPEG.
         #expect((decoded.width, decoded.height) == (256, 192))
         #expect(decoded.rgba.count == 256 * 192 * 4)
-        // In the image's own color space, Display P3: the HEIC's squares, kept losslessly.
+        // In the image's own profile, Display P3: the HEIC's squares, kept losslessly.
         #expect(HEICDecoderTests.near(HEICDecoderTests.pixel(decoded.rgba, width: 256, 8, 8), [191, 64, 64, 255]))
         #expect(HEICDecoderTests.near(HEICDecoderTests.pixel(decoded.rgba, width: 256, 247, 8), [64, 64, 191, 255]))
         let source = await decode(Fixture.photoHEIC)
@@ -141,7 +141,7 @@ import Testing
         #expect(reason == UnchangedReason.multiPage.rawValue)
     }
 
-    /// A TIFF in the PQ color space (BT.2100) is an HDR image: it stays as it is ("Skipped: HDR
+    /// A TIFF with a PQ profile (BT.2100) is an HDR image: it stays as it is ("Skipped: HDR
     /// image"), and another format would flatten it.
     @Test func anHDRTIFFStaysAsItIs() async throws {
         let source = try #require(CGImageSourceCreateWithData(Fixture.photoTIFF as CFData, nil))

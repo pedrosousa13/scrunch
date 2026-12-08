@@ -27,7 +27,7 @@ enum ImageIOInput {
         let height: Int
         /// The file has more than one image, as an image sequence (an animated HEIC or AVIF), an
         /// animated WebP or a multi-page TIFF has.
-        let manyImages: Bool
+        let hasManyImages: Bool
     }
 
     /// An input format the helper reads with ImageIO.
@@ -57,7 +57,7 @@ enum ImageIOInput {
         }
 
         /// Whether `image`, the first image of `source`, is HDR: checked for a HEIC, an AVIF and a
-        /// TIFF (a PQ or HLG color space). A WebP is never HDR.
+        /// TIFF (a gain map, or a PQ or HLG profile). A WebP is never HDR.
         func isHDR(_ source: CGImageSource, _ image: CGImage) -> Bool {
             switch self {
             case .heic, .avif, .tiff: HEIC.isHDR(source, image)
@@ -105,7 +105,7 @@ enum ImageIOInput {
         guard width <= maximumDimension, height <= maximumDimension, width * height <= maximumPixels else {
             throw Failure(message: "image is \(width)×\(height), too large")
         }
-        return Opened(source: source, width: width, height: height, manyImages: CGImageSourceGetCount(source) > 1)
+        return Opened(source: source, width: width, height: height, hasManyImages: CGImageSourceGetCount(source) > 1)
     }
 
     /// The first image of `opened`, decoded.
@@ -181,7 +181,7 @@ enum ImageIOInput {
     /// frames, pages or range.
     static func still(_ data: Data, as format: Format) throws(Failure) -> Still {
         let opened = try open(data, as: format)
-        if opened.manyImages { return .unchanged(format.manyImagesReason) }
+        if opened.hasManyImages { return .unchanged(format.manyImagesReason) }
         let image = try firstImage(of: opened, format: format)
         if format.isHDR(opened.source, image) { return .unchanged(.hdr) }
         return .image(image, source: opened.source)
