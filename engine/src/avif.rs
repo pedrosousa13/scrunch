@@ -298,6 +298,146 @@ pub(crate) fn with_icc(avif: &[u8], icc: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Adds an XMP packet to an AVIF that ravif wrote (and [`with_icc`] may have changed), so the
+/// metadata the policy keeps stays, as the HEIF specification (ISO/IEC 23008-12) stores XMP: an
+/// item of type `mime` with the content type `application/rdf+xml`, an `infe` entry in `iinf`, a
+/// `cdsc` reference in `iref` from it to the primary item, which it describes (an `iref` box is
+/// made when ravif wrote none), and its bytes at the end of `mdat`, where an `iloc` entry points.
+///
+/// Handles exactly the layout avif-serialize writes, as [`with_icc`] does: `ftyp`, `meta`, then
+/// `mdat`; in `meta`, `pitm`, `iloc` version 0 with 4-byte offsets and no base offset, `iinf`
+/// version 0 with `infe` version 2 entries, an optional `iref` version 0, and `iprp` last. The
+/// new entries make `meta` longer, so every `iloc` offset into `mdat` moves by as much. None
+/// when the file has another layout.
+pub(crate) fn with_xmp(avif: &[u8], xmp: &[u8]) -> Option<Vec<u8>> {
+    let top = boxes(avif, 0, avif.len())?;
+    let [
+        (ftyp, ..),
+        (meta, meta_at, meta_end),
+        (mdat, mdat_at, mdat_end),
+    ] = top[..]
+    else {
+        return None;
+    };
+    if (&ftyp, &meta, &mdat) != (b"ftyp", b"meta", b"mdat") || mdat_end != avif.len() {
+        return None;
+    }
+    let children = boxes(avif, meta_at + 12, meta_end)?;
+    let find = |name: &[u8; 4]| {
+        children
+            .iter()
+            .find(|(n, ..)| n == name)
+            .map(|&(_, at, end)| (at, end))
+    };
+    let (pitm_at, _) = find(b"pitm")?;
+    let (iloc_at, iloc_end) = find(b"iloc")?;
+    let (iinf_at, iinf_end) = find(b"iinf")?;
+    let iref = find(b"iref");
+    let (iprp_at, _) = find(b"iprp")?;
+    let u16_at = |at: usize| Some(u16::from_be_bytes(*avif.get(at..)?.first_chunk()?));
+    let u32_at = |at: usize| Some(u32::from_be_bytes(*avif.get(at..)?.first_chunk()?));
+    let in_order =
+        iloc_end <= iinf_at && iref.is_none_or(|(at, end)| iinf_end <= at && end <= iprp_at);
+    if !in_order || iinf_end > iprp_at {
+        return None;
+    }
+    if u32_at(pitm_at + 8)? != 0 || u32_at(iloc_at + 8)? != 0 || u32_at(iinf_at + 8)? != 0 {
+        return None;
+    }
+    if iref.is_some_and(|(at, _)| u32_at(at + 8) != Some(0)) {
+        return None;
+    }
+    let primary = u16_at(pitm_at + 12)?;
+    // The new item's ID: one past the highest in `iinf`, whose entries are `infe` version 2.
+    let entries = boxes(avif, iinf_at + 14, iinf_end)?;
+    if entries.len() != usize::from(u16_at(iinf_at + 12)?) {
+        return None;
+    }
+    let mut highest = 0;
+    for &(name, at, _) in &entries {
+        if &name != b"infe" || *avif.get(at + 8)? != 2 {
+            return None;
+        }
+        highest = highest.max(u16_at(at + 12)?);
+    }
+    let id = highest.checked_add(1)?;
+
+    let infe = [
+        &41u32.to_be_bytes()[..],
+        b"infe\x02\0\0\0",
+        &id.to_be_bytes(),
+        &[0, 0],
+        b"mime\0application/rdf+xml\0",
+    ]
+    .concat();
+    let cdsc = [
+        &14u32.to_be_bytes()[..],
+        b"cdsc",
+        &id.to_be_bytes(),
+        &1u16.to_be_bytes(),
+        &primary.to_be_bytes(),
+    ]
+    .concat();
+    let iref_box = match iref {
+        Some(_) => cdsc.clone(),
+        None => [&26u32.to_be_bytes()[..], b"iref\0\0\0\0", &cdsc].concat(),
+    };
+    let iloc_entry_size = 14;
+    let grow = iloc_entry_size + infe.len() + iref_box.len();
+    // The XMP goes at the end of `mdat`, the end of the file, which moves by `grow`.
+    let offset = u32::try_from(avif.len() + grow).ok()?;
+    let length = u32::try_from(xmp.len()).ok()?;
+    let iloc_entry = [
+        &id.to_be_bytes()[..],
+        &[0, 0, 0, 1],
+        &offset.to_be_bytes(),
+        &length.to_be_bytes(),
+    ]
+    .concat();
+
+    let mut out = avif.to_vec();
+    let mut add = |box_at: usize, by: usize| -> Option<()> {
+        let size = usize::try_from(u32_at(box_at)?).ok()? + by;
+        out[box_at..box_at + 4].copy_from_slice(&u32::try_from(size).ok()?.to_be_bytes());
+        Some(())
+    };
+    add(meta_at, grow)?;
+    add(iloc_at, iloc_entry_size)?;
+    add(iinf_at, infe.len())?;
+    if let Some((iref_at, _)) = iref {
+        add(iref_at, cdsc.len())?;
+    }
+    add(mdat_at, xmp.len())?;
+    out[iinf_at + 12..iinf_at + 14]
+        .copy_from_slice(&u16::try_from(entries.len() + 1).ok()?.to_be_bytes());
+    // iloc: sizes byte 0x44 (4-byte offsets and lengths), no base offset, then the items.
+    if avif.get(iloc_at + 12..iloc_at + 14)? != [0x44, 0x00] {
+        return None;
+    }
+    let items = u16_at(iloc_at + 14)?;
+    out[iloc_at + 14..iloc_at + 16].copy_from_slice(&items.checked_add(1)?.to_be_bytes());
+    let mut at = iloc_at + 16;
+    for _ in 0..items {
+        let extents = u16_at(at + 4)?;
+        at += 6;
+        for _ in 0..extents {
+            let moved = usize::try_from(u32_at(at)?).ok()? + grow;
+            out[at..at + 4].copy_from_slice(&u32::try_from(moved).ok()?.to_be_bytes());
+            at += 8;
+        }
+    }
+    if at != iloc_end {
+        return None;
+    }
+    // Insert the later positions first, so the earlier ones stay where they are.
+    out.extend_from_slice(xmp);
+    let iref_end = iref.map_or(iinf_end, |(_, end)| end);
+    out.splice(iref_end..iref_end, iref_box);
+    out.splice(iinf_end..iinf_end, infe);
+    out.splice(iloc_end..iloc_end, iloc_entry);
+    Some(out)
+}
+
 /// The boxes from `at` to `end`: name, start and end of each. None when one runs past `end`, or
 /// uses a 64-bit or open-ended size, which ravif never writes.
 fn boxes(data: &[u8], mut at: usize, end: usize) -> Option<Vec<([u8; 4], usize, usize)>> {
