@@ -130,9 +130,9 @@ public enum DecoderHelper {
 }
 
 /// The image formats Scrunch works with, by pasteboard type identifier.
-/// PNG, JPEG, HEIC (#161) and WebP (#162) are read; AVIF is output only: what a shrunk file
-/// becomes with an output format chosen in Settings > Formats (#159), as WebP can be too. HEIC
-/// and WebP are read from files only, never from a clipboard image (#114).
+/// PNG, JPEG, HEIC (#161), WebP (#162) and AVIF (#163) are read; WebP and AVIF are also what a
+/// shrunk file becomes with an output format chosen in Settings > Formats (#159). HEIC, WebP and
+/// AVIF are read from files only, never from a clipboard image (#114).
 public enum ImageType: String, CaseIterable, Codable, Sendable {
     case png = "public.png"
     case jpeg = "public.jpeg"
@@ -142,8 +142,8 @@ public enum ImageType: String, CaseIterable, Codable, Sendable {
 }
 
 extension ImageType {
-    /// The format Scrunch reads that `data` is in, from its first bytes: PNG, JPEG, HEIC or WebP.
-    /// Nil for anything else. It reads only the signature, never the image: the helper decodes it.
+    /// The format Scrunch reads that `data` is in, from its first bytes: PNG, JPEG, HEIC, WebP or
+    /// AVIF. Nil for anything else. It reads only the signature, never the image: the helper decodes it.
     public init?(signatureOf data: Data) {
         let bytes = [UInt8](data.prefix(Self.signatureBytes))
         if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
@@ -155,6 +155,8 @@ extension ImageType {
         } else if bytes.count >= 12, bytes.starts(with: Array("RIFF".utf8)), bytes[8..<12].elementsEqual("WEBP".utf8) {
             // A RIFF file whose form type is WebP; the size between them is the helper's to check.
             self = .webp
+        } else if Self.hasBrand(bytes, in: Self.avifBrands) {
+            self = .avif
         } else {
             return nil
         }
@@ -167,19 +169,28 @@ extension ImageType {
     /// sequence (an animated HEIC).
     private static let heicBrands: Set<String> = ["heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs"]
 
+    /// The AV1 brands of a HEIF file type box (AV1 Image File Format): an AVIF image, or an image
+    /// sequence (an animated AVIF).
+    private static let avifBrands: Set<String> = ["avif", "avis"]
+
     /// Whether `bytes` start with an ISO base media file type box ("ftyp") whose major brand is a
     /// HEIC brand, or the general HEIF brand ("mif1", "msf1") with a HEIC brand among the
     /// compatible ones. An AVIF file is HEIF too, with AV1 brands: it is not HEIC.
-    private static func isHEIC(_ bytes: [UInt8]) -> Bool {
+    private static func isHEIC(_ bytes: [UInt8]) -> Bool { hasBrand(bytes, in: heicBrands) }
+
+    /// Whether `bytes` start with an ISO base media file type box ("ftyp") whose major brand is
+    /// one of `brands`, or the general HEIF brand ("mif1", "msf1") with one of `brands` among the
+    /// compatible ones.
+    private static func hasBrand(_ bytes: [UInt8], in brands: Set<String>) -> Bool {
         guard bytes.count >= 12, String(decoding: bytes[4..<8], as: UTF8.self) == "ftyp" else { return false }
         let size = Int(bytes[0..<4].bigEndianValue)
         func brand(at offset: Int) -> String { String(decoding: bytes[offset..<offset + 4], as: UTF8.self) }
         let major = brand(at: 8)
-        if heicBrands.contains(major) { return true }
+        if brands.contains(major) { return true }
         guard major == "mif1" || major == "msf1" else { return false }
         // The compatible brands follow the major brand and the minor version.
         let end = min(size, bytes.count)
-        return stride(from: 16, to: end - 3, by: 4).contains { heicBrands.contains(brand(at: $0)) }
+        return stride(from: 16, to: end - 3, by: 4).contains { brands.contains(brand(at: $0)) }
     }
 }
 
