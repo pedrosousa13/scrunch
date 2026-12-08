@@ -565,6 +565,31 @@ import Testing
         }
     }
 
+    /// A copied AVIF file (#163) is shrunk by the decoder helper into an AVIF copy. Its format
+    /// comes from its bytes (the file type box's brands), whatever its name says.
+    @Test(arguments: ["photo.avif", "mislabeled.heic", "mislabeled.png"])
+    func aCopiedAVIFFileIsShrunkIntoAnAVIFCopy(_ name: String) async throws {
+        try await withTemporaryFolder { folder in
+            let file = try write(Fixture.photoAVIF, named: name, in: folder)
+            let pasteboard = FakePasteboard(files: [file])
+            let helper = InProcessHelper()
+            let optimizer = ClipboardOptimizer(
+                pasteboard: pasteboard, engine: helper.engine(), clock: TestClock(), metadata: MetadataPolicy(),
+                copies: ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            )
+
+            let outcome = await automatic(optimizer)
+
+            let copy = try #require(await pasteboard.writtenFile)
+            let written = try Data(contentsOf: copy)
+            #expect(outcome == .replaced(before: Fixture.photoAVIF.count, after: written.count))
+            #expect(written.count < Fixture.photoAVIF.count)
+            #expect(await pasteboard.imageType == .avif)
+            #expect(ImageType(signatureOf: written) == .avif)
+            #expect(try Data(contentsOf: file) == Fixture.photoAVIF)
+        }
+    }
+
     /// WebP is a RIFF file whose form type is "WEBP"; another RIFF file (a WAVE sound, an AVI
     /// video) is not an image Scrunch reads.
     @Test(arguments: [("WEBP", ImageType?.some(.webp)), ("WAVE", nil), ("AVI ", nil), ("webp", nil)])

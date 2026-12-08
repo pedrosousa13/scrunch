@@ -176,6 +176,32 @@ enum ImageIOInput {
         case unchanged(ScrunchDecoderProtocol.UnchangedReason)
     }
 
+    /// Shrinks a WebP (#162) or an AVIF (#163) and keeps its format, with the engine's conversion
+    /// (`conversion`) to it at `options`, from a lossless PNG of the decoded image: ImageIO does
+    /// not write WebP, and the engine's encoders are libwebp and ravif. WebP is lossless for a
+    /// graphic and at Lossless, with the preset's SSIMULACRA2 quality search for a photo, as for a
+    /// PNG saved as WebP (#159); AVIF always has the quality search, and is encoded at the top of
+    /// its search at Lossless, as for a PNG saved as AVIF. It keeps the **Color profile**, the
+    /// **Metadata** the policy keeps, and the **Orientation**, the pixels turned upright. The
+    /// result only when it is smaller than `data`. The time spent making the PNG comes off the
+    /// budget.
+    static func optimize(
+        _ data: Data, as format: Format, options: OptimizeOptions, conversion: DecoderService.Conversion
+    ) throws -> Outcome {
+        let start = ContinuousClock.now
+        switch try still(data, as: format) {
+        case let .unchanged(reason): return .unchanged(reason)
+        case let .image(image, source):
+            let png = try png(of: image, source: source, policy: options.metadata)
+            var options = options
+            let spent = UInt64((ContinuousClock.now - start) / .milliseconds(1))
+            options.timeBudgetMs = options.timeBudgetMs.map { $0 > spent ? $0 - spent : 0 }
+            let output = try conversion(png, format == .avif ? .avif : .webP, options)
+            guard output.count < data.count else { return .unchanged(.alreadyOptimal) }
+            return .shrunk(output, transparent: hasAlpha(image))
+        }
+    }
+
     /// What a conversion starts from: a PNG of the file, or why it stays as it is.
     enum Conversion {
         case png(Data)

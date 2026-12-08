@@ -106,8 +106,10 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                         cancellation: cancellation
                     )
                     Self.reply(outcome, reply.send)
-                // A WebP is decoded here and encoded again by the engine's WebP encoder (#162).
-                case .webp?: Self.reply(try WebP.optimize(image, options: options, conversion: conversion), reply.send)
+                // A WebP or an AVIF is decoded here and encoded again by the engine's encoder for
+                // its format (#162, #163).
+                case let format?:
+                    Self.reply(try ImageIOInput.optimize(image, as: format, options: options, conversion: conversion), reply.send)
                 default: Self.reply(try search(image, options, cancellation), reply.send)
                 }
             } catch {
@@ -138,8 +140,9 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                         image, quality: nil, policy: metadata, budgetMilliseconds: nil, cancellation: Cancellation()
                     )
                     Self.reply(outcome, reply)
-                // A WebP has no fast lossless step (#162): only the final tier encodes it again.
-                case .webp?: Self.reply(ImageIOInput.Outcome.unchanged(.alreadyOptimal), reply)
+                // A WebP or an AVIF has no fast lossless step (#162, #163): only the final tier
+                // encodes it again.
+                case .webp?, .avif?: Self.reply(ImageIOInput.Outcome.unchanged(.alreadyOptimal), reply)
                 default: Self.reply(try ScrunchEngine.optimizeFast(input: image, metadata: metadata, pureRustPng: pureRustPNG), reply)
                 }
             } catch {
