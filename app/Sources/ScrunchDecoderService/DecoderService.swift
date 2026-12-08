@@ -108,7 +108,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                     Self.reply(outcome, reply.send)
                 // A WebP or an AVIF is decoded here and encoded again by the engine's encoder for
                 // its format (#162, #163).
-                case let format?:
+                case let format? where format == .webp || format == .avif:
                     Self.reply(try ImageIOInput.optimize(image, as: format, options: options, conversion: conversion), reply.send)
                 default: Self.reply(try search(image, options, cancellation), reply.send)
                 }
