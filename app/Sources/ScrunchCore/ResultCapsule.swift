@@ -123,6 +123,8 @@ public enum ResultCapsule: Equatable, Sendable {
             self = .skipped(reason: "HDR image")
         case .unchanged(_, .animated):
             self = .skipped(reason: "animated image")
+        case .unchanged(_, .multiPage):
+            self = .skipped(reason: "multi-page image")
         case let .skipped(reason):
             if reason.isQuiet { return nil }
             self = .skipped(reason: reason.capsuleLabel)

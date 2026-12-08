@@ -164,9 +164,11 @@ import Testing
             return OptimizeResult(bytes: image, report: report, transparent: false)
         }
 
-        /// Waits until a search of `image` is in the engine, for up to 10 s. False if none came.
+        /// Waits until a search of `image` is in the engine. False if none came. Gives up only
+        /// after a hang guard, so it does not depend on the machine's speed: on a 3-core CI
+        /// runner, other tests can hold every thread for seconds (#164).
         func untilEntered(_ image: Data) async throws -> Bool {
-            let giveUp = ContinuousClock.now + .seconds(10)
+            let giveUp = ContinuousClock.now + InProcessHelper.hangGuard
             while budget(of: image) == nil {
                 guard ContinuousClock.now < giveUp else { return false }
                 try await Task.sleep(for: .milliseconds(5))

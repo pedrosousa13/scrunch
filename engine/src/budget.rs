@@ -22,10 +22,10 @@ impl Cancellation {
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
     }
-}
 
-impl Cancellation {
-    pub(crate) fn is_cancelled(&self) -> bool {
+    /// Whether it was cancelled: also for a step outside the engine, such as the decoder
+    /// helper's TIFF compressions (#164).
+    pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
     }
 }

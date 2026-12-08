@@ -104,7 +104,9 @@ import Testing
         ("org.webmproject.webp", .optimize),
         // AVIF files too (#163).
         ("public.avif", .optimize),
-        ("public.tiff", .skip(.unsupportedImage)),
+        // TIFF files too (#164).
+        ("public.tiff", .optimize),
+        ("com.adobe.raw-image", .skip(.unsupportedImage)),
         ("public.folder", .skip(.folder)),
         ("public.directory", .skip(.folder)),
         ("com.apple.application-bundle", .skip(.notImageFile)),
@@ -117,7 +119,7 @@ import Testing
 
     /// A PNG or JPEG with Scrunch's mark that still matches is skipped (#115). With "Skip files
     /// Scrunch already shrank" off, the mark is not read (`CopiedFileTests`).
-    @Test(arguments: ["public.png", "public.jpeg", "public.heic", "public.heif", "org.webmproject.webp", "public.avif"])
+    @Test(arguments: ["public.png", "public.jpeg", "public.heic", "public.heif", "org.webmproject.webp", "public.avif", "public.tiff"])
     func aMarkedImageFileIsSkipped(_ type: String) {
         #expect(ClipboardPolicy.decideFile(contentType: type, isMarked: true) == .skip(.alreadyShrunk))
         #expect(ClipboardPolicy.decideFile(contentType: type, isMarked: false) == .optimize)
@@ -150,7 +152,7 @@ import Testing
     }
 
     @Test func inAMixedCopyEveryFileThatIsNotAPNGOrJPEGIsKeptInItsPlace() {
-        #expect(Self.decide(["public.png", "com.adobe.pdf", "public.folder", "public.tiff", "public.jpeg"]) == .shrink([
+        #expect(Self.decide(["public.png", "com.adobe.pdf", "public.folder", "com.compuserve.gif", "public.jpeg"]) == .shrink([
             .optimize, .skip(.notImageFile), .skip(.folder), .skip(.unsupportedImage), .optimize,
         ]))
     }
@@ -159,11 +161,11 @@ import Testing
     @Test(arguments: [
         (["com.adobe.pdf"], SkipReason.notImageFile),
         (["public.folder"], .folder),
-        (["public.tiff"], .unsupportedImage),
+        (["com.compuserve.gif"], .unsupportedImage),
         ([nil], .fileNotAvailable),
         (["com.adobe.pdf", "public.plain-text"], .notImageFile),
         (["public.folder", "public.folder"], .folder),
-        (["com.adobe.pdf", "public.folder", "public.tiff"], .noImageFiles),
+        (["com.adobe.pdf", "public.folder", "com.compuserve.gif"], .noImageFiles),
     ] as [([String?], SkipReason)])
     func whenNoFileIsAnImageTheCopyIsSkipped(_ types: [String?], _ reason: SkipReason) {
         #expect(Self.decide(types) == .skip(reason))

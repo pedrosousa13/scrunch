@@ -350,8 +350,8 @@ public final class DroppedFileShrinker: Sendable {
             )
         } catch {
             if error == .cancelled || Task.isCancelled { return (.cancelled, nil) }
-            // An HDR or animated HEIC (#161) or AVIF (#163), or an animated WebP (#162), stays as
-            // it is, never flattened or cut to one frame.
+            // An HDR or animated HEIC (#161) or AVIF (#163), an animated WebP (#162), or an HDR or
+            // multi-page TIFF (#164) stays as it is, never flattened or cut to one frame or page.
             if case let .unchanged(reason) = error { return (.unchanged(size: input.count, reason: reason), nil) }
             if target == .jpeg, await hasTransparency(input) { return (.skipped(.hasTransparency), nil) }
             return (.failed(reason: error.reason), nil)

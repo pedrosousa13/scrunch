@@ -590,6 +590,31 @@ import Testing
         }
     }
 
+    /// A copied TIFF file (#164) is shrunk by the decoder helper into a TIFF copy. Its format
+    /// comes from its bytes (its header), whatever its name says.
+    @Test(arguments: ["photo.tiff", "photo.TIF", "mislabeled.png", "mislabeled.jpg"])
+    func aCopiedTIFFFileIsShrunkIntoATIFFCopy(_ name: String) async throws {
+        try await withTemporaryFolder { folder in
+            let file = try write(Fixture.photoTIFF, named: name, in: folder)
+            let pasteboard = FakePasteboard(files: [file])
+            let helper = InProcessHelper()
+            let optimizer = ClipboardOptimizer(
+                pasteboard: pasteboard, engine: helper.engine(), clock: TestClock(), metadata: MetadataPolicy(),
+                copies: ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            )
+
+            let outcome = await automatic(optimizer)
+
+            let copy = try #require(await pasteboard.writtenFile)
+            let written = try Data(contentsOf: copy)
+            #expect(outcome == .replaced(before: Fixture.photoTIFF.count, after: written.count))
+            #expect(written.count < Fixture.photoTIFF.count)
+            #expect(await pasteboard.imageType == .tiff)
+            #expect(ImageType(signatureOf: written) == .tiff)
+            #expect(try Data(contentsOf: file) == Fixture.photoTIFF)
+        }
+    }
+
     /// WebP is a RIFF file whose form type is "WEBP"; another RIFF file (a WAVE sound, an AVI
     /// video) is not an image Scrunch reads.
     @Test(arguments: [("WEBP", ImageType?.some(.webp)), ("WAVE", nil), ("AVI ", nil), ("webp", nil)])
@@ -641,6 +666,22 @@ import Testing
         for brand in compatible { box += Data(brand.utf8) }
 
         #expect(ImageType(signatureOf: box + Data(count: 100)) == expected)
+    }
+
+    /// A TIFF (#164) is judged by its header: the byte order ("II" or "MM") and the number 42, or
+    /// 43 for a BigTIFF, in that byte order. Anything else with a TIFF's first bytes is not.
+    @Test(arguments: [
+        ([0x49, 0x49, 0x2A, 0x00], ImageType?.some(.tiff)),
+        ([0x4D, 0x4D, 0x00, 0x2A], .tiff),
+        ([0x49, 0x49, 0x2B, 0x00], .tiff),
+        ([0x4D, 0x4D, 0x00, 0x2B], .tiff),
+        ([0x49, 0x49, 0x00, 0x2A], nil),
+        ([0x4D, 0x4D, 0x2A, 0x00], nil),
+        ([0x49, 0x4D, 0x2A, 0x00], nil),
+        ([0x49, 0x49, 0x2C, 0x00], nil),
+    ] as [([UInt8], ImageType?)])
+    func aTIFFIsJudgedByItsHeader(_ header: [UInt8], _ expected: ImageType?) {
+        #expect(ImageType(signatureOf: Data(header) + Data(count: 100)) == expected)
     }
 
     /// A JPEG with a HEIC name is judged by its bytes too.

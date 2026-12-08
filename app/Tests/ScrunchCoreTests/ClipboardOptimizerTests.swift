@@ -503,6 +503,8 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         #expect(ClipboardOutcome.hdrMetadataRemoved(size: 1).summary == "HDR image; metadata removed")
         #expect(ClipboardOutcome.hdrFlattened(size: 1).summary == "HDR image; metadata removed, HDR lost")
         #expect(ClipboardOutcome.replaced(before: 1_000, after: 1_000).summary == "Metadata removed; same size")
+        #expect(ClipboardOutcome.unchanged(size: 1, reason: .animated).summary == "Animated image; left as is")
+        #expect(ClipboardOutcome.unchanged(size: 1, reason: .multiPage).summary == "Multi-page image; left as is")
     }
 
     /// A file Scrunch already shrank (#115) shows in the same form as the capsule's skip.
