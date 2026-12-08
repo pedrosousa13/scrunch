@@ -157,10 +157,11 @@ This note changes the decision above. The text above stays as it was written.
   writes in the helper with the color profile and the metadata the policy keeps: the preset's
   SSIMULACRA2 quality search at Balanced and Smallest. At Lossless an AVIF stays as it is: ravif
   has no lossless mode, and ImageIO cannot rewrite an AVIF's metadata without decoding it ("not
-  supported for lossless metadata modification"), so there is no lossless step. The orientation (an irot or imir property, or the EXIF's) is applied to the
-  pixels, and of the metadata only the EXIF the policy keeps is kept, with the orientation set to
-  1: ravif writes no XMP. An animated AVIF, or an HDR one (a PQ or HLG color space, or a gain
-  map), is left as it is: ravif takes 8-bit pixels and would flatten it.
+  supported for lossless metadata modification"), so there is no lossless step. The orientation
+  (an irot or imir property, or the EXIF's) is applied to the pixels, and of the metadata only
+  the EXIF and the XMP the policy keeps are kept, both with the orientation set to 1. An animated
+  AVIF, or an HDR one (a PQ or HLG color space, or a gain map), is left as it is: ravif takes
+  8-bit pixels and would flatten it.
 - **AVIF budget (#163, ADR-0002).** An AVIF has no fast lossless step, so the first tier gives no
   result. The final tier is the preset's full search, with no time limit (#172): on a 12 MP AVIF
   (photo-12mp.jpg saved by avifenc at quality 90) it took 6.1 s at Balanced and 4.6 s at Smallest
