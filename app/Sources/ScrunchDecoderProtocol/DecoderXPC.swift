@@ -40,9 +40,9 @@ import Foundation
     )
     /// Replies with the smallest image in `format` (an `ImageType` raw value) that meets
     /// `quality`, converting when the input is in another format; or with no data and an
-    /// `UnchangedReason` raw value when the image stays as it is: an HDR HEIC (`hdr`), which
-    /// another format would flatten, or an animated HEIC or WebP (`animated`, #161, #162); or with
-    /// an error alone.
+    /// `UnchangedReason` raw value when the image stays as it is: an HDR HEIC or AVIF (`hdr`),
+    /// which another format would flatten, or an animated HEIC, WebP or AVIF (`animated`, #161,
+    /// #162, #163); or with an error alone.
     /// `pureRustWebP` is "Pure-Rust WebP encoder" (#185): lossy WebP comes from zenwebp.
     /// `budgetMilliseconds` as for `optimize`, at most `DecoderHelper.optimizerBudget`: a paste
     /// target's format (#7) has the budget, and a shrunk file's output format (#159) has
@@ -143,7 +143,8 @@ public enum ImageType: String, CaseIterable, Codable, Sendable {
 
 extension ImageType {
     /// The format Scrunch reads that `data` is in, from its first bytes: PNG, JPEG, HEIC, WebP or
-    /// AVIF. Nil for anything else. It reads only the signature, never the image: the helper decodes it.
+    /// AVIF. Nil for anything else. It reads only the signature, never the image: the helper
+    /// decodes it.
     public init?(signatureOf data: Data) {
         let bytes = [UInt8](data.prefix(Self.signatureBytes))
         if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
@@ -209,8 +210,8 @@ public enum UnchangedReason: String, Sendable {
     /// The encoder failed before anything smaller was found.
     case encodeFailed
     /// An HDR JPEG that stays as it is, or comes back at the same size with the metadata the
-    /// policy removes blanked where it is. An HDR HEIC (#161) always stays as it is: Scrunch
-    /// cannot encode it again and keep its HDR.
+    /// policy removes blanked where it is. An HDR HEIC (#161) or AVIF (#163) always stays as it
+    /// is: Scrunch cannot encode it again and keep its HDR.
     case hdr
     /// An HDR JPEG that came back smaller and still HDR: its primary image and gain map
     /// re-encoded (#171).
@@ -219,7 +220,8 @@ public enum UnchangedReason: String, Sendable {
     /// the image that comes back, at the same size, shows as SDR.
     case hdrFlattened
     /// An animated image: a HEIC image sequence, or a HEIC file with more than one image (#161),
-    /// or an animated WebP (#162). It stays as it is: Scrunch never keeps one frame of it.
+    /// an animated WebP (#162), or an AVIF image sequence (#163). It stays as it is: Scrunch never
+    /// keeps one frame of it.
     case animated
 }
 

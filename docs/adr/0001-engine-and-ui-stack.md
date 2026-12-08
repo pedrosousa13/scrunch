@@ -144,3 +144,24 @@ This note changes the decision above. The text above stays as it was written.
   it took 4.5 to 5 s on an M3 Pro (load average 2), of which 0.6 s is ImageIO's decode and the
   PNG, about the time of a 12 MP photo converted to WebP (#159). Under a budget (a copied file),
   the PNG's time comes off the engine's budget.
+- **AVIF input (#163).** AVIF files are decoded with ImageIO, in the decoder helper only
+  (`ImageIOInput` in `app/Sources/ScrunchDecoderService/`), as HEIC and WebP files are, by the
+  maintainer's decision of 2026-12-04. The app process never decodes the image: to tell an AVIF
+  from the other formats, it reads only the file type box ("ftyp") in the first 64 bytes of the
+  file and its brands, "avif" or "avis" (`ImageType(signatureOf:)`), as for HEIC.
+  `scripts/check-decode-sources.sh` and `scripts/check-engine-isolation.sh` still pass. Before
+  ImageIO reads an AVIF, the helper checks its top-level boxes as for a HEIC, and that the image
+  is within the engine's limits. A seeded fuzz pass (`AVIFInputFuzzTests`) drives these checks,
+  ImageIO's open and decode, and the PNG written from them. The engine encodes the result with
+  its own AVIF encoder (ravif, from #159), from a lossless PNG of the decoded image that ImageIO
+  writes in the helper with the color profile and the metadata the policy keeps: the preset's
+  SSIMULACRA2 quality search, and at Lossless the top of that search (quality 95), as for any
+  conversion to AVIF. The orientation (an irot or imir property, or the EXIF's) is applied to the
+  pixels, and of the metadata only the EXIF the policy keeps is kept, with the orientation set to
+  1: ravif writes no XMP. An animated AVIF, or an HDR one (a PQ or HLG color space, or a gain
+  map), is left as it is: ravif takes 8-bit pixels and would flatten it.
+- **AVIF budget (#163, ADR-0002).** An AVIF has no fast lossless step, so the first tier gives no
+  result. The final tier is the preset's full search, with no time limit (#172): on a 12 MP AVIF
+  (photo-12mp.jpg saved by avifenc at quality 90) it took 6.1 s at Balanced and 4.6 s at Smallest
+  on an M3 Pro under a load average of 10 to 12. Under a budget (a copied file), the PNG's time
+  comes off the engine's budget.

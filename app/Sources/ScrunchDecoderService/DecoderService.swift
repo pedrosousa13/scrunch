@@ -200,9 +200,9 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             }
             do {
                 let metadata = Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
-                // The engine converts a HEIC or a WebP from a lossless PNG of it that ImageIO
-                // writes here, with its color profile and the metadata the policy keeps (#161,
-                // #162).
+                // The engine converts a HEIC, a WebP or an AVIF from a lossless PNG of it that
+                // ImageIO writes here, with its color profile and the metadata the policy keeps
+                // (#161, #162, #163).
                 var image = image
                 if let format = ImageIOInput.format(of: image) {
                     switch try ImageIOInput.png(of: image, as: format, policy: metadata) {

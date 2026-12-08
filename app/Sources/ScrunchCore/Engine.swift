@@ -60,7 +60,8 @@ public enum EngineFailure: Error, Equatable, Sendable {
     /// The calling task was cancelled; the request was abandoned.
     case cancelled
     /// A conversion the helper did not make, so the image stays as it is: an HDR or animated
-    /// HEIC (#161), which another format would flatten or cut to one frame.
+    /// HEIC (#161) or AVIF (#163), or an animated WebP (#162), which another format would flatten
+    /// or cut to one frame.
     case unchanged(UnchangedReason)
 
     public var reason: String {

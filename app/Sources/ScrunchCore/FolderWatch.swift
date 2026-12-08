@@ -2,9 +2,9 @@ import Foundation
 
 /// What the **Watched folders** run (#108), decided from each folder's listing: a new PNG, JPEG,
 /// HEIC, WebP or AVIF file at a folder's top level runs once it has settled, its size and
-/// modification date unchanged for `settleTime`. No file system and no clock of its own: the adapter calls
-/// `folderChanged` when the folder's entries change, and `check` at the `next` instant a step
-/// returns, so idle costs nothing (ADR-0002).
+/// modification date unchanged for `settleTime`. No file system and no clock of its own: the
+/// adapter calls `folderChanged` when the folder's entries change, and `check` at the `next`
+/// instant a step returns, so idle costs nothing (ADR-0002).
 public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration == Duration {
     /// One entry of a folder's listing.
     public struct Entry: Equatable, Sendable {

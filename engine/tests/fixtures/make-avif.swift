@@ -8,7 +8,8 @@
 // - animated.avif: two 16 × 12 frames of it, as a lossless AVIF image sequence.
 // - hdr.avif: the first frame as a 10-bit AVIF with the PQ transfer (CICP 9/16/9): an HDR image.
 // Usage, in app/Tests/ScrunchCoreTests/Fixtures (the fixtures are documented in Fixtures.swift):
-// swift ../../../../engine/tests/fixtures/make-avif.swift photo.heic photo.avif animated.avif hdr.avif
+// swift ../../../../engine/tests/fixtures/make-avif.swift photo.heic photo.avif animated.avif \
+//     hdr.avif
 import CoreGraphics
 import Foundation
 import ImageIO
