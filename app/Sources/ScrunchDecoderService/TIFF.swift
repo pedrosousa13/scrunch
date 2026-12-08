@@ -56,13 +56,13 @@ enum TIFF {
               // A next directory cut short would make a multi-page file look like one page.
               next == 0 || entryCount(at: next) != nil
         else { return false }
-        // Where the image data's offsets and byte counts are: their start, value size and count.
-        var offsets: (start: UInt64, size: UInt64, values: UInt64)?
-        var byteCounts: (start: UInt64, size: UInt64, values: UInt64)?
+        // Where the image data's offsets and byte counts are.
+        var offsets: Field?
+        var byteCounts: Field?
         for index in 0..<entries {
             let entry = directory + UInt64(countSize) + index * entrySize
             guard let tag = number(entry, 2), let type = number(entry + 2, 2),
-                  let values = number(entry + 4, big ? 8 : 4)
+                  let values = number(entry + 4, valueSize)
             else { return false }
             // A type this check does not know is skipped, as libtiff skips it.
             guard let size = typeSizes[type] else { continue }
@@ -76,13 +76,13 @@ enum TIFF {
                 start = offset
             }
             guard [stripOffsets, stripByteCounts, tileOffsets, tileByteCounts].contains(tag) else { continue }
-            guard [3, 4, 16].contains(type) else { return false }
+            guard [short, long, long8].contains(type) else { return false }
             if tag == stripOffsets || tag == tileOffsets {
                 guard offsets == nil else { return false }
-                offsets = (start, size, values)
+                offsets = Field(start: start, size: size, values: values)
             } else {
                 guard byteCounts == nil else { return false }
-                byteCounts = (start, size, values)
+                byteCounts = Field(start: start, size: size, values: values)
             }
         }
         guard let offsets, let byteCounts, offsets.values > 0, offsets.values == byteCounts.values else { return false }
@@ -95,16 +95,40 @@ enum TIFF {
         return true
     }
 
+    /// The values of a directory entry: where the first is, the size of one, and how many.
+    private struct Field {
+        let start: UInt64
+        let size: UInt64
+        let values: UInt64
+    }
+
     private static let stripOffsets: UInt64 = 273
     private static let stripByteCounts: UInt64 = 279
     private static let tileOffsets: UInt64 = 324
     private static let tileByteCounts: UInt64 = 325
 
-    /// The size of one value of each field type: BYTE, ASCII, SBYTE and UNDEFINED; SHORT and
-    /// SSHORT; LONG, SLONG, FLOAT and IFD; RATIONAL, SRATIONAL and DOUBLE; and BigTIFF's LONG8,
-    /// SLONG8 and IFD8.
+    // The field types (TIFF 6.0, and BigTIFF's LONG8, SLONG8 and IFD8).
+    private static let byte: UInt64 = 1
+    private static let ascii: UInt64 = 2
+    private static let short: UInt64 = 3
+    private static let long: UInt64 = 4
+    private static let rational: UInt64 = 5
+    private static let sbyte: UInt64 = 6
+    private static let undefined: UInt64 = 7
+    private static let sshort: UInt64 = 8
+    private static let slong: UInt64 = 9
+    private static let srational: UInt64 = 10
+    private static let float: UInt64 = 11
+    private static let double: UInt64 = 12
+    private static let ifd: UInt64 = 13
+    private static let long8: UInt64 = 16
+    private static let slong8: UInt64 = 17
+    private static let ifd8: UInt64 = 18
+
+    /// The size of one value of each field type.
     private static let typeSizes: [UInt64: UInt64] = [
-        1: 1, 2: 1, 6: 1, 7: 1, 3: 2, 8: 2, 4: 4, 9: 4, 11: 4, 13: 4, 5: 8, 10: 8, 12: 8, 16: 8, 17: 8, 18: 8,
+        byte: 1, ascii: 1, sbyte: 1, undefined: 1, short: 2, sshort: 2, long: 4, slong: 4, float: 4, ifd: 4,
+        rational: 8, srational: 8, double: 8, long8: 8, slong8: 8, ifd8: 8,
     ]
 
     /// Shrinks a TIFF and keeps it TIFF, lossless at every preset: ImageIO writes the decoded
