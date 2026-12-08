@@ -141,6 +141,28 @@ import Testing
         #expect(reason == UnchangedReason.multiPage.rawValue)
     }
 
+    /// A TIFF in the PQ color space (BT.2100) is an HDR image: it stays as it is ("Skipped: HDR
+    /// image"), and another format would flatten it.
+    @Test func anHDRTIFFStaysAsItIs() async throws {
+        let source = try #require(CGImageSourceCreateWithData(Fixture.photoTIFF as CFData, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil)?
+            .copy(colorSpace: CGColorSpace(name: CGColorSpace.itur_2100_PQ)!))
+        let output = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(output, ImageType.tiff.rawValue as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        #expect(CGImageDestinationFinalize(destination))
+        let hdr = output as Data
+
+        for quality in QualityPreset.allCases {
+            let (data, reason, error) = await optimize(hdr, quality: quality)
+            #expect(data == nil && error == nil)
+            #expect(reason == UnchangedReason.hdr.rawValue)
+        }
+        let (data, reason, error) = await heic.convert(hdr, to: .webp)
+        #expect(data == nil && error == nil)
+        #expect(reason == UnchangedReason.hdr.rawValue)
+    }
+
     /// A TIFF has no fast lossless step (ADR-0002): its compression takes longer than the first
     /// tier allows on a 12 MP image, so the first tier gives no result.
     @Test func theFirstTierLeavesATIFFAsItIs() async {
