@@ -30,6 +30,22 @@ enum Fixture {
     /// Two 16x12 frames from `photoHEIC` as a lossless animated WebP (#162), made with `photoWebP`.
     static let animatedWebP = load("animated", "webp")
 
+    /// `photoHEIC`'s pixels as a 256x192 lossless AVIF (#163), so the engine's own encode is
+    /// smaller, with its Display P3 profile and its EXIF: a GPS location and a lens model. Its
+    /// orientation 6 is an irot property. 120 KB. Made by `engine/tests/fixtures/make-avif.swift`
+    /// with libavif's avifenc, run in `Fixtures`: `swift
+    /// ../../../../engine/tests/fixtures/make-avif.swift photo.heic photo.avif animated.avif
+    /// hdr.avif`. Part of this repository.
+    static let photoAVIF = load("photo", "avif")
+
+    /// Two 16x12 frames from `photoHEIC` as a lossless AVIF image sequence (#163), made with
+    /// `photoAVIF`.
+    static let animatedAVIF = load("animated", "avif")
+
+    /// The first of `animatedAVIF`'s frames as a 10-bit AVIF with the PQ transfer: an HDR image
+    /// (#163), made with `photoAVIF`.
+    static let hdrAVIF = load("hdr", "avif")
+
     /// `isoGainMapJPEG`'s SDR image and ISO gain map, saved as an HDR HEIC (#161).
     static let isoGainMapHEIC = drawGainMapHEIC()
 
