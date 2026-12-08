@@ -54,9 +54,14 @@ public struct FormatChange: Equatable, Sendable {
 }
 
 extension ImageType {
-    /// Whether the decoder helper decodes this format, as Compare needs: PNG, JPEG and HEIC
-    /// (#161). WebP and AVIF are output only (#159).
-    public var isDecodable: Bool { self == .png || self == .jpeg || self == .heic }
+    /// Whether the decoder helper decodes this format, as Compare needs: PNG, JPEG, HEIC (#161)
+    /// and TIFF (#164). WebP and AVIF are output only (#159).
+    public var isDecodable: Bool {
+        switch self {
+        case .png, .jpeg, .heic, .tiff: true
+        case .webp, .avif: false
+        }
+    }
 
     /// Whether the engine's conversion into this format loses detail even at Lossless: JPEG (at
     /// its top quality) and AVIF (at 95). PNG and WebP are lossless at Lossless.

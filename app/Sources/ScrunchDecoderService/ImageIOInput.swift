@@ -4,10 +4,11 @@ import ImageIO
 import ScrunchDecoderProtocol
 import ScrunchEngine
 
-/// What the inputs the decoder helper reads with ImageIO share: HEIC (#161), WebP (#162) and AVIF
-/// (#163). This checks the container with the format's own check (`HEIC.topLevelBoxesFit`, which
-/// AVIF's ISO base media file shares, and `WebP.chunksFit`), opens it with ImageIO, decodes its
-/// first image and writes the PNG the engine converts from.
+/// What the inputs the decoder helper reads with ImageIO share: HEIC (#161), WebP (#162), AVIF
+/// (#163) and TIFF (#164). This checks the container with the format's own check
+/// (`HEIC.topLevelBoxesFit`, which AVIF's ISO base media file shares, `WebP.chunksFit` and
+/// `TIFF.firstDirectoryFits`), opens it with ImageIO, decodes its first image and writes the PNG
+/// the engine converts from.
 enum ImageIOInput {
     /// Why a file cannot be read, as the helper says it.
     struct Failure: Error {
@@ -24,9 +25,9 @@ enum ImageIOInput {
         let source: CGImageSource
         let width: Int
         let height: Int
-        /// The file has more than one image, as an image sequence (an animated HEIC or AVIF) or an
-        /// animated WebP has.
-        let animated: Bool
+        /// The file has more than one image, as an image sequence (an animated HEIC or AVIF), an
+        /// animated WebP or a multi-page TIFF has.
+        let hasManyImages: Bool
     }
 
     /// An input format the helper reads with ImageIO.
@@ -34,6 +35,7 @@ enum ImageIOInput {
         case heic
         case webp
         case avif
+        case tiff
 
         /// The format's name in the helper's messages.
         var name: String {
@@ -41,6 +43,7 @@ enum ImageIOInput {
             case .heic: "HEIC"
             case .webp: "WebP"
             case .avif: "AVIF"
+            case .tiff: "TIFF"
             }
         }
 
@@ -49,27 +52,38 @@ enum ImageIOInput {
             switch self {
             case .heic, .avif: HEIC.topLevelBoxesFit(data)
             case .webp: WebP.chunksFit(data)
+            case .tiff: TIFF.firstDirectoryFits(data)
             }
         }
 
-        /// Whether `image`, the first image of `source`, is HDR: checked for a HEIC and an AVIF.
-        /// A WebP is never HDR.
+        /// Whether `image`, the first image of `source`, is HDR: checked for a HEIC, an AVIF and a
+        /// TIFF (a gain map, or a PQ or HLG profile). A WebP is never HDR.
         func isHDR(_ source: CGImageSource, _ image: CGImage) -> Bool {
             switch self {
-            case .heic, .avif: HEIC.isHDR(source, image)
+            case .heic, .avif, .tiff: HEIC.isHDR(source, image)
             case .webp: false
+            }
+        }
+
+        /// Why a file with more than one image stays as it is: a TIFF's are pages, the other
+        /// formats' are frames.
+        var manyImagesReason: ScrunchDecoderProtocol.UnchangedReason {
+            switch self {
+            case .heic, .webp, .avif: .animated
+            case .tiff: .multiPage
             }
         }
     }
 
-    /// The input format `data` is in when ImageIO reads it, HEIC, WebP or AVIF, by its signature:
-    /// the one place each request decides. Nil for any other, which the engine reads.
+    /// The input format `data` is in when ImageIO reads it, HEIC, WebP, AVIF or TIFF, by its
+    /// signature: the one place each request decides. Nil for any other, which the engine reads.
     static func format(of data: Data) -> Format? {
         switch ImageType(signatureOf: data) {
         case .heic: .heic
         case .webp: .webp
         case .avif: .avif
-        default: nil
+        case .tiff: .tiff
+        case .png, .jpeg, nil: nil
         }
     }
 
@@ -79,6 +93,9 @@ enum ImageIOInput {
     static func open(_ data: Data, as format: Format) throws(Failure) -> Opened {
         guard format.containerFits(data) else { throw Failure(message: "not a valid \(format.name): the file is cut short") }
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              // A camera raw file (DNG, NEF, CR2) has a TIFF header too: ImageIO reads it as raw,
+              // and it is not a TIFF to write again.
+              format != .tiff || CGImageSourceGetType(source) as String? == ImageType.tiff.rawValue,
               CGImageSourceGetStatus(source) == .statusComplete, CGImageSourceGetCount(source) > 0,
               CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -88,7 +105,7 @@ enum ImageIOInput {
         guard width <= maximumDimension, height <= maximumDimension, width * height <= maximumPixels else {
             throw Failure(message: "image is \(width)×\(height), too large")
         }
-        return Opened(source: source, width: width, height: height, animated: CGImageSourceGetCount(source) > 1)
+        return Opened(source: source, width: width, height: height, hasManyImages: CGImageSourceGetCount(source) > 1)
     }
 
     /// The first image of `opened`, decoded.
@@ -153,17 +170,18 @@ enum ImageIOInput {
     }
 
     /// The first image of a file that Scrunch may change, or why the file stays as it is: an
-    /// animated (or, for HEIC and AVIF, HDR) file is never shrunk or converted.
+    /// animated or multi-page (or, for HEIC, AVIF and TIFF, HDR) file is never shrunk or converted.
     enum Still {
         case image(CGImage, source: CGImageSource)
         case unchanged(ScrunchDecoderProtocol.UnchangedReason)
     }
 
     /// The first image of `data`, a file in `format`, that Scrunch may change, or why the file
-    /// stays as it is: an animated file, or an HDR HEIC or AVIF, would lose frames or range.
+    /// stays as it is: an animated or multi-page file, or an HDR HEIC, AVIF or TIFF, would lose
+    /// frames, pages or range.
     static func still(_ data: Data, as format: Format) throws(Failure) -> Still {
         let opened = try open(data, as: format)
-        if opened.animated { return .unchanged(.animated) }
+        if opened.hasManyImages { return .unchanged(format.manyImagesReason) }
         let image = try firstImage(of: opened, format: format)
         if format.isHDR(opened.source, image) { return .unchanged(.hdr) }
         return .image(image, source: opened.source)

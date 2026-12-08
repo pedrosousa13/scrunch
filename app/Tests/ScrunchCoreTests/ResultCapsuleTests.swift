@@ -25,6 +25,17 @@ import Testing
         #expect(capsule?.accessibilityLabel == "Shrunk 3 of 5 files, 3.7 megabytes saved")
     }
 
+    /// A multi-page TIFF (#164) and an animated image are left as they are, and the capsule says
+    /// why.
+    @Test func aMultiPageOrAnimatedImageShowsWhyItWasSkipped() {
+        let multiPage = ResultCapsule(.unchanged(size: 1_000, reason: .multiPage))
+        let animated = ResultCapsule(.unchanged(size: 1_000, reason: .animated))
+
+        #expect(multiPage == .skipped(reason: "multi-page image"))
+        #expect(multiPage?.accessibilityLabel == "Skipped: multi-page image")
+        #expect(animated == .skipped(reason: "animated image"))
+    }
+
     /// Restore Original (#79): a quiet confirmation, or a message when the original is gone.
     @Test func aRestoreSaysTheOriginalIsOnTheClipboardOrIsGone() {
         let restored = ResultCapsule(HistoryStore.RestoreResult.restored)

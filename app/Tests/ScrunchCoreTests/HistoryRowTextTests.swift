@@ -78,4 +78,15 @@ import Testing
         #expect(text.detail(showsFormat: false, now: now) == "−84%, JPEG → PNG, just now")
         #expect(text.hasCompare)
     }
+
+    /// The decoder helper decodes a TIFF (#164), so a shrunk TIFF has Compare.
+    @Test func aShrunkTIFFHasCompare() {
+        let text = HistoryRowText(HistoryEntry(
+            id: UUID(), date: now, preset: .lossless, originalType: .tiff, originalSize: 2_400_000, optimizedType: .tiff,
+            optimizedSize: 1_000_000
+        ))
+
+        #expect(text.spokenDetail(showsFormat: true, now: now) == "58 percent smaller, TIFF, just now")
+        #expect(text.hasCompare)
+    }
 }
