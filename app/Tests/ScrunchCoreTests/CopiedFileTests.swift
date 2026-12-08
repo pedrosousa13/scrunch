@@ -565,6 +565,31 @@ import Testing
         }
     }
 
+    /// A copied AVIF file (#163) is shrunk by the decoder helper into an AVIF copy. Its format
+    /// comes from its bytes (the file type box's brands), whatever its name says.
+    @Test(arguments: ["photo.avif", "mislabeled.heic", "mislabeled.png"])
+    func aCopiedAVIFFileIsShrunkIntoAnAVIFCopy(_ name: String) async throws {
+        try await withTemporaryFolder { folder in
+            let file = try write(Fixture.photoAVIF, named: name, in: folder)
+            let pasteboard = FakePasteboard(files: [file])
+            let helper = InProcessHelper()
+            let optimizer = ClipboardOptimizer(
+                pasteboard: pasteboard, engine: helper.engine(), clock: TestClock(), metadata: MetadataPolicy(),
+                copies: ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            )
+
+            let outcome = await automatic(optimizer)
+
+            let copy = try #require(await pasteboard.writtenFile)
+            let written = try Data(contentsOf: copy)
+            #expect(outcome == .replaced(before: Fixture.photoAVIF.count, after: written.count))
+            #expect(written.count < Fixture.photoAVIF.count)
+            #expect(await pasteboard.imageType == .avif)
+            #expect(ImageType(signatureOf: written) == .avif)
+            #expect(try Data(contentsOf: file) == Fixture.photoAVIF)
+        }
+    }
+
     /// WebP is a RIFF file whose form type is "WEBP"; another RIFF file (a WAVE sound, an AVI
     /// video) is not an image Scrunch reads.
     @Test(arguments: [("WEBP", ImageType?.some(.webp)), ("WAVE", nil), ("AVI ", nil), ("webp", nil)])
@@ -576,8 +601,8 @@ import Testing
 
     /// A file type box's brands decide whether a HEIF file is a HEIC, whatever its name or type
     /// (`public.heic` or `public.heif`): an HEVC brand as the major brand, or the general HEIF
-    /// brand with an HEVC brand among the compatible ones. HEIF with AV1 (AVIF) or JPEG images
-    /// is not HEIC.
+    /// brand with an HEVC brand among the compatible ones. HEIF with AV1 (AVIF, #163) or JPEG
+    /// images is not HEIC.
     @Test(arguments: [
         ("heic", ["mif1", "heic"], ImageType?.some(.heic)),
         ("heix", ["mif1", "heix"], .heic),
@@ -586,11 +611,31 @@ import Testing
         ("msf1", ["msf1", "hevc"], .heic),
         ("hevc", ["msf1", "hevc"], .heic),
         ("mif1", ["mif1"], nil),
-        ("mif1", ["mif1", "avif"], nil),
-        ("avif", ["mif1", "avif"], nil),
+        ("mif1", ["mif1", "avif"], .avif),
+        ("avif", ["mif1", "avif"], .avif),
         ("mif1", ["mif1", "jpeg"], nil),
     ])
     func aHEIFFileIsHEICByItsBrands(_ major: String, _ compatible: [String], _ expected: ImageType?) {
+        let size = 16 + 4 * compatible.count
+        var box = Data([0, 0, 0, UInt8(size)]) + Data("ftyp\(major)".utf8) + Data([0, 0, 0, 0])
+        for brand in compatible { box += Data(brand.utf8) }
+
+        #expect(ImageType(signatureOf: box + Data(count: 100)) == expected)
+    }
+
+    /// A file type box's brands decide whether a file is an AVIF (#163), whatever its name or
+    /// type: the AV1 image brand ("avif") or image sequence brand ("avis") as the major brand, or
+    /// the general HEIF brand with one of them among the compatible ones.
+    @Test(arguments: [
+        ("avif", ["mif1", "avif"], ImageType?.some(.avif)),
+        ("avis", ["avif", "avis", "msf1"], .avif),
+        ("mif1", ["miaf", "avif"], .avif),
+        ("msf1", ["msf1", "avis"], .avif),
+        ("mif1", ["mif1", "miaf"], nil),
+        ("AVIF", ["mif1"], nil),
+        ("isom", ["isom", "avif"], nil),
+    ])
+    func aHEIFFileIsAVIFByItsBrands(_ major: String, _ compatible: [String], _ expected: ImageType?) {
         let size = 16 + 4 * compatible.count
         var box = Data([0, 0, 0, UInt8(size)]) + Data("ftyp\(major)".utf8) + Data([0, 0, 0, 0])
         for brand in compatible { box += Data(brand.utf8) }

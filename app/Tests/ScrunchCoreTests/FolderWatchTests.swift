@@ -178,6 +178,19 @@ import Testing
         #expect(Set(watch.check(at: clock.now).run) == [file("Photo.JPEG"), file("Photo 2.jpg")])
     }
 
+    /// HEIC (#161), WebP (#162) and AVIF (#163) files run too, by their names.
+    @Test(arguments: ["Photo.heic", "Photo.HEIF", "Photo.webp", "Photo.avif", "Photo.AVIF"])
+    func theOtherImageFormatsRun(_ name: String) {
+        let watch = makeWatch()
+        watch.watch(folder)
+
+        folders.put(name, in: folder, size: 100)
+        _ = watch.folderChanged(folder, at: clock.now)
+        clock.advance(by: .seconds(1))
+
+        #expect(watch.check(at: clock.now).run == [file(name)])
+    }
+
     /// A file is still being written while it is empty: it runs only once it has bytes, and
     /// they stay the same for 1 s.
     @Test func anEmptyFileWaitsUntilItHasBytes() {
