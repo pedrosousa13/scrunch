@@ -92,6 +92,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 let most = Int(budgetLimit / .milliseconds(1))
                 let budget = unlimited ? nil : UInt64(max(min(budgetMilliseconds, most) - waitedMilliseconds, 0))
                 let metadata = Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
+                // A WebP is encoded again with libwebp: the spec names the existing libwebp encoder
+                // (#162), and the optimize call does not carry the Pure-Rust WebP setting.
                 let options = OptimizeOptions(
                     quality: preset.engineQuality, timeBudgetMs: budget, metadata: metadata, shrinkHdr: shrinkHDR,
                     pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer,
@@ -137,7 +139,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                     )
                     Self.reply(outcome, reply)
                 // A WebP has no fast lossless step (#162): only the final tier encodes it again.
-                case .webp?: reply(nil, false, ScrunchDecoderProtocol.UnchangedReason.alreadyOptimal.rawValue, nil)
+                case .webp?: Self.reply(ImageIOInput.Outcome.unchanged(.alreadyOptimal), reply)
                 default: Self.reply(try ScrunchEngine.optimizeFast(input: image, metadata: metadata, pureRustPng: pureRustPNG), reply)
                 }
             } catch {
