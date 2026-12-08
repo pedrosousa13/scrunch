@@ -3,6 +3,8 @@ import Foundation
 import ImageIO
 import ScrunchDecoderProtocol
 import ScrunchDecoderService
+import ScrunchEngine
+import Synchronization
 import Testing
 
 /// AVIF input (#163) in the decoder helper: decoded with ImageIO there, and only there, and
@@ -37,40 +39,38 @@ import Testing
         #expect(HEICDecoderTests.largestDifference(source.rgba, decoded.rgba) <= 1)
     }
 
-    /// At Lossless the engine encodes the AVIF again at the top of its search (ravif's quality
-    /// 95): AVIF has no practical lossless mode. Smaller than the lossless input, still AVIF, and
-    /// every pixel close to what it was, once turned upright by the orientation (6: the stored
-    /// image turned 90° clockwise). The bound is that encode's largest difference in one channel
-    /// on this image (14 when measured), with room for the decoders' rounding.
-    @Test func atLosslessAnAVIFKeepsEveryPixelWithinTheEncodersBound() async throws {
-        let (data, reason, error) = await optimize(Fixture.photoAVIF, quality: .lossless)
-
-        let shrunk = try #require(data, "\(String(describing: reason)) \(String(describing: error))")
-        #expect(shrunk.count < Fixture.photoAVIF.count)
-        #expect(HEICDecoderTests.type(shrunk) == ImageType.avif.rawValue)
-        let (before, after) = (await decode(Fixture.photoAVIF), await decode(shrunk))
-        #expect(after.error == nil)
-        #expect((after.width, after.height) == (192, 256))
-        var largest = 0
-        for y in 0..<256 {
-            for x in 0..<192 {
-                // Upright (x, y) shows the stored pixel (y, 191 - x).
-                let stored = HEICDecoderTests.pixel(before.rgba, width: 256, y, 191 - x)
-                let shown = HEICDecoderTests.pixel(after.rgba, width: 192, x, y)
-                largest = max(largest, zip(stored, shown).map { abs($0 - $1) }.max() ?? 0)
+    /// At Lossless an AVIF is not encoded again: ravif has no lossless mode, and Lossless never
+    /// loses detail (as a HEIC at Lossless, #161). ImageIO cannot rewrite an AVIF's metadata
+    /// without decoding it, so there is no lossless step either: the AVIF stays as it is, and the
+    /// engine's encoder is never asked.
+    @Test func atLosslessAnAVIFStaysAsItIs() async throws {
+        let encoded = Mutex(0)
+        let service = DecoderService(watchdog: InProcessHelper.hangGuard, conversion: { input, format, options in
+            encoded.withLock { $0 += 1 }
+            return try ScrunchEngine.convert(input: input, format: format, options: options)
+        })
+        let (data, reason, error) = await withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                service.optimize(
+                    Fixture.photoAVIF, id: UUID(), quality: QualityPreset.lossless.rawValue,
+                    budgetMilliseconds: DecoderHelper.noBudget, removeLocation: true, keepOtherMetadata: false,
+                    shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false
+                ) { done.resume(returning: ($0, $2, $3)) }
             }
         }
-        #expect(largest <= 16)
+
+        #expect(data == nil && error == nil)
+        #expect(reason == UnchangedReason.alreadyOptimal.rawValue)
+        #expect(encoded.withLock { $0 } == 0)
     }
 
     /// At Balanced and Smallest the engine's quality search picks the ravif quality: smaller than
-    /// the Lossless result, and an AVIF that looks the same.
+    /// the original, and an AVIF that looks the same.
     @Test(arguments: [QualityPreset.balanced, .smallest])
     func aLossyPresetEncodesTheAVIFAgainSmaller(_ quality: QualityPreset) async throws {
-        let lossless = try #require(await optimize(Fixture.photoAVIF, quality: .lossless).data)
         let shrunk = try #require(await optimize(Fixture.photoAVIF, quality: quality).data)
 
-        #expect(shrunk.count < lossless.count)
+        #expect(shrunk.count < Fixture.photoAVIF.count)
         #expect(HEICDecoderTests.type(shrunk) == ImageType.avif.rawValue)
         let (before, after) = (await decode(Fixture.photoAVIF), await decode(shrunk))
         #expect((after.width, after.height) == (192, 256))
@@ -82,7 +82,7 @@ import Testing
     /// The color profile stays: the red square shows in the same color, which it would not as
     /// sRGB, since it is a Display P3 color. So does the orientation: the pixels are turned
     /// upright, so the image shows as it did.
-    @Test(arguments: [QualityPreset.lossless, .balanced, .smallest])
+    @Test(arguments: [QualityPreset.balanced, .smallest])
     func theColorProfileAndOrientationAreKept(_ quality: QualityPreset) async throws {
         let shrunk = try #require(await optimize(Fixture.photoAVIF, quality: quality).data)
 
@@ -95,7 +95,7 @@ import Testing
         #expect(WebPDecoderTests.shownSize(shrunk) == (192, 256))
     }
 
-    @Test(arguments: [QualityPreset.lossless, .balanced])
+    @Test(arguments: [QualityPreset.balanced, .smallest])
     func removeLocationRemovesTheGPSDataAndOtherMetadataGoesByDefault(_ quality: QualityPreset) async throws {
         #expect(Fixture.hasLocation(Fixture.photoAVIF))
 

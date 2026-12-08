@@ -155,8 +155,9 @@ This note changes the decision above. The text above stays as it was written.
   ImageIO's open and decode, and the PNG written from them. The engine encodes the result with
   its own AVIF encoder (ravif, from #159), from a lossless PNG of the decoded image that ImageIO
   writes in the helper with the color profile and the metadata the policy keeps: the preset's
-  SSIMULACRA2 quality search, and at Lossless the top of that search (quality 95), as for any
-  conversion to AVIF. The orientation (an irot or imir property, or the EXIF's) is applied to the
+  SSIMULACRA2 quality search at Balanced and Smallest. At Lossless an AVIF stays as it is: ravif
+  has no lossless mode, and ImageIO cannot rewrite an AVIF's metadata without decoding it ("not
+  supported for lossless metadata modification"), so there is no lossless step. The orientation (an irot or imir property, or the EXIF's) is applied to the
   pixels, and of the metadata only the EXIF the policy keeps is kept, with the orientation set to
   1: ravif writes no XMP. An animated AVIF, or an HDR one (a PQ or HLG color space, or a gain
   map), is left as it is: ravif takes 8-bit pixels and would flatten it.

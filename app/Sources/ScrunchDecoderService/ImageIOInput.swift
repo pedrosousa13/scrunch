@@ -180,8 +180,10 @@ enum ImageIOInput {
     /// (`conversion`) to it at `options`, from a lossless PNG of the decoded image: ImageIO does
     /// not write WebP, and the engine's encoders are libwebp and ravif. WebP is lossless for a
     /// graphic and at Lossless, with the preset's SSIMULACRA2 quality search for a photo, as for a
-    /// PNG saved as WebP (#159); AVIF always has the quality search, and is encoded at the top of
-    /// its search at Lossless, as for a PNG saved as AVIF. It keeps the **Color profile**, the
+    /// PNG saved as WebP (#159); AVIF has the quality search at Balanced and Smallest. At Lossless
+    /// an AVIF stays as it is: ravif has no lossless mode, and ImageIO cannot rewrite an AVIF's
+    /// metadata without decoding it ("not supported for lossless metadata modification"), so
+    /// there is no lossless step, as there is for a HEIC. It keeps the **Color profile**, the
     /// **Metadata** the policy keeps, and the **Orientation**, the pixels turned upright. The
     /// result only when it is smaller than `data`. The time spent making the PNG comes off the
     /// budget.
@@ -191,6 +193,8 @@ enum ImageIOInput {
         let start = ContinuousClock.now
         switch try still(data, as: format) {
         case let .unchanged(reason): return .unchanged(reason)
+        case .image where format == .avif && options.quality == .lossless:
+            return .unchanged(.alreadyOptimal)
         case let .image(image, source):
             let png = try png(of: image, source: source, policy: options.metadata)
             var options = options
