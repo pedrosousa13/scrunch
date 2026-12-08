@@ -134,16 +134,18 @@ enum TIFF {
     /// Shrinks a TIFF and keeps it TIFF, lossless at every preset: ImageIO writes the decoded
     /// image again with each lossless compression in `compressions`, in turn, and the smallest is
     /// kept, only when it is smaller than `data`. Every pixel stays as it was. It keeps the **Color
-    /// profile** and the **Orientation**, and only the **Metadata** `policy` keeps. A multi-page or
-    /// HDR TIFF stays as it is. The first compression always runs; the next one only while there
-    /// is budget left and `cancellation` is not cancelled, else the best so far is kept.
+    /// profile** (and adds none to a file that has none) and the **Orientation**, and only the
+    /// **Metadata** `policy` keeps. A multi-page or HDR TIFF stays as it is. The first compression
+    /// always runs; the next one only while there is budget left and `cancellation` is not
+    /// cancelled, else the best so far is kept.
     static func optimize(
         _ data: Data, policy: ScrunchEngine.MetadataPolicy, budgetMilliseconds: UInt64?, cancellation: Cancellation
     ) throws(ImageIOInput.Failure) -> ImageIOInput.Outcome {
         let start = ContinuousClock.now
         let (image, source): (CGImage, CGImageSource)
         switch try ImageIOInput.still(data, as: .tiff) {
-        case let .image(still, stillSource): (image, source) = (still, stillSource)
+        case let .image(still, stillSource):
+            (image, source) = (withoutAddedProfile(still, source: stillSource), stillSource)
         case let .unchanged(reason): return .unchanged(reason)
         }
         let metadata = ImageIOInput.metadata(of: source, policy: policy)
@@ -157,13 +159,30 @@ enum TIFF {
                     break
                 }
             }
-            guard let output = written(image, compression: compression, metadata: metadata, removeLocation: policy.removeLocation),
-                  output.count < (best ?? data).count
+            guard let output = written(
+                image, compression: compression, metadata: metadata, removeLocation: policy.removeLocation
+            ), output.count < (best ?? data).count
             else { continue }
             best = output
         }
         guard let best else { return .unchanged(cutShort ? .outOfTime : .alreadyOptimal) }
         return .shrunk(best, transparent: ImageIOInput.hasAlpha(image))
+    }
+
+    /// `image`, the first image of `source`, in a device color space when `source` has no ICC
+    /// profile: ImageIO writes the profile of the color space it decodes such a file in (sRGB,
+    /// Generic CMYK, Generic Gray), and of none for a device color space. The samples stay as
+    /// they are.
+    static func withoutAddedProfile(_ image: CGImage, source: CGImageSource) -> CGImage {
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        guard properties?[kCGImagePropertyProfileName] == nil else { return image }
+        let device: CGColorSpace? = switch image.colorSpace?.model {
+        case .rgb?: CGColorSpaceCreateDeviceRGB()
+        case .cmyk?: CGColorSpaceCreateDeviceCMYK()
+        case .monochrome?: CGColorSpaceCreateDeviceGray()
+        default: nil
+        }
+        return device.flatMap { image.copy(colorSpace: $0) } ?? image
     }
 
     /// The lossless compressions ImageIO writes: LZW (5) and Deflate (Adobe, 8). Neither is always

@@ -60,6 +60,44 @@ import Testing
         #expect(before.rgba == after.rgba)
     }
 
+    /// The first image of `tiff`, as ImageIO decodes it.
+    static func image(_ tiff: Data) throws -> CGImage {
+        let source = try #require(CGImageSourceCreateWithData(tiff as CFData, nil))
+        return try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    }
+
+    /// A TIFF with 16 bits per sample keeps them: the output has the same raw samples.
+    @Test func a16BitTIFFKeepsEverySample() async throws {
+        let before = try Self.image(Fixture.photo16BitTIFF)
+        let samples = try #require(before.dataProvider?.data as Data?)
+        #expect(before.bitsPerComponent == 16)
+        // Samples that 8 bits cannot hold: not a multiple of 257, as 8-bit samples widened are.
+        #expect(samples.withUnsafeBytes { $0.bindMemory(to: UInt16.self).contains { $0 % 257 != 0 } })
+
+        let (data, reason, error) = await optimize(Fixture.photo16BitTIFF, quality: .smallest)
+        let shrunk = try #require(data, "\(String(describing: reason)) \(String(describing: error))")
+
+        #expect(shrunk.count < Fixture.photo16BitTIFF.count)
+        let after = try Self.image(shrunk)
+        #expect(after.bitsPerComponent == 16)
+        #expect(Self.properties(shrunk)[kCGImagePropertyDepth] as? Int == 16)
+        #expect(after.dataProvider?.data as Data? == samples)
+    }
+
+    /// The **Color profile** is kept when there is one, and none is added when there is none:
+    /// ImageIO would write the profile it decodes an untagged CMYK file with, 58 KB.
+    @Test func aTIFFWithNoProfileGetsNone() async throws {
+        #expect(Self.properties(Fixture.untaggedCMYKTIFF)[kCGImagePropertyProfileName] == nil)
+
+        let shrunk = try #require(await optimize(Fixture.untaggedCMYKTIFF, quality: .balanced).data)
+
+        #expect(shrunk.count < Fixture.untaggedCMYKTIFF.count)
+        #expect(Self.properties(shrunk)[kCGImagePropertyProfileName] == nil)
+        #expect(Self.properties(shrunk)[kCGImagePropertyColorModel] as? String == "CMYK")
+        let (before, after) = (try Self.image(Fixture.untaggedCMYKTIFF), try Self.image(shrunk))
+        #expect(after.dataProvider?.data as Data? == before.dataProvider?.data as Data?)
+    }
+
     /// The compression of `tiff`'s first image.
     static func compression(_ tiff: Data) -> Int? {
         (properties(tiff)[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFCompression] as? Int
@@ -73,7 +111,9 @@ import Testing
         func shrunk(budget: UInt64?, cancelled: Bool) throws -> Data {
             let cancellation = Cancellation()
             if cancelled { cancellation.cancel() }
-            let outcome = try TIFF.optimize(Fixture.photoTIFF, policy: policy, budgetMilliseconds: budget, cancellation: cancellation)
+            let outcome = try TIFF.optimize(
+                Fixture.photoTIFF, policy: policy, budgetMilliseconds: budget, cancellation: cancellation
+            )
             guard case let .shrunk(data, _) = outcome else { throw Failure(outcome: "\(outcome)") }
             return data
         }

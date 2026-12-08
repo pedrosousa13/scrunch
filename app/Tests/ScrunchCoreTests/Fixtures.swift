@@ -58,6 +58,15 @@ enum Fixture {
     /// Two 16x12 pages from `photoHEIC` in one TIFF (#164), made with `photoTIFF`.
     static let multipageTIFF = load("multipage", "tiff")
 
+    /// A 128x96 uncompressed TIFF with 16 bits per sample (RGB, Display P3) (#164): a flat color
+    /// that 8 bits cannot hold, and `photoHEIC` drawn at 64x48 in the middle. 74 KB. Made with
+    /// `photoTIFF`.
+    static let photo16BitTIFF = load("photo-16bit", "tiff")
+
+    /// `photoHEIC` drawn at 128x96 as an uncompressed CMYK TIFF with no ICC profile (#164).
+    /// 49 KB. Made with `photoTIFF`.
+    static let untaggedCMYKTIFF = load("untagged-cmyk", "tiff")
+
     /// `isoGainMapJPEG`'s SDR image and ISO gain map, saved as an HDR HEIC (#161).
     static let isoGainMapHEIC = drawGainMapHEIC()
 

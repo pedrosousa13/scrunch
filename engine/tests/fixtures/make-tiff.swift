@@ -6,13 +6,17 @@
 //   photo.heic's Display P3 profile, orientation 6, its EXIF (a GPS location and a lens model)
 //   and an XMP keyword (Dublin Core's subject), which no EXIF tag holds.
 // - multipage.tiff: two 16 × 12 pages of it.
+// - photo-16bit.tiff: 128 × 96 with 16 bits per sample (RGB, Display P3), uncompressed: a flat
+//   color that 8 bits cannot hold, so a compressed one is smaller, and photo.heic drawn at 64 × 48
+//   in the middle.
+// - untagged-cmyk.tiff: photo.heic drawn at 128 × 96 in CMYK, uncompressed, with no ICC profile.
 // Fuzz corpus files, 16 × 12, from its top edge:
 // - photo-16x12.tiff (uncompressed), photo-16x12-lzw.tiff (LZW), bigtiff-16x12.tiff (a BigTIFF,
 //   little-endian), multipage-16x12.tiff (two pages), directory-first-16x12.tiff (little-endian,
 //   its directory before its one strip) and truncated.tiff (that file cut in its strip).
 // Usage, in app/Tests/ScrunchCoreTests/Fixtures (the fixtures are documented in Fixtures.swift):
 // swift ../../../../engine/tests/fixtures/make-tiff.swift photo.heic photo.tiff multipage.tiff \
-//     ../../../../engine/fuzz/corpus/untrusted_input
+//     ../../../../engine/fuzz/corpus/untrusted_input photo-16bit.tiff untagged-cmyk.tiff
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -97,3 +101,22 @@ for (tag, type, value) in entries {
 first += long(0) + strip
 try first.write(to: corpus.appending(path: "directory-first-16x12.tiff"))
 try first.prefix(first.count - 100).write(to: corpus.appending(path: "truncated.tiff"))
+
+// photo-16bit.tiff: 16 bits per sample, in photo.heic's profile.
+let deep = CGContext(
+    data: nil, width: 128, height: 96, bitsPerComponent: 16, bytesPerRow: 0, space: image.colorSpace!,
+    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue)!
+deep.setFillColor(CGColor(colorSpace: image.colorSpace!, components: [0.3, 0.55, 0.7, 1])!)
+deep.fill(CGRect(x: 0, y: 0, width: 128, height: 96))
+deep.interpolationQuality = .high
+deep.draw(image, in: CGRect(x: 32, y: 24, width: 64, height: 48))
+try tiff([deep.makeImage()!]).write(to: URL(fileURLWithPath: arguments[5]))
+
+// untagged-cmyk.tiff: ImageIO writes the profile of the image's color space, and none for a
+// device color space.
+let cmyk = CGContext(
+    data: nil, width: 128, height: 96, bitsPerComponent: 8, bytesPerRow: 0,
+    space: CGColorSpace(name: CGColorSpace.genericCMYK)!, bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+cmyk.draw(image, in: CGRect(x: 0, y: 0, width: 128, height: 96))
+try tiff([cmyk.makeImage()!.copy(colorSpace: CGColorSpaceCreateDeviceCMYK())!])
+    .write(to: URL(fileURLWithPath: arguments[6]))
