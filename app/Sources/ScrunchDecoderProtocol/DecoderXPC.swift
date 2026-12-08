@@ -232,6 +232,9 @@ public enum UnchangedReason: String, Sendable {
     /// an animated WebP (#162), or an AVIF image sequence (#163). It stays as it is: Scrunch never
     /// keeps one frame of it.
     case animated
+    /// A TIFF with more than one page (#164). It stays as it is: Scrunch never keeps one page of
+    /// it.
+    case multiPage
 }
 
 /// What optimized and converted images keep of the original's metadata, from Settings >
