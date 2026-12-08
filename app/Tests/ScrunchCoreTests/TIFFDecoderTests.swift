@@ -2,7 +2,8 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import ScrunchDecoderProtocol
-import ScrunchDecoderService
+@testable import ScrunchDecoderService
+import ScrunchEngine
 import Testing
 
 /// TIFF input (#164) in the decoder helper: decoded with ImageIO there, and only there, and
@@ -57,6 +58,33 @@ import Testing
         let (before, after) = (await decode(Fixture.photoTIFF), await decode(shrunk))
         #expect((after.width, after.height) == (256, 192))
         #expect(before.rgba == after.rgba)
+    }
+
+    /// The compression of `tiff`'s first image.
+    static func compression(_ tiff: Data) -> Int? {
+        (properties(tiff)[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFCompression] as? Int
+    }
+
+    /// LZW is written first, then Deflate, which is the smaller for the test photo. With the
+    /// budget gone or the shrink cancelled after LZW, Deflate is not written, and LZW's result is
+    /// kept: the best so far.
+    @Test func pastTheBudgetOrCancelledTheFirstCompressionIsKept() throws {
+        let policy = ScrunchEngine.MetadataPolicy(removeLocation: true, keepOther: false)
+        func shrunk(budget: UInt64?, cancelled: Bool) throws -> Data {
+            let cancellation = Cancellation()
+            if cancelled { cancellation.cancel() }
+            let outcome = try TIFF.optimize(Fixture.photoTIFF, policy: policy, budgetMilliseconds: budget, cancellation: cancellation)
+            guard case let .shrunk(data, _) = outcome else { throw Failure(outcome: "\(outcome)") }
+            return data
+        }
+        struct Failure: Error { let outcome: String }
+
+        #expect(Self.compression(try shrunk(budget: nil, cancelled: false)) == 8)
+        #expect(Self.compression(try shrunk(budget: 60_000, cancelled: false)) == 8)
+        for lzw in [try shrunk(budget: 0, cancelled: false), try shrunk(budget: nil, cancelled: true)] {
+            #expect(Self.compression(lzw) == 5)
+            #expect(lzw.count < Fixture.photoTIFF.count)
+        }
     }
 
     /// The color profile and the orientation stay as they were, the pixels not turned.

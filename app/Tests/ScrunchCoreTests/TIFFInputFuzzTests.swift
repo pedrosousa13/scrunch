@@ -82,7 +82,7 @@ import Testing
         if case let .png(png)? = try? ImageIOInput.png(of: data, as: .tiff, policy: policy) {
             #expect(ImageType(signatureOf: png) == .png, "\(label())")
         }
-        if case let .shrunk(tiff, _)? = try? TIFF.optimize(data, policy: policy) {
+        if case let .shrunk(tiff, _)? = try? TIFF.optimize(data, policy: policy, budgetMilliseconds: nil, cancellation: Cancellation()) {
             #expect(ImageType(signatureOf: tiff) == .tiff, "\(label())")
             #expect(tiff.count < data.count, "\(label())")
         }

@@ -107,7 +107,11 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                     )
                     Self.reply(outcome, reply.send)
                 // A TIFF is written again by ImageIO here, lossless at every preset (#164).
-                case .tiff?: Self.reply(try TIFF.optimize(image, policy: metadata), reply.send)
+                case .tiff?:
+                    let outcome = try TIFF.optimize(
+                        image, policy: metadata, budgetMilliseconds: budget, cancellation: cancellation
+                    )
+                    Self.reply(outcome, reply.send)
                 // A WebP or an AVIF is decoded here and encoded again by the engine's encoder for
                 // its format (#162, #163).
                 case .webp?:
