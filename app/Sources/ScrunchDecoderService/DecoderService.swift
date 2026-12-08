@@ -110,9 +110,11 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 case .tiff?: Self.reply(try TIFF.optimize(image, policy: metadata), reply.send)
                 // A WebP or an AVIF is decoded here and encoded again by the engine's encoder for
                 // its format (#162, #163).
-                case let format? where format == .webp || format == .avif:
-                    Self.reply(try ImageIOInput.optimize(image, as: format, options: options, conversion: conversion), reply.send)
-                default: Self.reply(try search(image, options, cancellation), reply.send)
+                case .webp?:
+                    Self.reply(try ImageIOInput.optimize(image, as: .webp, options: options, conversion: conversion), reply.send)
+                case .avif?:
+                    Self.reply(try ImageIOInput.optimize(image, as: .avif, options: options, conversion: conversion), reply.send)
+                case nil: Self.reply(try search(image, options, cancellation), reply.send)
                 }
             } catch {
                 reply.send(nil, false, nil, Self.message(error))
@@ -146,7 +148,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 // encodes it again. Nor has a TIFF (#164): its compression takes longer than the
                 // first tier allows on a 12 MP image.
                 case .webp?, .avif?, .tiff?: Self.reply(ImageIOInput.Outcome.unchanged(.alreadyOptimal), reply)
-                default: Self.reply(try ScrunchEngine.optimizeFast(input: image, metadata: metadata, pureRustPng: pureRustPNG), reply)
+                case nil: Self.reply(try ScrunchEngine.optimizeFast(input: image, metadata: metadata, pureRustPng: pureRustPNG), reply)
                 }
             } catch {
                 reply(nil, false, nil, Self.message(error))
