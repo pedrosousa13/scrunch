@@ -1,7 +1,7 @@
 import Foundation
 
 /// What the **Watched folders** run (#108), decided from each folder's listing: a new PNG, JPEG,
-/// HEIC, WebP or AVIF file at a folder's top level runs once it has settled, its size and
+/// HEIC, WebP, AVIF or TIFF file at a folder's top level runs once it has settled, its size and
 /// modification date unchanged for `settleTime`. No file system and no clock of its own: the
 /// adapter calls `folderChanged` when the folder's entries change, and `check` at the `next`
 /// instant a step returns, so idle costs nothing (ADR-0002).
@@ -183,12 +183,12 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
 
     private static func order(_ a: URL, _ b: URL) -> Bool { a.path < b.path }
 
-    /// A PNG, JPEG, HEIC (#161), WebP (#162) or AVIF (#163) file at the top level, by its name,
-    /// not hidden. A file still being written under a temporary name (a screenshot before its
+    /// A PNG, JPEG, HEIC (#161), WebP (#162), AVIF (#163) or TIFF (#164) file at the top level,
+    /// by its name, not hidden. A file still being written under a temporary name (a screenshot before its
     /// rename, a download) does not count.
     private static func isImage(_ entry: Entry) -> Bool {
         guard entry.isFile, !entry.name.hasPrefix(".") else { return false }
-        return ["png", "jpg", "jpeg", "heic", "heif", "webp", "avif"].contains((entry.name as NSString).pathExtension.lowercased())
+        return ["png", "jpg", "jpeg", "heic", "heif", "webp", "avif", "tiff", "tif"].contains((entry.name as NSString).pathExtension.lowercased())
     }
 
     private func nextCheck() -> Instant? {
