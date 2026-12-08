@@ -40,7 +40,8 @@ import Testing
         #expect(HEICDecoderTests.near(HEICDecoderTests.pixel(decoded.rgba, width: 256, 8, 8), [191, 64, 64, 255]))
         #expect(HEICDecoderTests.near(HEICDecoderTests.pixel(decoded.rgba, width: 256, 247, 8), [64, 64, 191, 255]))
         let source = await decode(Fixture.photoHEIC)
-        #expect(HEICDecoderTests.largestDifference(source.rgba, decoded.rgba) == 0)
+        // At most 1: the HEIC's own decode rounds by 1 on some macOS versions (CI).
+        #expect(HEICDecoderTests.largestDifference(source.rgba, decoded.rgba) <= 1)
     }
 
     /// At Lossless the engine encodes lossless WebP: smaller than the input, still WebP, and
