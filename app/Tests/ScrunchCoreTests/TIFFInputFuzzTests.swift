@@ -20,7 +20,28 @@ import Testing
         let files = (try? FileManager.default.contentsOfDirectory(at: corpus, includingPropertiesForKeys: nil)) ?? []
         let corpusFiles = files.filter { $0.pathExtension == "tiff" }.sorted { $0.path < $1.path }
             .compactMap { url in (try? Data(contentsOf: url)).map { (url.lastPathComponent, $0) } }
-        return [("photo.tiff", Fixture.photoTIFF), ("multipage.tiff", Fixture.multipageTIFF)] + corpusFiles
+        return [("photo.tiff at 16x12", smallPhoto), ("multipage.tiff", Fixture.multipageTIFF)] + corpusFiles
+    }()
+
+    /// `Fixture.photoTIFF` with its image cut to 16x12 pixels and its one tile to 16x16: the same
+    /// directory, the only seed with tiles, EXIF, GPS, XMP and IPTC, but quick to decode and write
+    /// again. The tests below read it hundreds of times on the shared test threads, as wide as the
+    /// machine has cores; at 256x192 they held a 3-core CI runner's threads for so long that
+    /// `DecoderServiceTests` timed out waiting for one.
+    static let smallPhoto: Data = {
+        var data = Fixture.photoTIFF
+        let directory = Directory(data)
+        // Each field's tag, its value's size and the value: the width, the height, the tile width
+        // and height, and the tile's byte count (16x16 pixels of 3 bytes).
+        let edits: [UInt64: (size: Int, value: UInt64)] = [
+            256: (2, 16), 257: (2, 12), 322: (2, 16), 323: (2, 16), 325: (4, 16 * 16 * 3),
+        ]
+        for entry in directory.entryOffsets {
+            guard let edit = edits[Directory.number(data, entry, 2, little: directory.little)] else { continue }
+            let start = data.startIndex + entry + 4 + directory.valueSize
+            data.replaceSubrange(start..<start + edit.size, with: directory.bytes(edit.value, edit.size))
+        }
+        return data
     }()
 
     /// The seeds whose first directory fits: whole files, not the corpus's truncated one.
