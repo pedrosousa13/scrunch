@@ -2,8 +2,9 @@
 // (from Homebrew's libavif), as make-webp.swift makes the WebP ones: ImageIO writes AVIF only on
 // some macOS versions, and never a lossless one or an image sequence.
 // - photo.avif: photo.heic's pixels as a lossless AVIF at avifenc's fastest speed, so the
-//   engine's own encode is smaller, with photo.heic's Display P3 profile and its EXIF: a GPS
-//   location and a lens model. Its orientation is an irot property (270° anti-clockwise, EXIF
+//   engine's own encode is smaller, with photo.heic's Display P3 profile, its EXIF (a GPS
+//   location and a lens model) and an XMP packet with a keyword (Dublin Core's subject), which
+//   no EXIF tag holds. Its orientation is an irot property (270° anti-clockwise, EXIF
 //   orientation 6), which ImageIO reads as orientation 6, as the EXIF says.
 // - animated.avif: two 16 × 12 frames of it, as a lossless AVIF image sequence.
 // - hdr.avif: the first frame as a 10-bit AVIF with the PQ transfer (CICP 9/16/9): an HDR image.
@@ -66,8 +67,18 @@ try exif([
     kCGImagePropertyGPSDictionary: properties[kCGImagePropertyGPSDictionary]!,
     kCGImagePropertyExifDictionary: [kCGImagePropertyExifLensModel: "Test lens"],
 ]).write(to: exifFile)
+let xmpFile = work.appending(path: "photo.xmp")
+try Data((
+    #"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">"#
+        + #"<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">"#
+        + "<dc:subject><rdf:Bag><rdf:li>Test keyword</rdf:li></rdf:Bag></dc:subject>"
+        + "</rdf:Description></rdf:RDF></x:xmpmeta>"
+).utf8).write(to: xmpFile)
 // irot 3: 270° anti-clockwise, which is 90° clockwise, as EXIF orientation 6.
-run("avifenc", ["--lossless", "--speed", "10", "--icc", icc.path, "--exif", exifFile.path, "--irot", "3", png.path, arguments[2]])
+run("avifenc", [
+    "--lossless", "--speed", "10", "--icc", icc.path, "--exif", exifFile.path, "--xmp", xmpFile.path, "--irot", "3",
+    png.path, arguments[2],
+])
 
 // Two frames: 16 × 12 pixels at the top edge, half the red square and half the photo, and the
 // same turned upside down.

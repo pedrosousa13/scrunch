@@ -113,6 +113,21 @@ import Testing
         #expect(exif?[kCGImagePropertyExifLensModel] as? String == "Test lens")
     }
 
+    /// **Keep other metadata** keeps the XMP as it does for a JPEG, the location removed from it;
+    /// by default it goes.
+    @Test(arguments: [QualityPreset.balanced, .smallest])
+    func keepOtherMetadataKeepsTheXMP(_ quality: QualityPreset) async throws {
+        #expect(WebPDecoderTests.keyword(Fixture.photoAVIF) == "Test keyword")
+
+        let kept = try #require(await optimize(Fixture.photoAVIF, quality: quality, keepOther: true).data)
+        #expect(WebPDecoderTests.keyword(kept) == "Test keyword")
+        #expect(!Fixture.hasLocation(kept))
+        #expect(WebPDecoderTests.shownSize(kept) == (192, 256))
+
+        let removed = try #require(await optimize(Fixture.photoAVIF, quality: quality).data)
+        #expect(WebPDecoderTests.keyword(removed) == nil)
+    }
+
     @Test func withRemoveLocationOffTheLocationStays() async throws {
         let shrunk = try #require(await optimize(Fixture.photoAVIF, quality: .balanced, removeLocation: false).data)
 

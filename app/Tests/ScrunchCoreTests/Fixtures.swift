@@ -31,7 +31,8 @@ enum Fixture {
     static let animatedWebP = load("animated", "webp")
 
     /// `photoHEIC`'s pixels as a 256x192 lossless AVIF (#163), so the engine's own encode is
-    /// smaller, with its Display P3 profile and its EXIF: a GPS location and a lens model. Its
+    /// smaller, with its Display P3 profile, its EXIF (a GPS location and a lens model) and an
+    /// XMP keyword (Dublin Core's subject, `WebPDecoderTests.keyword`). Its
     /// orientation 6 is an irot property. 120 KB. Made by `engine/tests/fixtures/make-avif.swift`
     /// with libavif's avifenc, run in `Fixtures`: `swift
     /// ../../../../engine/tests/fixtures/make-avif.swift photo.heic photo.avif animated.avif
