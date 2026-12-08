@@ -47,6 +47,17 @@ enum Fixture {
     /// (#163), made with `photoAVIF`.
     static let hdrAVIF = load("hdr", "avif")
 
+    /// `photoHEIC`'s pixels as a 256x192 uncompressed TIFF (#164), so a compressed one is smaller,
+    /// with its Display P3 profile, orientation 6, its EXIF (a GPS location and a lens model) and
+    /// an XMP keyword (Dublin Core's subject, `WebPDecoderTests.keyword`). 148 KB. Made by
+    /// `engine/tests/fixtures/make-tiff.swift` with ImageIO, run in `Fixtures`: `swift
+    /// ../../../../engine/tests/fixtures/make-tiff.swift photo.heic photo.tiff multipage.tiff
+    /// ../../../../engine/fuzz/corpus/untrusted_input`. Part of this repository.
+    static let photoTIFF = load("photo", "tiff")
+
+    /// Two 16x12 pages from `photoHEIC` in one TIFF (#164), made with `photoTIFF`.
+    static let multipageTIFF = load("multipage", "tiff")
+
     /// `isoGainMapJPEG`'s SDR image and ISO gain map, saved as an HDR HEIC (#161).
     static let isoGainMapHEIC = drawGainMapHEIC()
 

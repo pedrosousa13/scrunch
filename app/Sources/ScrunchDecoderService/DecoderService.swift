@@ -106,6 +106,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                         cancellation: cancellation
                     )
                     Self.reply(outcome, reply.send)
+                // A TIFF is written again by ImageIO here, lossless at every preset (#164).
+                case .tiff?: Self.reply(try TIFF.optimize(image, policy: metadata), reply.send)
                 // A WebP or an AVIF is decoded here and encoded again by the engine's encoder for
                 // its format (#162, #163).
                 case let format? where format == .webp || format == .avif:
@@ -141,8 +143,9 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                     )
                     Self.reply(outcome, reply)
                 // A WebP or an AVIF has no fast lossless step (#162, #163): only the final tier
-                // encodes it again.
-                case .webp?, .avif?: Self.reply(ImageIOInput.Outcome.unchanged(.alreadyOptimal), reply)
+                // encodes it again. Nor has a TIFF (#164): its compression takes longer than the
+                // first tier allows on a 12 MP image.
+                case .webp?, .avif?, .tiff?: Self.reply(ImageIOInput.Outcome.unchanged(.alreadyOptimal), reply)
                 default: Self.reply(try ScrunchEngine.optimizeFast(input: image, metadata: metadata, pureRustPng: pureRustPNG), reply)
                 }
             } catch {
@@ -167,7 +170,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         }
     }
 
-    /// Replies with a HEIC's or a WebP's outcome: the smaller file, or why it stays as it is.
+    /// Replies with a HEIC's, a WebP's, an AVIF's or a TIFF's outcome: the smaller file, or why it stays as it is.
     private static func reply(_ outcome: ImageIOInput.Outcome, _ reply: @Sendable (Data?, Bool, String?, String?) -> Void) {
         switch outcome {
         case let .shrunk(image, transparent): reply(image, transparent, nil, nil)
@@ -200,9 +203,9 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             }
             do {
                 let metadata = Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
-                // The engine converts a HEIC, a WebP or an AVIF from a lossless PNG of it that
-                // ImageIO writes here, with its color profile and the metadata the policy keeps
-                // (#161, #162, #163).
+                // The engine converts a HEIC, a WebP, an AVIF or a TIFF from a lossless PNG of it
+                // that ImageIO writes here, with its color profile and the metadata the policy
+                // keeps (#161, #162, #163, #164).
                 var image = image
                 if let format = ImageIOInput.format(of: image) {
                     switch try ImageIOInput.png(of: image, as: format, policy: metadata) {

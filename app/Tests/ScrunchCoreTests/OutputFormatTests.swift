@@ -361,6 +361,46 @@ import Testing
         }
     }
 
+    /// A dropped TIFF (#164) shrinks in place and stays TIFF by default, through the decoder
+    /// helper; with WebP chosen, it becomes a WebP beside its original.
+    @Test(arguments: [(OutputFormat.sameAsOriginal, "Photo.tiff", ImageType.tiff), (.webp, "Photo.webp", .webp)])
+    func aDroppedTIFFShrinksIntoTheChosenFormat(_ format: OutputFormat, _ name: String, _ type: ImageType) async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.tiff", Fixture.photoTIFF)
+            let helper = InProcessHelper()
+
+            let result = await drop([file], on: setup.shrinker(engine: helper.engine()), as: format)
+
+            #expect(setup.names == [name])
+            let written = try Data(contentsOf: folder.appending(path: name))
+            #expect(ImageType(signatureOf: written) == type)
+            #expect(written.count < Fixture.photoTIFF.count)
+            #expect(!Fixture.hasLocation(written))
+            #expect(result.outcome == .replaced(
+                before: Fixture.photoTIFF.count, after: written.count, historyEntry: result.outcome.historyEntry,
+                formats: FormatChange(from: .tiff, to: type)
+            ))
+        }
+    }
+
+    /// A multi-page TIFF stays as it is, whatever the output format: "Skipped: multi-page image".
+    @Test(arguments: [OutputFormat.sameAsOriginal, .webp])
+    func aDroppedMultiPageTIFFStaysAsItIs(_ format: OutputFormat) async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Pages.tiff", Fixture.multipageTIFF)
+            let helper = InProcessHelper()
+
+            let result = await drop([file], on: setup.shrinker(engine: helper.engine()), as: format)
+
+            #expect(result.outcome == .unchanged(size: Fixture.multipageTIFF.count, reason: .multiPage))
+            #expect(setup.names == ["Pages.tiff"])
+            #expect(try Data(contentsOf: file) == Fixture.multipageTIFF)
+            #expect(ResultCapsule(result.outcome) == .skipped(reason: "multi-page image"))
+        }
+    }
+
     private func withSettings(_ body: (Settings) async throws -> Void) async throws {
         let name = "scrunch-test-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
