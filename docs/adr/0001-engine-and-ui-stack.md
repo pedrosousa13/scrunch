@@ -137,8 +137,8 @@ This note changes the decision above. The text above stays as it was written.
   (libwebp, from #159), from a lossless PNG of the decoded image that ImageIO writes in the
   helper with the color profile and metadata: lossless for a graphic and at Lossless, the preset's
   SSIMULACRA2 quality search for a photo. The EXIF orientation is applied to the pixels, as for
-  any conversion to WebP, and only the EXIF of the metadata is kept. An animated WebP is left as
-  it is.
+  any conversion to WebP, and of the metadata only the EXIF and the XMP the policy keeps are kept,
+  both with the orientation set to 1. An animated WebP is left as it is.
 - **WebP budget (#162, ADR-0002).** A WebP has no fast lossless step, so the first tier gives no
   result. The final tier is the preset's full search, with no time limit (#172): on a 12 MP WebP
   it took 4.5 to 5 s on an M3 Pro (load average 2), of which 0.6 s is ImageIO's decode and the
