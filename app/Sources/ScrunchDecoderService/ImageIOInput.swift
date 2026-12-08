@@ -28,9 +28,39 @@ enum ImageIOInput {
         let animated: Bool
     }
 
+    /// An input format the helper reads with ImageIO.
+    enum Format {
+        case heic
+        case webp
+
+        /// The format's name in the helper's messages.
+        var name: String {
+            switch self {
+            case .heic: "HEIC"
+            case .webp: "WebP"
+            }
+        }
+
+        /// Whether `data`'s container is whole, by the format's own check.
+        func containerFits(_ data: Data) -> Bool {
+            switch self {
+            case .heic: HEIC.topLevelBoxesFit(data)
+            case .webp: WebP.chunksFit(data)
+            }
+        }
+
+        /// Whether `image`, the first image of `source`, is HDR: checked for a HEIC only.
+        func isHDR(_ source: CGImageSource, _ image: CGImage) -> Bool {
+            switch self {
+            case .heic: HEIC.isHDR(source, image)
+            case .webp: false
+            }
+        }
+    }
+
     /// The input format `data` is in when ImageIO reads it, HEIC or WebP, by its signature: the one
     /// place each request decides. Nil for any other, which the engine reads.
-    static func format(of data: Data) -> ImageType? {
+    static func format(of data: Data) -> Format? {
         switch ImageType(signatureOf: data) {
         case .heic: .heic
         case .webp: .webp
@@ -38,37 +68,33 @@ enum ImageIOInput {
         }
     }
 
-    /// The name of `format` in the helper's messages.
-    static func name(_ format: ImageType) -> String {
-        format == .heic ? "HEIC" : "WebP"
-    }
-
     /// Opens `data`, a file in `format`, once its container is checked: ImageIO decodes a cut
     /// short file without an error, the missing part gray, and such a file must not be written
     /// over its original.
-    static func open(_ data: Data, as format: ImageType) throws(Failure) -> Opened {
-        let whole = format == .heic ? HEIC.topLevelBoxesFit(data) : WebP.chunksFit(data)
-        guard whole else { throw Failure(message: "not a valid \(name(format)): the file is cut short") }
+    static func open(_ data: Data, as format: Format) throws(Failure) -> Opened {
+        guard format.containerFits(data) else { throw Failure(message: "not a valid \(format.name): the file is cut short") }
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               CGImageSourceGetStatus(source) == .statusComplete, CGImageSourceGetCount(source) > 0,
               CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int, width > 0, height > 0
-        else { throw Failure(message: "not a valid \(name(format))") }
+        else { throw Failure(message: "not a valid \(format.name)") }
         guard width <= maximumDimension, height <= maximumDimension, width * height <= maximumPixels else {
             throw Failure(message: "image is \(width)×\(height), too large")
         }
         return Opened(source: source, width: width, height: height, animated: CGImageSourceGetCount(source) > 1)
     }
 
-    static func firstImage(of opened: Opened, format: ImageType) throws(Failure) -> CGImage {
+    /// The first image of `opened`, decoded.
+    static func firstImage(of opened: Opened, format: Format) throws(Failure) -> CGImage {
         guard let image = CGImageSourceCreateImageAtIndex(opened.source, 0, nil) else { throw doesNotDecode(format) }
         return image
     }
 
-    static func doesNotDecode(_ format: ImageType) -> Failure {
-        Failure(message: "not a valid \(name(format)): the image does not decode")
+    /// The failure for a file in `format` whose image ImageIO cannot decode.
+    static func doesNotDecode(_ format: Format) -> Failure {
+        Failure(message: "not a valid \(format.name): the image does not decode")
     }
 
     /// Decoded pixels: 8-bit RGBA, unpremultiplied, rows top to bottom with no padding, in the
@@ -85,12 +111,12 @@ enum ImageIOInput {
 
     /// The first image of `data`, a file in `format`, stored as it is: the orientation does not
     /// turn it.
-    static func pixels(of data: Data, as format: ImageType) throws(Failure) -> Pixels {
+    static func pixels(of data: Data, as format: Format) throws(Failure) -> Pixels {
         try pixels(of: firstImage(of: open(data, as: format), format: format), format: format)
     }
 
     /// `image`'s pixels, stored as they are: the orientation does not turn them.
-    static func pixels(of image: CGImage, format: ImageType) throws(Failure) -> Pixels {
+    static func pixels(of image: CGImage, format: Format) throws(Failure) -> Pixels {
         let (width, height) = (image.width, image.height)
         let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
         var rgba = Data(count: width * height * 4)
@@ -130,11 +156,11 @@ enum ImageIOInput {
 
     /// The first image of `data`, a file in `format`, that Scrunch may change, or why the file
     /// stays as it is: an animated file, or an HDR HEIC, would lose frames or range.
-    static func still(_ data: Data, as format: ImageType) throws(Failure) -> Still {
+    static func still(_ data: Data, as format: Format) throws(Failure) -> Still {
         let opened = try open(data, as: format)
         if opened.animated { return .unchanged(.animated) }
         let image = try firstImage(of: opened, format: format)
-        if format == .heic, HEIC.isHDR(opened.source, image) { return .unchanged(.hdr) }
+        if format.isHDR(opened.source, image) { return .unchanged(.hdr) }
         return .image(image, source: opened.source)
     }
 
@@ -156,7 +182,7 @@ enum ImageIOInput {
     /// with the color profile and the metadata `policy` keeps (`metadata`), which the engine's
     /// conversion turns upright by the orientation.
     static func png(
-        of data: Data, as format: ImageType, policy: ScrunchEngine.MetadataPolicy
+        of data: Data, as format: Format, policy: ScrunchEngine.MetadataPolicy
     ) throws -> Conversion {
         switch try still(data, as: format) {
         case let .image(image, source): return .png(try png(of: image, source: source, policy: policy))
