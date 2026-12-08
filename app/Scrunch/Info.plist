@@ -70,6 +70,7 @@
 				<string>public.heic</string>
 				<string>public.heif</string>
 				<string>org.webmproject.webp</string>
+				<string>public.avif</string>
 			</array>
 		</dict>
 	</array>

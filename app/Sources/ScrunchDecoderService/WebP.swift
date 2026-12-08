@@ -35,27 +35,4 @@ enum WebP {
         }
         return imageData
     }
-
-    /// Shrinks a WebP and keeps it WebP, with the engine's conversion (`conversion`) to WebP at
-    /// `options`: lossless for a graphic and at Lossless, the preset's SSIMULACRA2 quality search
-    /// for a photo, as for a PNG saved as WebP (#159). It keeps the **Color profile**, the
-    /// **Metadata** the policy keeps of the EXIF and the XMP, and the **Orientation**, the pixels
-    /// turned upright. The result only when it is smaller than `data`. The time spent making the
-    /// PNG comes off the budget.
-    static func optimize(
-        _ data: Data, options: OptimizeOptions, conversion: DecoderService.Conversion
-    ) throws -> ImageIOInput.Outcome {
-        let start = ContinuousClock.now
-        switch try ImageIOInput.still(data, as: .webp) {
-        case let .unchanged(reason): return .unchanged(reason)
-        case let .image(image, source):
-            let png = try ImageIOInput.png(of: image, source: source, policy: options.metadata)
-            var options = options
-            let spent = UInt64((ContinuousClock.now - start) / .milliseconds(1))
-            options.timeBudgetMs = options.timeBudgetMs.map { $0 > spent ? $0 - spent : 0 }
-            let webp = try conversion(png, .webP, options)
-            guard webp.count < data.count else { return .unchanged(.alreadyOptimal) }
-            return .shrunk(webp, transparent: ImageIOInput.hasAlpha(image))
-        }
-    }
 }

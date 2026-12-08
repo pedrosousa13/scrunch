@@ -539,3 +539,160 @@ fn the_xmp_orientation_is_upright_in_webp() {
         assert_eq!(webp_xmp(&webp).0.as_deref(), Some(upright.as_bytes()));
     }
 }
+
+/// The boxes from `at` to `end` of an ISO base media file: name, start of its data, end.
+fn iso_boxes(data: &[u8], mut at: usize, end: usize) -> Vec<([u8; 4], usize, usize)> {
+    let mut boxes = Vec::new();
+    while at < end {
+        let size = u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+        boxes.push((data[at + 4..at + 8].try_into().unwrap(), at + 8, at + size));
+        at += size;
+    }
+    assert_eq!(at, end);
+    boxes
+}
+
+/// An AVIF's XMP item, as the HEIF specification lays it out: an item of type "mime" with the
+/// content type "application/rdf+xml" in `iinf`, its bytes where `iloc` says, and a "cdsc"
+/// reference in `iref` from it to the primary item, which it describes.
+fn avif_xmp(avif: &[u8]) -> Option<Vec<u8>> {
+    let top = iso_boxes(avif, 0, avif.len());
+    let &(_, meta_at, meta_end) = top.iter().find(|(name, ..)| name == b"meta").unwrap();
+    // `meta` is a full box: version and flags first.
+    let children = iso_boxes(avif, meta_at + 4, meta_end);
+    let child = |name: &[u8; 4]| children.iter().find(|(n, ..)| n == name).copied();
+    let u16_at = |at: usize| u16::from_be_bytes(avif[at..at + 2].try_into().unwrap());
+    let u32_at = |at: usize| u32::from_be_bytes(avif[at..at + 4].try_into().unwrap());
+    let primary = u16_at(child(b"pitm").unwrap().1 + 4);
+
+    let (_, iinf_at, iinf_end) = child(b"iinf").unwrap();
+    let xmp_id = iso_boxes(avif, iinf_at + 6, iinf_end)
+        .into_iter()
+        .find_map(|(_, at, end)| {
+            // infe version 2: ID, protection index, item type, name, content type.
+            let entry = &avif[at..end];
+            let content = b"\0application/rdf+xml\0";
+            (entry[0] == 2 && &entry[8..12] == b"mime" && entry[12..].starts_with(content))
+                .then(|| u16_at(at + 4))
+        })?;
+
+    let (_, iref_at, iref_end) = child(b"iref").unwrap();
+    let described = iso_boxes(avif, iref_at + 4, iref_end)
+        .into_iter()
+        .any(|(name, at, _)| {
+            &name == b"cdsc"
+                && u16_at(at) == xmp_id
+                && u16_at(at + 2) == 1
+                && u16_at(at + 4) == primary
+        });
+    assert!(described, "the XMP item does not describe the primary item");
+
+    let (_, iloc_at, _) = child(b"iloc").unwrap();
+    assert_eq!(&avif[iloc_at..iloc_at + 6], &[0, 0, 0, 0, 0x44, 0]);
+    let mut at = iloc_at + 8;
+    for _ in 0..u16_at(iloc_at + 6) {
+        let (id, extents) = (u16_at(at), u16_at(at + 4));
+        if id == xmp_id {
+            assert_eq!(extents, 1);
+            let (offset, length) = (u32_at(at + 6) as usize, u32_at(at + 10) as usize);
+            return Some(avif[offset..offset + length].to_vec());
+        }
+        at += 6 + 8 * usize::from(extents);
+    }
+    panic!("the XMP item has no location");
+}
+
+/// The AVIF still reads as an AVIF, its image data where it was: the primary item's AV1 data is
+/// that of the same image written with no XMP.
+fn assert_same_image(avif: &[u8], without_xmp: &[u8]) {
+    let read = |bytes: &[u8]| avif_parse::read_avif(&mut std::io::Cursor::new(bytes)).unwrap();
+    assert_eq!(
+        read(avif).primary_item.to_vec(),
+        read(without_xmp).primary_item.to_vec()
+    );
+}
+
+/// With other metadata kept, an AVIF carries the XMP as an XMP item that describes the image,
+/// from a PNG and from a JPEG, with the color profile and the EXIF; as WebP does.
+#[test]
+fn avif_carries_the_xmp_the_policy_keeps() {
+    let packet = common::xmp(false);
+    let input = png_with_xmp(&packet);
+    let avif = convert(input.clone(), ImageFormat::Avif, keeping(true, true)).unwrap();
+
+    assert_eq!(avif_xmp(&avif), Some(packet.clone()));
+    assert!(avif_exif(&avif).unwrap().contains(&exif::Tag::Make));
+    let without = convert(input, ImageFormat::Avif, keeping(true, false)).unwrap();
+    assert_same_image(&avif, &without);
+
+    // With a color profile too, which adds a property to the primary item.
+    let icc = icc_with_space(b"RGB ");
+    let text = [b"XML:com.adobe.xmp\0\0\0\0\0".as_slice(), &packet].concat();
+    let profiled = common::png_with_chunks(
+        &rotated_photo_png_with(Some(icc.clone())),
+        &[common::png_chunk(b"iTXt", &text)],
+    );
+    let avif = convert(profiled, ImageFormat::Avif, keeping(true, true)).unwrap();
+    assert_eq!(avif_xmp(&avif), Some(packet.clone()));
+    assert!(common::contains(&avif, &icc));
+
+    // From a JPEG.
+    let jpeg = convert(
+        rotated_photo_png(),
+        ImageFormat::Jpeg,
+        options(Quality::Lossless),
+    )
+    .unwrap();
+    let segment = [b"http://ns.adobe.com/xap/1.0/\0".as_slice(), &packet].concat();
+    let jpeg = common::jpeg_with_segments(&jpeg, &[common::jpeg_segment(0xE1, &segment)]);
+    let avif = convert(jpeg, ImageFormat::Avif, keeping(true, true)).unwrap();
+    assert_eq!(avif_xmp(&avif), Some(packet));
+}
+
+/// XMP with a location goes with **Remove location**, and stays when the location is kept too.
+/// By default, no XMP is kept. As for WebP.
+#[test]
+fn avif_drops_xmp_as_the_policy_says() {
+    let located = common::xmp(true);
+    let avif = convert(
+        png_with_xmp(&located),
+        ImageFormat::Avif,
+        keeping(true, true),
+    )
+    .unwrap();
+    assert_eq!(avif_xmp(&avif), None);
+    assert!(!common::contains(&avif, b"GPS"));
+
+    let avif = convert(
+        png_with_xmp(&located),
+        ImageFormat::Avif,
+        keeping(false, true),
+    )
+    .unwrap();
+    assert_eq!(avif_xmp(&avif), Some(located));
+
+    let avif = convert(
+        png_with_xmp(&common::xmp(false)),
+        ImageFormat::Avif,
+        options(Quality::Lossless),
+    )
+    .unwrap();
+    assert_eq!(avif_xmp(&avif), None);
+}
+
+/// The pixels of an AVIF are turned upright, so an orientation in its XMP says 1, as in WebP.
+#[test]
+fn the_xmp_orientation_is_upright_in_avif() {
+    let stored =
+        r#"<rdf:Description xmlns:tiff="http://ns.adobe.com/tiff/1.0/" tiff:Orientation="6"/>"#;
+    let upright =
+        r#"<rdf:Description xmlns:tiff="http://ns.adobe.com/tiff/1.0/" tiff:Orientation="1"/>"#;
+    let avif = convert(
+        png_with_xmp(stored.as_bytes()),
+        ImageFormat::Avif,
+        keeping(false, true),
+    )
+    .unwrap();
+
+    assert_eq!(avif_xmp(&avif).as_deref(), Some(upright.as_bytes()));
+}

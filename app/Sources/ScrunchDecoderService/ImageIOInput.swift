@@ -4,9 +4,10 @@ import ImageIO
 import ScrunchDecoderProtocol
 import ScrunchEngine
 
-/// What the inputs the decoder helper reads with ImageIO share: HEIC (#161) and WebP (#162). This
-/// checks the container with the format's own check (`HEIC.topLevelBoxesFit`, `WebP.chunksFit`),
-/// opens it with ImageIO, decodes its first image and writes the PNG the engine converts from.
+/// What the inputs the decoder helper reads with ImageIO share: HEIC (#161), WebP (#162) and AVIF
+/// (#163). This checks the container with the format's own check (`HEIC.topLevelBoxesFit`, which
+/// AVIF's ISO base media file shares, and `WebP.chunksFit`), opens it with ImageIO, decodes its
+/// first image and writes the PNG the engine converts from.
 enum ImageIOInput {
     /// Why a file cannot be read, as the helper says it.
     struct Failure: Error {
@@ -23,8 +24,8 @@ enum ImageIOInput {
         let source: CGImageSource
         let width: Int
         let height: Int
-        /// The file has more than one image, as an image sequence (an animated HEIC) or an animated
-        /// WebP has.
+        /// The file has more than one image, as an image sequence (an animated HEIC or AVIF) or an
+        /// animated WebP has.
         let animated: Bool
     }
 
@@ -32,38 +33,42 @@ enum ImageIOInput {
     enum Format {
         case heic
         case webp
+        case avif
 
         /// The format's name in the helper's messages.
         var name: String {
             switch self {
             case .heic: "HEIC"
             case .webp: "WebP"
+            case .avif: "AVIF"
             }
         }
 
         /// Whether `data`'s container is whole, by the format's own check.
         func containerFits(_ data: Data) -> Bool {
             switch self {
-            case .heic: HEIC.topLevelBoxesFit(data)
+            case .heic, .avif: HEIC.topLevelBoxesFit(data)
             case .webp: WebP.chunksFit(data)
             }
         }
 
-        /// Whether `image`, the first image of `source`, is HDR: checked for a HEIC only.
+        /// Whether `image`, the first image of `source`, is HDR: checked for a HEIC and an AVIF.
+        /// A WebP is never HDR.
         func isHDR(_ source: CGImageSource, _ image: CGImage) -> Bool {
             switch self {
-            case .heic: HEIC.isHDR(source, image)
+            case .heic, .avif: HEIC.isHDR(source, image)
             case .webp: false
             }
         }
     }
 
-    /// The input format `data` is in when ImageIO reads it, HEIC or WebP, by its signature: the one
-    /// place each request decides. Nil for any other, which the engine reads.
+    /// The input format `data` is in when ImageIO reads it, HEIC, WebP or AVIF, by its signature:
+    /// the one place each request decides. Nil for any other, which the engine reads.
     static func format(of data: Data) -> Format? {
         switch ImageType(signatureOf: data) {
         case .heic: .heic
         case .webp: .webp
+        case .avif: .avif
         default: nil
         }
     }
@@ -148,14 +153,14 @@ enum ImageIOInput {
     }
 
     /// The first image of a file that Scrunch may change, or why the file stays as it is: an
-    /// animated (or, for HEIC, HDR) file is never shrunk or converted.
+    /// animated (or, for HEIC and AVIF, HDR) file is never shrunk or converted.
     enum Still {
         case image(CGImage, source: CGImageSource)
         case unchanged(ScrunchDecoderProtocol.UnchangedReason)
     }
 
     /// The first image of `data`, a file in `format`, that Scrunch may change, or why the file
-    /// stays as it is: an animated file, or an HDR HEIC, would lose frames or range.
+    /// stays as it is: an animated file, or an HDR HEIC or AVIF, would lose frames or range.
     static func still(_ data: Data, as format: Format) throws(Failure) -> Still {
         let opened = try open(data, as: format)
         if opened.animated { return .unchanged(.animated) }
@@ -169,6 +174,36 @@ enum ImageIOInput {
     enum Outcome {
         case shrunk(Data, transparent: Bool)
         case unchanged(ScrunchDecoderProtocol.UnchangedReason)
+    }
+
+    /// Shrinks a WebP (#162) or an AVIF (#163) and keeps its format, with the engine's conversion
+    /// (`conversion`) to it at `options`, from a lossless PNG of the decoded image: ImageIO does
+    /// not write WebP, and the engine's encoders are libwebp and ravif. WebP is lossless for a
+    /// graphic and at Lossless, with the preset's SSIMULACRA2 quality search for a photo, as for a
+    /// PNG saved as WebP (#159); AVIF has the quality search at Balanced and Smallest. At Lossless
+    /// an AVIF stays as it is: ravif has no lossless mode, and ImageIO cannot rewrite an AVIF's
+    /// metadata without decoding it ("not supported for lossless metadata modification"), so
+    /// there is no lossless step, as there is for a HEIC. It keeps the **Color profile**, the
+    /// **Metadata** the policy keeps, and the **Orientation**, the pixels turned upright. The
+    /// result only when it is smaller than `data`. The time spent making the PNG comes off the
+    /// budget.
+    static func optimize(
+        _ data: Data, as format: Format, options: OptimizeOptions, conversion: DecoderService.Conversion
+    ) throws -> Outcome {
+        let start = ContinuousClock.now
+        switch try still(data, as: format) {
+        case let .unchanged(reason): return .unchanged(reason)
+        case .image where format == .avif && options.quality == .lossless:
+            return .unchanged(.alreadyOptimal)
+        case let .image(image, source):
+            let png = try png(of: image, source: source, policy: options.metadata)
+            var options = options
+            let spent = UInt64((ContinuousClock.now - start) / .milliseconds(1))
+            options.timeBudgetMs = options.timeBudgetMs.map { $0 > spent ? $0 - spent : 0 }
+            let output = try conversion(png, format == .avif ? .avif : .webP, options)
+            guard output.count < data.count else { return .unchanged(.alreadyOptimal) }
+            return .shrunk(output, transparent: hasAlpha(image))
+        }
     }
 
     /// What a conversion starts from: a PNG of the file, or why it stays as it is.

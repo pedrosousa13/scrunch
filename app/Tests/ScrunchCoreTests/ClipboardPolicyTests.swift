@@ -102,6 +102,8 @@ import Testing
         ("public.heif", .optimize),
         // WebP files too (#162).
         ("org.webmproject.webp", .optimize),
+        // AVIF files too (#163).
+        ("public.avif", .optimize),
         ("public.tiff", .skip(.unsupportedImage)),
         ("public.folder", .skip(.folder)),
         ("public.directory", .skip(.folder)),
@@ -115,7 +117,7 @@ import Testing
 
     /// A PNG or JPEG with Scrunch's mark that still matches is skipped (#115). With "Skip files
     /// Scrunch already shrank" off, the mark is not read (`CopiedFileTests`).
-    @Test(arguments: ["public.png", "public.jpeg", "public.heic", "public.heif", "org.webmproject.webp"])
+    @Test(arguments: ["public.png", "public.jpeg", "public.heic", "public.heif", "org.webmproject.webp", "public.avif"])
     func aMarkedImageFileIsSkipped(_ type: String) {
         #expect(ClipboardPolicy.decideFile(contentType: type, isMarked: true) == .skip(.alreadyShrunk))
         #expect(ClipboardPolicy.decideFile(contentType: type, isMarked: false) == .optimize)

@@ -217,8 +217,8 @@ capsule"). That setting does not cover Restored (#87).
   output of an image with transparency), "Skipped: new file not written" (the file in the new
   format could not be written beside its original) or "Skipped: lossy format at Lossless" (JPEG
   or AVIF output at Lossless, which would lose detail).
-- **Copied file (#65).** A PNG, JPEG, HEIC or WebP file copied in Finder is shrunk into a new
-  copy, in a Scrunch folder in the app's caches. The clipboard gets one item: a file URL to the
+- **Copied file (#65).** A PNG, JPEG, HEIC, WebP or AVIF file copied in Finder is shrunk into a
+  new copy, in a Scrunch folder in the app's caches. The clipboard gets one item: a file URL to the
   copy, with the original file name, the image data and Scrunch's marker. Pasting into Finder makes
   a file; pasting into an image target gives the image. The original file never changes. The
   capsule, Recent, History and the totals show the result as for a copied image, and Undo puts the
@@ -226,11 +226,11 @@ capsule"). That setting does not cover Restored (#87).
   clipboard as it is. A copy is deleted once the clipboard changes to something that does not
   refer to it, and at launch; copies are not deleted by age. These copied files are skipped, each
   with its reason: "Skipped: folder", "Skipped: not an image", "Skipped: unsupported format" for
-  an image that is not a PNG, JPEG, HEIC or WebP, and "Skipped: file not available" for a file
+  an image that is not a PNG, JPEG, HEIC, WebP or AVIF, and "Skipped: file not available" for a file
   Scrunch cannot read (an iCloud file that is not downloaded, no permission, a symbolic link, or a
   file too large to be an image Scrunch takes). With "Shrink copied image files" off, a copied file
   shows "Skipped: copied file", as before.
-- **Several copied files (#73).** Each PNG, JPEG, HEIC or WebP file is shrunk into a new copy,
+- **Several copied files (#73).** Each PNG, JPEG, HEIC, WebP or AVIF file is shrunk into a new copy,
   one after another, each with its own full search. The clipboard keeps one item per file, in the
   same order: a shrunk file's item holds its copy as above, and every other file (a PDF, a folder,
   an unsupported image, a file Scrunch cannot read) keeps its item as it was. The capsule shows the
@@ -243,16 +243,16 @@ capsule"). That setting does not cover Restored (#87).
   images) and the clipboard stays as it is. When no file is a PNG or a JPEG, the copy is skipped
   with the reason the files share, or "Skipped: no PNG or JPEG files" when their reasons differ.
   A new copy during the run stops it.
-- **Dropped files (#103).** Files dropped on the menu bar icon are shrunk in place: each PNG,
-  JPEG, HEIC or WebP file gets the same decision and the same two tiers as a copied file, and every
+- **Dropped files (#103).** Files dropped on the menu bar icon are shrunk in place: each PNG, JPEG,
+  HEIC, WebP or AVIF file gets the same decision and the same two tiers as a copied file, and every
   other item is skipped with its reason, as above. A file is written once, with only the smaller
   final result; there is no first-result write. A file that does not get smaller stays as it is,
   with its modification date. An HDR image is written only when it gets smaller. Before Scrunch
   writes a file, it keeps a backup of the original (#105). For one file, the capsule is Shrunk, with
-  Undo and Compare. For several, it shows the total, as for several copied files: "Shrunk 3 of
-  5", "**3.7 MB** saved", then Undo; no Compare. Undo puts every original back in its file. The
-  originals it cannot put back go on the clipboard together, as new files, and the capsule says
-  how many went each way: "3 restored, 2 on the clipboard". A drop during another drop waits for it;
+  Undo and Compare. For several, it shows the total, as for several copied files: "Shrunk 3 of 5",
+  "**3.7 MB** saved", then Undo; no Compare. Undo puts every original back in its file. The
+  originals it cannot put back go on the clipboard together, as new files, and the capsule says how
+  many went each way: "3 restored, 2 on the clipboard". A drop during another drop waits for it;
   paused automatic mode does not stop a drop, because it is the user's own action.
 - **Restored (#79).** Restore Original, from the menu, Undo, History, Recent or Compare, says
   what it did, in the same form as Skipped: a check symbol and "Original on the clipboard". When
@@ -381,15 +381,16 @@ General say when and where Scrunch works; every other behavior is a setting in A
   (on, #103, #104): "Image files dropped on the icon shrink." Shake while dragging to show drop
   zone (on, #104): "Drop images on it to shrink them, as on the menu bar icon." Option shows the
   drop zone while dragging (on, #104): "Press Option while dragging images to show the drop zone
-  at the pointer." Shrink with Scrunch in Finder (on, #107): "Right-click PNG, JPEG, HEIC or WebP
-  files, or press ⌘⇧J, to shrink them. Change the shortcut, or hide the menu item, in System
+  at the pointer." Shrink with Scrunch in Finder (on, #107): "Right-click PNG, JPEG, HEIC, WebP or
+  AVIF files, or press ⌘⇧J, to shrink them. Change the shortcut, or hide the menu item, in System
   Settings > Keyboard > Keyboard Shortcuts > Services." In the Debug build the label says "Shrink
   with Scrunch Debug in Finder". Save shrunk files (#109): "In place (original backed up)" (default)
   or "In a folder you choose…", which opens a folder picker; the folder's name shows below the
   choice with "Change…". When the folder cannot be found, or is in the Trash, a warning row "Output
   folder not found" says files are skipped, and the button reads "Choose…"; a drop or the Service
-  then shows "Skipped: output folder not found". Watched folders (#108): "New PNG, JPEG, HEIC and
-  WebP images in these folders shrink in place, like a drop. Pause Automatic Mode pauses them.",
+  then shows "Skipped: output folder not found". Watched folders (#108): "New PNG, JPEG, HEIC,
+  WebP and AVIF images in these folders shrink in place, like a drop. Pause Automatic Mode pauses
+  them.",
   with "Add…", which opens a folder picker at the Desktop; the list is empty by default, and the
   screenshot folder is watched only if the user adds it. Each folder is a row with its name and
   "Remove".

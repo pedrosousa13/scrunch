@@ -42,11 +42,11 @@ const SEGMENT_MAX: usize = 65_533;
 /// refused.
 ///
 /// The output keeps the metadata `options.metadata` keeps: every format carries the EXIF that is
-/// left, and WebP the XMP packet too. WebP and AVIF viewers do not all apply the EXIF orientation
-/// (AVIF's are meant to ignore it), so their pixels are turned upright and the EXIF orientation
-/// (and the XMP's) set to 1. HDR images are refused across formats rather than flattened: an HDR
-/// PNG has more range than an 8-bit JPEG, WebP or AVIF holds, and an HDR JPEG's gain map would be
-/// lost.
+/// left, and WebP and AVIF the XMP packet too. WebP and AVIF viewers do not all apply the EXIF
+/// orientation (AVIF's are meant to ignore it), so their pixels are turned upright and the EXIF
+/// orientation (and the XMP's) set to 1. HDR images are refused across formats rather than
+/// flattened: an HDR PNG has more range than an 8-bit JPEG, WebP or AVIF holds, and an HDR JPEG's
+/// gain map would be lost.
 #[uniffi::export]
 pub fn convert(
     input: Vec<u8>,
@@ -108,9 +108,15 @@ pub fn convert(
         ImageFormat::Avif => {
             let (image, icc, exif) = upright_rgba(&input, source)?;
             let output = to_avif(&image, icc.as_deref(), exif.as_deref(), target, &deadline)?;
-            match icc {
+            let output = match icc {
                 Some(icc) => avif::with_icc(&output, &icc)
-                    .ok_or_else(|| cannot("the color profile could not be added to the AVIF")),
+                    .ok_or_else(|| cannot("the color profile could not be added to the AVIF"))?,
+                None => output,
+            };
+            // Upright as the EXIF is, as for WebP: ravif writes no XMP itself.
+            match metadata::xmp(source, &input).map(|xmp| metadata::upright_xmp(&xmp)) {
+                Some(xmp) => avif::with_xmp(&output, &xmp)
+                    .ok_or_else(|| cannot("the XMP could not be added to the AVIF")),
                 None => Ok(output),
             }
         }
