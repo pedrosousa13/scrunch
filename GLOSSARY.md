@@ -44,9 +44,9 @@ separately and puts them back together with their gain map settings, so it is sm
 (#171). The first result, and a final result that cannot be made that way or is not smaller, keeps
 the JPEG's size and every byte of its images: the **Metadata** that the **Metadata policy** removes
 is overwritten with zeros or spaces where it is. When that **Metadata** takes the gain map or its
-settings with it, Scrunch reports that the image lost its HDR. An HDR HEIC (a gain map, or a PQ or
-HLG profile) stays as it is, "Skipped: HDR image": Scrunch cannot encode it again and keep its HDR
-(#161).
+settings with it, Scrunch reports that the image lost its HDR. An HDR HEIC or AVIF (a gain map, or a
+PQ or HLG profile) stays as it is, "Skipped: HDR image": Scrunch cannot encode it again and keep its
+HDR (#161, #163).
 _Avoid_: Wide-range image
 
 ### Files

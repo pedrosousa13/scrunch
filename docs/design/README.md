@@ -243,17 +243,16 @@ capsule"). That setting does not cover Restored (#87).
   images) and the clipboard stays as it is. When no file is a PNG or a JPEG, the copy is skipped
   with the reason the files share, or "Skipped: no PNG or JPEG files" when their reasons differ.
   A new copy during the run stops it.
-- **Dropped files (#103).** Files dropped on the menu bar icon are shrunk in place: each PNG,
-  JPEG, HEIC, WebP or AVIF file gets the same decision and the same two tiers as a copied file,
-  and every other item is skipped with its reason, as above. A file is written once, with only
-  the smaller final result; there is no first-result write. A file that does not get smaller
-  stays as it is,
+- **Dropped files (#103).** Files dropped on the menu bar icon are shrunk in place: each PNG, JPEG,
+  HEIC, WebP or AVIF file gets the same decision and the same two tiers as a copied file, and every
+  other item is skipped with its reason, as above. A file is written once, with only the smaller
+  final result; there is no first-result write. A file that does not get smaller stays as it is,
   with its modification date. An HDR image is written only when it gets smaller. Before Scrunch
   writes a file, it keeps a backup of the original (#105). For one file, the capsule is Shrunk, with
-  Undo and Compare. For several, it shows the total, as for several copied files: "Shrunk 3 of
-  5", "**3.7 MB** saved", then Undo; no Compare. Undo puts every original back in its file. The
-  originals it cannot put back go on the clipboard together, as new files, and the capsule says
-  how many went each way: "3 restored, 2 on the clipboard". A drop during another drop waits for it;
+  Undo and Compare. For several, it shows the total, as for several copied files: "Shrunk 3 of 5",
+  "**3.7 MB** saved", then Undo; no Compare. Undo puts every original back in its file. The
+  originals it cannot put back go on the clipboard together, as new files, and the capsule says how
+  many went each way: "3 restored, 2 on the clipboard". A drop during another drop waits for it;
   paused automatic mode does not stop a drop, because it is the user's own action.
 - **Restored (#79).** Restore Original, from the menu, Undo, History, Recent or Compare, says
   what it did, in the same form as Skipped: a check symbol and "Original on the clipboard". When
