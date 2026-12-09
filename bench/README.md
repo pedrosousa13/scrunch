@@ -30,8 +30,8 @@ competitor B, and where to get them, outside the repository.
   its path. `scripts/bench.sh` records the clone's commit in the report.
 
 Set the two variables in the environment, or put them in `bench/competitors.env`. `scripts/bench.sh`
-reads that file when it exists; values in it replace those in the environment. Git ignores the file,
-so the real paths stay on your Mac:
+reads that file when it exists; it sets only the variables that the environment does not set, so a
+value in the environment wins. Git ignores the file, so the real paths stay on your Mac:
 
 ```
 COMPETITOR_A=/Applications/<app>.app/Contents/Helpers/<cli>

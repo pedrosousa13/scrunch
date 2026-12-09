@@ -8,10 +8,10 @@
 #
 # COMPETITOR_A is the path of competitor A's CLI, inside its app bundle; COMPETITOR_B is the path
 # of competitor B's CLI. The script reads them from bench/competitors.env when that file exists
-# (it is not tracked, so the real names stay out of the repository); values in the file replace
-# those in the environment. Competitor A's CLI needs the app running. This script never starts
-# competitor A and never changes its settings: start it yourself, with its clipboard optimiser
-# and automatic optimisations (watch paths) turned off. The run stops when a competitor is
+# (it is not tracked, so the real names stay out of the repository); the file only sets those
+# that the environment does not set. Competitor A's CLI needs the app running. This script never
+# starts competitor A and never changes its settings: start it yourself, with its clipboard
+# optimiser and automatic optimisations (watch paths) turned off. The run stops when a competitor is
 # missing or competitor A is not ready; --allow-missing writes the report anyway, with the
 # missing apps as "not measured".
 set -euo pipefail
@@ -26,10 +26,16 @@ fi
 source scripts/build-dir.sh
 build_root_mark
 
+# The environment wins: keep what it sets, and let the file fill in the rest.
 if [[ -f bench/competitors.env ]]; then
+  keep=()
+  for name in COMPETITOR_A COMPETITOR_B; do
+    if [[ -n "${!name+set}" ]]; then keep+=("$name=${!name}"); fi
+  done
   set -a
   source bench/competitors.env
   set +a
+  for setting in ${keep[@]+"${keep[@]}"}; do export "$setting"; done
 fi
 
 export MACOSX_DEPLOYMENT_TARGET=26.0

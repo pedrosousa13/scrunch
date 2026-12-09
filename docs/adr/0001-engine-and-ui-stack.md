@@ -1,8 +1,8 @@
 # 0001: Engine and UI stack
 
 Status: accepted (2026-11-27). Amended 2026-11-28, 2026-11-29, 2026-11-30, 2026-12-01,
-2026-12-04, 2026-12-06 and 2026-12-07 (see the amendments at the end). The license section is
-superseded by [ADR-0003](0003-gpl-license.md).
+2026-12-04, 2026-12-06, 2026-12-07 and 2026-12-09 (see the amendments at the end). The license
+section is superseded by [ADR-0003](0003-gpl-license.md).
 
 ## Context
 
@@ -201,3 +201,11 @@ This note changes the decision above. The text above stays as it was written.
   time limit (#172): on a 12 MP uncompressed TIFF (photo-12mp.jpg saved by ImageIO, 36.6 MB) it
   took 0.9 s at every preset on an M3 Pro under a load average of 5, to a 15.1 MB LZW TIFF.
   The TIFF write takes no budget: the app sends a file's shrink with none.
+
+## Amendment (2026-12-09)
+
+- **Competitor names (#89).** By maintainer decision (#89), the repository no longer names the
+  two competitors. The Context, the Decision and the 2026-11-28 amendment above were edited to
+  say "two other Mac image optimisers" and "the competitors" in place of their names; the
+  benchmark reports call them competitor A and competitor B. This is the one exception to "the
+  text above stays as it was written". The decision itself is unchanged.

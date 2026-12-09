@@ -24,6 +24,10 @@ const RUNS: usize = 5;
 /// The app's time budget: `DecoderHelper.optimizerBudget` in
 /// app/Sources/ScrunchDecoderProtocol/DecoderXPC.swift.
 const APP_BUDGET_MS: u64 = 1000;
+/// How the report names each competitor's CLI in a command and its key in the JSON, in place of
+/// the competitor's real name.
+const COMPETITOR_A_KEY: &str = "competitor-a";
+const COMPETITOR_B_KEY: &str = "competitor-b";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -330,15 +334,21 @@ const COMPETITOR_A_WATCHERS: [&str; 5] = [
 /// Competitor A's CLI (`COMPETITOR_A`), when the app is running with all its watchers off. The
 /// harness never starts competitor A and never changes its settings; it only reads them.
 fn find_competitor_a() -> Result<PathBuf, String> {
+    let missing = |why: String| {
+        format!(
+            "Competitor A is missing: {why}. Install it and set COMPETITOR_A to the CLI in its \
+             app bundle (see bench/README.md)."
+        )
+    };
     let path = match std::env::var_os("COMPETITOR_A") {
-        Some(path) if Path::new(&path).exists() => PathBuf::from(path),
-        _ => {
-            return Err(
-                "Competitor A is missing: COMPETITOR_A does not name its CLI. Install \
-                 it and set COMPETITOR_A to the CLI in its app bundle (see bench/README.md)."
-                    .into(),
-            );
+        None => return Err(missing("COMPETITOR_A is not set".into())),
+        Some(path) if !Path::new(&path).exists() => {
+            return Err(missing(format!(
+                "COMPETITOR_A is set to {}, and nothing is there",
+                Path::new(&path).display()
+            )));
         }
+        Some(path) => PathBuf::from(path),
     };
     let not_ready = |why: String| {
         format!(
@@ -391,11 +401,14 @@ fn competitor_a_setting(cli: &Path, key: &str) -> Option<String> {
 /// Competitor B's CLI (`COMPETITOR_B`), when it runs.
 fn find_competitor_b() -> Result<PathBuf, String> {
     let path = std::env::var_os("COMPETITOR_B").map(PathBuf::from);
-    match path
-        .as_ref()
-        .map(|p| Command::new(p).arg("--version").output())
-    {
-        Some(Ok(out)) if out.status.success() => Ok(path.unwrap()),
+    let works = |p: &Path| {
+        Command::new(p)
+            .arg("--version")
+            .output()
+            .is_ok_and(|out| out.status.success())
+    };
+    match path {
+        Some(path) if works(&path) => Ok(path),
         _ => Err(
             "Competitor B is missing: COMPETITOR_B does not name a working CLI. Build it \
              and set COMPETITOR_B to its path (see bench/README.md)."
@@ -579,12 +592,12 @@ fn command(tool: &Tool, apps: &Apps, input: &Path, run_dir: &Path, ext: &str) ->
 }
 
 /// The command as a reader would type it, with the run folder shortened to `$RUN`. A competitor's
-/// CLI is shown as `competitor-a` or `competitor-b`, not by its file name.
+/// CLI is shown by its key (`COMPETITOR_A_KEY`, `COMPETITOR_B_KEY`), not by its file name.
 fn describe(command: &Command, tool: &Tool, run_dir: &Path) -> String {
     let dir = run_dir.to_string_lossy();
     let program = match tool {
-        Tool::CompetitorA { .. } => "competitor-a".to_string(),
-        Tool::CompetitorB { .. } => "competitor-b".to_string(),
+        Tool::CompetitorA { .. } => COMPETITOR_A_KEY.to_string(),
+        Tool::CompetitorB { .. } => COMPETITOR_B_KEY.to_string(),
         _ => Path::new(command.get_program())
             .file_name()
             .unwrap()
@@ -807,8 +820,8 @@ fn app_versions(apps: &Apps) -> Value {
     };
     json!({
         "scrunch": { "commit": commit, "engine_uncommitted_changes": dirty },
-        "competitor-a": competitor_a,
-        "competitor-b": competitor_b,
+        COMPETITOR_A_KEY: competitor_a,
+        COMPETITOR_B_KEY: competitor_b,
     })
 }
 
@@ -922,7 +935,7 @@ fn markdown(report: &Value, headline: Option<String>) -> String {
         },
         report["scrunch_app_budget_ms"]
     );
-    let competitor_a = &apps["competitor-a"];
+    let competitor_a = &apps[COMPETITOR_A_KEY];
     out += &format!("- Competitor A: {}", version(competitor_a));
     if let Some(build) = competitor_a["build"].as_str() {
         out += &format!(
@@ -933,7 +946,7 @@ fn markdown(report: &Value, headline: Option<String>) -> String {
         );
     }
     out += "\n";
-    let competitor_b = &apps["competitor-b"];
+    let competitor_b = &apps[COMPETITOR_B_KEY];
     out += &format!("- Competitor B: {}", version(competitor_b));
     if let Some(commit) = competitor_b["source_commit"].as_str() {
         out += &format!(

@@ -1,7 +1,7 @@
 {
   "apps": {
     "competitor-a": {
-      "not_measured": "Competitor A is missing: its CLI is not at the default path in its app bundle. Install it or set its path."
+      "not_measured": "Competitor A is missing: COMPETITOR_A is not set. Install it and set COMPETITOR_A to the CLI in its app bundle (see bench/README.md)."
     },
     "scrunch": {
       "commit": "946d14f",
@@ -82,7 +82,7 @@
         {
           "app": "Competitor A",
           "measured": false,
-          "reason": "Competitor A is missing: its CLI is not at the default path in its app bundle. Install it or set its path.",
+          "reason": "Competitor A is missing: COMPETITOR_A is not set. Install it and set COMPETITOR_A to the CLI in its app bundle (see bench/README.md).",
           "setting": "default (no flags)",
           "view": "default"
         },
@@ -176,7 +176,7 @@
         {
           "app": "Competitor A",
           "measured": false,
-          "reason": "Competitor A is missing: its CLI is not at the default path in its app bundle. Install it or set its path.",
+          "reason": "Competitor A is missing: COMPETITOR_A is not set. Install it and set COMPETITOR_A to the CLI in its app bundle (see bench/README.md).",
           "setting": "--compression 100",
           "view": "most-aggressive"
         },
@@ -403,7 +403,7 @@
         {
           "app": "Competitor A",
           "measured": false,
-          "reason": "Competitor A is missing: its CLI is not at the default path in its app bundle. Install it or set its path.",
+          "reason": "Competitor A is missing: COMPETITOR_A is not set. Install it and set COMPETITOR_A to the CLI in its app bundle (see bench/README.md).",
           "setting": "default (no flags)",
           "view": "default"
         },
@@ -499,7 +499,7 @@
         {
           "app": "Competitor A",
           "measured": false,
-          "reason": "Competitor A is missing: its CLI is not at the default path in its app bundle. Install it or set its path.",
+          "reason": "Competitor A is missing: COMPETITOR_A is not set. Install it and set COMPETITOR_A to the CLI in its app bundle (see bench/README.md).",
           "setting": "--compression 100",
           "view": "most-aggressive"
         },
@@ -726,7 +726,7 @@
         {
           "app": "Competitor A",
           "measured": false,
-          "reason": "Competitor A is missing: its CLI is not at the default path in its app bundle. Install it or set its path.",
+          "reason": "Competitor A is missing: COMPETITOR_A is not set. Install it and set COMPETITOR_A to the CLI in its app bundle (see bench/README.md).",
           "setting": "default (no flags)",
           "view": "default"
         },
@@ -820,7 +820,7 @@
         {
           "app": "Competitor A",
           "measured": false,
-          "reason": "Competitor A is missing: its CLI is not at the default path in its app bundle. Install it or set its path.",
+          "reason": "Competitor A is missing: COMPETITOR_A is not set. Install it and set COMPETITOR_A to the CLI in its app bundle (see bench/README.md).",
           "setting": "--compression 100",
           "view": "most-aggressive"
         },

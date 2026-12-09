@@ -30,8 +30,8 @@ if git ls-files -z | perl -e '
     $hashes{lc $hash} = 1;
     $lengths{$length} = 1;
   }
-  # names($word): whether a substring of $word has a stored hash.
-  sub names {
+  # has_name($word): whether a substring of $word has a stored hash.
+  sub has_name {
     my $word = shift;
     for my $length (keys %lengths) {
       for my $i (0 .. length($word) - $length) {
@@ -43,7 +43,7 @@ if git ls-files -z | perl -e '
   # named_text($text): whether a run of letters in $text has a name in it.
   sub named_text {
     for my $word (lc($_[0]) =~ /[a-z]+/g) {
-      $named{$word} //= names($word);
+      $named{$word} //= has_name($word);
       return 1 if $named{$word};
     }
     return 0;
