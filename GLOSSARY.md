@@ -75,6 +75,13 @@ backup keeps the original's name, and Restore puts the original back under it an
 new file.
 _Avoid_: Undo copy, snapshot
 
+**Downscale**:
+What the result capsule's minus button, "Make Smaller", does (#116). Each press makes the last
+result smaller in pixels, from its original: 75%, 50%, then 10 points less down to 10% of the
+original's width and height. The image is optimized at the run's preset, in its format, and
+replaces the result where it went: the clipboard or the **User file**. Undo puts the original back.
+_Avoid_: Scale down, downsample, shrink (a **Downscale** is a shrink in pixels, not in bytes)
+
 **Output folder**:
 The folder the user chooses in Settings > General > Save shrunk files (#109). A shrunk file is
 written there as a new file under its original's name, with " 2", " 3" and so on when the name is

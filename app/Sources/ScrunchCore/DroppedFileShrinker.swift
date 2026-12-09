@@ -247,7 +247,7 @@ public final class DroppedFileShrinker: Sendable {
             )
             if let run {
                 runs.append(run)
-                // Only the first file's original is kept: a drop of several has nothing to downscale.
+                // Only the first file's original is kept: several files have nothing to downscale.
                 if runs.count == 1, case .replaced(_, _, _, nil, nil) = outcome {
                     source = DownscaleSource(downscaling: data, type: type, preset: options.quality)
                 }
