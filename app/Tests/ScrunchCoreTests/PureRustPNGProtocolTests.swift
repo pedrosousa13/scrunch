@@ -86,6 +86,13 @@ final class RecordsEncoderFlags: NSObject, DecoderXPC, @unchecked Sendable {
         reply(Data([0x89, 0x50, 0x4E, 0x47]), nil, nil)
     }
     func exitIfIdle() {}
+    func downscale(
+        _ image: Data, percent: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        ownPNGQuantizer: Bool, pureRustJPEG: Bool, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
+    ) {
+        reply(nil, 0, 0, "unused")
+    }
+
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) { reply(nil, 0, 0, "unused") }
 
     #if DEBUG

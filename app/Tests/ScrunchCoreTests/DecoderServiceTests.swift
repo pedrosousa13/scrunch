@@ -40,6 +40,36 @@ import Testing
         }
     }
 
+    /// Runs `downscale` on a new service at the Balanced preset. Returns its reply.
+    static func downscale(_ image: Data, percent: Int) async -> (Data?, Int, Int, String?) {
+        await withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                DecoderService().downscale(
+                    image, percent: percent, quality: QualityPreset.balanced.rawValue, removeLocation: true,
+                    keepOtherMetadata: false, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false
+                ) { done.resume(returning: ($0, $1, $2, $3)) }
+            }
+        }
+    }
+
+    /// The capsule's minus button (#116) goes through the helper: a 64 × 64 PNG at 50% comes back
+    /// as a 32 × 32 PNG.
+    @Test func downscaleRepliesWithTheImageAtThatShareOfItsSize() async throws {
+        let (data, width, height, error) = await Self.downscale(Fixture.compressible, percent: 50)
+
+        let image = try #require(data, "\(error ?? "no error")")
+        #expect(image.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+        #expect(width == 32 && height == 32)
+    }
+
+    /// Only the formats the engine decodes are downscaled; a HEIC is refused, not flattened.
+    @Test func downscaleRefusesAHEIC() async {
+        let (data, _, _, error) = await Self.downscale(Fixture.photoHEIC, percent: 50)
+
+        #expect(data == nil)
+        #expect(error == "only PNG and JPEG images are downscaled")
+    }
+
     /// Far longer than any delay before a cancel, as in the engine's cancel.rs: a search with
     /// this budget is still running when the cancel lands, however busy the machine.
     static let longBudget: Duration = .seconds(10)

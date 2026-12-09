@@ -301,7 +301,10 @@ public struct ClipboardOptimizer: Sendable {
                 promise?.finish()
                 return nil
             }
-            if let kept { original?.keep(kept, wroteAt: written) }
+            if let kept {
+                let source = DownscaleSource(downscaling: input, type: image.type, preset: quality)
+                original?.keep(kept, wroteAt: written, source: source)
+            }
             return written
         }
 

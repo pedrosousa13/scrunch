@@ -258,6 +258,36 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         }
     }
 
+    public func downscale(
+        _ image: Data, percent: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        ownPNGQuantizer: Bool, pureRustJPEG: Bool, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
+    ) {
+        watched(for: searchWatchdog) {
+            guard let preset = QualityPreset(rawValue: quality) else {
+                return reply(nil, 0, 0, "unknown quality preset \(quality)")
+            }
+            guard let percent = UInt8(exactly: percent), (1...100).contains(percent) else {
+                return reply(nil, 0, 0, "the scale must be 1 to 100 percent")
+            }
+            // The engine resizes the formats it decodes itself: PNG and JPEG.
+            guard ImageIOInput.format(of: image) == nil else {
+                return reply(nil, 0, 0, "only PNG and JPEG images are downscaled")
+            }
+            do {
+                let options = OptimizeOptions(
+                    quality: preset.engineQuality, timeBudgetMs: nil,
+                    metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata),
+                    pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer, pureRustWebp: false,
+                    pureRustJpeg: pureRustJPEG
+                )
+                let resized = try optimizeResized(input: image, resize: .scale(percent: percent), options: options)
+                reply(resized.bytes, Int(resized.width), Int(resized.height), nil)
+            } catch {
+                reply(nil, 0, 0, Self.message(error))
+            }
+        }
+    }
+
     #if DEBUG
     public func crashForTesting(reply: @escaping @Sendable () -> Void) {
         fatalError("crash requested for testing")
@@ -308,6 +338,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         case EngineError.UnsupportedFormat: return "not an image format Scrunch decodes"
         case let EngineError.ImageTooLarge(width, height): return "image is \(width)×\(height), too large"
         case let EngineError.CannotConvert(reason): return "cannot convert: \(reason)"
+        case let EngineError.CannotResize(reason): return "cannot downscale: \(reason)"
         case let failure as ImageIOInput.Failure: return failure.message
         default: return "engine error: \(error.localizedDescription)"
         }

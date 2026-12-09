@@ -10,7 +10,9 @@ public final class OriginalKeeper: Sendable {
     private struct Kept {
         let items: [[PasteboardEntry]]
         /// The change count right after Scrunch's last write of the shrunk image.
-        let changeCount: Int
+        var changeCount: Int
+        /// The image the run shrank, for the capsule's minus button (#116); nil for copied files.
+        let source: DownscaleSource?
     }
 
     public init(pasteboard: any Pasteboard) {
@@ -54,9 +56,30 @@ public final class OriginalKeeper: Sendable {
         return contents.items
     }
 
-    /// The optimizer wrote a shrunk image over `items`; the clipboard's change count is now `changeCount`.
-    func keep(_ items: [[PasteboardEntry]], wroteAt changeCount: Int) {
-        kept.withLock { $0 = Kept(items: items, changeCount: changeCount) }
+    /// The optimizer wrote a shrunk image over `items`; the clipboard's change count is now
+    /// `changeCount`. `source` is the image it shrank, when the minus button can downscale it.
+    func keep(_ items: [[PasteboardEntry]], wroteAt changeCount: Int, source: DownscaleSource? = nil) {
+        kept.withLock { $0 = Kept(items: items, changeCount: changeCount, source: source) }
+    }
+
+    /// The image the last run shrank on the clipboard, for the capsule's minus button (#116): nil
+    /// when no original is kept, or the run shrank copied files. Read right after the run; a
+    /// later copy makes `replaceShrunk` refuse.
+    public var downscaleSource: DownscaleSource? {
+        kept.withLock { $0?.source }
+    }
+
+    /// Writes `image`, a downscale of `downscaleSource`, over Scrunch's last write (#116), with no
+    /// promised formats, and keeps the original for Restore. False, and nothing written, after a
+    /// new copy.
+    func replaceShrunk(with image: Data) async -> Bool {
+        guard let own = await current(), let source = own.source,
+              let written = await pasteboard.replaceImage(image, type: source.type, promising: nil, ifChangeCountIs: own.changeCount)
+        else { return false }
+        kept.withLock { kept in
+            if kept?.changeCount == own.changeCount { kept?.changeCount = written }
+        }
+        return true
     }
 
     /// The kept original while the clipboard holds Scrunch's write; forgotten after a new copy.

@@ -19,6 +19,9 @@ public final class DroppedFileShrinker: Sendable {
     public struct Result: Equatable, Sendable {
         public let outcome: ClipboardOutcome
         public let userFileRuns: [HistoryStore.UserFileRun]
+        /// What the capsule's minus button downscales (#116): the drop's one file, when it wrote
+        /// exactly one, a PNG or JPEG in its own format and not HDR. Nil otherwise.
+        public var downscaleSource: DownscaleSource?
     }
 
     /// The settings one drop runs with, read when it comes.
@@ -237,14 +240,21 @@ public final class DroppedFileShrinker: Sendable {
         let runID = HistoryStore.RunID()
         defer { history?.endRunLater(runID) }
         var runs: [HistoryStore.UserFileRun] = []
+        var source: DownscaleSource?
         let outcome = await CopiedFile.shrinkEach(urls, skipShrunkFiles: options.skipShrunkFiles) { index, data, type in
             let (outcome, run) = await shrink(
                 urls[index], data, type, options: options, into: folder, run: runID
             )
-            if let run { runs.append(run) }
+            if let run {
+                runs.append(run)
+                // Only the first file's original is kept: a drop of several has nothing to downscale.
+                if runs.count == 1, case .replaced(_, _, _, nil, nil) = outcome {
+                    source = DownscaleSource(downscaling: data, type: type, preset: options.quality)
+                }
+            }
             return outcome
         }
-        return Result(outcome: outcome, userFileRuns: runs)
+        return Result(outcome: outcome, userFileRuns: runs, downscaleSource: runs.count == 1 ? source : nil)
     }
 
     /// The output folder a run writes in (#109), and its bookmark, for Restore to delete a copy.
