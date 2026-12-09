@@ -269,6 +269,16 @@ import Testing
         #expect(model.shown == nil)
     }
 
+    /// After a fitted result the capsule offers Fit under again, for another size; after Already
+    /// under or Could not fit it does not. Nothing fitted leaves the capsule's minus button and
+    /// Fit under as they were: nil.
+    @Test func fitUnderIsOfferedAgainOnlyAfterAFittedResult() {
+        #expect(FitResult.fitted(before: 2_400_000, after: 950_000, limit: 1_000_000, downscaled: false).offersFitUnderAgain == true)
+        #expect(FitResult.alreadyUnder(limit: 8_000_000).offersFitUnderAgain == false)
+        #expect(FitResult.doesNotFit(limit: 1_000_000).offersFitUnderAgain == false)
+        #expect(FitResult.notFitted.offersFitUnderAgain == nil)
+    }
+
     // MARK: - Helpers
 
     private final class Changes {

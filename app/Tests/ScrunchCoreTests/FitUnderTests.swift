@@ -126,6 +126,21 @@ import Testing
         }
     }
 
+    /// An engine that fails leaves the result as it was, and the capsule says it could not fit.
+    @Test func anEngineFailureSaysItCouldNotFit() async throws {
+        let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
+        let source = DownscaleSource(original: Fixture.photoJPEG, type: .jpeg, preset: .balanced)
+        let downscaler = ResultDownscaler(
+            source: source, target: .clipboard(OriginalKeeper(pasteboard: pasteboard)), engine: Unchanged(reason: .alreadyOptimal),
+            settings: settings
+        )
+
+        let result = await downscaler.fit(under: 1_000)
+
+        #expect(result == .doesNotFit(limit: 1_000))
+        #expect(await pasteboard.image == Fixture.photoJPEG)
+    }
+
     /// A larger size after a smaller one starts again from the run's result, not from the last
     /// fit: the image gets its quality back, and the capsule does not say it is already under.
     @Test func aLargerSizeAfterASmallerOneGivesTheQualityBack() async throws {
@@ -147,6 +162,24 @@ import Testing
             #expect(image.count > small)
             #expect(image.count <= run.shrunkSize)
             #expect(!downscaled)
+        }
+    }
+
+    /// A size the original itself is under, after a smaller one, also starts again from the
+    /// run's result: the run's preset shrinks the original again, and the original does not come
+    /// back.
+    @Test func aSizeTheOriginalIsUnderAfterASmallerOneGivesTheRunsResultBack() async throws {
+        try await withTemporaryFolder { folder in
+            let run = try await clipboardRun(in: folder)
+            guard case .fitted = await run.downscaler.fit(under: run.shrunkSize / 2) else {
+                Issue.record("not fitted")
+                return
+            }
+
+            let result = await run.downscaler.fit(under: Fixture.photoJPEG.count)
+
+            #expect(result == .fitted(before: Fixture.photoJPEG.count, after: run.shrunkSize, limit: Fixture.photoJPEG.count, downscaled: false))
+            #expect(await run.pasteboard.image?.count == run.shrunkSize)
         }
     }
 

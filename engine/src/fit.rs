@@ -30,20 +30,21 @@ pub(crate) fn fit(
     deadline: &Deadline,
 ) -> Result<FitResult, EngineError> {
     let limit = usize::try_from(max_bytes).unwrap_or(usize::MAX);
-    if input.len() <= limit {
-        return Ok(stays(input, FitOutcome::UnderLimit));
-    }
     let format = input_format(&input)?;
     if deadline.cancelled() {
         return Ok(stays(input, FitOutcome::Cancelled));
     }
-    // The preset's own result first: when it fits, it is the best quality that does.
+    // The preset's own result first: when it fits, it is the best quality that does. An input
+    // already under the limit gets it too, as the run that shrank the input did.
     let preset = optimize_cancellable(input.clone(), options.clone(), deadline.cancellation())?;
     if deadline.cancelled() {
         return Ok(stays(input, FitOutcome::Cancelled));
     }
     if preset.report.changed && preset.bytes.len() <= limit {
         return Ok(fitted(preset.bytes, false));
+    }
+    if input.len() <= limit {
+        return Ok(stays(input, FitOutcome::UnderLimit));
     }
     // Lower quality or a smaller size would take an HDR image's HDR.
     if metadata::is_hdr(format, &input) {
@@ -53,7 +54,8 @@ pub(crate) fn fit(
     let source = stripped.as_deref().unwrap_or(&input);
     let found = match format {
         ImageFormat::Png => fit_png(source, limit, &options, deadline)?,
-        _ => fit_jpeg(source, limit, &options, deadline)?,
+        ImageFormat::Jpeg => fit_jpeg(source, limit, &options, deadline)?,
+        ImageFormat::WebP | ImageFormat::Avif => return Err(EngineError::UnsupportedFormat),
     };
     Ok(match found {
         _ if deadline.cancelled() => stays(input, FitOutcome::Cancelled),

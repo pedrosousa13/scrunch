@@ -5,8 +5,11 @@ import ScrunchEngine
 /// kept in their own format. The quality goes lower first: the shrink at the run's preset, then
 /// at each lower preset. Only when Smallest is still too large does the image get smaller, in
 /// the minus button's steps (#116), each written at Smallest by `ImageIODownscale`. A TIFF is
-/// lossless at every preset, so only a smaller size makes it much smaller. An animated,
-/// multi-page or HDR file does not fit: it is not flattened.
+/// lossless at every preset, so only a smaller size makes it much smaller. A file already under
+/// the limit still gets the shrink at the run's preset, as the run gave; it stays only when that
+/// finds nothing smaller. An animated or multi-page file does not fit: it is not flattened. An
+/// HDR file does not fit either, as `ImageIOInput.still` finds it HDR; the app offers no Fit
+/// under for an HDR result anyway (`ResultDownscaler`).
 enum ImageIOFit {
     enum Outcome: Equatable {
         case fitted(Data, downscaled: Bool)
@@ -29,8 +32,9 @@ enum ImageIOFit {
         _ data: Data, as format: ImageIOInput.Format, maxBytes: Int, options: OptimizeOptions,
         conversion: DecoderService.Conversion, cancellation: Cancellation, stopped: () -> Bool
     ) throws -> Outcome {
-        if data.count <= maxBytes { return .underLimit }
-        guard case .image = try ImageIOInput.still(data, as: format) else { return .doesNotFit }
+        guard case .image = try ImageIOInput.still(data, as: format) else {
+            return data.count <= maxBytes ? .underLimit : .doesNotFit
+        }
         var options = options
         options.timeBudgetMs = nil
         for quality in presets.drop(while: { $0 != options.quality }) {
@@ -40,6 +44,8 @@ enum ImageIOFit {
                shrunk.count <= maxBytes {
                 return .fitted(shrunk, downscaled: false)
             }
+            // At the run's preset: a file already under the limit that it leaves as it is.
+            if data.count <= maxBytes { return .underLimit }
             // A TIFF is written the same way at every preset.
             if format == .tiff { break }
         }

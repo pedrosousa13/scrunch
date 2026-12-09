@@ -6,7 +6,7 @@ mod common;
 use std::sync::OnceLock;
 
 use common::{decode_rgb, fixture};
-use scrunch_engine::{Cancellation, FitOutcome, OptimizeOptions, fit_under};
+use scrunch_engine::{Cancellation, FitOutcome, OptimizeOptions, Quality, fit_under, optimize};
 use zenjpeg::encoder::{ChromaSubsampling, EncoderConfig, PixelLayout};
 
 /// The sizes the capsule offers, in the units `FileSize` shows: 1 MB is 1,000,000 bytes.
@@ -97,11 +97,45 @@ fn a_large_photo_comes_out_at_or_under_each_limit() {
     }
 }
 
+/// An input already at or under the limit still gets the preset's own result, as the run that
+/// shrank it did: after a smaller size, a larger one gives the run's result back, not the input.
 #[test]
-fn a_result_already_under_the_limit_is_returned_unchanged() {
-    let input = fixture("photo-12mp.jpg");
+fn an_input_under_the_limit_gets_the_presets_own_result() {
+    let input = fixture("photos/sky.jpg");
+    let preset = optimize(input.clone(), OptimizeOptions::default()).unwrap();
+    assert!(preset.report.changed && preset.bytes.len() < input.len());
 
-    let result = fit(&input, 8 * MB);
+    let result = fit(&input, input.len() as u64);
+
+    assert_eq!(result.outcome, FitOutcome::Fitted { downscaled: false });
+    assert_eq!(result.bytes, preset.bytes);
+}
+
+/// An input under the limit that the preset leaves as it is stays as it is: a screenshot
+/// already shrunk at Lossless, fitted at Lossless.
+#[test]
+fn an_input_under_the_limit_the_preset_cannot_shrink_stays() {
+    let lossless = OptimizeOptions {
+        quality: Quality::Lossless,
+        ..Default::default()
+    };
+    let input = optimize(fixture("screenshots/chart@1x.png"), lossless.clone())
+        .unwrap()
+        .bytes;
+    assert!(
+        !optimize(input.clone(), lossless.clone())
+            .unwrap()
+            .report
+            .changed
+    );
+
+    let result = fit_under(
+        input.clone(),
+        input.len() as u64,
+        lossless,
+        Cancellation::new(),
+    )
+    .unwrap();
 
     assert_eq!(result.outcome, FitOutcome::UnderLimit);
     assert_eq!(result.bytes, input);

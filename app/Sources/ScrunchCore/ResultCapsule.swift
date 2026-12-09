@@ -52,8 +52,9 @@ public enum ResultCapsule: Equatable, Sendable {
     /// Restore Original found the original gone and wrote nothing (#79): quiet, with a warning
     /// symbol.
     case originalMissing
-    /// Fit under (#121) put a result of at most `limit` on the clipboard: Shrunk's sizes, from
-    /// the original, then `fitNote`, Undo and Fit under, for another size. No Compare.
+    /// Fit under (#121) put a result of at most `limit` where the run put its result, on the
+    /// clipboard or in the user file: Shrunk's sizes, from the original, then `fitNote`, Undo and
+    /// Fit under, for another size. No Compare.
     case fitted(before: String, after: String, change: String, limit: String, downscaled: Bool)
     /// Fit under found the result already at or under `limit`, and changed nothing: quiet, with a
     /// check symbol.
@@ -270,6 +271,19 @@ public enum ResultCapsule: Equatable, Sendable {
     /// "2.4 MB" as "2.4 megabytes".
     private static func spoken(_ size: String) -> String {
         FileSize.spoken(formatted: size)
+    }
+}
+
+public extension FitResult {
+    /// Whether the capsule offers Fit under again after this fit (#121): after a fitted result,
+    /// for another size, but not after Already under or Could not fit. Nil when nothing was
+    /// fitted: the capsule keeps its minus button and Fit under as they were.
+    var offersFitUnderAgain: Bool? {
+        switch self {
+        case .fitted: true
+        case .alreadyUnder, .doesNotFit: false
+        case .notFitted: nil
+        }
     }
 }
 

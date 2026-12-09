@@ -80,11 +80,16 @@ final class ResultCapsulePresenter {
     }
 
     /// A Fit under run ended (#121): shows what it did, if it did anything. A fitted result
-    /// offers Fit under again, for another size.
+    /// offers Fit under again, for another size. When nothing was fitted, the capsule keeps its
+    /// minus button and Fit under.
     func show(_ fit: FitResult) {
+        guard let offersFitUnder = fit.offersFitUnderAgain else {
+            model.show(fit)
+            return
+        }
         state.minus = nil
         model.show(fit)
-        state.offersFitUnder = if case .fitted? = model.shown?.content { true } else { false }
+        state.offersFitUnder = offersFitUnder
     }
 
     /// Restore Original's confirmation or message (#79).

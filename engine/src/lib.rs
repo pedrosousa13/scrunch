@@ -512,7 +512,8 @@ pub enum FitOutcome {
     /// The output is at or under the limit. `downscaled` when it took a smaller size: the
     /// lowest quality in the format was still too large at full size.
     Fitted { downscaled: bool },
-    /// The input is already at or under the limit; it stays as it is.
+    /// The input is already at or under the limit, and the preset leaves it as it is; it stays
+    /// as it is.
     UnderLimit,
     /// Nothing fits: not the lowest quality, not the smallest size the engine makes, nor an HDR
     /// image, which keeps its quality and size so it stays HDR. The input stays as it is.
@@ -529,12 +530,14 @@ pub struct FitResult {
 }
 
 /// Fit under (#121): the best output, in the input's format, of at most `max_bytes` bytes. It
-/// is the preset's own result when that fits. Otherwise the quality goes lower: for a JPEG, the
-/// highest encoder quality that fits; for a PNG, the lossy search at [`Quality::Smallest`].
-/// Only when the lowest quality is still too large does the image get smaller, in steps, each
-/// at the best quality that fits, keeping its aspect ratio. The output keeps the metadata
-/// `options.metadata` keeps, and the color profile. An input at or under the limit stays as it
-/// is. `cancellation` ends the search from another thread; then the input stays.
+/// is the preset's own result when that fits, even for an input already under the limit, as
+/// the run that shrank it gave. Otherwise the quality goes lower: for a JPEG, the highest
+/// encoder quality that fits; for a PNG, the lossy search at [`Quality::Smallest`]. Only when
+/// the lowest quality is still too large does the image get smaller, in steps, each at the best
+/// quality that fits, keeping its aspect ratio. The output keeps the metadata
+/// `options.metadata` keeps, and the color profile. An input at or under the limit that the
+/// preset leaves as it is stays as it is. `cancellation` ends the search from another thread;
+/// then the input stays.
 #[uniffi::export]
 pub fn fit_under(
     input: Vec<u8>,

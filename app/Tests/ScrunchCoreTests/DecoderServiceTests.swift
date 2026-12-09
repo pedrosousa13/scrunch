@@ -69,24 +69,24 @@ import Testing
     }
 
     /// Fit under (#121) carries the limit to the engine and its outcome back: the fitted JPEG,
-    /// or why the image stays.
+    /// or why the image stays. A JPEG already under the limit still gets the preset's shrink.
     @Test func fitUnderRepliesWithTheFittedImageOrWhyItStays() async {
         let service = DecoderService()
         let limit = Fixture.photoJPEG.count / 2
 
         let (fitted, _, noReason, noError) = await Self.fit(Fixture.photoJPEG, under: limit, on: service)
-        let (_, _, under, _) = await Self.fit(Fixture.photoJPEG, under: Fixture.photoJPEG.count, on: service)
+        let (underLimit, _, _, _) = await Self.fit(Fixture.photoJPEG, under: Fixture.photoJPEG.count, on: service)
         let (none, _, doesNotFit, _) = await Self.fit(Fixture.photoJPEG, under: 100, on: service)
 
         #expect(fitted.map { $0.count <= limit } == true)
         #expect(noReason == nil && noError == nil)
-        #expect(under == FitReason.underLimit.rawValue)
+        #expect(underLimit.map { $0.count < Fixture.photoJPEG.count } == true)
         #expect(none == nil && doesNotFit == FitReason.doesNotFit.rawValue)
     }
 
     /// Fit under (#121) fits a HEIC, a WebP, an AVIF and a TIFF in its own format too, at or
-    /// under the limit. A limit nothing reaches leaves the image as it is, and one it is
-    /// already under changes nothing.
+    /// under the limit. A limit nothing reaches leaves the image as it is; one it is already
+    /// under gives the preset's shrink, or changes nothing when the preset finds nothing smaller.
     @Test(arguments: [ImageType.heic, .webp, .avif, .tiff])
     func fitUnderFitsEveryFormatInItsOwnFormat(_ type: ImageType) async throws {
         let service = DecoderService()
@@ -95,14 +95,14 @@ import Testing
 
         let (data, _, reason, error) = await Self.fit(input, under: limit, on: service)
         let (none, _, doesNotFit, _) = await Self.fit(input, under: 100, on: service)
-        let (_, _, under, _) = await Self.fit(input, under: input.count, on: service)
+        let (underData, _, under, _) = await Self.fit(input, under: input.count, on: service)
 
         let image = try #require(data, "\(reason ?? error ?? "no reason")")
         #expect(HEICDecoderTests.type(image) == type.rawValue)
         #expect(image.count <= limit, "\(image.count) for \(limit)")
         #expect(!Fixture.hasLocation(image))
         #expect(none == nil && doesNotFit == FitReason.doesNotFit.rawValue)
-        #expect(under == FitReason.underLimit.rawValue)
+        #expect(underData.map { $0.count < input.count } ?? (under == FitReason.underLimit.rawValue))
     }
 
     /// Quality first, then size (#121): a lossless WebP fits a third of its size at a lower
@@ -122,6 +122,17 @@ import Testing
         let (width, height) = WebPDecoderTests.shownSize(tiffImage)
         let (fullWidth, fullHeight) = WebPDecoderTests.shownSize(Fixture.photoTIFF)
         #expect(width < fullWidth && height < fullHeight)
+    }
+
+    /// An image already under the limit still gets the preset's own shrink, as the run that
+    /// shrank it did (#121): a lossless WebP comes back smaller, at its full size.
+    @Test func fitUnderGivesAnImageAlreadyUnderTheLimitThePresetsShrink() async throws {
+        let (data, downscaled, reason, error) = await Self.fit(Fixture.photoWebP, under: Fixture.photoWebP.count, on: DecoderService())
+
+        let image = try #require(data, "\(reason ?? error ?? "no reason")")
+        #expect(image.count < Fixture.photoWebP.count)
+        #expect(!downscaled)
+        #expect(WebPDecoderTests.shownSize(image) == WebPDecoderTests.shownSize(Fixture.photoWebP))
     }
 
     /// An HDR HEIC keeps its quality and size, to stay HDR: nothing fits.

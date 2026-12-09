@@ -34,7 +34,8 @@ public enum FitOutcome: Equatable, Sendable {
     /// The image in the same format at or under the limit; `downscaled` when it took a smaller
     /// size, because the lowest quality was still too large.
     case fitted(Data, downscaled: Bool)
-    /// The image is already at or under the limit; it stays as it is.
+    /// The image is already at or under the limit, and the preset finds nothing smaller; it
+    /// stays as it is.
     case underLimit
     /// Nothing fits under the limit; the image stays as it is.
     case doesNotFit

@@ -67,10 +67,10 @@ public enum FitResult: Equatable, Sendable {
     /// The run's result is already at or under `limit`, and nothing changed it since; nothing
     /// is written.
     case alreadyUnder(limit: Int)
-    /// Nothing fits under `limit`; the result stays as it was.
+    /// Nothing fits under `limit`, or the engine failed; the result stays as it was.
     case doesNotFit(limit: Int)
     /// Nothing was fitted, and nothing changed: the clipboard or the file changed since the run,
-    /// another step was running, the decoder helper failed, or Cancel stopped it.
+    /// another step was running, or Cancel stopped it.
     case notFitted
 }
 
@@ -193,12 +193,14 @@ public actor ResultDownscaler {
                 pureRustPNG: settings.pureRustPNG, ownPNGQuantizer: settings.ownPNGQuantizer, pureRustJPEG: settings.pureRustJPEG
             )
         } catch {
-            return .notFitted
+            if error == .cancelled || Task.isCancelled { return .notFitted }
+            return .doesNotFit(limit: limit)
         }
         let (data, downscaled): (Data, Bool)
         switch fitted {
         case .doesNotFit: return .doesNotFit(limit: limit)
-        // The original itself fits: after a smaller size, it is the best there is.
+        // The original fits and the preset finds nothing smaller: it is the best there is. Any
+        // other original under the limit comes back `.fitted`, as the preset's own result.
         case .underLimit: (data, downscaled) = (source.original, false)
         case let .fitted(image, wasDownscaled): (data, downscaled) = (image, wasDownscaled)
         }
