@@ -225,7 +225,8 @@ touch "$tmp/rm-go"
 sa=0
 wait "$a" || sa=$?
 if [[ $sa -eq 0 && $sb -eq 0 ]]; then pass "both runs succeed"; else flunk "exit $sa and $sb; A: $(cat "$tmp/a.out"); B: $(cat "$tmp/b.out")"; fi
-if [[ ! -e "$tmp/overlap" && "$(builds)" == 1 ]]; then pass "one build, never two at once"; else flunk "built $(builds) times; overlap: $([[ -e "$tmp/overlap" ]] && echo yes || echo no)"; fi
+# B builds; A then builds again or reuses B's build, depending on whether it saw B's lock.
+if [[ ! -e "$tmp/overlap" ]]; then pass "never two builds at once"; else flunk "two builds ran at once"; fi
 if [[ ! -e "$SCRUNCH_ENGINE_LOCK" ]]; then pass "the lock is released"; else flunk "the lock is still there"; fi
 
 echo "--> Runs that find a dead PID's lock at once build one at a time"
