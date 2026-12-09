@@ -69,7 +69,7 @@ import Testing
     }
 
     /// Fit under (#121) carries the limit to the engine and its outcome back: the fitted JPEG,
-    /// or why the image stays. A HEIC is not fitted.
+    /// or why the image stays.
     @Test func fitUnderRepliesWithTheFittedImageOrWhyItStays() async {
         let service = DecoderService()
         let limit = Fixture.photoJPEG.count / 2
@@ -77,13 +77,68 @@ import Testing
         let (fitted, _, noReason, noError) = await Self.fit(Fixture.photoJPEG, under: limit, on: service)
         let (_, _, under, _) = await Self.fit(Fixture.photoJPEG, under: Fixture.photoJPEG.count, on: service)
         let (none, _, doesNotFit, _) = await Self.fit(Fixture.photoJPEG, under: 100, on: service)
-        let (_, _, _, heic) = await Self.fit(Fixture.photoHEIC, under: 100, on: service)
 
         #expect(fitted.map { $0.count <= limit } == true)
         #expect(noReason == nil && noError == nil)
         #expect(under == FitReason.underLimit.rawValue)
         #expect(none == nil && doesNotFit == FitReason.doesNotFit.rawValue)
-        #expect(heic != nil)
+    }
+
+    /// Fit under (#121) fits a HEIC, a WebP, an AVIF and a TIFF in its own format too, at or
+    /// under the limit. A limit nothing reaches leaves the image as it is, and one it is
+    /// already under changes nothing.
+    @Test(arguments: [ImageType.heic, .webp, .avif, .tiff])
+    func fitUnderFitsEveryFormatInItsOwnFormat(_ type: ImageType) async throws {
+        let service = DecoderService()
+        let input = Self.photo(type)
+        let limit = input.count / 3
+
+        let (data, _, reason, error) = await Self.fit(input, under: limit, on: service)
+        let (none, _, doesNotFit, _) = await Self.fit(input, under: 100, on: service)
+        let (_, _, under, _) = await Self.fit(input, under: input.count, on: service)
+
+        let image = try #require(data, "\(reason ?? error ?? "no reason")")
+        #expect(HEICDecoderTests.type(image) == type.rawValue)
+        #expect(image.count <= limit, "\(image.count) for \(limit)")
+        #expect(!Fixture.hasLocation(image))
+        #expect(none == nil && doesNotFit == FitReason.doesNotFit.rawValue)
+        #expect(under == FitReason.underLimit.rawValue)
+    }
+
+    /// Quality first, then size (#121): a lossless WebP fits a third of its size at a lower
+    /// quality, at its full size. A TIFF is lossless at every preset, so only a smaller size
+    /// fits it.
+    @Test func fitUnderLowersTheQualityFirstAndDownscalesOnlyWhenThatIsNotEnough() async throws {
+        let service = DecoderService()
+
+        let (webP, webPDownscaled, _, webPError) = await Self.fit(Fixture.photoWebP, under: Fixture.photoWebP.count / 3, on: service)
+        let (tiff, tiffDownscaled, _, tiffError) = await Self.fit(Fixture.photoTIFF, under: Fixture.photoTIFF.count / 3, on: service)
+
+        let webPImage = try #require(webP, "\(webPError ?? "no error")")
+        #expect(!webPDownscaled)
+        #expect(WebPDecoderTests.shownSize(webPImage) == WebPDecoderTests.shownSize(Fixture.photoWebP))
+        let tiffImage = try #require(tiff, "\(tiffError ?? "no error")")
+        #expect(tiffDownscaled)
+        let (width, height) = WebPDecoderTests.shownSize(tiffImage)
+        let (fullWidth, fullHeight) = WebPDecoderTests.shownSize(Fixture.photoTIFF)
+        #expect(width < fullWidth && height < fullHeight)
+    }
+
+    /// An HDR HEIC keeps its quality and size, to stay HDR: nothing fits.
+    @Test func fitUnderDoesNotFitAnHDRHEIC() async {
+        let (data, _, reason, _) = await Self.fit(Fixture.pqHEIC, under: Fixture.pqHEIC.count / 2, on: DecoderService())
+
+        #expect(data == nil)
+        #expect(reason == FitReason.doesNotFit.rawValue)
+    }
+
+    private static func photo(_ type: ImageType) -> Data {
+        switch type {
+        case .heic: Fixture.photoHEIC
+        case .webp: Fixture.photoWebP
+        case .avif: Fixture.photoAVIF
+        default: Fixture.photoTIFF
+        }
     }
 
     /// The capsule's minus button (#116) goes through the helper: a 64 × 64 PNG at 50% comes back

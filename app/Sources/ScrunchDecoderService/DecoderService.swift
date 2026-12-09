@@ -142,10 +142,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         guard let preset = QualityPreset(rawValue: quality) else {
             return reply(nil, false, nil, "unknown quality preset \(quality)")
         }
-        // The engine fits PNG and JPEG only; the app offers Fit under for those only.
-        guard ImageIOInput.format(of: image) == nil, maxBytes > 0 else {
-            return reply(nil, false, nil, "Fit under takes a PNG or a JPEG and a limit above 0")
-        }
+        guard maxBytes > 0 else { return reply(nil, false, nil, "Fit under takes a limit above 0") }
         let reply = OptimizeReply(reply)
         guard let (cancellation, _) = searches.start(id, reply) else { return reply.outOfTime() }
         defer { searches.end(id) }
@@ -157,6 +154,21 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                     metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata), shrinkHdr: true,
                     pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer, pureRustWebp: false, pureRustJpeg: pureRustJPEG
                 )
+                // The engine fits the formats it decodes itself, PNG and JPEG; the others are
+                // fitted here and written again in their format, as a shrink writes them.
+                if let format = ImageIOInput.format(of: image) {
+                    let outcome = try ImageIOFit.fit(
+                        image, as: format, maxBytes: maxBytes, options: options, conversion: conversion,
+                        cancellation: cancellation, stopped: { reply.isAnswered }
+                    )
+                    switch outcome {
+                    case let .fitted(data, downscaled): reply.send(data, downscaled, nil, nil)
+                    case .underLimit: reply.send(nil, false, FitReason.underLimit.rawValue, nil)
+                    case .doesNotFit: reply.send(nil, false, FitReason.doesNotFit.rawValue, nil)
+                    case .stopped: reply.outOfTime()
+                    }
+                    return
+                }
                 let result = try ScrunchEngine.fitUnder(
                     input: image, maxBytes: UInt64(maxBytes), options: options, cancellation: cancellation
                 )
@@ -512,6 +524,11 @@ private final class OptimizeReply: Sendable {
 
     func outOfTime() {
         send(nil, false, ScrunchDecoderProtocol.UnchangedReason.outOfTime.rawValue, nil)
+    }
+
+    /// The reply went: a cancel answered the request before its work ended.
+    var isAnswered: Bool {
+        reply.withLock { $0 == nil }
     }
 }
 
