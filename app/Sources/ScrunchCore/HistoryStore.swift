@@ -52,8 +52,8 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     public var storedSize: Int { originalSize + optimizedSize }
 
     /// The run wrote a file, a user file in place or a new file in the output folder, and kept a
-    /// backup, so Restore undoes the write on disk (GLOSSARY.md, "Backup"). Recent shows its
-    /// Restore button for these entries only (#178).
+    /// record so Restore can undo the write on disk. Recent shows its Restore button for these
+    /// entries only (#178).
     public var restoresFile: Bool { backup != nil }
 }
 

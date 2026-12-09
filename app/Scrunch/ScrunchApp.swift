@@ -1126,8 +1126,8 @@ struct MenuView: View {
     }
 
     /// The last three results, each with Copy, which puts the shrunk image on the clipboard
-    /// again, and Restore Original in its right-click menu (#173). A file shrunk in place also
-    /// gets Restore before Copy, which puts the original back in that file (#178).
+    /// again, and Restore Original in its right-click menu (#173). A run that wrote a file, in
+    /// place or to the output folder, also gets Restore before Copy, which undoes the write (#178).
     private var recent: some View {
         VStack(alignment: .leading, spacing: 2) {
             sectionHeader(Text("Recent"))
