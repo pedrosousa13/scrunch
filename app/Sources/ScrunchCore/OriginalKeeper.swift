@@ -1,6 +1,10 @@
 import Foundation
 import Synchronization
 
+/// Makes the promised formats for a downscale (#116) of the run's image: its bytes are both the
+/// copy the formats convert from and the copied type's data.
+typealias DownscalePromise = @Sendable (Data) -> PromisedFormats?
+
 /// Restore Original: keeps, in memory only, the original clipboard of the last run that shrank
 /// it (every item, with every type and its bytes), until the next copy. Never written to disk (History is #24).
 public final class OriginalKeeper: Sendable {
@@ -13,6 +17,9 @@ public final class OriginalKeeper: Sendable {
         var changeCount: Int
         /// The image the run shrank, for the capsule's minus button (#116); nil for copied files.
         let source: DownscaleSource?
+        /// The formats a downscale of `source` is promised in on the clipboard, as the run's own
+        /// result was: nil when the run promised none.
+        let promise: DownscalePromise?
     }
 
     public init(pasteboard: any Pasteboard) {
@@ -57,9 +64,12 @@ public final class OriginalKeeper: Sendable {
     }
 
     /// The optimizer wrote a shrunk image over `items`; the clipboard's change count is now
-    /// `changeCount`. `source` is the image it shrank, when the minus button can downscale it.
-    func keep(_ items: [[PasteboardEntry]], wroteAt changeCount: Int, source: DownscaleSource? = nil) {
-        kept.withLock { $0 = Kept(items: items, changeCount: changeCount, source: source) }
+    /// `changeCount`. `source` is the image it shrank, when the minus button can downscale it,
+    /// and `promise` makes the formats its downscale is promised in.
+    func keep(
+        _ items: [[PasteboardEntry]], wroteAt changeCount: Int, source: DownscaleSource? = nil, promise: DownscalePromise? = nil
+    ) {
+        kept.withLock { $0 = Kept(items: items, changeCount: changeCount, source: source, promise: promise) }
     }
 
     /// The image the last run shrank on the clipboard, for the capsule's minus button (#116): nil
@@ -69,13 +79,18 @@ public final class OriginalKeeper: Sendable {
         kept.withLock { $0?.source }
     }
 
-    /// Writes `image`, a downscale of `downscaleSource`, over Scrunch's last write (#116), with no
-    /// promised formats, and keeps the original for Restore. False, and nothing written, after a
-    /// new copy.
+    /// Writes `image`, a downscale of `downscaleSource`, over Scrunch's last write (#116), promised
+    /// in the paste target formats as the run's result was, each made from `image`, and keeps the
+    /// original for Restore. False, and nothing written, after a new copy.
     func replaceShrunk(with image: Data) async -> Bool {
-        guard let own = await current(), let source = own.source,
-              let written = await pasteboard.replaceImage(image, type: source.type, promising: nil, ifChangeCountIs: own.changeCount)
-        else { return false }
+        guard let own = await current(), let source = own.source else { return false }
+        let promise = own.promise?(image)
+        promise?.prepare()
+        guard let written = await pasteboard.replaceImage(image, type: source.type, promising: promise, ifChangeCountIs: own.changeCount)
+        else {
+            promise?.finish()
+            return false
+        }
         kept.withLock { kept in
             if kept?.changeCount == own.changeCount { kept?.changeCount = written }
         }

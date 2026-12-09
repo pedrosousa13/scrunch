@@ -256,6 +256,20 @@ public struct ClipboardOptimizer: Sendable {
                 quality: quality, context: pasteContext
             )
         }
+        /// The formats a downscale of this copy (#116) is promised in, as this write's are, made
+        /// from the downscaled image: the original is larger than the result now is.
+        func downscalePromise(transparent: Bool) -> DownscalePromise? {
+            guard let pasteContext else { return nil }
+            let (type, metadata, pureRustPNG, ownPNGQuantizer, pureRustJPEG, engine) =
+                (image.type, metadata, pureRustPNG, ownPNGQuantizer, pureRustJPEG, engine)
+            return { downscaled in
+                PromisedFormats(
+                    original: downscaled, copied: type, optimized: downscaled, opaque: !transparent, quality: quality,
+                    metadata: metadata, pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG,
+                    engine: engine, context: pasteContext
+                )
+            }
+        }
         /// The run ends with `written` on the clipboard: records it in History, without waiting
         /// for the disk. `hdr` is `kept` for a smaller HDR image that is still HDR (#171).
         func replaced(by written: Data, hdr: HistoryEntry.HDR? = nil) -> ClipboardOutcome {
@@ -302,8 +316,8 @@ public struct ClipboardOptimizer: Sendable {
                 return nil
             }
             if let kept {
-                let source = DownscaleSource(downscaling: input, type: image.type, preset: quality)
-                original?.keep(kept, wroteAt: written, source: source)
+                let source = DownscaleSource(original: input, type: image.type, preset: quality)
+                original?.keep(kept, wroteAt: written, source: source, promise: downscalePromise(transparent: transparent))
             }
             return written
         }

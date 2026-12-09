@@ -56,6 +56,34 @@ import Testing
         #expect(await pasteboard.image == Fixture.photoJPEG)
     }
 
+    /// The clipboard updates as for any result: the downscaled image is promised in the formats a
+    /// paste target prefers, each made from the downscaled image, not from the full-size original.
+    @Test func aDownscaledClipboardImageIsPromisedInThePasteTargetFormats() async throws {
+        let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
+        let original = OriginalKeeper(pasteboard: pasteboard)
+        _ = await ClipboardOptimizer(
+            pasteboard: pasteboard, engine: LocalEngine(), pasteContext: PasteContext(pureRustWebP: false) { nil },
+            clock: TestClock(), original: original, metadata: MetadataPolicy()
+        ).run(quality: .balanced)
+        let source = try #require(original.downscaleSource)
+        let downscaler = ResultDownscaler(source: source, target: .clipboard(original), engine: LocalEngine(), settings: settings)
+
+        let pressed = try #require(await downscaler.press())
+
+        let promise = try #require(await pasteboard.promise)
+        #expect(promise.promisedTypes == [.jpeg, .png])
+        // Made before the paste, so a busy machine does not run past the paste's wait.
+        await promise.prepared()
+        let jpeg = try #require(promise.data(for: .jpeg))
+        #expect(jpeg.count == pressed.size)
+        let png = try #require(promise.data(for: .png))
+        #expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+        // The fixture is 256 × 192; 75% is 192 × 144.
+        #expect(try await LocalEngine().decode(png).width == 192)
+        #expect(await original.restore())
+        #expect(await pasteboard.image == Fixture.photoJPEG)
+    }
+
     @Test func theLastPressIs10PercentThenTheButtonIsOff() async throws {
         let pasteboard = FakePasteboard(png: Fixture.compressible)
         let original = OriginalKeeper(pasteboard: pasteboard)
