@@ -44,7 +44,9 @@ Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-
 - Watched folders (#108) keep only the bookmark of each folder the user chose, shown as the
   folder's name in Settings. These are the only paths stored for the feature. The names of the
   files in a watched folder are never stored.
-- Do not add UI that asks for, shows or exports such data.
+- Do not add UI that asks for, shows or exports such data. The one exception is Export
+  Settings… (#148, ADR-0002): a file the user saves may carry the output folder and watched
+  folders as paths, never bookmarks.
 
 ## Materials
 
