@@ -16,6 +16,8 @@ actor FakePasteboard: Pasteboard {
     private var copiedByAnotherAppAfterTypes: Data?
     /// Simulates another app copying this PNG right after the optimizer reads the PNG.
     private var copiedByAnotherAppAfterRead: Data?
+    /// Simulates another app copying this PNG right before a `writeContents` writes.
+    private var copiedByAnotherAppBeforeContentsWrite: Data?
     /// Every type and its bytes, when the clipboard holds more than the image.
     private(set) var contents: [[PasteboardEntry]]?
     /// Runs at the start of each image write, with its promise.
@@ -76,6 +78,7 @@ actor FakePasteboard: Pasteboard {
 
     func copyAfterTypes(_ other: Data) { copiedByAnotherAppAfterTypes = other }
     func copyAfterRead(_ other: Data) { copiedByAnotherAppAfterRead = other }
+    func copyBeforeContentsWrite(_ other: Data) { copiedByAnotherAppBeforeContentsWrite = other }
     func onWrite(_ body: @escaping @Sendable (PromisedFormats?) async -> Void) { atWrite = body }
 
     func itemTypes() -> (types: [[String]], changeCount: Int) {
@@ -117,6 +120,7 @@ actor FakePasteboard: Pasteboard {
     }
 
     func writeContents(_ items: [[PasteboardEntry]], ifChangeCountIs expected: Int) -> Int? {
+        if let other = copiedByAnotherAppBeforeContentsWrite { copy(other) }
         guard changeCount == expected else { return nil }
         let marked = items.map { $0 + [PasteboardEntry(type: ClipboardPolicy.markerType, data: Data())] }
         contents = marked

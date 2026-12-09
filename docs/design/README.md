@@ -297,7 +297,12 @@ capsule"). That setting does not cover Restored (#87).
   Undo and Compare. For several, it shows the total, as for several copied files: "Shrunk 3 of 5",
   "**3.7 MB** saved", then Undo; no Compare. Undo puts every original back in its file. The
   originals it cannot put back go on the clipboard together, as new files, and the capsule says how
-  many went each way: "3 restored, 2 on the clipboard". A drop during another drop waits for it;
+  many went each way: "3 restored, 2 on the clipboard". An original whose backup is gone, or that
+  the clipboard did not take because it changed during the write, could not be restored (#169):
+  "2 restored, 1 could not be restored", or "3 restored, 2 on the clipboard, 1 could not be
+  restored", with a warning symbol. A count of 0 is left out; when no file is back in place and
+  none is lost, "2 originals on the clipboard as new files". When every file is lost, the capsule
+  is the one for one file. A drop during another drop waits for it;
   paused automatic mode does not stop a drop, because it is the user's own action.
 - **Restored (#79).** Restore Original, from the menu, Undo, History, Recent or Compare, says
   what it did, in the same form as Skipped: a check symbol and "Original on the clipboard". When
