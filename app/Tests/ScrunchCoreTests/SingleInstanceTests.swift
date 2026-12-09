@@ -139,6 +139,35 @@ import Testing
         #expect(SingleInstance.shouldObeyQuitRequest(from: own, own: unknown))
     }
 
+    /// An XCTest host takes no part (#180), so parallel test runs do not quit each other's host.
+    /// The environment as Xcode 26 set it in the integration test host, on 2026-12-09.
+    @Test func anXCTestHostTakesNoPart() {
+        let testHost = [
+            "XCTestConfigurationFilePath": "",
+            "XCTestBundlePath": "Contents/PlugIns/ScrunchIntegrationTests.xctest",
+            "XCTestSessionIdentifier": "2945BFE3-476D-473C-AC7E-BB6A8037B674",
+            "XCInjectBundleInto": "unused",
+            "XCODE_SCHEME_NAME": "Scrunch",
+            "__CFBundleIdentifier": "me.pedrosousa.scrunch.debug",
+        ]
+
+        #expect(!SingleInstance.takesPart(environment: testHost))
+        #expect(!SingleInstance.takesPart(environment: ["XCTestConfigurationFilePath": ""]))
+        #expect(!SingleInstance.takesPart(environment: ["XCTestSessionIdentifier": "2945BFE3"]))
+    }
+
+    /// An ordinary launch, from Finder or from Xcode's Run action, takes part.
+    @Test func anOrdinaryLaunchTakesPart() {
+        let launch = [
+            "HOME": "/Users/someone",
+            "XCODE_SCHEME_NAME": "Scrunch",
+            "__CFBundleIdentifier": "me.pedrosousa.scrunch.debug",
+        ]
+
+        #expect(SingleInstance.takesPart(environment: launch))
+        #expect(SingleInstance.takesPart(environment: [:]))
+    }
+
     private func date(_ seconds: TimeInterval) -> Date {
         Date(timeIntervalSinceReferenceDate: 800_000_000 + seconds)
     }
