@@ -2,7 +2,8 @@
 # Tests the lock that keeps two runs of build-engine.sh from rewriting app/Frameworks at once
 # (#8): a second run waits for the first and reuses its build, but never one followed by a
 # failed build; a lock left by a killed run is taken over, by one run only when several find
-# it; and a wait that times out names the PID that holds the lock. The build is a stand-in
+# it, and a run that takes the lock while another deletes it is not harmed; and a wait that
+# times out names the PID that holds the lock. The build is a stand-in
 # (SCRUNCH_ENGINE_BUILD_CMD) and the lock lives in a temporary directory; nothing here builds.
 # The runs wait on files, not on the clock, except one case that needs a run to sleep 4 s
 # between checks. Every run and stand-in build is stopped on exit, and the last case checks
@@ -36,7 +37,8 @@ trap cleanup EXIT
 export SCRUNCH_BUILD_ROOT="$tmp/root"
 export SCRUNCH_ENGINE_LOCK="$tmp/engine.lock"
 export SCRUNCH_ENGINE_LOCK_POLL=0.05
-export SCRUNCH_ENGINE_LOCK_TIMEOUT=30
+# Far above any wait here, even on a loaded machine (#182); the timeout case sets its own 1 s.
+export SCRUNCH_ENGINE_LOCK_TIMEOUT=300
 
 # A stand-in build: it says it started, waits for $tmp/go, counts itself in $tmp/builds and
 # exits with <status> (build_cmd [<status>] [<go file>]). Two stand-ins running at once leave $tmp/overlap. It gives up once $tmp
@@ -49,11 +51,12 @@ wait_go() { echo "while [ ! -e '$tmp/${1:-go}' ]; do [ -d '$tmp' ] || exit 9; sl
 builds() { if [[ -f "$tmp/builds" ]]; then wc -l <"$tmp/builds" | tr -d ' '; else echo 0; fi; }
 reset() { rm -rf "$tmp/started" "$tmp/go" "$tmp/builds" "$tmp/busy" "$tmp/overlap" "$tmp/go2" "$tmp"/*.out; }
 
-# wait_until <what> <command...>: polls the command until it succeeds, for at most 20 s.
+# wait_until <what> <command...>: polls the command until it succeeds, for at least 120 s (more
+# on a loaded machine, where each poll takes longer).
 wait_until() {
   local what="$1" i
   shift
-  for ((i = 0; i < 400; i++)); do
+  for ((i = 0; i < 2400; i++)); do
     if "$@"; then return 0; fi
     sleep 0.05
   done
@@ -62,9 +65,10 @@ wait_until() {
 }
 waiting_on() { grep -q "Waiting for PID $1" "$2" 2>/dev/null; }
 
-# run <output file> <build command>: runs build-engine.sh in the background; sets $pid.
+# run <output file> <build command>: runs build-engine.sh in the background; sets $pid. A run
+# that is still going after 330 s, past SCRUNCH_ENGINE_LOCK_TIMEOUT, is stopped.
 run() {
-  SCRUNCH_ENGINE_BUILD_CMD="$2" perl -e 'alarm 60; exec @ARGV' scripts/build-engine.sh >"$1" 2>&1 &
+  SCRUNCH_ENGINE_BUILD_CMD="$2" perl -e 'alarm 330; exec @ARGV' scripts/build-engine.sh >"$1" 2>&1 &
   pid=$!
   jobs_started+=("$pid")
 }
@@ -187,6 +191,43 @@ wait "$w" || sw=$?
 if [[ $s1 -eq 0 && $s2 -eq 3 && $sw -eq 0 ]]; then pass "H1 succeeds, H2 fails, W succeeds"; else flunk "exit $s1, $s2 and $sw, expected 0, 3 and 0"; fi
 if ! grep -q "Reusing" "$tmp/w.out" && [[ "$(builds)" == 3 ]]; then pass "W builds after H2's failure"; else flunk "built $(builds) times, expected 3; W: $(cat "$tmp/w.out")"; fi
 
+echo "--> A run that takes a lock while another run deletes it leaves that run unharmed"
+# Deleting a lock directory is two steps, its pid file and then the directory. In between, the
+# lock is an empty directory, and another run can rename its own lock into place. This case
+# stops A there: A's rm -rf is a stand-in that, for the first directory that holds a dead PID,
+# deletes the files, touches $tmp/rm-paused and waits for $tmp/rm-go before the rmdir.
+reset
+rm -rf "$tmp/bin" "$tmp/rm-paused" "$tmp/rm-go"
+mkdir "$tmp/bin"
+cat >"$tmp/bin/rm" <<EOS
+#!/bin/bash
+d="\${@: -1}"
+if [[ "\$1" == -rf && -f "\$d/pid" && ! -e '$tmp/rm-paused' ]] && ! ps -p "\$(cat "\$d/pid")" >/dev/null; then
+  /bin/rm -f "\$d"/*
+  touch '$tmp/rm-paused'
+  $(wait_go rm-go)
+  exec /bin/rmdir "\$d"
+fi
+exec /bin/rm "\$@"
+EOS
+chmod +x "$tmp/bin/rm"
+touch "$tmp/go"
+gone="$(dead_pid)"
+mkdir "$SCRUNCH_ENGINE_LOCK"
+echo "$gone" >"$SCRUNCH_ENGINE_LOCK/pid"
+PATH="$tmp/bin:$PATH" run "$tmp/a.out" "$(build_cmd)"
+a=$pid
+wait_until "A to stop in the middle of deleting the dead PID's lock" test -e "$tmp/rm-paused"
+run "$tmp/b.out" "$(build_cmd)"
+sb=0
+wait "$pid" || sb=$?
+touch "$tmp/rm-go"
+sa=0
+wait "$a" || sa=$?
+if [[ $sa -eq 0 && $sb -eq 0 ]]; then pass "both runs succeed"; else flunk "exit $sa and $sb; A: $(cat "$tmp/a.out"); B: $(cat "$tmp/b.out")"; fi
+if [[ ! -e "$tmp/overlap" && "$(builds)" == 1 ]]; then pass "one build, never two at once"; else flunk "built $(builds) times; overlap: $([[ -e "$tmp/overlap" ]] && echo yes || echo no)"; fi
+if [[ ! -e "$SCRUNCH_ENGINE_LOCK" ]]; then pass "the lock is released"; else flunk "the lock is still there"; fi
+
 echo "--> Runs that find a dead PID's lock at once build one at a time"
 reset
 gone="$(dead_pid)"
@@ -201,17 +242,20 @@ wait_until "a build to start" test -e "$tmp/started"
 first="$(cat "$SCRUNCH_ENGINE_LOCK/pid")"
 for n in 1 2 3 4 5; do
   if [[ "${runs[n - 1]}" != "$first" ]]; then
-    wait_until "run $n to wait" waiting_on "$first" "$tmp/r$n.out"
+    wait_until "run $n to wait" waiting_on "$first" "$tmp/r$n.out" ||
+      echo "r$n (PID ${runs[n - 1]}) output: $(cat "$tmp/r$n.out")"
   fi
 done
 touch "$tmp/go"
-statuses=""
-for p in "${runs[@]}"; do
+statuses="" failed=""
+for n in 1 2 3 4 5; do
   st=0
-  wait "$p" || st=$?
+  wait "${runs[n - 1]}" || st=$?
   statuses+="$st "
+  if ((st)); then failed+="
+r$n (PID ${runs[n - 1]}) exited $st: $(cat "$tmp/r$n.out")"; fi
 done
-if [[ "$statuses" == "0 0 0 0 0 " ]]; then pass "all five runs succeed"; else flunk "exit statuses: $statuses"; fi
+if [[ -z "$failed" ]]; then pass "all five runs succeed"; else flunk "exit statuses: $statuses(build by PID $first)$failed"; fi
 if [[ ! -e "$tmp/overlap" && "$(builds)" == 1 ]]; then pass "one build, never two at once"; else flunk "built $(builds) times; overlap: $([[ -e "$tmp/overlap" ]] && echo yes || echo no)"; fi
 if [[ ! -e "$SCRUNCH_ENGINE_LOCK" ]]; then pass "the lock is released"; else flunk "the lock is still there"; fi
 
