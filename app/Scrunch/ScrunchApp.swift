@@ -424,6 +424,9 @@ final class AppModel {
     @ObservationIgnored private let onboarding: Onboarding
     @ObservationIgnored private var onboardingWindow: NSWindow?
     @ObservationIgnored private var onboardingCloseObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private let application = SystemApplication()
+    /// Brings onboarding to the front at first launch, even when macOS refuses the first try.
+    @ObservationIgnored private lazy var onboardingActivation = FrontActivation(app: application)
 
     init() {
         automaticMode = settings.automaticMode
@@ -453,8 +456,8 @@ final class AppModel {
         updates = UpdateCheckSetting(updater: updater)
         updater.start()
         // The one place the activation policy is set.
-        icons = PresenceController(settings: settings) { policy in
-            if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+        icons = PresenceController(settings: settings) { [application] policy in
+            application.setActivationPolicy(policy)
         }
         removeLocation = settings.removeLocation
         keepOtherMetadata = settings.keepOtherMetadata
@@ -621,9 +624,7 @@ final class AppModel {
     func showOnboarding() {
         let window = onboardingWindow ?? makeOnboardingWindow()
         // Regular before activating, as for Settings, so the window does not go behind.
-        icons.onboardingWindowShown()
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        onboardingActivation.bringToFront(window) { icons.onboardingWindowShown() }
     }
 
     private func makeOnboardingWindow() -> NSWindow {
