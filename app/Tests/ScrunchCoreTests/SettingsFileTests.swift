@@ -1,0 +1,369 @@
+import Carbon.HIToolbox
+import Foundation
+import ScrunchCore
+import Testing
+
+/// Export Settings… and Import Settings… (#148): one file with every user-visible setting.
+@Suite struct SettingsFileTests {
+    private func withPrivateDefaults(_ body: (UserDefaults, String) throws -> Void) rethrows {
+        let name = "scrunch-test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        try body(defaults, name)
+    }
+
+    /// The bookmarks of the Mac that exports, and the folders they point to.
+    private static let exportPaths: [Data: String] = [
+        Data("out-bookmark".utf8): "/Users/someone/Shrunk",
+        Data("watch-a".utf8): "/Users/someone/Desktop",
+        Data("watch-b".utf8): "/Users/someone/Downloads",
+    ]
+
+    /// The bookmarks the importing Mac makes once the user grants each folder.
+    private static let grantedBookmarks: [String: Data] = [
+        "/Users/someone/Shrunk": Data("new-out".utf8),
+        "/Users/someone/Desktop": Data("new-a".utf8),
+        "/Users/someone/Downloads": Data("new-b".utf8),
+    ]
+
+    /// Every setting away from its default.
+    private func setEverySettingAwayFromItsDefault(_ settings: Settings) {
+        settings.automaticMode = false
+        settings.quality = .smallest
+        settings.pasteTargetFormats = false
+        settings.appRules = [
+            AppRule(bundleID: "com.example.chat", name: "Chat", action: .skip),
+            AppRule(bundleID: "com.example.design", name: "Design", action: .preset(.lossless)),
+        ]
+        settings.showResultCapsule = false
+        settings.shrinkCopiedFiles = false
+        settings.shrinkWithScrunchService = false
+        settings.destination = .folder(bookmark: Data("out-bookmark".utf8))
+        settings.watchedFolders = [Data("watch-a".utf8), Data("watch-b".utf8)]
+        settings.setOutputFormat(.webp, for: .lossless)
+        settings.setOutputFormat(.avif, for: .balanced)
+        settings.setOutputFormat(.jpeg, for: .smallest)
+        settings.shakeToShowDropZone = false
+        settings.optionShowsDropZone = false
+        settings.shrinkFilesDroppedOnIcon = false
+        settings.removeLocation = false
+        settings.keepOtherMetadata = true
+        settings.shrinkHDRImages = false
+        settings.pureRustPNGCompression = true
+        settings.ownPNGQuantizer = true
+        settings.keepFileDatesAndTags = false
+        settings.skipShrunkFiles = false
+        settings.pureRustWebP = true
+        settings.pureRustJPEG = true
+        settings.hotkey = Shortcut(keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(cmdKey | optionKey))
+        settings.showInMenuBar = false
+        settings.showInDock = true
+        settings.historyRetention = .thirtyDays
+        settings.historyMaximumSize = .gigabytes5
+    }
+
+    private func exportFile(_ settings: Settings) -> Data {
+        SettingsSnapshot(settings, folderPath: { Self.exportPaths[$0] }).fileData()
+    }
+
+    @discardableResult
+    private func importFile(_ file: Data, into settings: Settings) throws -> [SkippedFolder] {
+        let snapshot = try SettingsSnapshot(fileData: file)
+        return snapshot.apply(to: settings, folderExists: { _ in true }, grantAccess: { Self.grantedBookmarks[$0] })
+    }
+
+    @Test func exportThenImportIntoEmptyDefaultsGivesTheSameValueForEverySetting() throws {
+        try withPrivateDefaults { source, _ in
+            try withPrivateDefaults { target, _ in
+                let exported = Settings(defaults: source)
+                setEverySettingAwayFromItsDefault(exported)
+
+                try importFile(exportFile(exported), into: Settings(defaults: target))
+
+                let imported = Settings(defaults: target)
+                #expect(imported.automaticMode == false)
+                #expect(imported.quality == .smallest)
+                #expect(imported.pasteTargetFormats == false)
+                #expect(imported.appRules == exported.appRules)
+                #expect(imported.showResultCapsule == false)
+                #expect(imported.shrinkCopiedFiles == false)
+                #expect(imported.shrinkWithScrunchService == false)
+                #expect(imported.destination == .folder(bookmark: Data("new-out".utf8)))
+                #expect(imported.watchedFolders == [Data("new-a".utf8), Data("new-b".utf8)])
+                #expect(imported.outputFormat(for: .lossless) == .webp)
+                #expect(imported.outputFormat(for: .balanced) == .avif)
+                #expect(imported.outputFormat(for: .smallest) == .jpeg)
+                #expect(imported.shakeToShowDropZone == false)
+                #expect(imported.optionShowsDropZone == false)
+                #expect(imported.shrinkFilesDroppedOnIcon == false)
+                #expect(imported.removeLocation == false)
+                #expect(imported.keepOtherMetadata == true)
+                #expect(imported.shrinkHDRImages == false)
+                #expect(imported.pureRustPNGCompression == true)
+                #expect(imported.ownPNGQuantizer == true)
+                #expect(imported.keepFileDatesAndTags == false)
+                #expect(imported.skipShrunkFiles == false)
+                #expect(imported.pureRustWebP == true)
+                #expect(imported.pureRustJPEG == true)
+                #expect(imported.hotkey == Shortcut(keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(cmdKey | optionKey)))
+                #expect(imported.showInMenuBar == false)
+                #expect(imported.showInDock == true)
+                #expect(imported.historyRetention == .thirtyDays)
+                #expect(imported.historyMaximumSize == .gigabytes5)
+            }
+        }
+    }
+
+    /// The `UserDefaults` keys `Settings` declares, read from its source: a new setting added
+    /// there and not to the file fails `importWritesEveryKeySettingsDeclares`.
+    private static func keysSettingsDeclares() throws -> Set<String> {
+        let source = URL(filePath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "Sources/ScrunchCore/Settings.swift")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        let declared = text.matches(of: /Key = "([A-Za-z]+)"/).map { String($0.1) }
+        // `outputFormatKey(_:)` makes one key per preset.
+        let perPreset = text.contains(#"outputFormat.\(preset.rawValue)"#)
+            ? QualityPreset.allCases.map { "outputFormat.\($0.rawValue)" } : []
+        return Set(declared + perPreset)
+    }
+
+    @Test func importWritesEveryKeySettingsDeclares() throws {
+        let declared = try Self.keysSettingsDeclares()
+        #expect(declared.count > 20, "the pattern no longer finds the keys in Settings.swift")
+        try withPrivateDefaults { source, _ in
+            try withPrivateDefaults { target, targetName in
+                setEverySettingAwayFromItsDefault(Settings(defaults: source))
+
+                try importFile(exportFile(Settings(defaults: source)), into: Settings(defaults: target))
+
+                let written = Set(target.persistentDomain(forName: targetName)?.keys.map { $0 } ?? [])
+                #expect(declared.subtracting(written).isEmpty, "not exported: \(declared.subtracting(written).sorted())")
+            }
+        }
+    }
+
+    @Test func aFileFromANewerVersionIsRefusedAndNothingChanges() throws {
+        try withPrivateDefaults { source, _ in
+            try withPrivateDefaults { target, targetName in
+                setEverySettingAwayFromItsDefault(Settings(defaults: source))
+                var json = try #require(
+                    JSONSerialization.jsonObject(with: exportFile(Settings(defaults: source))) as? [String: Any]
+                )
+                json["version"] = SettingsSnapshot.currentVersion + 1
+                let newer = try JSONSerialization.data(withJSONObject: json)
+                Settings(defaults: target).quality = .lossless
+                let before = target.persistentDomain(forName: targetName) as NSDictionary?
+
+                #expect(throws: SettingsFileError.newerVersion) {
+                    try importFile(newer, into: Settings(defaults: target))
+                }
+                #expect(target.persistentDomain(forName: targetName) as NSDictionary? == before)
+            }
+        }
+    }
+
+    @Test(arguments: [
+        Data(),
+        Data("not json".utf8),
+        Data(#"{"version": 1}"#.utf8),
+        Data(#"{"version": "1"}"#.utf8),
+        Data(#"{"version": 0}"#.utf8),
+        Data("[1, 2]".utf8),
+    ])
+    func aBrokenFileIsRefusedAndNothingChanges(file: Data) throws {
+        try withPrivateDefaults { target, targetName in
+            Settings(defaults: target).quality = .lossless
+            let before = target.persistentDomain(forName: targetName) as NSDictionary?
+
+            #expect(throws: SettingsFileError.unreadable) {
+                try importFile(file, into: Settings(defaults: target))
+            }
+            #expect(target.persistentDomain(forName: targetName) as NSDictionary? == before)
+        }
+    }
+
+    @Test func aFileWithAnUnknownValueIsRefused() throws {
+        try withPrivateDefaults { source, _ in
+            let text = try #require(String(data: exportFile(Settings(defaults: source)), encoding: .utf8))
+            let broken = text.replacingOccurrences(of: #""quality" : "balanced""#, with: #""quality" : "extreme""#)
+            #expect(broken != text)
+
+            #expect(throws: SettingsFileError.unreadable) { try SettingsSnapshot(fileData: Data(broken.utf8)) }
+        }
+    }
+
+    @Test func foldersAreStoredByPathNeverAsBookmarks() throws {
+        try withPrivateDefaults { source, _ in
+            setEverySettingAwayFromItsDefault(Settings(defaults: source))
+
+            let text = try #require(String(data: exportFile(Settings(defaults: source)), encoding: .utf8))
+
+            #expect(text.contains("/Users/someone/Shrunk"))
+            #expect(text.contains("/Users/someone/Desktop"))
+            #expect(text.contains("/Users/someone/Downloads"))
+            for bookmark in Self.exportPaths.keys {
+                #expect(!text.contains(bookmark.base64EncodedString()))
+            }
+        }
+    }
+
+    @Test func theFolderPlanAsksForFoldersThatExistAndSkipsTheOthers() throws {
+        try withPrivateDefaults { source, _ in
+            setEverySettingAwayFromItsDefault(Settings(defaults: source))
+            let snapshot = try SettingsSnapshot(fileData: exportFile(Settings(defaults: source)))
+
+            let plan = snapshot.folderPlan(folderExists: { $0 != "/Users/someone/Desktop" })
+
+            #expect(plan == FolderPlan(toGrant: ["/Users/someone/Shrunk", "/Users/someone/Downloads"],
+                                       missing: ["/Users/someone/Desktop"]))
+        }
+    }
+
+    @Test func importAsksOnlyForFoldersThatExistAndReportsTheSkippedOnes() throws {
+        try withPrivateDefaults { source, _ in
+            try withPrivateDefaults { target, _ in
+                setEverySettingAwayFromItsDefault(Settings(defaults: source))
+                let snapshot = try SettingsSnapshot(fileData: exportFile(Settings(defaults: source)))
+                var asked: [String] = []
+
+                let skipped = snapshot.apply(
+                    to: Settings(defaults: target),
+                    folderExists: { $0 != "/Users/someone/Desktop" },
+                    grantAccess: { path in
+                        asked.append(path)
+                        // The user cancels the open panel for the output folder.
+                        return path == "/Users/someone/Shrunk" ? nil : Self.grantedBookmarks[path]
+                    }
+                )
+
+                #expect(asked == ["/Users/someone/Shrunk", "/Users/someone/Downloads"])
+                #expect(skipped == [
+                    SkippedFolder(path: "/Users/someone/Desktop", reason: .notFound),
+                    SkippedFolder(path: "/Users/someone/Shrunk", reason: .notGranted),
+                ])
+                let imported = Settings(defaults: target)
+                #expect(imported.destination == .inPlace)
+                #expect(imported.watchedFolders == [Data("new-b".utf8)])
+            }
+        }
+    }
+
+    @Test func aBookmarkInTheFileIsNeverUsed() throws {
+        try withPrivateDefaults { source, _ in
+            try withPrivateDefaults { target, _ in
+                setEverySettingAwayFromItsDefault(Settings(defaults: source))
+                var json = try #require(
+                    JSONSerialization.jsonObject(with: exportFile(Settings(defaults: source))) as? [String: Any]
+                )
+                // A file made by hand, with the other Mac's bookmarks under the keys Settings uses.
+                let foreign = Data("other-mac-bookmark".utf8)
+                json["destination"] = foreign.base64EncodedString()
+                json["watchedFolders"] = [foreign.base64EncodedString()]
+                json["outputFolder"] = foreign.base64EncodedString()
+                let file = try JSONSerialization.data(withJSONObject: json)
+
+                let skipped = try importFile(file, into: Settings(defaults: target))
+
+                let imported = Settings(defaults: target)
+                #expect(imported.destination == .inPlace)
+                #expect(imported.watchedFolders.isEmpty)
+                #expect(!imported.watchedFolders.contains(foreign))
+                // Taken as a path, asked for once, and not granted: no folder has that path.
+                #expect(skipped == [SkippedFolder(path: foreign.base64EncodedString(), reason: .notGranted)])
+            }
+        }
+    }
+
+    /// The file's keys, as written: every exported setting, and nothing else.
+    @Test func theFileHoldsTheSettingsAndNothingElse() throws {
+        try withPrivateDefaults { source, _ in
+            setEverySettingAwayFromItsDefault(Settings(defaults: source))
+            let json = try #require(
+                JSONSerialization.jsonObject(with: exportFile(Settings(defaults: source))) as? [String: Any]
+            )
+
+            #expect(Set(json.keys) == [
+                "version", "automaticMode", "hotkey", "shrinkCopiedFiles", "shrinkFilesDroppedOnIcon",
+                "shakeToShowDropZone", "optionShowsDropZone", "shrinkWithScrunchService", "outputFolder",
+                "watchedFolders", "showResultCapsule", "showInMenuBar", "showInDock", "quality",
+                "outputFormats", "pasteTargetFormats", "appRules", "removeLocation", "keepOtherMetadata",
+                "shrinkHDRImages", "pureRustJPEG", "pureRustPNGCompression", "ownPNGQuantizer",
+                "pureRustWebP", "keepFileDatesAndTags", "skipShrunkFiles", "historyRetention",
+                "historyMaximumSize",
+            ])
+        }
+    }
+
+    /// History and backups are files, never in `UserDefaults`; the totals, onboarding and the
+    /// update check are, and stay on this Mac.
+    @MainActor @Test func statisticsOnboardingAndUpdateChecksAreNotExported() throws {
+        try withPrivateDefaults { source, sourceName in
+            try withPrivateDefaults { target, targetName in
+                Statistics(defaults: source).record(.replaced(before: 2_400_000, after: 380_000))
+                Onboarding(defaults: source, launchAtLogin: FakeLaunchAtLogin()).finish(openAtLogin: false)
+                UpdateCheckSetting(defaults: source, updater: FakeUpdater()).set(true)
+                let stateKeys = Set(source.persistentDomain(forName: sourceName)?.keys.map { $0 } ?? [])
+                #expect(stateKeys.count == 5)
+
+                let file = exportFile(Settings(defaults: source))
+                try importFile(file, into: Settings(defaults: target))
+
+                let text = try #require(String(data: file, encoding: .utf8))
+                let imported = Set(target.persistentDomain(forName: targetName)?.keys.map { $0 } ?? [])
+                for key in stateKeys {
+                    #expect(!text.contains(key))
+                    #expect(!imported.contains(key))
+                }
+                #expect(Statistics(defaults: target).imagesOptimized == 0)
+                #expect(Onboarding(defaults: target, launchAtLogin: FakeLaunchAtLogin()).shouldShow)
+                #expect(!UpdateCheckSetting(defaults: target, updater: FakeUpdater()).isOn)
+            }
+        }
+    }
+
+    @Test func theConfirmationNamesWhatChanges() throws {
+        try withPrivateDefaults { defaults, _ in
+            let current = SettingsSnapshot(Settings(defaults: defaults), folderPath: { Self.exportPaths[$0] })
+            var imported = current
+            imported.quality = .smallest
+            imported.hotkey = Shortcut(keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(cmdKey))
+            imported.outputFolder = "/Users/someone/Shrunk"
+            imported.outputFormats[.balanced] = .webp
+            imported.appRules = [AppRule(bundleID: "com.example.chat", name: "Chat", action: .skip)]
+            imported.keepOtherMetadata = true
+
+            #expect(imported.changes(from: current) == [
+                "Optimize Clipboard hotkey", "Save shrunk files", "Quality preset", "Output formats", "App rules",
+                "Keep other metadata",
+            ])
+        }
+    }
+
+    @Test func theSameSettingsChangeNothing() throws {
+        try withPrivateDefaults { defaults, _ in
+            setEverySettingAwayFromItsDefault(Settings(defaults: defaults))
+            let current = SettingsSnapshot(Settings(defaults: defaults), folderPath: { Self.exportPaths[$0] })
+            let imported = try SettingsSnapshot(fileData: current.fileData())
+
+            #expect(imported.changes(from: current).isEmpty)
+        }
+    }
+
+    /// Every setting in the file has a name in the confirmation.
+    @Test func everyExportedSettingIsNamedWhenItChanges() throws {
+        try withPrivateDefaults { changed, _ in
+            try withPrivateDefaults { defaults, _ in
+                setEverySettingAwayFromItsDefault(Settings(defaults: changed))
+                let current = SettingsSnapshot(Settings(defaults: defaults), folderPath: { Self.exportPaths[$0] })
+                let imported = SettingsSnapshot(Settings(defaults: changed), folderPath: { Self.exportPaths[$0] })
+                let settingsInTheFile = Mirror(reflecting: imported).children.count - 1  // Less the version.
+
+                let names = imported.changes(from: current)
+
+                #expect(names.count == settingsInTheFile)
+                #expect(Set(names).count == names.count)
+            }
+        }
+    }
+}

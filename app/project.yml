@@ -85,6 +85,13 @@ targets:
             LSHandlerRank: None
             NSIsRelatedItemType: true
             LSItemContentTypes: [public.png, public.jpeg, org.webmproject.webp, public.avif, public.heic, public.heif, public.tiff]
+        # Export Settings… and Import Settings… (#148): the settings file, JSON inside.
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: me.pedrosousa.scrunch.settings
+            UTTypeDescription: Scrunch Settings
+            UTTypeConformsTo: [public.json]
+            UTTypeTagSpecification:
+              public.filename-extension: [scrunchsettings]
     entitlements:
       path: Scrunch/Scrunch.entitlements
       properties:

@@ -1,5 +1,6 @@
 import ScrunchCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 struct ScrunchApp: App {
@@ -811,6 +812,146 @@ final class AppModel {
         }
     }
 
+    /// An imported settings file waiting for the user to confirm it, with what it changes (#148).
+    struct PendingSettingsImport {
+        let snapshot: SettingsSnapshot
+        let changes: [String]
+    }
+    var pendingSettingsImport: PendingSettingsImport?
+    /// What Export or Import has to say: a refused file, a failed write, skipped folders.
+    struct SettingsFileNotice: Identifiable {
+        let title: String
+        let message: String
+        let id = UUID()
+    }
+    var settingsFileNotice: SettingsFileNotice?
+
+    /// The settings as Export writes them; folders by path, found from their bookmarks.
+    private func currentSettingsSnapshot() -> SettingsSnapshot {
+        SettingsSnapshot(settings) { OutputFolder.find($0)?.url.path(percentEncoded: false) }
+    }
+
+    /// Settings > Advanced > Export Settings… (#148): a save panel, then one settings file.
+    func exportSettings() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.scrunchSettings]
+        panel.nameFieldStringValue = "Scrunch Settings.\(SettingsSnapshot.fileExtension)"
+        panel.message = "History, backups and totals stay on this Mac."
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try currentSettingsSnapshot().fileData().write(to: url, options: .atomic)
+        } catch {
+            settingsFileNotice = SettingsFileNotice(title: "Couldn't export settings", message: error.localizedDescription)
+        }
+    }
+
+    /// Settings > Advanced > Import Settings… (#148): an open panel, then the confirmation that
+    /// names what changes. A refused file changes nothing.
+    func importSettings() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.scrunchSettings]
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Import"
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let snapshot = try SettingsSnapshot(fileData: (try? Data(contentsOf: url)) ?? Data())
+            let changes = snapshot.changes(from: currentSettingsSnapshot())
+            if changes.isEmpty {
+                settingsFileNotice = SettingsFileNotice(
+                    title: "Nothing to import", message: "These settings are the same as yours."
+                )
+            } else {
+                pendingSettingsImport = PendingSettingsImport(snapshot: snapshot, changes: changes)
+            }
+        } catch {
+            settingsFileNotice = SettingsFileNotice(title: "Couldn't import settings", message: error.message)
+        }
+    }
+
+    /// The user confirmed the import: each folder that is on this Mac is asked for again, then
+    /// the imported settings replace the current ones and apply at once.
+    func confirmSettingsImport(_ pending: PendingSettingsImport) {
+        pendingSettingsImport = nil
+        let currentHotkey = hotkey.shortcut
+        let currentPresence = icons.presence
+        let skipped = pending.snapshot.apply(
+            to: settings, folderExists: Self.folderExists, grantAccess: grantFolderAccess
+        )
+        reloadSettings(hotkeyBefore: currentHotkey, presenceBefore: currentPresence)
+        if !skipped.isEmpty {
+            let lines = skipped.map { folder in
+                let name = URL(filePath: folder.path).lastPathComponent
+                return switch folder.reason {
+                case .notFound: "\(name): not on this Mac"
+                case .notGranted: "\(name): not allowed"
+                }
+            }
+            settingsFileNotice = SettingsFileNotice(
+                title: "Settings imported", message: "Some folders were skipped:\n" + lines.joined(separator: "\n")
+            )
+        }
+    }
+
+    private static func folderExists(_ path: String) -> Bool {
+        var isFolder: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) && isFolder.boolValue
+    }
+
+    /// The open panel that grants a folder from an imported file again: the sandbox needs the
+    /// user to pick it. Nil when the user cancels.
+    private func grantFolderAccess(_ path: String) -> Data? {
+        let folder = URL(filePath: path, directoryHint: .isDirectory)
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = folder
+        panel.prompt = "Allow"
+        panel.message = "The imported settings use the folder “\(folder.lastPathComponent)”. Choose it to let Scrunch use it."
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        return try? SecurityScopedFileAccess().bookmark(for: url)
+    }
+
+    /// Reads every setting again after an import, so each applies at once, as a change in
+    /// Settings does. The hotkey and the icons go through their controllers: a refused hotkey
+    /// keeps the current one, and hiding both icons asks first.
+    private func reloadSettings(hotkeyBefore: Shortcut, presenceBefore: AppPresence) {
+        let importedHotkey = settings.hotkey
+        settings.hotkey = hotkeyBefore
+        hotkey.change(to: importedHotkey)
+        let importedPresence = AppPresence(showInMenuBar: settings.showInMenuBar, showInDock: settings.showInDock)
+        settings.showInMenuBar = presenceBefore.showInMenuBar
+        settings.showInDock = presenceBefore.showInDock
+        if importedPresence != presenceBefore { icons.request(importedPresence) }
+        automaticMode = settings.automaticMode
+        quality = settings.quality
+        pasteTargetFormats = settings.pasteTargetFormats
+        outputFormats = Dictionary(uniqueKeysWithValues: QualityPreset.allCases.map { ($0, settings.outputFormat(for: $0)) })
+        appRules = settings.appRules
+        showResultCapsule = settings.showResultCapsule
+        shrinkCopiedFiles = settings.shrinkCopiedFiles
+        shrinkWithScrunchService = settings.shrinkWithScrunchService
+        destination = settings.destination
+        watchedFolders = settings.watchedFolders
+        shakeToShowDropZone = settings.shakeToShowDropZone
+        optionShowsDropZone = settings.optionShowsDropZone
+        shrinkFilesDroppedOnIcon = settings.shrinkFilesDroppedOnIcon
+        removeLocation = settings.removeLocation
+        keepOtherMetadata = settings.keepOtherMetadata
+        shrinkHDRImages = settings.shrinkHDRImages
+        pureRustPNGCompression = settings.pureRustPNGCompression
+        ownPNGQuantizer = settings.ownPNGQuantizer
+        keepFileDatesAndTags = settings.keepFileDatesAndTags
+        skipShrunkFiles = settings.skipShrunkFiles
+        pureRustWebP = settings.pureRustWebP
+        pureRustJPEG = settings.pureRustJPEG
+        historyRetention = settings.historyRetention
+        historyMaximumSize = settings.historyMaximumSize
+    }
+
     /// Makes the menu bar icon accept file drags (#103).
     func acceptDrops() {
         statusItemDrop.attach()
@@ -1252,4 +1393,9 @@ extension AppModel {
         let images = "\(imagesOptimized.formatted()) \(Statistics.imagesOptimizedLabel(imagesOptimized))"
         return "\(images), \(FileSize.string(bytesSaved)) saved"
     }
+}
+
+extension UTType {
+    /// An exported settings file (#148): JSON inside, declared in Info.plist.
+    static let scrunchSettings = UTType(exportedAs: "me.pedrosousa.scrunch.settings", conformingTo: .json)
 }
