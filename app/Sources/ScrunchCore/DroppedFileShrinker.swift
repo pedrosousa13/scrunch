@@ -324,8 +324,8 @@ public final class DroppedFileShrinker: Sendable {
         switch final {
         case let .changed(optimized, _, score) where optimized.count < (best?.data.count ?? input.count):
             best = (optimized, score)
-        case let .hdrShrunk(optimized) where optimized.count < (best?.data.count ?? input.count):
-            best = (optimized, nil)
+        case let .hdrShrunk(optimized, score) where optimized.count < (best?.data.count ?? input.count):
+            best = (optimized, score)
             hdr = .kept
         default: break
         }
@@ -373,7 +373,10 @@ public final class DroppedFileShrinker: Sendable {
         }
         if Task.isCancelled { return (.cancelled, nil) }
         guard converted.count < input.count else { return (.unchanged(size: input.count, reason: .alreadyOptimal), nil) }
-        return save(converted, of: input, type, as: target, for: file, hdr: nil, options: options, into: folder, run: runID)
+        return save(
+            converted, of: input, type, as: target, for: file, score: nil, hdr: nil, options: options, into: folder,
+            run: runID
+        )
     }
 
     /// Whether `image` has a pixel that is not fully opaque, from the engine's decode: what
@@ -388,7 +391,7 @@ public final class DroppedFileShrinker: Sendable {
     /// Writes `best`, the shrunk `input` in `target`, for `file` (`place`), unless Cancel came
     /// first, and records it in History with `score`, the engine's score of `best` (#153).
     private func save(
-        _ best: Data, of input: Data, _ type: ImageType, as target: ImageType, for file: URL, score: Double? = nil,
+        _ best: Data, of input: Data, _ type: ImageType, as target: ImageType, for file: URL, score: Double?,
         hdr: HistoryEntry.HDR?,
         options: Options, into folder: OutputTarget?, run runID: HistoryStore.RunID
     ) -> (ClipboardOutcome, HistoryStore.UserFileRun?) {

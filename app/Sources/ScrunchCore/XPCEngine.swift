@@ -137,7 +137,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         } else if let data, reason == UnchangedReason.hdr.rawValue {
             finish(.success(.hdrMetadataRemoved(data)))
         } else if let data, reason == UnchangedReason.hdrShrunk.rawValue {
-            finish(.success(.hdrShrunk(data)))
+            finish(.success(.hdrShrunk(data, score: score?.doubleValue)))
         } else if let data, reason == UnchangedReason.hdrFlattened.rawValue {
             finish(.success(.hdrFlattened(data)))
         } else if let data {

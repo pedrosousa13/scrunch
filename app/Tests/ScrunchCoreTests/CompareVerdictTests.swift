@@ -1,4 +1,5 @@
-import ScrunchCore
+import Foundation
+@testable import ScrunchCore
 import Testing
 
 /// Compare's footer line (#153): plain words from the result's score, with the score rounded.
@@ -31,5 +32,19 @@ import Testing
         #expect(CompareVerdict.line(score: nil, preset: .lossless) == "Every pixel is the same")
         #expect(CompareVerdict.line(score: nil, preset: .balanced) == "Looks nearly the same")
         #expect(CompareVerdict.line(score: nil, preset: .smallest) == "Small changes if you zoom in")
+    }
+
+    /// The app does not link the engine, so the scale's scores are repeated here: they must be
+    /// the ones engine/src/lib.rs sets (`BALANCED_SCORE`, `SMALLEST_SCORE`, and the 85 its
+    /// `Quality` doc gives as no visible difference).
+    @Test func theScaleIsTheEngines() throws {
+        let file = URL(filePath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "engine/src/lib.rs")
+        let source = try String(contentsOf: file, encoding: .utf8)
+
+        #expect(source.contains("pub const BALANCED_SCORE: f64 = \(CompareVerdict.balancedTarget);"))
+        #expect(source.contains("pub const SMALLEST_SCORE: f64 = \(CompareVerdict.smallestTarget);"))
+        #expect(source.contains("\(Int(CompareVerdict.noVisibleDifference)) = no visible difference"))
     }
 }

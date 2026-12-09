@@ -378,7 +378,8 @@ Smallest's):
 
 A result with no score shows the preset's verdict ("Looks nearly the same" for Balanced): an entry
 made before #153, a HEIC, WebP, AVIF or TIFF, a file converted to another format, and a
-downscaled result, which the engine does not score.
+downscaled result, for which the engine does not report a score. A smaller HDR image shows the
+score of its primary image.
 
 ### History (#24)
 

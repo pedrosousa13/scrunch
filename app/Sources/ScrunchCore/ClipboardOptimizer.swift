@@ -404,9 +404,9 @@ public struct ClipboardOptimizer: Sendable {
             }
             return replaced(by: optimized, score: score)
         // Smaller than the original, so written over several files too (#171).
-        case let .hdrShrunk(optimized)? where firstWrite == nil || optimized.count < current.size:
+        case let .hdrShrunk(optimized, score)? where firstWrite == nil || optimized.count < current.size:
             guard await write(optimized, over: current.changeCount) != nil else { return firstWrite?() ?? notWritten() }
-            return replaced(by: optimized, hdr: .kept)
+            return replaced(by: optimized, score: score, hdr: .kept)
         case let .hdrMetadataRemoved(blanked)? where firstWrite == nil && !onlySmaller:
             guard await write(blanked, over: current.changeCount) != nil else { return notWritten() }
             return hdr(blanked, .kept)
@@ -465,7 +465,7 @@ struct RunClock: Sendable {
 enum RequestOutcome {
     case changed(Data, transparent: Bool, score: Double?)
     case hdrMetadataRemoved(Data)
-    case hdrShrunk(Data)
+    case hdrShrunk(Data, score: Double?)
     case hdrFlattened(Data)
     case unchanged(UnchangedReason)
     case failed(String)
@@ -495,7 +495,7 @@ enum ShrinkTiers {
         case let .success(.unchanged(reason)): return .unchanged(reason)
         case let .success(.changed(data, transparent, score)): return .changed(data, transparent: transparent, score: score)
         case let .success(.hdrMetadataRemoved(data)): return .hdrMetadataRemoved(data)
-        case let .success(.hdrShrunk(data)): return .hdrShrunk(data)
+        case let .success(.hdrShrunk(data, score)): return .hdrShrunk(data, score: score)
         case let .success(.hdrFlattened(data)): return .hdrFlattened(data)
         }
     }

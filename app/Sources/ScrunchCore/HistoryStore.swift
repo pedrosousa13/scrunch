@@ -22,9 +22,10 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     /// written before this field existed.
     public let hdr: HDR?
     /// The engine's SSIMULACRA2 score of the result against the original, 100 when the pixels
-    /// are the same, for Compare's line (#153). Nil for a result the engine did not score (a
-    /// HEIC, WebP, AVIF or TIFF, a conversion, an HDR image, a downscale), and in an index written
-    /// before this field existed.
+    /// are the same, for Compare's line (#153); for a smaller HDR image, the score of its primary
+    /// image. Nil for a result the engine reports no score for (a HEIC, WebP, AVIF or TIFF, a
+    /// conversion, a downscale), for an HDR image whose metadata only was blanked, and in an index
+    /// written before this field existed.
     public let score: Double?
     /// The `BackupStore` backup of the user file the run wrote over, so Restore puts the original
     /// back in that file (#105). Nil for a clipboard run, and in an index written before this

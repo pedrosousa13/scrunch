@@ -313,7 +313,7 @@ extension XPCEngineTests {
     func anHDRPhotoThatShrinksComesBackSmallerAndStillHDR(input: Data) async throws {
         let outcome = try await InProcessHelper().engine().optimize(input, quality: .balanced, metadata: MetadataPolicy(), budget: nil)
 
-        guard case let .hdrShrunk(shrunk) = outcome else {
+        guard case let .hdrShrunk(shrunk, _) = outcome else {
             Issue.record("expected a smaller HDR image, got \(outcome)")
             return
         }

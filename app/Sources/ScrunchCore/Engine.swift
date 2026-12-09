@@ -21,8 +21,9 @@ public enum OptimizeOutcome: Equatable, Sendable {
     /// as it was. An HDR JPEG with nothing to remove comes back as `unchanged(.hdr)`.
     case hdrMetadataRemoved(Data)
     /// A smaller HDR JPEG that is still HDR: its primary image and gain map re-encoded and put
-    /// back together with their gain map settings (#171).
-    case hdrShrunk(Data)
+    /// back together with their gain map settings (#171). `score` is the engine's SSIMULACRA2
+    /// score of the primary image against the original's (#153), as for `changed`.
+    case hdrShrunk(Data, score: Double? = nil)
     /// An HDR JPEG whose metadata, blanked where it was, took what makes it HDR with it: a gain
     /// map that could not be read, or gain map settings that had to be blanked. The same size,
     /// shown as SDR.
