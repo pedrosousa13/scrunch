@@ -109,6 +109,34 @@ import Testing
         }
     }
 
+    /// A HEIC copy (#114) has History and Restore Original as a PNG or JPEG copy does: one
+    /// entry with both HEICs, and Restore puts the original HEIC back on the clipboard.
+    @Test func aHEICRunRecordsTheHEICsAndRestorePutsTheOriginalBack() async throws {
+        try await withHistory { history in
+            let pasteboard = FakePasteboard(image: Fixture.photoHEIC, type: .heic)
+
+            let outcome = await ClipboardOptimizer(
+                pasteboard: pasteboard, engine: InProcessHelper().engine(), clock: TestClock(), metadata: MetadataPolicy(), history: history
+            ).run(quality: .balanced)
+            await history.finishWrites()
+
+            let id = try #require(outcome.historyEntry, "expected an entry, got \(outcome)")
+            let entry = try #require(await history.entry(id))
+            #expect(entry.originalType == .heic && entry.optimizedType == .heic)
+            #expect(entry.originalSize == Fixture.photoHEIC.count)
+            #expect(await history.originalData(of: entry) == Fixture.photoHEIC)
+            #expect(await history.optimizedData(of: entry) == pasteboard.image)
+            let restored = FakePasteboard(png: Fixture.minimal)
+
+            #expect(await history.copyOriginal(of: entry, to: restored) == .restored)
+
+            #expect(await restored.contents == [[
+                PasteboardEntry(type: "public.heic", data: Fixture.photoHEIC),
+                PasteboardEntry(type: ClipboardPolicy.markerType, data: Data()),
+            ]])
+        }
+    }
+
     @Test func aRunThatOnlyWroteTheFastResultRecordsTheFastResult() async throws {
         try await withHistory { history in
             let pasteboard = FakePasteboard(png: Fixture.compressible)
