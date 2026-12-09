@@ -70,8 +70,9 @@ public enum ResultCapsule: Equatable, Sendable {
     public static func copiesNotDeletedText(count: Int) -> String {
         "Original restored; \(count) shrunk \(count == 1 ? "file" : "files") could not be deleted"
     }
-    /// What the Restored capsule shows when the user file is gone (#105).
-    public static let restoredAsNewFileText = "File is gone: original on the clipboard"
+    /// What the Restored capsule shows when the original goes on the clipboard as a new file:
+    /// the user file is gone (#105), or a copied file's entry after a relaunch (#88).
+    public static let restoredAsNewFileText = "Original on the clipboard as a new file"
     /// What the capsule shows after Undo of a drop that could not put every original back in
     /// its file (#103).
     public static func restoredFilesText(inFile: Int, onClipboard: Int) -> String {
