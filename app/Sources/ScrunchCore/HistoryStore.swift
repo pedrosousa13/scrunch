@@ -61,6 +61,11 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
 
     /// The image data this entry keeps on disk, for Maximum stored.
     public var storedSize: Int { originalSize + optimizedSize }
+
+    /// The run wrote a file, a user file in place or a new file in the output folder, and kept a
+    /// record so Restore can undo the write on disk. Recent shows its Restore button for these
+    /// entries only (#178).
+    public var restoresFile: Bool { backup != nil }
 }
 
 /// History (#24): every run that shrank the clipboard, newest first, in `directory` (in the app,

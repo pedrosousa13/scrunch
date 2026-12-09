@@ -762,3 +762,22 @@ private let optimized = Data(repeating: 3, count: 200)
 private extension Array {
     func repeated(_ count: Int) -> [Element] { Array((0..<count).map { _ in self }.joined()) }
 }
+
+/// Which buttons a Recent row shows (#178): Restore and Copy for a file Scrunch shrank in place,
+/// only Copy for a clipboard result.
+@Suite struct HistoryEntryRestoresFileTests {
+    private func entry(backup: BackupStore.ID?) -> HistoryEntry {
+        HistoryEntry(
+            id: UUID(), date: Date(timeIntervalSinceReferenceDate: 800_000_000), preset: .balanced, originalType: .png,
+            originalSize: 2_400_000, optimizedType: .png, optimizedSize: 380_000, backup: backup
+        )
+    }
+
+    @Test func anEntryWithABackupRestoresAFile() {
+        #expect(entry(backup: UUID()).restoresFile)
+    }
+
+    @Test func aClipboardResultRestoresNoFile() {
+        #expect(!entry(backup: nil).restoresFile)
+    }
+}

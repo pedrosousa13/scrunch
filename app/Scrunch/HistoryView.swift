@@ -133,18 +133,28 @@ struct EntryRowLabel: View {
     }
 }
 
-/// "2.4 MB → **380 KB**": the new size is the hero, the old one quiet.
+/// "2.4 MB → **380 KB**": the new size is the hero, the old one quiet. Where one line is too
+/// narrow, as in a Recent row with Restore and Copy (#178), the new size goes on a second line,
+/// so neither size truncates or breaks inside.
 struct EntrySizes: View {
     let entry: HistoryEntry
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text("\(FileSize.string(entry.originalSize)) →").foregroundStyle(.secondary)
-            Text(FileSize.string(entry.optimizedSize)).bold()
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) { oldSize; newSize }
+            VStack(alignment: .leading, spacing: 1) { oldSize; newSize }
         }
         .monospacedDigit()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(entry.accessibilityLabel)
+    }
+
+    private var oldSize: some View {
+        Text("\(FileSize.string(entry.originalSize)) →").foregroundStyle(.secondary)
+    }
+
+    private var newSize: some View {
+        Text(FileSize.string(entry.optimizedSize)).bold()
     }
 }
 
