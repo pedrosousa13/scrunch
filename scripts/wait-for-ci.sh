@@ -6,13 +6,17 @@
 # Right after a push or `gh pr update-branch`, GitHub has not made the new run yet, so
 # `gh run list --branch <branch> --limit 1` returns the run of the previous head. This script
 # reads the head SHA from GitHub, polls until a run for that SHA exists, then watches it. Run it
-# in the background. Settings: SCRUNCH_CI_POLL (seconds between polls, default 10) and
-# SCRUNCH_CI_WAIT_CAP (seconds to wait for the run to appear, default 300).
+# in the background. Settings: SCRUNCH_CI_POLL (seconds between polls, default 30),
+# SCRUNCH_CI_WAIT_CAP (seconds to wait for the run to appear, default 300) and
+# SCRUNCH_CI_WATCH_INTERVAL (seconds between `gh run watch` refreshes, default 60). gh's own
+# default of 3 s spends about 2,000 API calls an hour per watcher, and several watchers at once
+# used up the 5,000-an-hour limit on 2026-12-09.
 set -euo pipefail
 
 repo="pedrosousa13/scrunch"
 branch="${1:?usage: scripts/wait-for-ci.sh <branch>}"
-poll="${SCRUNCH_CI_POLL:-10}"
+poll="${SCRUNCH_CI_POLL:-30}"
+watch_interval="${SCRUNCH_CI_WATCH_INTERVAL:-60}"
 wait_cap="${SCRUNCH_CI_WAIT_CAP:-300}"
 
 if ! sha="$(gh api "repos/$repo/branches/$branch" --jq .commit.sha)"; then
@@ -35,4 +39,4 @@ while :; do
 done
 
 echo "Watching run $run_id"
-exec gh run watch "$run_id" -R "$repo" --exit-status
+exec gh run watch "$run_id" -R "$repo" --interval "$watch_interval" --exit-status

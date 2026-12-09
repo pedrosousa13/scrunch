@@ -33,7 +33,8 @@ case "$1 $2" in
       json='[{"databaseId":1,"headSha":"old"}]'
     fi
     echo "$json" | jq -r "$filter" ;;
-  "run watch") echo "$3" >>"$STATE/watched"; exit "${WATCH_STATUS:-0}" ;;
+  "run watch") echo "$3" >>"$STATE/watched"; echo "$*" >"$STATE/watch-args"
+    exit "${WATCH_STATUS:-0}" ;;
   *) echo "unexpected gh $*" >&2; exit 2 ;;
 esac
 STUB
@@ -41,12 +42,13 @@ chmod +x "$tmp/bin/gh"
 
 # run <new_after> <watch_status>: sets $out, $status and $watched.
 run() {
-  rm -f "$tmp/lists" "$tmp/watched"
+  rm -f "$tmp/lists" "$tmp/watched" "$tmp/watch-args"
   status=0
   out="$(PATH="$tmp/bin:$PATH" STATE="$tmp" NEW_AFTER="$1" WATCH_STATUS="$2" \
     SCRUNCH_CI_POLL=1 SCRUNCH_CI_WAIT_CAP=3 perl -e 'alarm 30; exec @ARGV' \
     scripts/wait-for-ci.sh some-branch 2>&1)" || status=$?
   watched="$(cat "$tmp/watched" 2>/dev/null || true)"
+  watch_args="$(cat "$tmp/watch-args" 2>/dev/null || true)"
 }
 
 echo "--> The new head's run appears late: the old run is never watched"
@@ -64,5 +66,10 @@ run 99 0
 if [[ "$status" -ne 0 && -z "$watched" && "$out" == *"No CI run for new"* ]]; then
   pass "gives up after the wait"
 else flunk "gives up after the wait: exit $status, watched '$watched'; output: $out"; fi
+
+echo "--> The watch refreshes once a minute, not gh's default of every 3 s"
+run 0 0
+if [[ "$watch_args" == *"--interval 60"* ]]; then pass "watches with a 60 s interval"
+else flunk "watches with a 60 s interval: gh got '$watch_args'"; fi
 
 exit "$fail"
