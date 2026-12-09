@@ -111,7 +111,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
                 image, id: id, quality: quality.rawValue, budgetMilliseconds: milliseconds,
                 removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther, shrinkHDR: shrinkHDR,
                 pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG
-            ) { Self.finish(finish, $0, $1, $2, $3) }
+            ) { Self.finish(finish, $0, $1, $2, $3, $4) }
         }
     }
 
@@ -122,14 +122,15 @@ public final class XPCEngine: Engine, @unchecked Sendable {
             helper.optimizeFast(
                 image, removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther, pureRustPNG: pureRustPNG
             ) {
-                Self.finish(finish, $0, $1, $2, $3)
+                Self.finish(finish, $0, $1, $2, $3, $4)
             }
         }
     }
 
     /// Finishes an `optimize` or `optimizeFast` request with the helper's reply.
     private static func finish(
-        _ finish: Finish<OptimizeOutcome>, _ data: Data?, _ transparent: Bool, _ reason: String?, _ error: String?
+        _ finish: Finish<OptimizeOutcome>, _ data: Data?, _ transparent: Bool, _ score: NSNumber?, _ reason: String?,
+        _ error: String?
     ) {
         if let error {
             finish(.failure(.rejected(error)))
@@ -140,7 +141,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         } else if let data, reason == UnchangedReason.hdrFlattened.rawValue {
             finish(.success(.hdrFlattened(data)))
         } else if let data {
-            finish(.success(.changed(data, transparent: transparent)))
+            finish(.success(.changed(data, transparent: transparent, score: score?.doubleValue)))
         } else if let reason = reason.flatMap(UnchangedReason.init(rawValue:)) {
             finish(.success(.unchanged(reason)))
         } else {

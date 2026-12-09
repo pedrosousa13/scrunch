@@ -3,12 +3,12 @@ import Synchronization
 import UniformTypeIdentifiers
 
 /// One past run that changed the clipboard: it shrank the image, or blanked an HDR image's
-/// metadata at the same size (#13). Only sizes, formats, the preset, the time and which HDR
-/// outcome it was; the image data lives in files named by `id`. Never the source app, a window
-/// title, a file name, a path or text in the image (privacy rule in docs/design/README.md). A
-/// run that wrote over a user file names its backup (#105), whose bookmark to that file is kept
-/// in the `BackupStore`, not here. A run from a copied image file says so (#88), but not which
-/// file.
+/// metadata at the same size (#13). Only sizes, formats, the preset, the time, which HDR
+/// outcome it was and the result's score (#153); the image data lives in files named by `id`.
+/// Never the source app, a window title, a file name, a path or text in the image (privacy rule
+/// in docs/design/README.md). A run that wrote over a user file names its backup (#105), whose
+/// bookmark to that file is kept in the `BackupStore`, not here. A run from a copied image file
+/// says so (#88), but not which file.
 public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     public let date: Date
@@ -21,6 +21,11 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     /// sides (#13), or smaller and still HDR (#171). Nil for any other shrink, and in an index
     /// written before this field existed.
     public let hdr: HDR?
+    /// The engine's SSIMULACRA2 score of the result against the original, 100 when the pixels
+    /// are the same, for Compare's line (#153). Nil for a result the engine did not score (a
+    /// HEIC, WebP, AVIF or TIFF, a conversion, an HDR image, a downscale), and in an index written
+    /// before this field existed.
+    public let score: Double?
     /// The `BackupStore` backup of the user file the run wrote over, so Restore puts the original
     /// back in that file (#105). Nil for a clipboard run, and in an index written before this
     /// field existed.
@@ -45,7 +50,8 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
 
     public init(
         id: UUID, date: Date, preset: QualityPreset, originalType: ImageType, originalSize: Int, optimizedType: ImageType,
-        optimizedSize: Int, hdr: HDR? = nil, backup: BackupStore.ID? = nil, isFromCopiedFile: Bool = false
+        optimizedSize: Int, score: Double? = nil, hdr: HDR? = nil, backup: BackupStore.ID? = nil,
+        isFromCopiedFile: Bool = false
     ) {
         self.id = id
         self.date = date
@@ -54,12 +60,14 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
         self.originalSize = originalSize
         self.optimizedType = optimizedType
         self.optimizedSize = optimizedSize
+        self.score = score
         self.hdr = hdr
         self.backup = backup
         copiedFile = isFromCopiedFile ? true : nil
     }
 
-    /// This entry with a new optimized size, after a downscale (#116).
+    /// This entry with a new optimized size, after a downscale (#116). The engine does not score
+    /// a downscale, so the entry has no score.
     func withOptimizedSize(_ size: Int) -> HistoryEntry {
         HistoryEntry(
             id: id, date: date, preset: preset, originalType: originalType, originalSize: originalSize,
@@ -138,7 +146,8 @@ public actor HistoryStore {
     @discardableResult
     public nonisolated func recordLater(
         original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
-        hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil, run: RunID? = nil
+        score: Double? = nil, hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil,
+        run: RunID? = nil
     ) -> HistoryEntry.ID? {
         let off = isOff.withLock { $0 }
         // With retention Off, a run still goes to `record` when there are backups: it keeps this
@@ -152,7 +161,7 @@ public actor HistoryStore {
                 await previous?.value
                 await self.record(
                     original: original, originalType: originalType, optimized: optimized, optimizedType: optimizedType, preset: preset,
-                    hdr: hdr, originalFile: originalFile, backup: backup, run: run, id: id
+                    score: score, hdr: hdr, originalFile: originalFile, backup: backup, run: run, id: id
                 )
             }
         }
@@ -203,6 +212,7 @@ public actor HistoryStore {
     }
 
     /// Stores a run that shrank the clipboard, or an HDR run (`hdr`). With retention Off, writes nothing and returns nil.
+    /// `score` is the engine's score of `optimized` (#153), nil when it has none.
     /// `originalFile` is the copied image file the run shrank (#71), kept in memory only, for
     /// Restore. `backup` is the backup of the user file the run wrote over (#105): it goes with
     /// the entry, or, when no entry is kept, once a later run ends, or at quit. `run` is the run
@@ -211,12 +221,12 @@ public actor HistoryStore {
     @discardableResult
     public func record(
         original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
-        hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil, run: RunID? = nil,
-        id: HistoryEntry.ID = UUID()
+        score: Double? = nil, hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil,
+        run: RunID? = nil, id: HistoryEntry.ID = UUID()
     ) -> HistoryEntry? {
         let entry = insert(
             original: original, originalType: originalType, optimized: optimized, optimizedType: optimizedType, preset: preset,
-            hdr: hdr, originalFile: originalFile, backup: backup, id: id
+            score: score, hdr: hdr, originalFile: originalFile, backup: backup, id: id
         )
         if let backup { backups?.claim(backup) }
         let runID = run ?? RunID()
@@ -228,13 +238,13 @@ public actor HistoryStore {
 
     private func insert(
         original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
-        hdr: HistoryEntry.HDR?, originalFile: URL?, backup: BackupStore.ID?, id: HistoryEntry.ID
+        score: Double?, hdr: HistoryEntry.HDR?, originalFile: URL?, backup: BackupStore.ID?, id: HistoryEntry.ID
     ) -> HistoryEntry? {
         var entries = load()
         guard limits.retention != .off else { return nil }
         let entry = HistoryEntry(
             id: id, date: now(), preset: preset, originalType: originalType, originalSize: original.count,
-            optimizedType: optimizedType, optimizedSize: optimized.count, hdr: hdr, backup: backup,
+            optimizedType: optimizedType, optimizedSize: optimized.count, score: score, hdr: hdr, backup: backup,
             isFromCopiedFile: originalFile != nil
         )
         do {

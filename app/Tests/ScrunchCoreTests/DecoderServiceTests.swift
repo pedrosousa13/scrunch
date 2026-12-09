@@ -35,7 +35,7 @@ import Testing
                     removeLocation: true, keepOtherMetadata: false, shrinkHDR: true, pureRustPNG: false,
                     ownPNGQuantizer: false, pureRustJPEG: false
                 ) {
-                    done.resume(returning: ($0, $2, $3))
+                    done.resume(returning: ($0, $3, $4))
                 }
             }
         }
@@ -195,7 +195,7 @@ import Testing
                 image, id: id, quality: QualityPreset.lossless.rawValue, budgetMilliseconds: 1000,
                 removeLocation: true, keepOtherMetadata: false, shrinkHDR: true, pureRustPNG: false,
                 ownPNGQuantizer: false, pureRustJPEG: false
-            ) { _, _, _, _ in }
+            ) { _, _, _, _, _ in }
             left.record()
         }
         // Decoding takes about 0.1 s, then one compression about 1.2 s.
@@ -385,7 +385,7 @@ import Testing
                     held, id: UUID(), quality: QualityPreset.balanced.rawValue, budgetMilliseconds: 1000,
                     removeLocation: true, keepOtherMetadata: false, shrinkHDR: true, pureRustPNG: false,
                     ownPNGQuantizer: false, pureRustJPEG: false
-                ) { _, _, _, _ in }
+                ) { _, _, _, _, _ in }
             }
         }
         try #require(try await engine.untilEntered(held))

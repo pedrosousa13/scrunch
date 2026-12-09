@@ -13,8 +13,10 @@ public enum OptimizeOutcome: Equatable, Sendable {
     /// A changed image in the same format, never larger: smaller, or the same size when only
     /// metadata was blanked where it was. `transparent` when the image has a pixel that is not
     /// fully opaque, so it cannot become a JPEG; never for a JPEG. The engine reads it from the
-    /// pixels it decodes anyway, so the app needs no decode of its own.
-    case changed(Data, transparent: Bool)
+    /// pixels it decodes anyway, so the app needs no decode of its own. `score` is the engine's
+    /// SSIMULACRA2 score of the image against the original, 100 when the pixels are the same
+    /// (#153); nil when the engine did not score it: a HEIC, WebP, AVIF or TIFF.
+    case changed(Data, transparent: Bool, score: Double? = nil)
     /// An HDR JPEG with the metadata the policy removes blanked where it was, every other byte
     /// as it was. An HDR JPEG with nothing to remove comes back as `unchanged(.hdr)`.
     case hdrMetadataRemoved(Data)

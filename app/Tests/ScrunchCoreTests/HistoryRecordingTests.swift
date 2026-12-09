@@ -95,6 +95,20 @@ import Testing
         }
     }
 
+    /// A shrink in Balanced stores the engine's score of its result (#153), for Compare's line.
+    @Test func aBalancedRunStoresTheScoreOfItsResult() async throws {
+        try await withHistory { history in
+            let outcome = await ClipboardOptimizer(
+                pasteboard: FakePasteboard(jpeg: Fixture.photoJPEG), engine: LocalEngine(), clock: TestClock(), metadata: MetadataPolicy(),
+                history: history
+            ).run(quality: .balanced)
+
+            let id = try #require(outcome.historyEntry, "expected a shrink, got \(outcome)")
+            let score = try #require(await history.entry(id)?.score)
+            #expect(score >= 80 && score < 100)
+        }
+    }
+
     @Test func aJPEGRunRecordsTheJPEGs() async throws {
         try await withHistory { history in
             let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)

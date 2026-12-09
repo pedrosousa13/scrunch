@@ -32,10 +32,10 @@ Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-
 - Nothing leaves the Mac, except update checks that the user turns on.
 - History and Recent never show the source app name, window titles, file names, paths, or text
   in images, and never store them on disk. An entry has only sizes, formats, preset, time,
-  whether HDR was kept or lost (#13), a thumbnail and the image data for Restore and Compare
-  (#24). The one exception is in memory only: the path of a copied image file, so History's
-  Restore can put that file back while Scrunch runs (#79). On disk, an entry records only that
-  its source was a copied file, never which one (#88).
+  whether HDR was kept or lost (#13), the quality score of its result (#153), a thumbnail and the
+  image data for Restore and Compare (#24). The one exception is in memory only: the path of a
+  copied image file, so History's Restore can put that file back while Scrunch runs (#79). On
+  disk, an entry records only that its source was a copied file, never which one (#88).
 - A file entry, from a user file Scrunch wrote over, keeps a backup of the original and a
   bookmark to that file until the entry is pruned, deleted or cleared (#105). The bookmark is
   never shown, and is read only to restore. A file saved in place in another format (#159) also
@@ -359,9 +359,26 @@ dropped on it or not.
 
 A window with the original and the optimized image in one frame and a divider at 50%. Tags in the
 top corners: "Original 2.4 MB" and "Optimized 380 KB". A popup selects "Actual Size". The footer
-says "Looks nearly the same" and "Balanced preset, PNG, 2560 × 1600", with Restore Original and
-Done (default). Restore Original is the same action as Undo. The user can drag the divider, or
-focus it and use the arrow keys.
+says "Looks nearly the same (score 84)" and "Balanced preset, PNG, 2560 × 1600", with Restore
+Original and Done (default). Restore Original is the same action as Undo. The user can drag the
+divider, or focus it and use the arrow keys.
+
+The first line comes from the result's quality score (#153): the engine's SSIMULACRA2 score of the
+optimized image against the original, kept with the History entry and rounded to a whole number.
+The words follow the engine's scale (85 shows no visible difference, 80 is Balanced's target, 70
+Smallest's):
+
+| Score | Line |
+|---|---|
+| 100 (identical pixels) | "Every pixel is the same", with no score |
+| 85 to 99 | "Looks the same (score 92)" |
+| 80 to 84 | "Looks nearly the same (score 84)" |
+| 70 to 79 | "Small changes if you zoom in (score 74)" |
+| below 70 | "Visible changes (score 65)" |
+
+A result with no score shows the preset's verdict ("Looks nearly the same" for Balanced): an entry
+made before #153, a HEIC, WebP, AVIF or TIFF, a file converted to another format, and a
+downscaled result, which the engine does not score.
 
 ### History (#24)
 

@@ -10,6 +10,9 @@ import Foundation
     /// when the blanking took the HDR. With `shrinkHDR` off ("Shrink HDR images"), never
     /// `hdrShrunk`: an HDR JPEG only has its metadata blanked in place, as before #171. The
     /// `Bool` is true when the image has a pixel that is not fully opaque (never for a JPEG).
+    /// The `NSNumber` is the engine's SSIMULACRA2 score of a changed image against the input, 100
+    /// when the pixels are the same (#153); nil when the engine did not score it (a HEIC, WebP,
+    /// AVIF or TIFF) and when no image goes out.
     /// `quality` is a `QualityPreset` raw value. The search stops after `budgetMilliseconds`, at
     /// most `DecoderHelper.optimizerBudget`, from when the request reaches the helper: a wait for
     /// a cancelled search to end comes off it (#42). With `DecoderHelper.noBudget` it has no time
@@ -24,7 +27,7 @@ import Foundation
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
         shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     )
     /// Ends the `optimize` request with this `id`, as if its budget ran out, then replies. The
     /// request returns at once, unchanged, even in a step the engine cannot interrupt (#42). That
@@ -36,7 +39,7 @@ import Foundation
     /// Like `optimize`, for the first tier (#28): one fast lossless step, with no quality search.
     func optimizeFast(
         _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     )
     /// Replies with the smallest image in `format` (an `ImageType` raw value) that meets
     /// `quality`, converting when the input is in another format; or with no data and an

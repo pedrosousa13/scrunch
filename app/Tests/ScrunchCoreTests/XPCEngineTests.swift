@@ -65,12 +65,29 @@ final class InProcessHelper: NSObject, NSXPCListenerDelegate, @unchecked Sendabl
         let engine = InProcessHelper().engine()
 
         for (png, transparent) in [(Fixture.transparentPNG, true), (Fixture.compressible, false)] {
-            guard case let .changed(_, reported) = try await tier(engine, png) else {
+            guard case let .changed(_, reported, _) = try await tier(engine, png) else {
                 Issue.record("expected a smaller PNG")
                 continue
             }
             #expect(reported == transparent)
         }
+    }
+
+    /// The engine's score comes back with the result (#153): a Balanced JPEG meets Balanced's
+    /// target and is not pixel-identical; the fast tier's lossless PNG is, so it scores 100.
+    @Test func theScoreOfAResultComesBackWithIt() async throws {
+        let engine = InProcessHelper().engine()
+
+        guard case let .changed(_, _, balanced) = try await engine.optimize(
+            Fixture.photoJPEG, quality: .balanced, metadata: MetadataPolicy(), budget: nil
+        ), case let .changed(_, _, fast) = try await engine.optimizeFast(Fixture.compressible, metadata: MetadataPolicy())
+        else {
+            Issue.record("expected both images to shrink")
+            return
+        }
+        let score = try #require(balanced)
+        #expect(score >= 80 && score < 100)
+        #expect(fast == 100)
     }
 
     @Test func aConversionTheEngineRefusesFails() async {
@@ -117,7 +134,7 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
         shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {
         answer {
             self.real.optimize(
@@ -134,7 +151,7 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimizeFast(
         _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {
         answer {
             self.real.optimizeFast(
@@ -226,7 +243,7 @@ extension XPCEngineTests {
     @Test func theFastTierShrinksAPNGLosslesslyAndLeavesAJPEG() async throws {
         let engine = InProcessHelper().engine()
 
-        guard case let .changed(smaller, _) = try await engine.optimizeFast(Fixture.compressible, metadata: MetadataPolicy()) else {
+        guard case let .changed(smaller, _, _) = try await engine.optimizeFast(Fixture.compressible, metadata: MetadataPolicy()) else {
             Issue.record("expected a smaller PNG")
             return
         }
@@ -239,8 +256,8 @@ extension XPCEngineTests {
     @Test func theMetadataSettingsReachTheEngine() async throws {
         let engine = InProcessHelper().engine()
 
-        guard case let .changed(fast, _) = try await engine.optimizeFast(Fixture.photoJPEG, metadata: MetadataPolicy()),
-              case let .changed(final, _) = try await engine.optimize(Fixture.photoJPEG, quality: .lossless, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget)
+        guard case let .changed(fast, _, _) = try await engine.optimizeFast(Fixture.photoJPEG, metadata: MetadataPolicy()),
+              case let .changed(final, _, _) = try await engine.optimize(Fixture.photoJPEG, quality: .lossless, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget)
         else {
             Issue.record("expected the EXIF to go")
             return
@@ -464,7 +481,7 @@ extension XPCEngineTests {
     @Test func optimizeReturnsTheSmallerImageOrNilWhenItDoesNotShrink() async throws {
         let engine = InProcessHelper().engine()
 
-        guard case let .changed(smaller, _) = try await engine.optimize(Fixture.compressible, quality: .lossless, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget) else {
+        guard case let .changed(smaller, _, _) = try await engine.optimize(Fixture.compressible, quality: .lossless, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget) else {
             Issue.record("expected a smaller PNG")
             return
         }
@@ -482,8 +499,8 @@ extension XPCEngineTests {
     @Test func theQualityPresetReachesTheEngine() async throws {
         let engine = InProcessHelper().engine()
 
-        guard case let .changed(lossless, _) = try await engine.optimize(Fixture.photoJPEG, quality: .lossless, metadata: XPCEngineTests.keepAll, budget: DecoderHelper.optimizerBudget),
-              case let .changed(smallest, _) = try await engine.optimize(Fixture.photoJPEG, quality: .smallest, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget)
+        guard case let .changed(lossless, _, _) = try await engine.optimize(Fixture.photoJPEG, quality: .lossless, metadata: XPCEngineTests.keepAll, budget: DecoderHelper.optimizerBudget),
+              case let .changed(smallest, _, _) = try await engine.optimize(Fixture.photoJPEG, quality: .smallest, metadata: MetadataPolicy(), budget: DecoderHelper.optimizerBudget)
         else {
             Issue.record("expected smaller JPEGs")
             return
@@ -517,7 +534,7 @@ extension XPCEngineTests {
 /// Records the IDs of both, in the order they arrive.
 final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     private let lock = NSLock()
-    private var pending: [UUID: @Sendable (Data?, Bool, String?, String?) -> Void] = [:]
+    private var pending: [UUID: @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void] = [:]
     private var searched: [UUID] = []
     private var cancelled: [UUID] = []
     var searches: [UUID] { lock.withLock { searched } }
@@ -526,7 +543,7 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
         shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {
         lock.withLock {
             searched.append(id)
@@ -539,15 +556,15 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
             cancelled.append(id)
             return pending.removeValue(forKey: id)
         }
-        search?(nil, false, UnchangedReason.outOfTime.rawValue, nil)
+        search?(nil, false, nil, UnchangedReason.outOfTime.rawValue, nil)
         reply()
     }
 
     func optimizeFast(
         _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {
-        reply(nil, false, UnchangedReason.alreadyOptimal.rawValue, nil)
+        reply(nil, false, nil, UnchangedReason.alreadyOptimal.rawValue, nil)
     }
 
     func convert(
@@ -655,10 +672,10 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
         shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {
         _ = arrive()
-        reply(nil, false, UnchangedReason.alreadyOptimal.rawValue, nil)
+        reply(nil, false, nil, UnchangedReason.alreadyOptimal.rawValue, nil)
     }
 
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) {
@@ -667,10 +684,10 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimizeFast(
         _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {
         _ = arrive()
-        reply(nil, false, UnchangedReason.alreadyOptimal.rawValue, nil)
+        reply(nil, false, nil, UnchangedReason.alreadyOptimal.rawValue, nil)
     }
 
     func downscale(
@@ -812,12 +829,12 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
         shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {}
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) { reply() }
     func optimizeFast(
         _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {}
     func convert(
         _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
