@@ -38,6 +38,17 @@ import Foundation
         _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     )
+    /// Fit under (#121): replies with the best image in the same format (any format `optimize`
+    /// keeps in its own) of at most `maxBytes` bytes, and with true when it took a smaller size;
+    /// or with no data and a `FitReason` raw value when the image stays as it is; or with an
+    /// error alone. It has no time limit, like an `optimize` request with
+    /// `DecoderHelper.noBudget`, and `cancelOptimize` with its `id` ends it. The other arguments
+    /// are as for `optimize`.
+    func fitUnder(
+        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+    )
     /// Replies with the smallest image in `format` (an `ImageType` raw value) that meets
     /// `quality`, converting when the input is in another format; or with no data and an
     /// `UnchangedReason` raw value when the image stays as it is: an HDR HEIC or AVIF (`hdr`),
@@ -244,6 +255,17 @@ public enum UnchangedReason: String, Sendable {
     /// A TIFF with more than one page (#164). It stays as it is: Scrunch never keeps one page of
     /// it.
     case multiPage
+}
+
+/// Why a Fit under request (#121) left the image as it was.
+public enum FitReason: String, Sendable {
+    /// The image is already at or under the limit.
+    case underLimit
+    /// Nothing fits: not the lowest quality, not the smallest size, nor an HDR image.
+    case doesNotFit
+    /// The request was cancelled (`cancelOptimize`). Its raw value is the one every search's
+    /// cancel replies with (`UnchangedReason.outOfTime`): a fit is cancelled as a search is.
+    case cancelled = "outOfTime"
 }
 
 /// What optimized and converted images keep of the original's metadata, from Settings >

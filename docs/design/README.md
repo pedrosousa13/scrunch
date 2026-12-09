@@ -114,7 +114,8 @@ Values come from the mock CSS. 1 CSS px = 1 pt. Use native control sizes; do not
 | Menu separator | 1 pt, inset 10 left and right, 4 above and below |
 | Recent row | thumbnail 34 × 25 (radius 5), gap 10, padding 4; gap 8 before and between buttons |
 | Capsule | height 38, full capsule shape, padding 14 leading / 5 trailing, gap 6 |
-| Capsule button | height 28, padding 11, capsule shape; the minus button (#116) too |
+| Capsule button | height 28, padding 11, capsule shape; the minus button (#116) and Fit under (#121) too |
+| Capsule panel | 600 × 56, the capsule centered at its top: room for the widest capsule, a downscaled result with "−", Undo, Compare and Fit under (about 535) |
 | Skipped capsule | height 28, padding 10 leading / 12 trailing, icon 14 |
 | HDR lost capsule | as Skipped, with Undo: height 38, padding 10 leading / 5 trailing |
 | Shrinking capsule | as Capsule, with Cancel: height 38, padding 14 leading / 5 trailing |
@@ -230,6 +231,24 @@ capsule"). That setting does not cover Restored (#87).
   while a press runs. Undo puts the original back, after any number of presses; Recent, History
   and Compare show the new result. The button shows only for one result in its own format: not
   for copied files, several files, a file saved in another format, or an HDR image.
+- **Fit under (#121).** Fit under shows where the minus button shows, after Undo and Compare:
+  "Fit under", a capsule button that opens a menu of 1 MB, 8 MB, 10 MB and 25 MB, in the units
+  the capsule shows sizes in (1 MB is 1,000,000 bytes). While the menu is open, the capsule
+  stays. Picking a size shrinks the original again, in its format, as a run: Shrinking shows
+  after 150 ms, and Cancel stops it. The image first gets a lower quality, from the run's
+  preset down; only when the lowest quality is still too large does it get smaller, in steps.
+  The result goes where the run's result went: on the clipboard, in the paste target formats
+  as any result, or into the dropped file (in place or in the output folder). History's entry
+  shows it, and the totals count the image once. Undo puts the original back, as after any
+  shrink. The capsule shows Shrunk's sizes from the original, then "under 1 MB", or "under 1 MB,
+  downscaled", then Undo and Fit under, for another size; no minus button and no Compare. Each
+  size starts again from the run's own result: after 1 MB, 8 MB gives the quality back. When
+  the run's result is already at or under the size and nothing changed it, nothing is written,
+  and a quiet capsule with a check symbol says "Already under 8 MB". When nothing fits, or the
+  engine fails, the result stays as it is, and a quiet capsule with a warning symbol says
+  "Could not fit under 1 MB". When nothing was fitted
+  for another reason (the clipboard changed, or a step was already running), the capsule stays
+  as it was, with its buttons.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
   An animated image (a HEIC, WebP or AVIF) shows "Skipped: animated image", and a TIFF with more

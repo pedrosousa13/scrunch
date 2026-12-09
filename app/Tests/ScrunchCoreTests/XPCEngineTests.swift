@@ -128,6 +128,15 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
         }
     }
 
+    /// Fit under (#121) is not part of what this fake helper tests.
+    func fitUnder(
+        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+    ) {
+        reply(nil, false, nil, "not in this fake")
+    }
+
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) {
         real.cancelOptimize(id: id, reply: reply)
     }
@@ -534,6 +543,15 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
         }
     }
 
+    /// Fit under (#121) is not part of what this fake helper tests.
+    func fitUnder(
+        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+    ) {
+        reply(nil, false, nil, "not in this fake")
+    }
+
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) {
         let search = lock.withLock {
             cancelled.append(id)
@@ -659,6 +677,15 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
     ) {
         _ = arrive()
         reply(nil, false, UnchangedReason.alreadyOptimal.rawValue, nil)
+    }
+
+    /// Fit under (#121) is not part of what this fake helper tests.
+    func fitUnder(
+        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+    ) {
+        reply(nil, false, nil, "not in this fake")
     }
 
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) {
@@ -814,6 +841,15 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
         shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {}
+    /// Fit under (#121) is not part of what this fake helper tests.
+    func fitUnder(
+        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+    ) {
+        reply(nil, false, nil, "not in this fake")
+    }
+
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) { reply() }
     func optimizeFast(
         _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,

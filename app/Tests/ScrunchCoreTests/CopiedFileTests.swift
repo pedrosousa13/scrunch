@@ -415,6 +415,31 @@ import Testing
         }
     }
 
+    /// Fit under (#121) and the minus button (#116) shrink an image on the clipboard again, not a
+    /// copied file's copy: the capsule offers neither.
+    @Test func aShrunkCopiedFileOffersNoFitUnder() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try write(Fixture.compressible, named: "a.png", in: folder)
+            let pasteboard = FakePasteboard(files: [file])
+            let original = OriginalKeeper(pasteboard: pasteboard)
+            let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+
+            let outcome = await automatic(optimizer(pasteboard, copies: copies, original: original))
+
+            let settings = ResultDownscaler.Settings(
+                metadata: MetadataPolicy(), pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false, keepFileAttributes: true
+            )
+            guard case .replaced = outcome else {
+                Issue.record("not shrunk: \(outcome)")
+                return
+            }
+            #expect(ResultDownscaler(
+                for: outcome, userFileRuns: [], fileSource: nil, clipboard: original,
+                backups: BackupStore(directory: folder.appending(path: "Backups")), engine: LocalEngine(), settings: settings
+            ) == nil)
+        }
+    }
+
     @Test func undoPutsEveryFileURLBackWhenTheClipboardCouldNotBeReadAsItWas() async throws {
         try await withTemporaryFolder { folder in
             let files = [

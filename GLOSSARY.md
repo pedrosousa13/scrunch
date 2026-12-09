@@ -83,6 +83,15 @@ replaces the result where it went: the clipboard, the **User file**, or the new 
 **Output folder**. Undo puts the original back.
 _Avoid_: Scale down, downsample, shrink (a **Downscale** is a shrink in pixels, not in bytes)
 
+**Fit under**:
+What the result capsule's "Fit under" menu does (#121). The user picks a size (1 MB, 8 MB, 10 MB
+or 25 MB), and the original is shrunk again, in its format, to at most that size: first at
+lower quality, from the run's preset down, then, only when the lowest quality is still too
+large, in a **Downscale**'s smaller sizes. Each size starts again from the run's own result.
+The result replaces the last one where it went: the clipboard, the **User file**, or the new
+file in the **Output folder**. Undo puts the original back.
+_Avoid_: Target size, size cap, compress to size
+
 **Output folder**:
 The folder the user chooses in Settings > General > Save shrunk files (#109). A shrunk file is
 written there as a new file under its original's name, with " 2", " 3" and so on when the name is

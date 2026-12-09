@@ -134,6 +134,56 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         reply()
     }
 
+    public func fitUnder(
+        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+    ) {
+        guard let preset = QualityPreset(rawValue: quality) else {
+            return reply(nil, false, nil, "unknown quality preset \(quality)")
+        }
+        guard maxBytes > 0 else { return reply(nil, false, nil, "Fit under takes a limit above 0") }
+        let reply = OptimizeReply(reply)
+        guard let (cancellation, _) = searches.start(id, reply) else { return reply.outOfTime() }
+        defer { searches.end(id) }
+        // No time limit, as a full search (#172): only the search's hang guard ends it.
+        watched(for: searchWatchdog) {
+            do {
+                let options = OptimizeOptions(
+                    quality: preset.engineQuality, timeBudgetMs: nil,
+                    metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata), shrinkHdr: true,
+                    pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer, pureRustWebp: false, pureRustJpeg: pureRustJPEG
+                )
+                // The engine fits the formats it decodes itself, PNG and JPEG; the others are
+                // fitted here and written again in their format, as a shrink writes them.
+                if let format = ImageIOInput.format(of: image) {
+                    let outcome = try ImageIOFit.fit(
+                        image, as: format, maxBytes: maxBytes, options: options, conversion: conversion,
+                        cancellation: cancellation, stopped: { reply.isAnswered }
+                    )
+                    switch outcome {
+                    case let .fitted(data, downscaled): reply.send(data, downscaled, nil, nil)
+                    case .underLimit: reply.send(nil, false, FitReason.underLimit.rawValue, nil)
+                    case .doesNotFit: reply.send(nil, false, FitReason.doesNotFit.rawValue, nil)
+                    case .stopped: reply.outOfTime()
+                    }
+                    return
+                }
+                let result = try ScrunchEngine.fitUnder(
+                    input: image, maxBytes: UInt64(maxBytes), options: options, cancellation: cancellation
+                )
+                switch result.outcome {
+                case let .fitted(downscaled): reply.send(result.bytes, downscaled, nil, nil)
+                case .underLimit: reply.send(nil, false, FitReason.underLimit.rawValue, nil)
+                case .doesNotFit: reply.send(nil, false, FitReason.doesNotFit.rawValue, nil)
+                case .cancelled: reply.outOfTime()
+                }
+            } catch {
+                reply.send(nil, false, nil, Self.message(error))
+            }
+        }
+    }
+
     public func optimizeFast(
         _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
@@ -474,6 +524,11 @@ private final class OptimizeReply: Sendable {
 
     func outOfTime() {
         send(nil, false, ScrunchDecoderProtocol.UnchangedReason.outOfTime.rawValue, nil)
+    }
+
+    /// The reply went: a cancel answered the request before its work ended.
+    var isAnswered: Bool {
+        reply.withLock { $0 == nil }
     }
 }
 

@@ -46,6 +46,27 @@ import Testing
         #expect(ended.count == 1)
     }
 
+    /// The Fit under menu (#121) is open: the capsule must not fade under it, however long the
+    /// user takes to pick a size.
+    @Test func anOpenFitUnderMenuHoldsTheCapsule() async {
+        let (timeout, ended) = makeTimeout()
+        timeout.restart()
+        await clock.untilSomethingSleeps()
+
+        timeout.hold(.menu, true)
+        clock.advance(by: .seconds(10))
+        await settle()
+        #expect(ended.count == 0)
+
+        timeout.hold(.menu, false)
+        timeout.restart()
+        await clock.untilSomethingSleeps()
+        clock.advance(by: .seconds(2))
+        await until { ended.count == 1 }
+
+        #expect(ended.count == 1)
+    }
+
     /// Each hold is its own: the pointer leaving during a step does not let the capsule go.
     @Test func theCapsuleStaysWhileAnyHoldIsOn() async {
         let (timeout, ended) = makeTimeout()
