@@ -181,7 +181,7 @@ public enum ResultCapsule: Equatable, Sendable {
             self = .skipped(reason: reason.capsuleLabel)
         case .hdrFlattened:
             self = .hdrLost
-        case .unchanged, .hdrMetadataRemoved, .noImage, .cancelled, .clipboardChanged, .failed, .accessDenied:
+        case .unchanged, .hdrMetadataRemoved, .noImage, .cancelled, .filesCancelled, .clipboardChanged, .failed, .accessDenied:
             return nil
         }
     }

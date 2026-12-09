@@ -555,6 +555,12 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         #expect(ClipboardOutcome.cancelled.summary == "Cancelled; clipboard left as is")
     }
 
+    /// A cancelled run of files (#175), from a drop, a watched folder or the Finder Service,
+    /// never touched the clipboard: its status line names the files.
+    @Test func theStatusLineSaysACancelledFilesRunLeftTheFiles() {
+        #expect(ClipboardOutcome.filesCancelled.summary == "Cancelled; files left as they were")
+    }
+
     @Test func aJPEGIsReplacedWithASmallerJPEG() async throws {
         let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
 
