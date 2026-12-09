@@ -72,6 +72,22 @@ struct LocalEngine: Engine {
         }
     }
 
+    func downscale(
+        _ image: Data, toPercent percent: Int, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy, pureRustPNG: Bool,
+        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+    ) async throws(EngineFailure) -> DownscaledImage {
+        do {
+            let options = OptimizeOptions(
+                quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata), pureRustPng: pureRustPNG,
+                ownPngQuantizer: ownPNGQuantizer, pureRustWebp: false, pureRustJpeg: pureRustJPEG
+            )
+            let resized = try ScrunchEngine.optimizeResized(input: image, resize: .scale(percent: UInt8(percent)), options: options)
+            return DownscaledImage(data: resized.bytes, width: Int(resized.width), height: Int(resized.height))
+        } catch {
+            throw .rejected("\(error)")
+        }
+    }
+
     private static func engine(_ metadata: ScrunchCore.MetadataPolicy) -> ScrunchEngine.MetadataPolicy {
         ScrunchEngine.MetadataPolicy(removeLocation: metadata.removeLocation, keepOther: metadata.keepOther)
     }

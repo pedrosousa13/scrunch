@@ -15,6 +15,25 @@ import Testing
         #expect(capsule == .shrunk(before: "1 MB", after: "999 KB", change: "−1%"))
     }
 
+    /// After a press of the minus button (#116): the new size against the original's, and the
+    /// new pixel dimensions.
+    @Test func aDownscaledResultShowsItsSizeAndPixelDimensions() {
+        let pressed = ResultDownscaler.Pressed(originalSize: 2_400_000, size: 120_000, width: 1512, height: 982, canDownscale: true)
+
+        let capsule = ResultCapsule(pressed)
+
+        #expect(capsule == .shrunk(before: "2.4 MB", after: "120 KB", change: "−95%", dimensions: PixelSize(width: 1512, height: 982)))
+        #expect(
+            capsule.accessibilityLabel
+                == "Shrunk from 2.4 megabytes to 120 kilobytes, 95 percent smaller, 1512 by 982 pixels"
+        )
+    }
+
+    /// The capsule shows the pixel dimensions as "1512 × 982".
+    @Test func pixelDimensionsShowWithATimesSign() {
+        #expect(PixelSize(width: 1512, height: 982).label == "1512 × 982")
+    }
+
     /// Several copied files (#73): how many were shrunk, of how many, and the bytes saved.
     @Test func severalShrunkFilesShowTheTotal() {
         let capsule = ResultCapsule(.filesReplaced(shrunk: 3, files: 5, before: 4_800_000, after: 1_100_000))

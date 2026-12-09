@@ -114,7 +114,7 @@ Values come from the mock CSS. 1 CSS px = 1 pt. Use native control sizes; do not
 | Menu separator | 1 pt, inset 10 left and right, 4 above and below |
 | Recent row | thumbnail 34 × 25 (radius 5), gap 10, padding 4; gap 8 before and between buttons |
 | Capsule | height 38, full capsule shape, padding 14 leading / 5 trailing, gap 6 |
-| Capsule button | height 28, padding 11, capsule shape |
+| Capsule button | height 28, padding 11, capsule shape; the minus button (#116) too |
 | Skipped capsule | height 28, padding 10 leading / 12 trailing, icon 14 |
 | HDR lost capsule | as Skipped, with Undo: height 38, padding 10 leading / 5 trailing |
 | Shrinking capsule | as Capsule, with Cancel: height 38, padding 14 leading / 5 trailing |
@@ -218,6 +218,18 @@ capsule"). That setting does not cover Restored (#87).
   a run too.
 - **Shrunk.** "2.4 MB → **380 KB** −84%", then Undo and Compare. Undo puts the original back on the
   clipboard. An HDR image that gets smaller and stays HDR (#171) shows Shrunk too, without Compare.
+  A result in its own format shows the minus button "−" before Undo, as below.
+- **Downscale (#116).** The minus button is a capsule button like Undo, with a true minus sign
+  ("−"); VoiceOver reads "Make Smaller". Each press makes the result smaller in pixels, from the
+  original, not from the last result: 75% of the original's width and height, then 50%, then 10
+  points less each press (40%, 30%, 20%, 10%). At 10% the button is off. The image is optimized at
+  the run's preset, in its format, and keeps its color profile and orientation. It goes where the
+  result went: on the clipboard, or into the dropped file (in place or in the output folder). The
+  same capsule shows the new size and the pixel size, "2.4 MB → **152 KB** −94% 1512 × 982", with
+  no second drop, and its 2 seconds start again, so the user can press again. The button is off
+  while a press runs. Undo puts the original back, after any number of presses; Recent, History
+  and Compare show the new result. The button shows only for one result in its own format: not
+  for copied files, several files, a file saved in another format, or an HDR image.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
   An animated image (a HEIC, WebP or AVIF) shows "Skipped: animated image", and a TIFF with more

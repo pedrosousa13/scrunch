@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import ScrunchDecoderProtocol
 import ScrunchDecoderService
 import ScrunchEngine
@@ -38,6 +39,80 @@ import Testing
                 }
             }
         }
+    }
+
+    /// Runs `downscale` on a new service at the Balanced preset. Returns its reply.
+    static func downscale(_ image: Data, percent: Int) async -> (Data?, Int, Int, String?) {
+        await withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                DecoderService().downscale(
+                    image, percent: percent, quality: QualityPreset.balanced.rawValue, removeLocation: true,
+                    keepOtherMetadata: false, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false
+                ) { done.resume(returning: ($0, $1, $2, $3)) }
+            }
+        }
+    }
+
+    /// The capsule's minus button (#116) goes through the helper: a 64 × 64 PNG at 50% comes back
+    /// as a 32 × 32 PNG.
+    @Test func downscaleRepliesWithTheImageAtThatShareOfItsSize() async throws {
+        let (data, width, height, error) = await Self.downscale(Fixture.compressible, percent: 50)
+
+        let image = try #require(data, "\(error ?? "no error")")
+        #expect(image.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+        #expect(width == 32 && height == 32)
+    }
+
+    /// Every format the helper shrinks in its own format is downscaled in it too (#116): the
+    /// fixtures are 256 × 192 with orientation 6, in Display P3. At 50% each shows 96 × 128, as
+    /// the reply says, and keeps its profile: the red square shows in the same color, which it
+    /// would not as sRGB. A HEIC and a TIFF keep the orientation tag; a WebP and an AVIF are
+    /// turned upright, as when they are shrunk.
+    @Test(arguments: [ImageType.heic, .webp, .avif, .tiff])
+    func downscaleKeepsTheFormatProfileAndOrientation(_ type: ImageType) async throws {
+        let (input, redShown): (Data, (Int, Int)) = switch type {
+        case .heic: (Fixture.photoHEIC, (4, 4))
+        case .tiff: (Fixture.photoTIFF, (4, 4))
+        case .webp: (Fixture.photoWebP, (91, 4))
+        default: (Fixture.photoAVIF, (91, 4))
+        }
+
+        let (data, width, height, error) = await Self.downscale(input, percent: 50)
+
+        let image = try #require(data, "\(error ?? "no error")")
+        #expect(HEICDecoderTests.type(image) == type.rawValue)
+        #expect((width, height) == (96, 128))
+        #expect(WebPDecoderTests.shownSize(image) == (96, 128))
+        // As the WebP and AVIF shrink tests check: a profile, and the red square shows it is the
+        // image's.
+        #expect((HEICDecoderTests.properties(image)[kCGImagePropertyProfileName] as? String) != nil)
+        let red = WebPDecoderTests.shownInSRGB(input, 8, 8)
+        let shown = WebPDecoderTests.shownInSRGB(image, redShown.0, redShown.1)
+        #expect(HEICDecoderTests.near(shown, red, tolerance: 10), "\(shown) for \(red)")
+        #expect(!Fixture.hasLocation(image))
+    }
+
+    /// A gray HEIC stays gray, in its own profile; a 16-bit TIFF comes out 8-bit, as a 16-bit
+    /// PNG does.
+    @Test func aGrayHEICAndA16BitTIFFAreDownscaledInTheirFormat() async throws {
+        let (gray, _, _, grayError) = await Self.downscale(Fixture.grayHEIC, percent: 50)
+        let (tiff, width, _, tiffError) = await Self.downscale(Fixture.photo16BitTIFF, percent: 50)
+
+        let grayImage = try #require(gray, "\(grayError ?? "no error")")
+        #expect(HEICDecoderTests.type(grayImage) == ImageType.heic.rawValue)
+        #expect(HEICDecoderTests.properties(grayImage)[kCGImagePropertyColorModel] as? String == "Gray")
+        let tiffImage = try #require(tiff, "\(tiffError ?? "no error")")
+        #expect(HEICDecoderTests.type(tiffImage) == ImageType.tiff.rawValue)
+        #expect(width == 64)
+        #expect(HEICDecoderTests.properties(tiffImage)[kCGImagePropertyDepth] as? Int == 8)
+    }
+
+    /// An HDR HEIC is refused, not flattened, as a PNG or JPEG one is.
+    @Test func downscaleRefusesAnHDRHEIC() async {
+        let (data, _, _, error) = await Self.downscale(Fixture.pqHEIC, percent: 50)
+
+        #expect(data == nil)
+        #expect(error == "cannot downscale: it is an HDR image")
     }
 
     /// Far longer than any delay before a cancel, as in the engine's cancel.rs: a search with
