@@ -59,8 +59,9 @@ extension ClipboardOutcome {
     }
 }
 
-/// Optimizes the PNG or JPEG on a pasteboard in place, keeping its format. Neither the pasteboard work nor the engine runs
-/// on the main actor, so a large image or a slow source app never blocks the UI.
+/// Optimizes the PNG, JPEG, HEIC or AVIF (#114) on a pasteboard in place, keeping its format.
+/// Neither the pasteboard work nor the engine runs on the main actor, so a large image or a slow
+/// source app never blocks the UI.
 public struct ClipboardOptimizer: Sendable {
     private let pasteboard: any Pasteboard
     private let engine: any Engine

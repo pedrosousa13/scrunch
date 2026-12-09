@@ -226,13 +226,15 @@ public actor SystemPasteboard: Pasteboard {
         }
     }
 
-    /// The first item with a PNG or a JPEG, and which one it has (PNG when it has both).
+    /// The first item with a PNG, a JPEG, a HEIC or an AVIF (#114), and which one it has: the
+    /// first in `ClipboardPolicy.imageTypes` when it has several.
     private func imageItem() -> (index: Int, item: NSPasteboardItem, type: ImageType)? {
         guard let items = pasteboard.pasteboardItems else { return nil }
         for (index, item) in items.enumerated() {
             let types = Set(item.types.map(\.rawValue))
-            if types.contains(ImageType.png.rawValue) { return (index, item, .png) }
-            if types.contains(ImageType.jpeg.rawValue) { return (index, item, .jpeg) }
+            if let type = ClipboardPolicy.imageTypes.first(where: { types.contains($0.rawValue) }) {
+                return (index, item, type)
+            }
         }
         return nil
     }
