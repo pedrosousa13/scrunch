@@ -699,14 +699,15 @@ final class AppModel {
         _ history: HistoryStore, _ copies: ShrunkCopyStore
     ) -> ClipboardOptimizer {
         // At paste time the frontmost app is the paste target; macOS does not say which app asked.
-        let context = PasteContext(pureRustWebP: settings.pureRustWebP) {
+        let encoders = settings.encoderSwitches()
+        let context = PasteContext(pureRustWebP: encoders.pureRustWebP) {
             NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         }
         return ClipboardOptimizer(
             pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil, original: original,
             metadata: settings.metadata, history: history, copies: settings.shrinkCopiedFiles ? copies : nil,
-            shrinkHDR: settings.shrinkHDRImages, pureRustPNG: settings.pureRustPNGCompression,
-            ownPNGQuantizer: settings.ownPNGQuantizer, pureRustJPEG: settings.pureRustJPEG,
+            shrinkHDR: settings.shrinkHDRImages, pureRustPNG: encoders.pureRustPNG,
+            ownPNGQuantizer: encoders.ownPNGQuantizer, pureRustJPEG: encoders.pureRustJPEG,
             skipShrunkFiles: settings.skipShrunkFiles
         )
     }
@@ -921,9 +922,10 @@ final class AppModel {
     private func makeDownscaler(
         for outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun], fileSource: DownscaleSource?
     ) -> ResultDownscaler? {
+        let encoders = settings.encoderSwitches()
         let settings = ResultDownscaler.Settings(
-            metadata: settings.metadata, pureRustPNG: settings.pureRustPNGCompression, ownPNGQuantizer: settings.ownPNGQuantizer,
-            pureRustJPEG: settings.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags
+            metadata: settings.metadata, pureRustPNG: encoders.pureRustPNG, ownPNGQuantizer: encoders.ownPNGQuantizer,
+            pureRustJPEG: encoders.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags
         )
         return ResultDownscaler(
             for: outcome, userFileRuns: userFileRuns, fileSource: fileSource, clipboard: original, backups: backups,
