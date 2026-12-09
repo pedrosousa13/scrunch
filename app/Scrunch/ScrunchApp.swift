@@ -64,7 +64,8 @@ private struct MenuBarLabel: View {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
-    private var quitRequestObserver: NSObjectProtocol?
+    /// Static, so a test can see whether the delegate SwiftUI made registered it (#180).
+    private(set) static var quitRequestObserver: NSObjectProtocol?
     private lazy var shrinkService = ShrinkService(
         title: ShrinkService.title(),
         isOn: { [model] in model.shrinkWithScrunchService },
@@ -73,11 +74,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Only one Scrunch runs at a time (#91), settled before the menu bar item is set up: listen
     /// for quit requests first, so a newer Scrunch that misses this one's list still reaches it.
-    /// Then quit if a newer Scrunch already runs, or else ask every other Scrunch to quit.
+    /// Then quit if a newer Scrunch already runs, or else ask every other Scrunch to quit. An
+    /// XCTest host skips all of it (#180): `SingleInstance.takesPart(environment:)`.
     func applicationWillFinishLaunching(_ notification: Notification) {
+        guard SingleInstance.takesPart(environment: ProcessInfo.processInfo.environment) else { return }
         let own = Self.runningApp(.current)
         let center = DistributedNotificationCenter.default()
-        quitRequestObserver = center.addObserver(
+        Self.quitRequestObserver = center.addObserver(
             forName: SingleInstance.quitRequest, object: nil, queue: .main
         ) { request in
             guard let senderPID = SingleInstance.quitRequestSender(request.object, for: own.pid)
