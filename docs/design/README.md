@@ -34,7 +34,8 @@ Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-
   in images, and never store them on disk. An entry has only sizes, formats, preset, time,
   whether HDR was kept or lost (#13), a thumbnail and the image data for Restore and Compare
   (#24). The one exception is in memory only: the path of a copied image file, so History's
-  Restore can put that file back while Scrunch runs (#79).
+  Restore can put that file back while Scrunch runs (#79). On disk, an entry records only that
+  its source was a copied file, never which one (#88).
 - A file entry, from a user file Scrunch wrote over, keeps a backup of the original and a
   bookmark to that file until the entry is pruned, deleted or cleared (#105). The bookmark is
   never shown, and is read only to restore. A file saved in place in another format (#159) also
@@ -353,8 +354,13 @@ A window that lists past results, newest first. Open it from the menu ("Historyâ
 - Row actions: Restore (original to the clipboard), Compare, Copy Again (optimized to the
   clipboard), Delete. An HDR entry has no Compare: Compare cannot show HDR.
 - Restore of an entry from a copied image file puts the original file's URL back while Scrunch
-  runs, so pasting into Finder makes the file; after a relaunch, or when the file is gone, its
-  image (#79). The path is kept in memory only, never in History on disk.
+  runs, so pasting into Finder makes the file (#79). The path is kept in memory only, never in
+  History on disk. After a relaunch, or when the file was moved or deleted, Restore writes
+  History's copy of the original to a new file with a generic name, "Original.png" (the
+  extension of the original's format), and puts that file on the clipboard, with Scrunch's
+  marker; the capsule says "File is gone: original on the clipboard" (#88). The new file is kept
+  with the shrunk copies, and is deleted as they are: when the clipboard no longer refers to it,
+  and at launch. An entry from a copied image, not a file, restores its image.
 - Restore of an entry from a user file Scrunch wrote over (a drop, a watched folder or an output
   folder) writes the original back into that file, which keeps its name and place; the capsule
   says "Original restored". When the file was moved or deleted, the original goes on the

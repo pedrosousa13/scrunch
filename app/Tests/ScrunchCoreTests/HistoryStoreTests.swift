@@ -35,6 +35,23 @@ private let optimized = Data(repeating: 3, count: 200)
         HistoryStore(directory: directory, limits: HistoryLimits(retention: retention, maximumSize: maximumSize)) { [date] in date.now }
     }
 
+    /// History with shrunk copies next to it, as the app keeps them (#88): `copies` is where a
+    /// copied file's original is rebuilt.
+    private func storeWithCopies(_ directory: URL) -> (history: HistoryStore, copies: ShrunkCopyStore) {
+        let copies = ShrunkCopyStore(directory: directory.deletingLastPathComponent().appending(path: "Copies"))
+        let history = HistoryStore(
+            directory: directory, limits: HistoryLimits(retention: .sevenDays, maximumSize: 500_000_000), copies: copies
+        ) { [date] in date.now }
+        return (history, copies)
+    }
+
+    /// Records a run that shrank the copied image file `file`.
+    private func recordCopiedFile(_ store: HistoryStore, _ file: URL) async -> HistoryEntry? {
+        await store.record(
+            original: original, originalType: .png, optimized: optimized, optimizedType: .png, preset: .balanced, originalFile: file
+        )
+    }
+
     @discardableResult
     private func record(_ store: HistoryStore, preset: QualityPreset = .balanced) async -> HistoryEntry? {
         await store.record(original: original, originalType: .png, optimized: optimized, optimizedType: .png, preset: preset)
@@ -77,6 +94,13 @@ private let optimized = Data(repeating: 3, count: 200)
             )])
             #expect(entries.first?.hdr == nil)
             #expect(entries.first?.backup == nil)
+            #expect(entries.first?.isFromCopiedFile == false)
+
+            // No flag: an image entry, so Restore puts its image back (#88).
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+            let (history, _) = storeWithCopies(directory)
+            #expect(await history.copyOriginal(of: try #require(entries.first), to: pasteboard) == .restored)
+            #expect(await pasteboard.contents?.first?.first == PasteboardEntry(type: "public.png", data: original))
         }
     }
 
@@ -302,10 +326,11 @@ private let optimized = Data(repeating: 3, count: 200)
             let fields = Set(Mirror(reflecting: entry).children.compactMap(\.label))
 
             // Sizes, formats, the preset, the time, which HDR outcome it was (#13), the id that
-            // names its data files, and the id of the backup that holds a user file's bookmark
-            // (#105). Nothing else.
+            // names its data files, the id of the backup that holds a user file's bookmark
+            // (#105), and whether it came from a copied file, a flag only (#88). Nothing else.
             #expect(fields == [
                 "id", "date", "preset", "originalType", "originalSize", "optimizedType", "optimizedSize", "hdr", "backup",
+                "copiedFile",
             ])
         }
     }
@@ -378,7 +403,8 @@ private let optimized = Data(repeating: 3, count: 200)
         }
     }
 
-    /// The copied file was moved or deleted since: its image, kept in History, goes back instead.
+    /// The copied file was moved or deleted since, and there is no shrunk copies' folder to
+    /// rebuild it in (#88): its image, kept in History, goes back instead.
     @Test func restoreOfACopiedFileThatIsGonePutsTheOriginalImageBack() async throws {
         try await withHistoryDirectory { directory in
             let file = directory.deletingLastPathComponent().appending(path: "Screenshot.png")
@@ -399,8 +425,107 @@ private let optimized = Data(repeating: 3, count: 200)
         }
     }
 
+    /// After a relaunch, a copied file's entry (#88) puts its original back as a file, rebuilt
+    /// from History's copy under a generic name, so pasting in Finder still makes a file.
+    @Test func afterARelaunchACopiedFilesEntryRestoresAsANewFileWithTheOriginalData() async throws {
+        try await withHistoryDirectory { directory in
+            let file = directory.deletingLastPathComponent().appending(path: "Screenshot.png")
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try original.write(to: file)
+            try #require(await recordCopiedFile(storeWithCopies(directory).history, file))
+            let (relaunched, copies) = storeWithCopies(directory)
+            let entry = try #require(await relaunched.pruneAndList().first)
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            #expect(entry.isFromCopiedFile)
+            #expect(await relaunched.copyOriginal(of: entry, to: pasteboard) == .restoredAsNewFile)
+
+            let item = try #require(await pasteboard.contents?.first)
+            #expect(item.map(\.type) == ["public.file-url", ClipboardPolicy.markerType])
+            let rebuilt = try #require(URL(string: String(decoding: item[0].data, as: UTF8.self)))
+            #expect(rebuilt != file)
+            #expect(rebuilt.lastPathComponent == "Original.png")
+            #expect(rebuilt.path(percentEncoded: false).hasPrefix(copies.directory.path(percentEncoded: false)))
+            #expect(try Data(contentsOf: rebuilt) == original)
+        }
+    }
+
+    /// The copied file was moved or deleted while Scrunch runs (#88): its original is rebuilt
+    /// as a new file, as after a relaunch.
+    @Test func aCopiedFileThatIsGoneRestoresAsANewFileWithTheOriginalData() async throws {
+        try await withHistoryDirectory { directory in
+            let file = directory.deletingLastPathComponent().appending(path: "Screenshot.png")
+            let history = storeWithCopies(directory).history
+            let entry = try #require(await recordCopiedFile(history, file))
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            #expect(await history.copyOriginal(of: entry, to: pasteboard) == .restoredAsNewFile)
+
+            let item = try #require(await pasteboard.contents?.first)
+            let rebuilt = try #require(URL(string: String(decoding: item[0].data, as: UTF8.self)))
+            #expect(rebuilt.lastPathComponent == "Original.png")
+            #expect(try Data(contentsOf: rebuilt) == original)
+        }
+    }
+
+    /// While the copied file is still there, Restore puts that file back, not a rebuilt one.
+    @Test func aCopiedFileStillThereRestoresAsItselfEvenWithCopies() async throws {
+        try await withHistoryDirectory { directory in
+            let file = directory.deletingLastPathComponent().appending(path: "Screenshot.png")
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try original.write(to: file)
+            let (history, copies) = storeWithCopies(directory)
+            let entry = try #require(await recordCopiedFile(history, file))
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            #expect(await history.copyOriginal(of: entry, to: pasteboard) == .restored)
+
+            #expect(await pasteboard.contents == [[
+                PasteboardEntry(type: "public.file-url", data: Data(file.absoluteString.utf8)),
+                PasteboardEntry(type: ClipboardPolicy.markerType, data: Data()),
+            ]])
+            #expect(!copies.hasCopies)
+        }
+    }
+
+    /// An entry from a copied image, not a file, restores its image even with copies (#88).
+    @Test func anImageEntryRestoresItsImageEvenWithCopies() async throws {
+        try await withHistoryDirectory { directory in
+            let (history, copies) = storeWithCopies(directory)
+            let entry = try #require(await record(history))
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            #expect(!entry.isFromCopiedFile)
+            #expect(await history.copyOriginal(of: entry, to: pasteboard) == .restored)
+
+            #expect(await pasteboard.contents == [[
+                PasteboardEntry(type: "public.png", data: original),
+                PasteboardEntry(type: ClipboardPolicy.markerType, data: Data()),
+            ]])
+            #expect(!copies.hasCopies)
+        }
+    }
+
+    /// A copied file's entry whose original is gone from disk writes nothing (#88).
+    @Test func aCopiedFilesEntryWithItsOriginalGoneWritesNothing() async throws {
+        try await withHistoryDirectory { directory in
+            let file = directory.deletingLastPathComponent().appending(path: "Screenshot.png")
+            try #require(await recordCopiedFile(storeWithCopies(directory).history, file))
+            let (relaunched, copies) = storeWithCopies(directory)
+            let entry = try #require(await relaunched.pruneAndList().first)
+            try FileManager.default.removeItem(at: directory.appending(path: "\(entry.id.uuidString).original"))
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            #expect(await relaunched.copyOriginal(of: entry, to: pasteboard) == .originalMissing)
+
+            #expect(await pasteboard.writeCount == 0)
+            #expect(!copies.hasCopies)
+        }
+    }
+
     /// The file's path is kept in memory only, never on disk (privacy rule in
-    /// docs/design/README.md): after a relaunch, a copied file's entry restores its image.
+    /// docs/design/README.md): after a relaunch, a copied file's entry restores from History's
+    /// copy, never from that path.
     @Test func aCopiedFilesPathIsNotKeptOnDisk() async throws {
         try await withHistoryDirectory { directory in
             let file = directory.deletingLastPathComponent().appending(path: "Screenshot.png")
