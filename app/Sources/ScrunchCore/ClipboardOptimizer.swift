@@ -192,7 +192,7 @@ public struct ClipboardOptimizer: Sendable {
             return .notFitted
         }
         if current.data.count <= limit { return .alreadyUnder(limit: limit) }
-        // The original Scrunch kept for Undo, or the clipboard itself when Scrunch did not write it.
+        // The original kept for Undo, or the clipboard itself when Scrunch did not write it.
         guard let items = await original.original(before: current.changeCount),
               let source = items.first?.first(where: { $0.type == current.type.rawValue })?.data
         else { return .notFitted }
