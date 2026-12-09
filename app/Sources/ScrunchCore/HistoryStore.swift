@@ -28,6 +28,8 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     /// True when the run shrank a copied image file (#88), so Restore puts a file back even
     /// after a relaunch. A flag only: never the file's name or path. Nil for any other run, and
     /// in an index written before this field existed.
+    /// Optional and private, unlike `hdr` and `backup`: nil keeps `false` out of the JSON and
+    /// reads an older index as `false`; callers use `isFromCopiedFile`.
     private let copiedFile: Bool?
 
     /// The run shrank a copied image file (#88).
@@ -475,8 +477,8 @@ public actor HistoryStore {
         }
     }
 
-    /// The original as a new file, "Original.png", in the shrunk copies' folder, deleted once the
-    /// clipboard no longer refers to it, and at launch. Without that folder, the image itself.
+    /// The original as a new file, "Original.png", in the shrunk copies' folder, which
+    /// `ShrunkCopyStore` cleans up. Without that folder, the image itself.
     private func writeNewFile(_ data: Data, type: ImageType, to pasteboard: any Pasteboard) async -> RestoreResult {
         await writeNewFiles([(data, type)], to: pasteboard)
     }

@@ -45,6 +45,14 @@ private let optimized = Data(repeating: 3, count: 200)
         return (history, copies)
     }
 
+    /// Writes `original` to "Screenshot.png" next to the History folder, as a copied image file.
+    private func writeCopiedFile(nextTo directory: URL) throws -> URL {
+        let file = directory.deletingLastPathComponent().appending(path: "Screenshot.png")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try original.write(to: file)
+        return file
+    }
+
     /// Records a run that shrank the copied image file `file`.
     private func recordCopiedFile(_ store: HistoryStore, _ file: URL) async -> HistoryEntry? {
         await store.record(
@@ -55,6 +63,21 @@ private let optimized = Data(repeating: 3, count: 200)
     @discardableResult
     private func record(_ store: HistoryStore, preset: QualityPreset = .balanced) async -> HistoryEntry? {
         await store.record(original: original, originalType: .png, optimized: optimized, optimizedType: .png, preset: preset)
+    }
+
+    /// Writes an index from before entries knew about HDR (#13), with one entry and its data.
+    @discardableResult
+    private func writeIndexFromBeforeHDR(in directory: URL) throws -> UUID {
+        let id = UUID(uuidString: "6F9619FF-8B86-D011-B42D-00C04FC964FF")!
+        let index = """
+        [{"id":"\(id.uuidString)","date":800000000,"preset":"balanced","originalType":"public.png",\
+        "originalSize":1000,"optimizedType":"public.png","optimizedSize":200}]
+        """
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data(index.utf8).write(to: directory.appending(path: "index.json"))
+        try original.write(to: directory.appending(path: "\(id.uuidString).original"))
+        try optimized.write(to: directory.appending(path: "\(id.uuidString).optimized"))
+        return id
     }
 
     @Test func aRecordedEntrySurvivesAReload() async throws {
@@ -76,15 +99,7 @@ private let optimized = Data(repeating: 3, count: 200)
     /// An index written before entries knew about HDR (#13) still lists every entry, unchanged.
     @Test func anIndexWrittenBeforeTheHDRFieldListsItsEntriesUnchanged() async throws {
         try await withHistoryDirectory { directory in
-            let id = UUID(uuidString: "6F9619FF-8B86-D011-B42D-00C04FC964FF")!
-            let index = """
-            [{"id":"\(id.uuidString)","date":800000000,"preset":"balanced","originalType":"public.png",\
-            "originalSize":1000,"optimizedType":"public.png","optimizedSize":200}]
-            """
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try Data(index.utf8).write(to: directory.appending(path: "index.json"))
-            try original.write(to: directory.appending(path: "\(id.uuidString).original"))
-            try optimized.write(to: directory.appending(path: "\(id.uuidString).optimized"))
+            let id = try writeIndexFromBeforeHDR(in: directory)
 
             let entries = await store(directory).pruneAndList()
 
@@ -95,11 +110,19 @@ private let optimized = Data(repeating: 3, count: 200)
             #expect(entries.first?.hdr == nil)
             #expect(entries.first?.backup == nil)
             #expect(entries.first?.isFromCopiedFile == false)
+        }
+    }
 
-            // No flag: an image entry, so Restore puts its image back (#88).
-            let pasteboard = FakePasteboard(png: Fixture.minimal)
+    /// An entry from an index written before the copied-file flag (#88) is an image entry, so
+    /// Restore puts its image back, even with copies.
+    @Test func anOldIndexEntryRestoresItsImage() async throws {
+        try await withHistoryDirectory { directory in
+            try writeIndexFromBeforeHDR(in: directory)
             let (history, _) = storeWithCopies(directory)
-            #expect(await history.copyOriginal(of: try #require(entries.first), to: pasteboard) == .restored)
+            let entry = try #require(await history.pruneAndList().first)
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            #expect(await history.copyOriginal(of: entry, to: pasteboard) == .restored)
             #expect(await pasteboard.contents?.first?.first == PasteboardEntry(type: "public.png", data: original))
         }
     }
@@ -383,9 +406,7 @@ private let optimized = Data(repeating: 3, count: 200)
     /// pasting in Finder makes the file, as the menu's Restore Original does.
     @Test func restoreOfACopiedFilePutsTheOriginalFileURLOnTheClipboardWithScrunchsMarker() async throws {
         try await withHistoryDirectory { directory in
-            let file = directory.deletingLastPathComponent().appending(path: "Screenshot.png")
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try original.write(to: file)
+            let file = try writeCopiedFile(nextTo: directory)
             let history = store(directory)
             let entry = try #require(
                 await history.record(
@@ -429,9 +450,7 @@ private let optimized = Data(repeating: 3, count: 200)
     /// from History's copy under a generic name, so pasting in Finder still makes a file.
     @Test func afterARelaunchACopiedFilesEntryRestoresAsANewFileWithTheOriginalData() async throws {
         try await withHistoryDirectory { directory in
-            let file = directory.deletingLastPathComponent().appending(path: "Screenshot.png")
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try original.write(to: file)
+            let file = try writeCopiedFile(nextTo: directory)
             _ = try #require(await recordCopiedFile(storeWithCopies(directory).history, file))
             let (relaunched, copies) = storeWithCopies(directory)
             let entry = try #require(await relaunched.pruneAndList().first)
@@ -471,9 +490,7 @@ private let optimized = Data(repeating: 3, count: 200)
     /// While the copied file is still there, Restore puts that file back, not a rebuilt one.
     @Test func aCopiedFileStillThereRestoresAsItselfEvenWithCopies() async throws {
         try await withHistoryDirectory { directory in
-            let file = directory.deletingLastPathComponent().appending(path: "Screenshot.png")
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try original.write(to: file)
+            let file = try writeCopiedFile(nextTo: directory)
             let (history, copies) = storeWithCopies(directory)
             let entry = try #require(await recordCopiedFile(history, file))
             let pasteboard = FakePasteboard(png: Fixture.minimal)
@@ -528,9 +545,7 @@ private let optimized = Data(repeating: 3, count: 200)
     /// copy, never from that path.
     @Test func aCopiedFilesPathIsNotKeptOnDisk() async throws {
         try await withHistoryDirectory { directory in
-            let file = directory.deletingLastPathComponent().appending(path: "Screenshot.png")
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try original.write(to: file)
+            let file = try writeCopiedFile(nextTo: directory)
             let entry = try #require(
                 await store(directory).record(
                     original: original, originalType: .png, optimized: optimized, optimizedType: .png, preset: .balanced, originalFile: file
