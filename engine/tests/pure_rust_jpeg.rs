@@ -122,3 +122,51 @@ fn the_metadata_policy_keeps_the_same_markers_with_either_encoder() {
         }
     }
 }
+
+/// The lossless rewrite (#200): the Metadata policy keeps and removes the same segments, in the
+/// same order, with the setting on as with it off, where zenjpeg rewrites the JPEG instead of
+/// mozjpeg. Lossless gives the rewrite or the input.
+#[test]
+fn the_metadata_policy_keeps_the_same_markers_with_either_rewrite() {
+    let camera_jpeg = common::jpeg_with_segments(
+        &fixture("photos/beach.jpg"),
+        &common::camera_jpeg_segments(),
+    );
+    for remove_location in [false, true] {
+        for keep_other in [false, true] {
+            let policy = MetadataPolicy {
+                remove_location,
+                keep_other,
+            };
+            let what = format!("{policy:?}");
+            let run = |pure_rust_jpeg| {
+                let options = options(Quality::Lossless, policy, pure_rust_jpeg);
+                optimize(camera_jpeg.clone(), options).unwrap().bytes
+            };
+            let (on, off) = (run(true), run(false));
+
+            assert!(on.len() < camera_jpeg.len(), "{what}");
+            assert_ne!(on, off, "{what}: zenjpeg did not rewrite it");
+            assert!(
+                decode_rgb(&on).pixels == decode_rgb(&camera_jpeg).pixels,
+                "{what}"
+            );
+            assert_eq!(app_segments(&on), app_segments(&off), "{what}");
+            assert!(!app_segments(&on).is_empty(), "{what}");
+        }
+    }
+}
+
+/// A zenjpeg rewrite that is not smaller than the input keeps the input (#200): a JPEG that
+/// zenjpeg already rewrote gives the same scans again.
+#[test]
+fn a_rewrite_that_is_not_smaller_keeps_the_input() {
+    let lossless = options(Quality::Lossless, Default::default(), true);
+    let rewritten = optimize(fixture("photos/beach.jpg"), lossless.clone()).unwrap();
+
+    let again = optimize(rewritten.bytes.clone(), lossless).unwrap();
+
+    assert!(rewritten.report.changed);
+    assert!(again.bytes == rewritten.bytes);
+    assert!(!again.report.changed);
+}
