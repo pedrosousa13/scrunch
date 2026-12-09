@@ -162,6 +162,36 @@ import Testing
         #expect(changes.contents.isEmpty)
     }
 
+    /// A press of the minus button (#116) changes the result where it is: the same capsule, which
+    /// does not drop again, and a change on which the presenter starts the capsule's time again.
+    @Test func aDownscaleChangesTheResultInTheSameCapsule() throws {
+        let (model, changes) = makeModel()
+        model.show(shrunk)
+        let shown = try #require(model.shown)
+        let downscaled = ResultCapsule.shrunk(before: "2.4 MB", after: "120 KB", change: "−95%", dimensions: PixelSize(width: 1512, height: 982))
+
+        model.replace(downscaled)
+
+        #expect(model.shown?.id == shown.id)
+        #expect(model.shown?.content == downscaled)
+        #expect(model.shown?.outcome == shrunk)
+        #expect(changes.contents == [ResultCapsule(shrunk), downscaled])
+    }
+
+    /// A downscale that ends after the capsule went away, or while Shrinking shows, shows nothing.
+    @Test func aDownscaleWithNoResultShownShowsNothing() async {
+        let (model, changes) = makeModel()
+        let downscaled = ResultCapsule.shrunk(before: "2.4 MB", after: "120 KB", change: "−95%", dimensions: PixelSize(width: 1512, height: 982))
+
+        model.replace(downscaled)
+        #expect(model.shown == nil)
+        await showShrinking(model)
+        model.replace(downscaled)
+
+        #expect(model.shown?.content == .shrinking)
+        #expect(changes.contents == [.shrinking])
+    }
+
     @Test func voiceOverReadsShrinking() {
         #expect(ResultCapsule.shrinking.accessibilityLabel == "Shrinking…")
     }

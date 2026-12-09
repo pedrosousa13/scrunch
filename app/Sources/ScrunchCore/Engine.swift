@@ -133,9 +133,25 @@ public protocol Engine: Sendable {
         _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> FitOutcome
+    /// Downscales an image to `percent` (1 to 100) of its width and height, then optimizes it at
+    /// `quality` in its format, with the metadata `metadata` keeps, its color profile and
+    /// orientation (#116). No time limit, as a full search. Fails for an HDR, animated,
+    /// multi-page or CMYK image. The flags are `optimize`'s.
+    func downscale(
+        _ image: Data, toPercent percent: Int, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
+        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+    ) async throws(EngineFailure) -> DownscaledImage
 }
 
 public extension Engine {
+    /// By default, no downscale: for engines that only shrink.
+    func downscale(
+        _ image: Data, toPercent percent: Int, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
+        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+    ) async throws(EngineFailure) -> DownscaledImage {
+        throw .rejected("this engine does not downscale")
+    }
+
     func fit(
         _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustJPEG: Bool

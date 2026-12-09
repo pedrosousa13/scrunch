@@ -370,6 +370,8 @@ final class AppModel {
     /// The last run's user files it wrote over (#105), every file of a drop (#103): the
     /// capsule's Undo restores them. Empty after a clipboard run.
     @ObservationIgnored private var lastUserFileRuns: [HistoryStore.UserFileRun] = []
+    /// The capsule's minus button for the last run's result (#116); nil when it has none.
+    @ObservationIgnored private var downscaler: ResultDownscaler?
     /// Shrinks the files the user sent, by a drop on the menu bar icon or the drop zone (#103,
     /// #104) or Shrink with Scrunch (#107), one request after another, in place or into the
     /// output folder (#109).
@@ -404,6 +406,7 @@ final class AppModel {
         underMenuBarIcon: { [weak self] in self?.icons.showsMenuBarIcon ?? true },
         undo: { [weak self] in self?.restoreOriginal() },
         cancel: { [weak self] in self?.cancelShrinking() },
+        downscale: { [weak self] in await self?.downscaleResult() },
         fitUnder: { [weak self] in self?.fitUnder($0) },
         compareEntry: { [history] in await ResultCapsule.compare($0, in: history) }
     )
@@ -857,7 +860,7 @@ final class AppModel {
         Task { [weak self] in
             let result = await run.value
             guard let self else { return }
-            finish(result.outcome, userFileRuns: result.userFileRuns)
+            finish(result.outcome, userFileRuns: result.userFileRuns, downscaleSource: result.downscaleSource)
             if result.outcome == .skipped(.outputFolderNotFound) { refreshOutputFolder() }
             runEnded()
         }
@@ -893,16 +896,22 @@ final class AppModel {
     }
 
     /// A run from the hotkey, automatic mode or a drop ended: show it, count it, and offer
-    /// Restore. `userFileRuns` are the user files the run wrote over (#103, #108, #109).
-    private func finish(_ outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun] = []) {
+    /// Restore. `userFileRuns` are the user files the run wrote over (#103, #108, #109), and
+    /// `downscaleSource` the drop's one file, for the minus button (#116).
+    private func finish(
+        _ outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun] = [], downscaleSource: DownscaleSource? = nil
+    ) {
         lastOutcome = outcome
         lastUserFileRuns = userFileRuns
+        downscaler = makeDownscaler(for: outcome, userFileRuns: userFileRuns, fileSource: downscaleSource)
         statistics.record(outcome)
         imagesOptimized = statistics.imagesOptimized
         bytesSaved = statistics.bytesSaved
         // Fit under (#121) shrinks an image on the clipboard again: a run that wrote files, or
         // shrank a copied file, offers none.
-        capsule.show(outcome, offersFitUnder: userFileRuns.isEmpty && original.keepsFittableImage)
+        capsule.show(
+            outcome, canDownscale: downscaler != nil, offersFitUnder: userFileRuns.isEmpty && original.keepsFittableImage
+        )
         refreshRestore()
         switch outcome {
         case .replaced, .filesReplaced: refreshHistory()
@@ -913,6 +922,41 @@ final class AppModel {
             originalTimer.startOnMainActor { [weak self] in self?.dropOriginalIfCopied() }
         }
         pruneCopies()
+    }
+
+    /// The minus button's downscaler for a run's result (#116): one smaller image, in its own
+    /// format and not HDR, on the clipboard (`OriginalKeeper.downscaleSource`) or in the one user
+    /// file a drop wrote. Nil for anything else: copied files, several files, a file saved in
+    /// another format.
+    private func makeDownscaler(
+        for outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun], fileSource: DownscaleSource?
+    ) -> ResultDownscaler? {
+        guard case let .replaced(before, after, entry, nil, nil) = outcome, after < before else { return nil }
+        let target: ResultDownscaler.Target
+        let source: DownscaleSource
+        switch (userFileRuns.count, fileSource, original.downscaleSource) {
+        case let (1, file?, _):
+            (target, source) = (.file(backups, userFileRuns[0].backup), file)
+        // The kept original is this run's: the same size as the run's original.
+        case let (0, nil, clipboard?) where clipboard.original.count == before:
+            (target, source) = (.clipboard(original), clipboard)
+        default:
+            return nil
+        }
+        let settings = ResultDownscaler.Settings(
+            metadata: settings.metadata, pureRustPNG: settings.pureRustPNGCompression, ownPNGQuantizer: settings.ownPNGQuantizer,
+            pureRustJPEG: settings.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags
+        )
+        return ResultDownscaler(
+            source: source, target: target, engine: engine, settings: settings, history: history, historyEntry: entry
+        )
+    }
+
+    /// The capsule's minus button (#116): one step smaller, then Recent and History show it.
+    private func downscaleResult() async -> ResultDownscaler.Pressed? {
+        guard let pressed = await downscaler?.press() else { return nil }
+        refreshHistory()
+        return pressed
     }
 
     /// Deletes the shrunk copies the clipboard no longer refers to, off the main actor. Checks
@@ -954,6 +998,7 @@ final class AppModel {
     /// After a newer copy nothing is written and no capsule shows; the row is disabled.
     func restoreOriginal() {
         capsule.hide()
+        downscaler = nil
         let runs = lastUserFileRuns
         lastUserFileRuns = []
         let keepFileAttributes = settings.keepFileDatesAndTags

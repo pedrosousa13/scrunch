@@ -9,10 +9,8 @@ import SwiftUI
 /// app the user is in.
 @MainActor
 final class ResultCapsulePresenter {
-    /// How long the capsule stays: the one duration the design note sets.
-    private static let shownFor: Duration = .seconds(2)
-    /// Room for the capsule and the drop, centered under the icon: Shrunk with Undo, Compare and
-    /// Fit under (#121) fits.
+    /// Room for the capsule and the drop, centered under the icon: a downscaled result (#116)
+    /// shows its pixel dimensions and the minus button too, and Fit under (#121).
     private static let panelSize = CGSize(width: 520, height: 56)
 
     private let state = CapsuleState()
@@ -20,6 +18,8 @@ final class ResultCapsulePresenter {
     private let undo: () -> Void
     /// Shrinking's Cancel (#172): stops the run in progress.
     private let cancel: () -> Void
+    /// The minus button (#116): downscales the shown result one step; nil when it did not.
+    private let downscale: () async -> ResultDownscaler.Pressed?
     /// Fit under (#121): shrinks the clipboard again, to at most this many bytes.
     private let fitUnder: (Int) -> Void
     /// The History entry Compare opens for a run, once its write is on disk; nil when it is not
@@ -28,37 +28,75 @@ final class ResultCapsulePresenter {
     /// False when the menu bar icon is hidden (#23): the capsule shows where the icon would be.
     private let underMenuBarIcon: () -> Bool
     private var panel: NSPanel?
-    private var hideTask: Task<Void, Never>?
+    /// How long the capsule stays, and what holds it.
+    private let timeout = CapsuleTimeout()
     /// The capsule on screen, as `model` last reported it.
     private var shownID: Int?
 
     /// - Parameter isEnabled: the "Show result capsule" setting.
     init(
         isEnabled: @escaping () -> Bool, underMenuBarIcon: @escaping () -> Bool, undo: @escaping () -> Void,
-        cancel: @escaping () -> Void, fitUnder: @escaping (Int) -> Void,
+        cancel: @escaping () -> Void, downscale: @escaping () async -> ResultDownscaler.Pressed?,
+        fitUnder: @escaping (Int) -> Void,
         compareEntry: @escaping (ClipboardOutcome) async -> HistoryEntry.ID?
     ) {
         model = ResultCapsuleModel(isEnabled: isEnabled)
         self.underMenuBarIcon = underMenuBarIcon
         self.undo = undo
         self.cancel = cancel
+        self.downscale = downscale
         self.fitUnder = fitUnder
         self.compareEntry = compareEntry
         model.onChange = { [weak self] in self?.update($0) }
+        timeout.onTimeout = { [weak self] in
+            guard let self, state.content != .shrinking else { return }
+            hide()
+        }
     }
 
     /// A run started: Shrinking shows if it is still going after the delay.
     func runStarted() { model.runStarted() }
 
-    /// The run ended with `outcome`: shows its result, if it has one. `offersFitUnder` when the
-    /// run shrank the clipboard, not files (#121).
-    func show(_ outcome: ClipboardOutcome, offersFitUnder: Bool) { model.show(outcome, offersFitUnder: offersFitUnder) }
+    /// The run ended with `outcome`: shows its result, if it has one, with the minus button when
+    /// `canDownscale` (#116). `offersFitUnder` when the run shrank the clipboard, not files (#121).
+    func show(_ outcome: ClipboardOutcome, canDownscale: Bool, offersFitUnder: Bool) {
+        state.minus = nil
+        model.show(outcome, offersFitUnder: offersFitUnder)
+        if canDownscale, let shown = model.shown, shown.outcome == outcome, case .shrunk = shown.content { state.minus = .ready }
+    }
 
     /// A Fit under run ended (#121): shows what it did, if it did anything.
-    func show(_ fit: FitResult) { model.show(fit) }
+    func show(_ fit: FitResult) {
+        state.minus = nil
+        model.show(fit)
+    }
 
     /// Restore Original's confirmation or message (#79).
-    func show(_ content: ResultCapsule) { model.show(content) }
+    func show(_ content: ResultCapsule) {
+        state.minus = nil
+        model.show(content)
+    }
+
+    /// The minus button (#116): one step smaller. The new size takes the result's place in the
+    /// same capsule. The button is off while the step runs, and stays off after the last step
+    /// or a step that did not write. The step holds the capsule, which can take seconds on a
+    /// large photo, and its time starts again when the step ends, so the user can press again.
+    private func pressMinus() {
+        guard state.minus == .ready, let id = shownID else { return }
+        state.minus = .running
+        timeout.hold(.downscale, true)
+        Task { [weak self, downscale] in
+            let pressed = await downscale()
+            guard let self else { return }
+            timeout.hold(.downscale, false)
+            if shownID == id {
+                if let pressed { model.replace(ResultCapsule(pressed)) }
+                state.minus = pressed?.canDownscale == true ? .ready : .done
+            }
+            // The time of whatever capsule shows now starts again: the step held it.
+            if shownID != nil { holdOrHideLater() }
+        }
+    }
 
     /// The run is over: Shrinking goes away if no result took its place.
     func runEnded() { model.runEnded() }
@@ -72,7 +110,7 @@ final class ResultCapsulePresenter {
     private func update(_ shown: ResultCapsuleModel.Shown?) {
         guard let shown else {
             shownID = nil
-            hideTask?.cancel()
+            timeout.cancel()
             guard state.isShown else { return }
             withAnimation {
                 state.isShown = false
@@ -84,7 +122,7 @@ final class ResultCapsulePresenter {
         let isNew = shown.id != shownID
         shownID = shown.id
         // An earlier result's timer must not take Shrinking away.
-        hideTask?.cancel()
+        timeout.cancel()
         if isNew {
             state.content = shown.content
             state.outcome = shown.outcome
@@ -127,29 +165,20 @@ final class ResultCapsulePresenter {
         }
     }
 
-    /// Only a result goes away on its own; Shrinking stays until the run ends.
-    private func hideLater() {
-        hideTask?.cancel()
-        guard state.content != .shrinking else { return }
-        hideTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.shownFor)
-            guard !Task.isCancelled, let self, !state.isHeld, state.content != .shrinking else { return }
-            hide()
-        }
-    }
-
     private func hover(_ isHovered: Bool) {
-        state.isHovered = isHovered
+        timeout.hold(.pointer, isHovered)
         holdOrHideLater()
     }
 
     private func focus(_ isFocused: Bool) {
-        state.isFocused = isFocused
+        timeout.hold(.focus, isFocused)
         holdOrHideLater()
     }
 
+    /// Only a result goes away on its own; Shrinking stays until the run ends. Held, the capsule
+    /// waits until it is let go.
     private func holdOrHideLater() {
-        if state.isHeld { hideTask?.cancel() } else { hideLater() }
+        if state.content == .shrinking { timeout.cancel() } else { timeout.restart() }
     }
 
     private func makePanel() -> NSPanel {
@@ -166,7 +195,8 @@ final class ResultCapsulePresenter {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.contentView = NSHostingView(
             rootView: ResultCapsuleView(
-                state: state, undo: undo, cancel: cancel, fitUnder: fitUnder, dismiss: { [weak self] in self?.hide() },
+                state: state, undo: undo, cancel: cancel, downscale: { [weak self] in self?.pressMinus() },
+                fitUnder: fitUnder, dismiss: { [weak self] in self?.hide() },
                 hover: { [weak self] in self?.hover($0) }, focus: { [weak self] in self?.focus($0) }
             )
             .scrunchTint()
@@ -199,6 +229,16 @@ final class ResultCapsulePresenter {
     }
 }
 
+/// The minus button's state (#116).
+private enum Minus {
+    /// A press downscales one step.
+    case ready
+    /// A step is running: off.
+    case running
+    /// The last step is done, or a step did not write: off.
+    case done
+}
+
 @MainActor
 @Observable
 private final class CapsuleState {
@@ -207,19 +247,19 @@ private final class CapsuleState {
     var outcome: ClipboardOutcome?
     /// The History entry of the run, once found: Compare shows while it is set.
     var compareEntryID: HistoryEntry.ID?
+    /// The minus button (#116), for a result it can downscale; nil for no button.
+    var minus: Minus?
     /// The capsule has the Fit under control (#121).
     var offersFitUnder = false
     var isShown = false
-    var isHovered = false
-    var isFocused = false
-    /// The pointer or VoiceOver focus is on the capsule, so it stays.
-    var isHeld: Bool { isHovered || isFocused }
 }
 
 private struct ResultCapsuleView: View {
     let state: CapsuleState
     let undo: () -> Void
     let cancel: () -> Void
+    /// The minus button (#116).
+    let downscale: () -> Void
     let fitUnder: (Int) -> Void
     /// Hides the capsule.
     let dismiss: () -> Void
@@ -230,7 +270,7 @@ private struct ResultCapsuleView: View {
     @AccessibilityFocusState private var focused: Part?
 
     /// The parts of the capsule VoiceOver can focus.
-    private enum Part { case result, undo, compare, cancel, fitUnder }
+    private enum Part { case result, minus, undo, compare, cancel, fitUnder }
 
     var body: some View {
         VStack {
@@ -250,11 +290,17 @@ private struct ResultCapsuleView: View {
         GlassEffectContainer {
             HStack(spacing: 6) {
                 switch content {
-                case let .shrunk(before, after, change, formats):
-                    ShrunkSizes(before: before, after: after, change: change, formats: formats)
+                case let .shrunk(before, after, change, formats, dimensions):
+                    ShrunkSizes(before: before, after: after, change: change, formats: formats, dimensions: dimensions)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(content.accessibilityLabel)
                         .accessibilityFocused($focused, equals: .result)
+                    // Before Undo from the start, so Undo never moves (#116).
+                    if let minus = state.minus {
+                        MinusButton(action: downscale)
+                            .disabled(minus != .ready)
+                            .accessibilityFocused($focused, equals: .minus)
+                    }
                     CapsuleButton(title: "Undo", action: undo)
                         .accessibilityFocused($focused, equals: .undo)
                     // For a run History records, Compare's room is kept from the start and the
@@ -412,24 +458,27 @@ private struct ResultCapsuleView: View {
 }
 
 /// The sizes in the Shrunk capsule: "2.4 MB → **380 KB** −84%", then "PNG → WebP" for a file
-/// saved in another format (#159). Onboarding's preview uses it too.
+/// saved in another format (#159), or "1512 × 982" for a downscaled result (#116). Onboarding's
+/// preview uses it too.
 struct ShrunkSizes: View {
     let before: String
     let after: String
     let change: String
     let formats: FormatChange?
+    let dimensions: PixelSize?
 
-    init(before: String, after: String, change: String, formats: FormatChange? = nil) {
+    init(before: String, after: String, change: String, formats: FormatChange? = nil, dimensions: PixelSize? = nil) {
         self.before = before
         self.after = after
         self.change = change
         self.formats = formats
+        self.dimensions = dimensions
     }
 
     /// The sizes of a Shrunk capsule; nil for any other capsule.
     init?(_ capsule: ResultCapsule) {
-        guard case let .shrunk(before, after, change, formats) = capsule else { return nil }
-        self.init(before: before, after: after, change: change, formats: formats)
+        guard case let .shrunk(before, after, change, formats, dimensions) = capsule else { return nil }
+        self.init(before: before, after: after, change: change, formats: formats, dimensions: dimensions)
     }
 
     var body: some View {
@@ -438,8 +487,21 @@ struct ShrunkSizes: View {
             Text(after).font(.title3.bold())
             Text(change).font(.callout).foregroundStyle(.secondary)
             if let formats { Text(formats.label).font(.callout).foregroundStyle(.secondary) }
+            if let dimensions { Text(dimensions.label).font(.callout).foregroundStyle(.secondary) }
         }
         .monospacedDigit()
+    }
+}
+
+/// The minus button in the Shrunk capsule (#116): a capsule button like Undo, with a true minus
+/// sign in the same font, so it is as tall as the others. VoiceOver reads "Make Smaller".
+struct MinusButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        CapsuleButton(title: "\u{2212}", action: action)
+            .help("Make Smaller")
+            .accessibilityLabel("Make Smaller")
     }
 }
 

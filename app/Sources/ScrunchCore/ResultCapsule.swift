@@ -9,8 +9,9 @@ public enum ResultCapsule: Equatable, Sendable {
     /// so the button fits. It turns into the run's result.
     case shrinking
     /// "2.4 MB → **380 KB**", with the percent change, and Undo. `formats` when the shrunk file
-    /// was saved in another format (#159): "PNG → WebP" beside the percent change.
-    case shrunk(before: String, after: String, change: String, formats: FormatChange? = nil)
+    /// was saved in another format (#159): "PNG → WebP" beside the percent change. `dimensions`
+    /// after a press of the minus button (#116): the new size in pixels.
+    case shrunk(before: String, after: String, change: String, formats: FormatChange? = nil, dimensions: PixelSize? = nil)
     /// Several copied files (#73): "Shrunk 3 of 5", "**3.7 MB** saved", and Undo. No Compare:
     /// each file is its own History entry.
     case shrunkFiles(shrunk: Int, of: Int, saved: String)
@@ -144,6 +145,15 @@ public enum ResultCapsule: Equatable, Sendable {
     /// What the Does not fit capsule shows (#121).
     public static func doesNotFitText(limit: String) -> String { "Could not fit under \(limit)" }
 
+    /// A press of the minus button (#116): the new size against the original's, and the new
+    /// pixel dimensions.
+    public init(_ pressed: ResultDownscaler.Pressed) {
+        self = .shrunk(
+            before: FileSize.string(pressed.originalSize), after: FileSize.string(pressed.size),
+            change: FileSize.change(from: pressed.originalSize, to: pressed.size), dimensions: PixelSize(width: pressed.width, height: pressed.height)
+        )
+    }
+
     /// Nil when the outcome shows no capsule.
     public init?(_ outcome: ClipboardOutcome) {
         switch outcome {
@@ -178,10 +188,12 @@ public enum ResultCapsule: Equatable, Sendable {
     /// What VoiceOver reads and announces: the sizes in words, no arrow or minus sign.
     public var accessibilityLabel: String {
         switch self {
-        case let .shrunk(before, after, change, formats):
+        case let .shrunk(before, after, change, formats, dimensions):
             let percent = change.trimmingCharacters(in: CharacterSet(charactersIn: "−%"))
-            let shrunk = "Shrunk from \(Self.spoken(before)) to \(Self.spoken(after)), \(percent) percent smaller"
-            return formats.map { "\(shrunk), \($0.spokenLabel)" } ?? shrunk
+            var shrunk = "Shrunk from \(Self.spoken(before)) to \(Self.spoken(after)), \(percent) percent smaller"
+            if let formats { shrunk += ", \(formats.spokenLabel)" }
+            if let dimensions { shrunk += ", \(dimensions.spokenLabel)" }
+            return shrunk
         case let .shrunkFiles(shrunk, files, saved):
             return "Shrunk \(shrunk) of \(files) files, \(Self.spoken(saved)) saved"
         case let .alreadyOptimal(size):
@@ -259,6 +271,23 @@ public enum ResultCapsule: Equatable, Sendable {
     private static func spoken(_ size: String) -> String {
         FileSize.spoken(formatted: size)
     }
+}
+
+/// An image's size in pixels, as the result capsule shows it after a press of the minus button
+/// (#116): "1512 × 982".
+public struct PixelSize: Equatable, Sendable {
+    public let width: Int
+    public let height: Int
+
+    public init(width: Int, height: Int) {
+        self.width = width
+        self.height = height
+    }
+
+    /// "1512 × 982".
+    public var label: String { "\(width) × \(height)" }
+    /// "1512 by 982 pixels", for VoiceOver.
+    public var spokenLabel: String { "\(width) by \(height) pixels" }
 }
 
 /// Which capsule shows, from a run's start to its result (docs/design/README.md, "Result
@@ -357,6 +386,14 @@ public final class ResultCapsuleModel {
         shrinkingTask?.cancel()
         shrinkingTask = nil
         if isShrinking { shown = nil }
+    }
+
+    /// A press of the capsule's minus button (#116) made a new result: `content` takes the shown
+    /// result's place in the same capsule, which does not drop again. Nothing when no result shows,
+    /// as after its time was over, or while Shrinking shows.
+    public func replace(_ content: ResultCapsule) {
+        guard let shown, !isShrinking else { return }
+        self.shown = Shown(id: shown.id, content: content, outcome: shown.outcome, offersFitUnder: shown.offersFitUnder)
     }
 
     /// The result went away: its time was over, or Undo. Shrinking stays until its run ends, so

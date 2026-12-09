@@ -675,7 +675,7 @@ fn encode(
 /// Ancillary chunks that still describe the image after quantization. Drops chunks tied to the
 /// old color type or palette (tRNS, bKGD, hIST, sBIT, sPLT) and animation chunks. Only called on
 /// input the pure-Rust decoder accepted; every length is still checked.
-fn ancillary_chunks(input: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
+pub(crate) fn ancillary_chunks(input: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
     const DROP: [&[u8; 4]; 8] = [
         b"tRNS", b"bKGD", b"hIST", b"sBIT", b"sPLT", b"acTL", b"fcTL", b"fdAT",
     ];

@@ -221,6 +221,26 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         }
     }
 
+    public func downscale(
+        _ image: Data, toPercent percent: Int, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
+        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+    ) async throws(EngineFailure) -> DownscaledImage {
+        // No time limit, as a full search (#172): only the search's hang guard ends it.
+        try await call(limits: searchLimits) { helper, finish in
+            helper.downscale(
+                image, percent: percent, quality: quality.rawValue, removeLocation: metadata.removeLocation,
+                keepOtherMetadata: metadata.keepOther, pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer,
+                pureRustJPEG: pureRustJPEG
+            ) { data, width, height, error in
+                if let data, error == nil {
+                    finish(.success(DownscaledImage(data: data, width: width, height: height)))
+                } else {
+                    finish(.failure(.rejected(error ?? "the decoder sent no image")))
+                }
+            }
+        }
+    }
+
     #if DEBUG
     /// Makes the helper crash. Throws the `.helperFailed` that the crash causes.
     public func crashHelperForTesting() async throws(EngineFailure) {

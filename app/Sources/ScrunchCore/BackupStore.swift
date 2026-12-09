@@ -358,6 +358,33 @@ public final class BackupStore: Sendable {
         }
     }
 
+    /// Writes `data` into the file Scrunch wrote for backup `id`, in place, while the file is as
+    /// Scrunch left it: the result capsule's minus button (#116). A user file written over, or a
+    /// new file in the output folder (#109); not a file in another format (#159). With
+    /// `keepFileAttributes` (#110), the file keeps its Finder **Tags** and dates. The file gets
+    /// Scrunch's mark again (`ShrunkMark`, #115), and the backup records it as Scrunch now left it,
+    /// so Restore still puts the original back or deletes the new file. False, and nothing
+    /// written, when the file is gone, out of reach or changed since; false too when the write
+    /// fails, which may leave the file part-written: Restore then finds it changed and puts the
+    /// original on the clipboard as a new file.
+    public func rewrite(_ id: ID, with data: Data, keepFileAttributes: Bool) -> Bool {
+        guard !FileManager.default.fileExists(atPath: convertedFile(id).path(percentEncoded: false)),
+              let bookmark = try? Data(contentsOf: bookmarkFile(id)), let file = access.resolve(bookmark) else { return false }
+        return access.withAccess(to: file) {
+            guard FileManager.default.isWritableFile(atPath: file.path(percentEncoded: false)),
+                  let written = try? Data(contentsOf: fingerprintFile(id)), Self.matches(file, fingerprint: written) else {
+                return false
+            }
+            let attributes = keepFileAttributes ? FileAttributes.capture(file) : nil
+            guard (try? access.write(data, into: file)) != nil else { return false }
+            attributes?.apply(to: file)
+            // After the dates, since the mark records the modification date (#115).
+            ShrunkMark.mark(file)
+            guard let fingerprint = Self.fingerprint(of: file) else { return false }
+            return (try? fingerprint.write(to: fingerprintFile(id))) != nil
+        }
+    }
+
     /// Restore of a file saved in place in another format (#159): the original goes back beside
     /// the new file under its own name, and the new file is removed, when it is still as Scrunch
     /// left it. A new file that is moved or gone, or out of reach, is `.fileGone`; one changed

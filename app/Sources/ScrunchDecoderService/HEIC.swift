@@ -81,6 +81,30 @@ enum HEIC {
         return best.map { .shrunk($0, transparent: transparent) } ?? .unchanged(reason)
     }
 
+    /// `image`, a HEIC's first image downscaled (#116), encoded as HEIC with `metadata`: at
+    /// Balanced and Smallest at the quality the engine's search picks, as for a shrink; at
+    /// Lossless, or when no quality meets the target, at ImageIO's top quality, since the pixels
+    /// change anyway. The original's depth and mattes are not kept: they are its size, not the
+    /// new one.
+    static func downscaled(
+        _ image: CGImage, metadata: CGImageMetadata, policy: ScrunchEngine.MetadataPolicy, quality: Quality
+    ) throws -> Data {
+        if quality != .lossless {
+            let pixels = try ImageIOInput.pixels(of: image, format: .heic)
+            let codec = Codec(image: image, metadata: metadata, removeLocation: policy.removeLocation, auxiliary: [])
+            let found = try searchForeign(
+                image: ForeignImage(
+                    width: UInt32(pixels.width), height: UInt32(pixels.height), rgba: pixels.rgba, iccProfile: pixels.profile
+                ),
+                sizeLimit: .max, quality: quality, timeBudgetMs: nil, codec: codec, cancellation: Cancellation()
+            )
+            if let bytes = found.bytes { return bytes }
+        }
+        guard let top = encoded(image, quality: 1, metadata: metadata, removeLocation: policy.removeLocation, auxiliary: [])
+        else { throw ImageIOInput.Failure(message: "cannot downscale: the HEIC encoder failed") }
+        return top
+    }
+
     /// An **HDR image**: a gain map (Apple's or ISO 21496-1), or a PQ or HLG color space.
     static func isHDR(_ source: CGImageSource, _ image: CGImage) -> Bool {
         let gainMaps = [kCGImageAuxiliaryDataTypeHDRGainMap, kCGImageAuxiliaryDataTypeISOGainMap]
