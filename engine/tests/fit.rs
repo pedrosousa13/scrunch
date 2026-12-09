@@ -7,39 +7,48 @@ use std::sync::OnceLock;
 
 use common::{decode_rgb, fixture};
 use scrunch_engine::{Cancellation, FitOutcome, OptimizeOptions, fit_under};
+use zenjpeg::encoder::{ChromaSubsampling, EncoderConfig, PixelLayout};
 
 /// The sizes the capsule offers, in the units `FileSize` shows: 1 MB is 1,000,000 bytes.
 const LIMITS_MB: [u64; 4] = [1, 8, 10, 25];
 const MB: u64 = 1_000_000;
 
-/// A large photo JPEG: `photo-12mp.jpg` at twice its size (8064 × 6048, 49 MP), with a little
-/// film grain, at quality 100: about the size a camera's full-resolution export has. Made once.
-fn large_photo() -> &'static (Vec<u8>, u32, u32, Vec<u8>) {
-    static PHOTO: OnceLock<(Vec<u8>, u32, u32, Vec<u8>)> = OnceLock::new();
+/// A large photo JPEG: `photo-12mp.jpg` (4032 × 3024) with strong film grain, at quality 100
+/// with no chroma subsampling: just over 25 MB, the largest limit, with the fewest pixels that
+/// reach it, so the test stays quick. Made once.
+fn large_photo() -> &'static Vec<u8> {
+    static PHOTO: OnceLock<Vec<u8>> = OnceLock::new();
     PHOTO.get_or_init(|| {
-        let small = decode_rgb(&fixture("photo-12mp.jpg"));
-        let (width, height) = (small.width * 2, small.height * 2);
-        let mut rgb = Vec::with_capacity(width * height * 3);
+        let photo = decode_rgb(&fixture("photo-12mp.jpg"));
         let mut seed = 0x9E37_79B9u32;
-        for y in 0..height {
-            for x in 0..width {
-                let i = ((y / 2) * small.width + x / 2) * 3;
-                for c in 0..3 {
-                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    let grain = (seed >> 29) as i16 - 4;
-                    rgb.push((i16::from(small.pixels[i + c]) + grain).clamp(0, 255) as u8);
-                }
-            }
-        }
-        let jpeg = encode_jpeg(&rgb, width as u32, height as u32, 100);
-        (jpeg, width as u32, height as u32, rgb)
+        let rgb: Vec<u8> = photo
+            .pixels
+            .iter()
+            .map(|&value| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let grain = ((seed >> 16) % 65) as i16 - 32;
+                (i16::from(value) + grain).clamp(0, 255) as u8
+            })
+            .collect();
+        encode_jpeg(
+            &rgb,
+            photo.width as u32,
+            photo.height as u32,
+            100,
+            ChromaSubsampling::None,
+        )
     })
 }
 
 /// Encodes RGB8 pixels with zenjpeg, independently of the engine's encoder choice.
-fn encode_jpeg(rgb: &[u8], width: u32, height: u32, quality: u8) -> Vec<u8> {
-    use zenjpeg::encoder::{ChromaSubsampling, EncoderConfig, PixelLayout};
-    EncoderConfig::ycbcr(quality, ChromaSubsampling::Quarter)
+fn encode_jpeg(
+    rgb: &[u8],
+    width: u32,
+    height: u32,
+    quality: u8,
+    subsampling: ChromaSubsampling,
+) -> Vec<u8> {
+    EncoderConfig::ycbcr(quality, subsampling)
         .request()
         .encode_bytes(rgb, width, height, PixelLayout::Rgb8Srgb)
         .unwrap()
@@ -62,7 +71,7 @@ fn size(bytes: &[u8]) -> (usize, usize) {
 
 #[test]
 fn a_large_photo_comes_out_at_or_under_each_limit() {
-    let (photo, ..) = large_photo();
+    let photo = large_photo();
     assert!(
         photo.len() as u64 > 25 * MB,
         "the photo is {} bytes",
@@ -98,38 +107,52 @@ fn a_result_already_under_the_limit_is_returned_unchanged() {
     assert_eq!(result.bytes, input);
 }
 
+/// `photos/sky.jpg`, 1600 × 1066: a small photo, so each search is quick.
 #[test]
 fn downscaling_happens_only_when_quality_alone_cannot_reach_the_limit() {
-    let (photo, width, height, rgb) = large_photo();
-    let full_size = (*width as usize, *height as usize);
-    // Independent of the engine: at full size, a middle quality fits 5 MB, below the preset's
-    // own result (about 7 MB), and even the lowest quality the search covers (30) does not fit
-    // 1 MB.
-    assert!(encode_jpeg(rgb, *width, *height, 50).len() as u64 <= 5 * MB);
-    assert!(encode_jpeg(rgb, *width, *height, 30).len() as u64 > MB);
+    let photo = fixture("photos/sky.jpg");
+    let decoded = decode_rgb(&photo);
+    let full_size = (decoded.width, decoded.height);
+    let (width, height) = (decoded.width as u32, decoded.height as u32);
+    let at = |quality| {
+        encode_jpeg(
+            &decoded.pixels,
+            width,
+            height,
+            quality,
+            ChromaSubsampling::Quarter,
+        )
+        .len()
+    };
+    // Independent of the engine: at full size, a middle quality fits 150 KB, below the preset's
+    // own result (about 250 KB), and even the lowest quality the search covers (30) does not
+    // fit 60 KB.
+    assert!(at(50) <= 150_000, "{}", at(50));
+    assert!(at(30) > 60_000, "{}", at(30));
 
-    let by_quality = fit(photo, 5 * MB);
+    let by_quality = fit(&photo, 150_000);
     assert_eq!(by_quality.outcome, FitOutcome::Fitted { downscaled: false });
     assert_eq!(size(&by_quality.bytes), full_size);
     // The best quality that fits: close to the limit, not far under it.
     assert!(
-        by_quality.bytes.len() as u64 > 4 * MB,
+        by_quality.bytes.len() > 120_000,
         "{} bytes",
         by_quality.bytes.len()
     );
 
-    let downscaled = fit(photo, MB);
+    let downscaled = fit(&photo, 60_000);
     assert_eq!(downscaled.outcome, FitOutcome::Fitted { downscaled: true });
+    assert!(downscaled.bytes.len() <= 60_000);
     let (w, h) = size(&downscaled.bytes);
     assert!(w < full_size.0 && h < full_size.1, "{w} × {h}");
     // The aspect ratio stays.
     let ratio = w as f64 / h as f64;
-    assert!((ratio - 4.0 / 3.0).abs() < 0.01, "{w} × {h}");
+    assert!((ratio - 1600.0 / 1066.0).abs() < 0.01, "{w} × {h}");
 }
 
 #[test]
 fn a_limit_nothing_can_reach_is_reported_and_the_input_stays() {
-    let input = fixture("photo-12mp.jpg");
+    let input = fixture("photos/sky.jpg");
 
     let result = fit(&input, 100);
 
