@@ -229,7 +229,7 @@ public final class DroppedFileShrinker: Sendable {
 
     private func run(_ urls: [URL], options: Options) async -> Result {
         // A Cancel that came first wins over a missing output folder.
-        guard !Task.isCancelled else { return Result(outcome: .cancelled, userFileRuns: []) }
+        guard !Task.isCancelled else { return Result(outcome: .filesCancelled, userFileRuns: []) }
         var folder: OutputTarget?
         if case let .folder(bookmark) = options.destination {
             guard let found = OutputFolder.find(bookmark, access: access) else {
@@ -254,7 +254,11 @@ public final class DroppedFileShrinker: Sendable {
             }
             return outcome
         }
-        return Result(outcome: outcome, userFileRuns: runs, downscaleSource: runs.count == 1 ? source : nil)
+        // A cancelled run of files left the files as they were, not the clipboard (#175).
+        return Result(
+            outcome: outcome == .cancelled ? .filesCancelled : outcome, userFileRuns: runs,
+            downscaleSource: runs.count == 1 ? source : nil
+        )
     }
 
     /// The output folder a run writes in (#109), and its bookmark, for Restore to delete a copy.

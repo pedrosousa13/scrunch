@@ -24,6 +24,7 @@ extension ClipboardOutcome {
         case .noImage: return "No PNG, JPEG, HEIC or AVIF on the clipboard"
         case let .skipped(reason): return "Skipped: \(reason.summary)"
         case .cancelled: return "Cancelled; clipboard left as is"
+        case .filesCancelled: return "Cancelled; files left as they were"
         case .clipboardChanged: return "Clipboard changed while optimizing; left as is"
         case let .failed(reason): return "Could not optimize: \(reason)"
         case .accessDenied: return "Scrunch can't read the clipboard"

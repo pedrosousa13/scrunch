@@ -33,6 +33,10 @@ public enum ClipboardOutcome: Equatable, Sendable {
     /// pasteboard is untouched. Only the user's Cancel is reported: a run that pausing stops
     /// writes nothing more and reports nothing.
     case cancelled
+    /// A run of files the user sent (#175), from a drop, a watched folder or the Finder Service,
+    /// was cancelled before it wrote a file: the files are as they were, and the clipboard was
+    /// never touched.
+    case filesCancelled
     /// The clipboard changed while the engine was running; the new contents are kept.
     case clipboardChanged
     /// The engine rejected the image data, or the decoder helper failed; the pasteboard is untouched.

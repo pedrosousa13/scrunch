@@ -218,7 +218,9 @@ capsule"). That setting does not cover Restored (#87).
   files, the file in progress is not written, and the files after it, queued drops included,
   are not shrunk. A file whose write already started is written whole first. Files already
   written stay written, with their backups, and the capsule shows them. A new copy still cancels
-  a run too.
+  a run too. When the run wrote nothing, the menu's status line says "Cancelled; clipboard left
+  as is", or, for files the user sent (a drop, a watched folder, Shrink with Scrunch),
+  "Cancelled; files left as they were" (#175).
 - **Shrunk.** "2.4 MB → **380 KB** −84%", then Undo and Compare. Undo puts the original back on the
   clipboard. An HDR image that gets smaller and stays HDR (#171) shows Shrunk too, without Compare.
   A result in its own format shows the minus button "−" before Undo, as below.
