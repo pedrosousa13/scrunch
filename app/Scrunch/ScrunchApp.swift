@@ -729,21 +729,17 @@ final class AppModel {
         }
     }
 
-    /// The capsule's Fit under (#121): shrinks the original of the image on the clipboard again,
-    /// to at most `limit` bytes, as a clipboard run, so Cancel stops it. The capsule says what it
-    /// did; Undo then puts the original back. The totals counted the image at its first shrink.
+    /// The capsule's Fit under (#121): shrinks the last run's result again from its original, to
+    /// at most `limit` bytes, where the run put it, as a run: Shrinking shows, and Cancel stops
+    /// it. The capsule says what it did; Undo then puts the original back. The totals counted
+    /// the image at its first shrink.
     func fitUnder(_ limit: Int) {
-        let optimizer = Self.optimizer(pasteboard, engine, settings, original, history, copies)
-        let quality = quality
+        guard let downscaler else { return }
         gate.start { [weak self] in
-            let result = await optimizer.fit(under: limit, quality: quality)
+            let result = await downscaler.fit(under: limit)
             guard let self else { return }
             capsule.show(result)
-            if case let .fitted(before, after, _, _, entry) = result {
-                lastOutcome = .replaced(before: before, after: after, historyEntry: entry)
-                refreshRestore()
-                refreshHistory()
-            }
+            if case .fitted = result { refreshHistory() }
         }
     }
 
@@ -907,11 +903,7 @@ final class AppModel {
         statistics.record(outcome)
         imagesOptimized = statistics.imagesOptimized
         bytesSaved = statistics.bytesSaved
-        // Fit under (#121) shrinks an image on the clipboard again: a run that wrote files, or
-        // shrank a copied file, offers none.
-        capsule.show(
-            outcome, canDownscale: downscaler != nil, offersFitUnder: userFileRuns.isEmpty && original.keepsFittableImage
-        )
+        capsule.show(outcome, canDownscale: downscaler != nil)
         refreshRestore()
         switch outcome {
         case .replaced, .filesReplaced: refreshHistory()
@@ -924,31 +916,18 @@ final class AppModel {
         pruneCopies()
     }
 
-    /// The minus button's downscaler for a run's result (#116): one smaller image, in its own
-    /// format and not HDR, on the clipboard (`OriginalKeeper.downscaleSource`) or in the one user
-    /// file a drop wrote. Nil for anything else: copied files, several files, a file saved in
-    /// another format.
+    /// The minus button's and Fit under's downscaler for a run's result (#116, #121):
+    /// `ResultDownscaler.init(for:...)` says which results have one.
     private func makeDownscaler(
         for outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun], fileSource: DownscaleSource?
     ) -> ResultDownscaler? {
-        guard case let .replaced(before, after, entry, nil, nil) = outcome, after < before else { return nil }
-        let target: ResultDownscaler.Target
-        let source: DownscaleSource
-        switch (userFileRuns.count, fileSource, original.downscaleSource) {
-        case let (1, file?, _):
-            (target, source) = (.file(backups, userFileRuns[0].backup), file)
-        // The kept original is this run's: the same size as the run's original.
-        case let (0, nil, clipboard?) where clipboard.original.count == before:
-            (target, source) = (.clipboard(original), clipboard)
-        default:
-            return nil
-        }
         let settings = ResultDownscaler.Settings(
             metadata: settings.metadata, pureRustPNG: settings.pureRustPNGCompression, ownPNGQuantizer: settings.ownPNGQuantizer,
             pureRustJPEG: settings.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags
         )
         return ResultDownscaler(
-            source: source, target: target, engine: engine, settings: settings, history: history, historyEntry: entry
+            for: outcome, userFileRuns: userFileRuns, fileSource: fileSource, clipboard: original, backups: backups,
+            engine: engine, settings: settings, history: history
         )
     }
 

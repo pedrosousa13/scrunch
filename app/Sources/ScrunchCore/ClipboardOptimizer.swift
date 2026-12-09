@@ -41,30 +41,7 @@ public enum ClipboardOutcome: Equatable, Sendable {
     case accessDenied
 }
 
-/// What Fit under (#121) did to the clipboard: `ClipboardOptimizer.fit(under:quality:)`.
-public enum FitResult: Equatable, Sendable {
-    /// The clipboard holds the fitted image, of `after` bytes, made from the original of
-    /// `before` bytes, at most `limit`; `downscaled` when it took a smaller size.
-    /// `historyEntry` as for `ClipboardOutcome.replaced`.
-    case fitted(before: Int, after: Int, limit: Int, downscaled: Bool, historyEntry: HistoryEntry.ID? = nil)
-    /// The image on the clipboard is already at or under `limit`; nothing changed.
-    case alreadyUnder(limit: Int)
-    /// Nothing fits under `limit`; the clipboard stays as it was.
-    case doesNotFit(limit: Int)
-    /// Nothing was fitted, and nothing changed: the clipboard holds no PNG or JPEG Scrunch can
-    /// fit any more (a new copy, a copied file), or the decoder helper failed.
-    case notFitted
-}
-
 extension ClipboardOutcome {
-    /// Whether the run's capsule offers Fit under (#121): one image shrunk on the clipboard, in
-    /// its format, and not an HDR image, which keeps its quality and size to stay HDR. The
-    /// caller knows whether the run wrote the clipboard or a file.
-    public var offersFitUnder: Bool {
-        guard case let .replaced(before, after, _, hdr: nil, formats: nil) = self else { return false }
-        return after < before
-    }
-
     /// The History entry the run records; nil when it records none.
     public var historyEntry: HistoryEntry.ID? {
         switch self {
@@ -179,45 +156,6 @@ public struct ClipboardOptimizer: Sendable {
             }
         }
         return await run(quality: quality, ifChangeCountIs: nil)
-    }
-
-    /// Fit under (#121): shrinks the original of the PNG or JPEG Scrunch shrank on the
-    /// clipboard again, to at most `limit` bytes, and puts the result in its place. Undo then
-    /// puts the original back, as after any shrink. History records the fitted image; the totals
-    /// count the run once, from its first shrink, so the caller adds nothing to them. The fitted
-    /// image is written as it is, with no promised formats. Nothing is written when the image on
-    /// the clipboard is already at or under `limit`, when nothing fits, or after a new copy.
-    public func fit(under limit: Int, quality: QualityPreset) async -> FitResult {
-        guard let original, let current = await pasteboard.readImage(), current.type == .png || current.type == .jpeg else {
-            return .notFitted
-        }
-        if current.data.count <= limit { return .alreadyUnder(limit: limit) }
-        // The original kept for Undo, or the clipboard itself when Scrunch did not write it.
-        guard let items = await original.original(before: current.changeCount),
-              let source = items.first?.first(where: { $0.type == current.type.rawValue })?.data
-        else { return .notFitted }
-        let fitted: FitOutcome
-        do throws(EngineFailure) {
-            fitted = try await engine.fit(
-                source, under: limit, quality: quality, metadata: metadata, pureRustPNG: pureRustPNG,
-                ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG
-            )
-        } catch {
-            return .notFitted
-        }
-        switch fitted {
-        case .underLimit: return .alreadyUnder(limit: limit)
-        case .doesNotFit: return .doesNotFit(limit: limit)
-        case let .fitted(data, downscaled):
-            guard let written = await pasteboard.replaceImage(
-                data, type: current.type, promising: nil, ifChangeCountIs: current.changeCount
-            ) else { return .notFitted }
-            original.keep(items, wroteAt: written)
-            let entry = history?.recordLater(
-                original: source, originalType: current.type, optimized: data, optimizedType: current.type, preset: quality
-            )
-            return .fitted(before: source.count, after: data.count, limit: limit, downscaled: downscaled, historyEntry: entry)
-        }
     }
 
     /// Where a run writes its result.

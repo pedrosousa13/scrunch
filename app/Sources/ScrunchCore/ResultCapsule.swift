@@ -122,7 +122,7 @@ public enum ResultCapsule: Equatable, Sendable {
     /// What a Fit under run shows (#121); nil when nothing was fitted and nothing changed.
     public init?(_ fit: FitResult) {
         switch fit {
-        case let .fitted(before, after, limit, downscaled, _):
+        case let .fitted(before, after, limit, downscaled):
             self = .fitted(
                 before: FileSize.string(before), after: FileSize.string(after), change: FileSize.change(from: before, to: after),
                 limit: FileSize.string(limit), downscaled: downscaled
@@ -305,9 +305,6 @@ public final class ResultCapsuleModel {
         public let content: ResultCapsule
         /// The run the capsule shows; nil while Shrinking, and for Restore Original's capsule.
         public let outcome: ClipboardOutcome?
-        /// The capsule has the Fit under control (#121): a shrunk image on the clipboard, or a
-        /// fitted one.
-        public var offersFitUnder = false
     }
 
     /// The first-result budget (ADR-0002): a run that ends sooner shows only its result.
@@ -344,26 +341,20 @@ public final class ResultCapsuleModel {
     }
 
     /// The run ended with `outcome`: its result takes the Shrinking capsule's place, or a new
-    /// capsule drops. No capsule for it takes Shrinking away. `offersFitUnder` when the run
-    /// shrank the image on the clipboard, not a file: then a Shrunk capsule whose outcome offers
-    /// it (`ClipboardOutcome.offersFitUnder`) has the Fit under control (#121).
-    public func show(_ outcome: ClipboardOutcome, offersFitUnder: Bool = false) {
+    /// capsule drops. No capsule for it takes Shrinking away.
+    public func show(_ outcome: ClipboardOutcome) {
         shrinkingTask?.cancel()
         shrinkingTask = nil
         guard isEnabled(), let content = ResultCapsule(outcome) else {
             if isShrinking { shown = nil }
             return
         }
-        shown = Shown(
-            id: isShrinking ? shown!.id : nextID(), content: content, outcome: outcome,
-            offersFitUnder: offersFitUnder && outcome.offersFitUnder
-        )
+        shown = Shown(id: isShrinking ? shown!.id : nextID(), content: content, outcome: outcome)
     }
 
     /// A Fit under run ended (#121): its result takes the Shrinking capsule's place, or a new
-    /// capsule drops, as for a run's result. A fitted result offers Fit under again. Nothing
-    /// fitted takes Shrinking away. Fit under is the user's own action from a capsule, so it
-    /// shows as a restore does.
+    /// capsule drops, as for a run's result. Nothing fitted takes Shrinking away. Fit under is the
+    /// user's own action from a capsule, so it shows as a restore does.
     public func show(_ fit: FitResult) {
         shrinkingTask?.cancel()
         shrinkingTask = nil
@@ -371,8 +362,7 @@ public final class ResultCapsuleModel {
             if isShrinking { shown = nil }
             return
         }
-        let offersFitUnder = if case .fitted = content { true } else { false }
-        shown = Shown(id: isShrinking ? shown!.id : nextID(), content: content, outcome: nil, offersFitUnder: offersFitUnder)
+        shown = Shown(id: isShrinking ? shown!.id : nextID(), content: content, outcome: nil)
     }
 
     /// Restore Original's confirmation or message (#79), in a new capsule: no run, so no outcome.
@@ -393,7 +383,7 @@ public final class ResultCapsuleModel {
     /// as after its time was over, or while Shrinking shows.
     public func replace(_ content: ResultCapsule) {
         guard let shown, !isShrinking else { return }
-        self.shown = Shown(id: shown.id, content: content, outcome: shown.outcome, offersFitUnder: shown.offersFitUnder)
+        self.shown = Shown(id: shown.id, content: content, outcome: shown.outcome)
     }
 
     /// The result went away: its time was over, or Undo. Shrinking stays until its run ends, so

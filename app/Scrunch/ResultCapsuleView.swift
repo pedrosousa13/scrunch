@@ -9,9 +9,10 @@ import SwiftUI
 /// app the user is in.
 @MainActor
 final class ResultCapsulePresenter {
-    /// Room for the capsule and the drop, centered under the icon: a downscaled result (#116)
-    /// shows its pixel dimensions and the minus button too, and Fit under (#121).
-    private static let panelSize = CGSize(width: 520, height: 56)
+    /// Room for the capsule and the drop, centered under the icon: the widest capsule, a
+    /// downscaled result (#116) with its pixel dimensions, the minus button, Undo, Compare and
+    /// Fit under (#121), is about 535 points.
+    private static let panelSize = CGSize(width: 600, height: 56)
 
     private let state = CapsuleState()
     private let model: ResultCapsuleModel
@@ -52,28 +53,44 @@ final class ResultCapsulePresenter {
             guard let self, state.content != .shrinking else { return }
             hide()
         }
+        // While the Fit under menu (#121) is open, the capsule stays. SwiftUI's Menu says
+        // nothing when it opens, so any menu of this app holds the capsule; another of its menus
+        // open while a capsule shows only keeps it a little longer. Other apps' menus post
+        // nothing here.
+        for (name, isOpen) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.menu(isOpen) }
+            }
+        }
     }
 
     /// A run started: Shrinking shows if it is still going after the delay.
     func runStarted() { model.runStarted() }
 
-    /// The run ended with `outcome`: shows its result, if it has one, with the minus button when
-    /// `canDownscale` (#116). `offersFitUnder` when the run shrank the clipboard, not files (#121).
-    func show(_ outcome: ClipboardOutcome, canDownscale: Bool, offersFitUnder: Bool) {
+    /// The run ended with `outcome`: shows its result, if it has one, with the minus button and
+    /// Fit under when `canDownscale` (#116, #121).
+    func show(_ outcome: ClipboardOutcome, canDownscale: Bool) {
         state.minus = nil
-        model.show(outcome, offersFitUnder: offersFitUnder)
-        if canDownscale, let shown = model.shown, shown.outcome == outcome, case .shrunk = shown.content { state.minus = .ready }
+        state.offersFitUnder = false
+        model.show(outcome)
+        if canDownscale, let shown = model.shown, shown.outcome == outcome, case .shrunk = shown.content {
+            state.minus = .ready
+            state.offersFitUnder = true
+        }
     }
 
-    /// A Fit under run ended (#121): shows what it did, if it did anything.
+    /// A Fit under run ended (#121): shows what it did, if it did anything. A fitted result
+    /// offers Fit under again, for another size.
     func show(_ fit: FitResult) {
         state.minus = nil
         model.show(fit)
+        state.offersFitUnder = if case .fitted? = model.shown?.content { true } else { false }
     }
 
     /// Restore Original's confirmation or message (#79).
     func show(_ content: ResultCapsule) {
         state.minus = nil
+        state.offersFitUnder = false
         model.show(content)
     }
 
@@ -126,7 +143,6 @@ final class ResultCapsulePresenter {
         if isNew {
             state.content = shown.content
             state.outcome = shown.outcome
-            state.offersFitUnder = shown.offersFitUnder
             state.compareEntryID = nil
             let panel = panel ?? makePanel()
             self.panel = panel
@@ -139,7 +155,6 @@ final class ResultCapsulePresenter {
             withAnimation {
                 state.content = shown.content
                 state.outcome = shown.outcome
-                state.offersFitUnder = shown.offersFitUnder
                 state.compareEntryID = nil
             }
         }
@@ -168,6 +183,14 @@ final class ResultCapsulePresenter {
     private func hover(_ isHovered: Bool) {
         timeout.hold(.pointer, isHovered)
         holdOrHideLater()
+    }
+
+    /// The Fit under menu opened or closed (#121): held while it is open, and its time starts
+    /// again once it closes.
+    private func menu(_ isOpen: Bool) {
+        guard shownID != nil || !isOpen else { return }
+        timeout.hold(.menu, isOpen)
+        if shownID != nil { holdOrHideLater() }
     }
 
     private func focus(_ isFocused: Bool) {

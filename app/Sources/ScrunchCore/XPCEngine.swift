@@ -201,7 +201,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
                     switch reason.flatMap(FitReason.init(rawValue:)) {
                     case .underLimit?: finish(.success(.underLimit))
                     case .doesNotFit?: finish(.success(.doesNotFit))
-                    case .outOfTime?: finish(.failure(.cancelled))
+                    case .cancelled?: finish(.failure(.cancelled))
                     case nil: finish(.failure(.rejected("the decoder sent no image and no reason")))
                     }
                 }

@@ -117,3 +117,14 @@ struct LocalEngine: Engine {
         ScrunchEngine.MetadataPolicy(removeLocation: metadata.removeLocation, keepOther: metadata.keepOther)
     }
 }
+
+extension Engine {
+    /// The test engines that only shrink do not fit (#121); `LocalEngine` does, with the real
+    /// engine.
+    func fit(
+        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy, pureRustPNG: Bool,
+        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+    ) async throws(EngineFailure) -> ScrunchCore.FitOutcome {
+        throw .rejected("this test engine does not fit")
+    }
+}

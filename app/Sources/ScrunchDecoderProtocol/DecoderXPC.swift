@@ -38,11 +38,12 @@ import Foundation
         _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     )
-    /// Fit under (#121): replies with the best image in the same format, a PNG or a JPEG, of at
-    /// most `maxBytes` bytes, and with true when it took a smaller size; or with no data and a
-    /// `FitReason` raw value when the image stays as it is; or with an error alone. It has no
-    /// time limit, like an `optimize` request with `DecoderHelper.noBudget`, and `cancelOptimize`
-    /// with its `id` ends it. The other arguments are as for `optimize`.
+    /// Fit under (#121): replies with the best image in the same format (any format `optimize`
+    /// keeps in its own) of at most `maxBytes` bytes, and with true when it took a smaller size;
+    /// or with no data and a `FitReason` raw value when the image stays as it is; or with an
+    /// error alone. It has no time limit, like an `optimize` request with
+    /// `DecoderHelper.noBudget`, and `cancelOptimize` with its `id` ends it. The other arguments
+    /// are as for `optimize`.
     func fitUnder(
         _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
         pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
@@ -262,8 +263,9 @@ public enum FitReason: String, Sendable {
     case underLimit
     /// Nothing fits: not the lowest quality, not the smallest size, nor an HDR image.
     case doesNotFit
-    /// The request was cancelled (`cancelOptimize`).
-    case outOfTime
+    /// The request was cancelled (`cancelOptimize`). Its raw value is the one every search's
+    /// cancel replies with (`UnchangedReason.outOfTime`): a fit is cancelled as a search is.
+    case cancelled = "outOfTime"
 }
 
 /// What optimized and converted images keep of the original's metadata, from Settings >

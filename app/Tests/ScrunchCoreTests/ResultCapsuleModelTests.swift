@@ -210,35 +210,7 @@ import Testing
         #expect(ResultCapsule.fitUnderLimits.map(FileSize.string) == ["1 MB", "8 MB", "10 MB", "25 MB"])
     }
 
-    @Test func aShrunkImageOnTheClipboardOffersFitUnder() {
-        let (model, _) = makeModel()
-
-        model.show(shrunk, offersFitUnder: true)
-
-        #expect(model.shown?.offersFitUnder == true)
-    }
-
-    /// A shrunk file, a smaller HDR image, a file saved in another format and a result with no
-    /// size to fit do not offer it.
-    @Test func otherResultsOfferNoFitUnder() {
-        let (model, _) = makeModel()
-        let caller: [(ClipboardOutcome, Bool)] = [
-            (shrunk, false),
-            (.replaced(before: 2_400_000, after: 380_000, hdr: .kept), true),
-            (.replaced(before: 2_400_000, after: 380_000, formats: FormatChange(from: .png, to: .webp)), true),
-            (.unchanged(size: 512_000, reason: .alreadyOptimal), true),
-            (.filesReplaced(shrunk: 2, files: 3, before: 4_000_000, after: 1_000_000), true),
-        ]
-
-        for (outcome, offered) in caller {
-            model.show(outcome, offersFitUnder: offered)
-
-            #expect(model.shown?.offersFitUnder == false, "\(outcome)")
-        }
-    }
-
-    /// The fitted result takes Shrinking's place, as a run's result does, and offers Fit under
-    /// again, for another size.
+    /// The fitted result takes Shrinking's place, as a run's result does.
     @Test func aFittedResultTakesShrinkingsPlaceWithItsSizesAndTheLimit() async throws {
         let (model, changes) = makeModel()
         await showShrinking(model)
@@ -251,7 +223,6 @@ import Testing
         #expect(model.shown?.content == content)
         #expect(model.shown?.id == shrinking.id)
         #expect(Set(changes.ids).count == 1)
-        #expect(model.shown?.offersFitUnder == true)
         #expect(content.hasButtons && !content.isCompact)
         #expect(content.fitNote == "under 1 MB")
         #expect(content.accessibilityLabel == "Fit under 1 MB: shrunk from 2.4 megabytes to 950 kilobytes, 60 percent smaller")
@@ -273,7 +244,6 @@ import Testing
         #expect(model.shown?.content.accessibilityLabel == "Already under 8 MB")
         #expect(model.shown?.content.isCompact == true)
         #expect(model.shown?.content.hasButtons == false)
-        #expect(model.shown?.offersFitUnder == false)
     }
 
     /// The unreachable case: the capsule says it could not fit, and the result stays.

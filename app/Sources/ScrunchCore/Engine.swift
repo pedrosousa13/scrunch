@@ -125,10 +125,10 @@ public protocol Engine: Sendable {
     ) async throws(EngineFailure) -> Data
     /// Decodes the first frame of an image to RGBA8.
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage
-    /// Fit under (#121): the best PNG or JPEG, in the image's format, of at most `maxBytes`
-    /// bytes, from `quality`'s own result down: lower quality first, then a smaller size only when
-    /// the lowest quality is still too large. No time limit, as the full search (#172). The other
-    /// arguments are as for `optimize`. By default `.doesNotFit`, for engines that do not fit.
+    /// Fit under (#121): the best image, in the image's format, of at most `maxBytes` bytes, from
+    /// `quality`'s own result down: lower quality first, then a smaller size only when the lowest
+    /// quality is still too large. No time limit, as the full search (#172). The other arguments
+    /// are as for `optimize`.
     func fit(
         _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustJPEG: Bool
@@ -150,13 +150,6 @@ public extension Engine {
         ownPNGQuantizer: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> DownscaledImage {
         throw .rejected("this engine does not downscale")
-    }
-
-    func fit(
-        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool
-    ) async throws(EngineFailure) -> FitOutcome {
-        .doesNotFit
     }
 
     func convert(
