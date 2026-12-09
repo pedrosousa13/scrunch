@@ -95,7 +95,7 @@ Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-
 | Menu section header ("Recent") | 11.5 | semibold, `.secondary` |
 | Menu status line: new size | 14.5 | bold |
 | Capsule: old size / new size | 12.5 / 15 | regular / bold |
-| Capsule buttons, Recent Copy | 12.5 / 12 | medium |
+| Capsule buttons, Recent Restore and Copy | 12.5 / 12 | medium |
 | Settings pane title (toolbar) | 15 | bold |
 | Settings group header | 12 | semibold, `.secondary` |
 | Settings totals, preset size | 20 / 19 | bold |
@@ -111,7 +111,7 @@ Values come from the mock CSS. 1 CSS px = 1 pt. Use native control sizes; do not
 | Menu | width 292, inner padding 5, corner radius 13 |
 | Menu item | min height 24, padding 2 × 10, highlight radius 7 |
 | Menu separator | 1 pt, inset 10 left and right, 4 above and below |
-| Recent row | thumbnail 34 × 25 (radius 5), gap 10, padding 4 |
+| Recent row | thumbnail 34 × 25 (radius 5), gap 10, padding 4; gap 8 before and between buttons |
 | Capsule | height 38, full capsule shape, padding 14 leading / 5 trailing, gap 6 |
 | Capsule button | height 28, padding 11, capsule shape |
 | Skipped capsule | height 28, padding 10 leading / 12 trailing, icon 14 |
@@ -163,9 +163,12 @@ Recent, History… (⌘Y), Settings… (⌘,), Quit Scrunch (⌘Q).
 - **Recent.** The last three results. Each row: thumbnail, "2.4 MB → **380 KB**", "−84%, just now",
   and a Copy button in tint text (#173). Copy puts that result's shrunk image on the clipboard
   again, with Scrunch's marker so it is not shrunk twice: the same action as History's Copy Again.
-  VoiceOver reads it as "Copy shrunk image, <entry>". The row's right-click menu has Restore
-  Original, which puts the original back as History's Restore does; VoiceOver lists it in the
-  row's actions. History… opens the full list.
+  VoiceOver reads it as "Copy shrunk image, <entry>". A row for a file Scrunch shrank in place (a
+  dropped file, or a copied file written in place) has a Restore button before Copy, in the same
+  tint text (#178). Restore puts the original file back, as History's Restore does; VoiceOver
+  reads it as "Restore original, <entry>". A clipboard result has only Copy. Every row's
+  right-click menu has Restore Original, which does the same as History's Restore; VoiceOver lists
+  it in the row's actions. History… opens the full list.
 - **Selection.** The highlighted row has an opaque tint fill with `.labelOnTint` text, in place of
   the system menu selection colors (#173).
 
@@ -511,7 +514,8 @@ The approved mockups came before these changes. Build from this note, not from t
 - **Onboarding finish.** Tell the user to choose "Always Allow", not "Allow" (#22).
 - **History rows** show the format; the mock's Recent rows do not.
 - **Color.** The mockups use the system blue. The app uses the marigold tint instead (#173): see
-  Color. Recent rows have Copy, not Restore; Restore Original is in the row's right-click menu.
+  Color. Recent rows have Copy, and Restore before it only for a file shrunk in place (#178);
+  Restore Original is also in every row's right-click menu.
 - **Settings > Quality cards.** The mock's cards still show the old synthetic sizes. The measured sizes in the Quality section of this note win.
 
 ## Copy rules

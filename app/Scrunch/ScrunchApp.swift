@@ -1126,20 +1126,22 @@ struct MenuView: View {
     }
 
     /// The last three results, each with Copy, which puts the shrunk image on the clipboard
-    /// again, and Restore Original in its right-click menu (#173).
+    /// again, and Restore Original in its right-click menu (#173). A file shrunk in place also
+    /// gets Restore before Copy, which puts the original back in that file (#178).
     private var recent: some View {
         VStack(alignment: .leading, spacing: 2) {
             sectionHeader(Text("Recent"))
             ForEach(model.historyEntries.prefix(3)) { entry in
-                HStack(spacing: 10) {
+                // 8 between the label and the buttons, and between Restore and Copy: with both
+                // buttons, "2.4 MB → 380 KB" still fits on one line at the menu's width.
+                HStack(spacing: 8) {
                     EntryRowLabel(entry: entry, model: model, showsFormat: false)
-                    Spacer(minLength: 4)
-                    // Plain tint text: the menu panel is the only glass (docs/design/README.md).
-                    Button("Copy") { model.copyAgain(entry) }
-                        .font(.callout.weight(.medium))
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.tint)
-                        .controlSize(.small)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if entry.restoresFile {
+                        recentButton("Restore") { model.restoreFromHistory(entry) }
+                            .accessibilityLabel("Restore original, \(entry.accessibilityLabel)")
+                    }
+                    recentButton("Copy") { model.copyAgain(entry) }
                         .accessibilityLabel("Copy shrunk image, \(entry.accessibilityLabel)")
                 }
                 .padding(4)
@@ -1148,12 +1150,23 @@ struct MenuView: View {
                 .contextMenu {
                     Button("Restore Original") { model.restoreFromHistory(entry) }
                 }
-                // One container element carries the action; its children stay separate, so Copy
-                // keeps its own label and is still activatable on its own.
+                // One container element carries the action; its children stay separate, so
+                // Restore and Copy keep their own labels and are still activatable on their own.
                 .accessibilityElement(children: .contain)
                 .accessibilityAction(named: "Restore Original") { model.restoreFromHistory(entry) }
             }
         }
+    }
+
+    /// A Recent row's button. Plain tint text: the menu panel is the only glass
+    /// (docs/design/README.md). It keeps its width, so its title never truncates.
+    private func recentButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .font(.callout.weight(.medium))
+            .buttonStyle(.borderless)
+            .foregroundStyle(.tint)
+            .controlSize(.small)
+            .fixedSize()
     }
 
     /// docs/design/README.md: 1 pt, inset 10 left and right, 4 above and below.

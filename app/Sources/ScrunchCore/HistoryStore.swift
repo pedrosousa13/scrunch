@@ -50,6 +50,10 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
 
     /// The image data this entry keeps on disk, for Maximum stored.
     public var storedSize: Int { originalSize + optimizedSize }
+
+    /// The run shrank a user file in place, so Restore puts the original back in that file: a
+    /// Recent row then shows Restore and Copy, a clipboard result only Copy (#178).
+    public var restoresFile: Bool { backup != nil }
 }
 
 /// History (#24): every run that shrank the clipboard, newest first, in `directory` (in the app,
