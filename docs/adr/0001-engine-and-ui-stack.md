@@ -1,16 +1,19 @@
 # 0001: Engine and UI stack
 
 Status: accepted (2026-11-27). Amended 2026-11-28, 2026-11-29, 2026-11-30, 2026-12-01,
-2026-12-04, 2026-12-06 and 2026-12-07 (see the amendments at the end). The license section is
-superseded by [ADR-0003](0003-gpl-license.md).
+2026-12-04, 2026-12-06, 2026-12-07 and 2026-12-09 (see the amendments at the end). The license
+section is superseded by [ADR-0003](0003-gpl-license.md).
 
 ## Context
 
-Scrunch competes with Competitor A and Competitor B, both GPL-3.0. Scrunch must stay sellable, possibly through the Mac App Store, and possibly closed source later. It must also keep every file on the user's Mac and decode untrusted images safely.
+Scrunch competes with two other Mac image optimisers, both GPL-3.0. Scrunch must stay sellable,
+possibly through the Mac App Store, and possibly closed source later. It must also keep every file
+on the user's Mac and decode untrusted images safely.
 
 ## Decision
 
-Scrunch is MIT/Apache-2.0. No code is copied from Competitor A or Competitor B. Every dependency must have a permissive license; GPL, LGPL and AGPL libraries are not allowed.
+Scrunch is MIT/Apache-2.0. No code is copied from the competitors. Every dependency must have a
+permissive license; GPL, LGPL and AGPL libraries are not allowed.
 
 | Job | Choice | License |
 |---|---|---|
@@ -42,7 +45,10 @@ Privacy: the app has the App Sandbox and no network entitlement. There is no tel
 
 This note changes the decision above. The text above stays as it was written.
 
-- **License (superseded).** [ADR-0003](0003-gpl-license.md) replaces the license section. Scrunch is GPL-3.0-or-later. The rule "every dependency must have a permissive license" and the License column of the table are superseded. A dependency now needs a license that is compatible with GPL-3.0. No code is copied from Competitor A or Competitor B.
+- **License (superseded).** [ADR-0003](0003-gpl-license.md) replaces the license section. Scrunch is
+  GPL-3.0-or-later. The rule "every dependency must have a permissive license" and the License
+  column of the table are superseded. A dependency now needs a license that is compatible with
+  GPL-3.0. No code is copied from the competitors.
 - **Updates.** Sparkle 2 (MIT) will be the in-app updater. It is not built yet (#19). It will use its downloader XPC service, so the main app keeps no network entitlement. Update checks will be opt-in. The appcast will be signed with EdDSA and hosted on https://scrunch.pedrosousa.me. The Homebrew cask stays as the second channel. This replaces "no in-app updater".
 - **UniFFI.** Its runtime crates (MPL-2.0) are linked into the app, unmodified. MPL-2.0 is per-file copyleft, so this is allowed. This replaces "tool only".
 - **Perceptual quality.** Scoring uses `fast-ssim2`, an SSIMULACRA2 implementation (BSD-2-Clause, BSD-3-Clause and MIT). This replaces `ssimulacra2` in the engine. `ssimulacra2` stays as a test-only check.
@@ -195,3 +201,11 @@ This note changes the decision above. The text above stays as it was written.
   time limit (#172): on a 12 MP uncompressed TIFF (photo-12mp.jpg saved by ImageIO, 36.6 MB) it
   took 0.9 s at every preset on an M3 Pro under a load average of 5, to a 15.1 MB LZW TIFF.
   The TIFF write takes no budget: the app sends a file's shrink with none.
+
+## Amendment (2026-12-09)
+
+- **Competitor names (#89).** By maintainer decision (#89), the repository no longer names the
+  two competitors. The Context, the Decision and the 2026-11-28 amendment above were edited to
+  say "two other Mac image optimisers" and "the competitors" in place of their names; the
+  benchmark reports call them competitor A and competitor B. This is the one exception to "the
+  text above stays as it was written". The decision itself is unchanged.

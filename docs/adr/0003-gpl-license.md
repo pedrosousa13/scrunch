@@ -15,7 +15,8 @@ Scrunch is licensed under GPL-3.0-or-later. The full text is in [`LICENSE`](../.
 - Scrunch can use any dependency with a license that is compatible with GPL-3.0: permissive licenses, MPL-2.0, LGPL, GPL-3.0 and AGPL-3.0. `deny.toml` holds the exact list.
 - Licenses that GPL-3.0 cannot combine with stay out. Examples are GPL-2.0-only, proprietary licenses, and crates with no license or an unknown license. `cargo deny check licenses` enforces this in `scripts/test.sh`.
 - Scrunch can still be sold. The GPL allows a fee for copies, and the source code stays available to each customer under the GPL.
-- No code is copied from Competitor A or Competitor B. Both are GPL-3.0, so a copy would be legal, but the maintainer rule stays: Scrunch is our own code.
+- No code is copied from the competitors. Both are GPL-3.0, so a copy would be legal, but the
+  maintainer rule stays: Scrunch is our own code.
 - Each bundled third-party component and its license is in [`ACKNOWLEDGEMENTS.md`](../../ACKNOWLEDGEMENTS.md). The app shows this file in About › Acknowledgements.
 
 ## Consequences

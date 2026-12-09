@@ -1,15 +1,16 @@
-//! Runs the engine fixtures through Scrunch, Competitor A and Competitor B and writes a dated report: size,
-//! SSIMULACRA2 score and wall-clock time per app and setting. Run it with `scripts/bench.sh`.
+//! Runs the engine fixtures through Scrunch and two competitors, competitor A and competitor B,
+//! and writes a dated report: size, SSIMULACRA2 score and wall-clock time per app and setting.
+//! Run it with `scripts/bench.sh`.
 //!
 //!     scrunch-bench run <report-dir> <date> [--allow-missing]
 //!     scrunch-bench scrunch <lossless|balanced|smallest> <budget-ms|none> <input> <output>
 //!
 //! `run` works on copies of the fixtures in a temporary folder, one folder per app, setting and
 //! run, so the originals are never touched. It never uses the clipboard. Every app runs as a
-//! separate process and is timed the same way: wall clock from spawn to exit. Competitor A and Competitor B
-//! are only invoked as installed binaries (`COMPETITOR_A` and `COMPETITOR_B` name them). The harness never
-//! starts Competitor A or changes its settings: Competitor A must already be running, with every watcher that
-//! acts on the user's files or clipboard turned off.
+//! separate process and is timed the same way: wall clock from spawn to exit. The competitors
+//! are only invoked as installed binaries (`COMPETITOR_A` and `COMPETITOR_B` name them; see
+//! bench/README.md). The harness never starts competitor A or changes its settings: it must
+//! already be running, with every watcher that acts on the user's files or clipboard turned off.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,7 +24,10 @@ const RUNS: usize = 5;
 /// The app's time budget: `DecoderHelper.optimizerBudget` in
 /// app/Sources/ScrunchDecoderProtocol/DecoderXPC.swift.
 const APP_BUDGET_MS: u64 = 1000;
-const DEFAULT_COMPETITOR_A: &str = "/Applications/<app>.app/Contents/Helpers/<cli>";
+/// How the report names each competitor's CLI in a command and its key in the JSON, in place of
+/// the competitor's real name.
+const COMPETITOR_A_KEY: &str = "competitor-a";
+const COMPETITOR_B_KEY: &str = "competitor-b";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -214,10 +218,15 @@ fn settings() -> Vec<Setting> {
             "Competitor A",
             "lossless",
             NotMeasured(
-                "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change Competitor A's settings",
+                "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change competitor A's settings",
             ),
         ),
-        s(Lossless, "Competitor B", "-l", CompetitorB { args: &["-l"] }),
+        s(
+            Lossless,
+            "Competitor B",
+            "-l",
+            CompetitorB { args: &["-l"] },
+        ),
     ]
 }
 
@@ -270,7 +279,8 @@ fn run(report_dir: &Path, date: &str, allow_missing: bool) {
         let mut rows = Vec::new();
         for (index, setting) in settings().iter().enumerate() {
             eprintln!("    {} {}", setting.app, setting.label);
-            // No dot in folder names: Competitor A drops ".png" from folder names in its output path.
+            // No dot in folder names: competitor A drops ".png" from folder names in its output
+            // path.
             let stem = name.split('.').next().unwrap();
             let dir = work.join(stem).join(index.to_string());
             rows.push(measure(setting, &apps, name, &original, &reference, &dir));
@@ -312,7 +322,7 @@ fn run(report_dir: &Path, date: &str, allow_missing: bool) {
     eprintln!("wrote {} and {}", md_path.display(), json_path.display());
 }
 
-/// Competitor A settings that make Competitor A act on the user's own files or clipboard while it runs.
+/// Competitor A's settings that make it act on the user's own files or clipboard while it runs.
 const COMPETITOR_A_WATCHERS: [&str; 5] = [
     "enableClipboardOptimiser",
     "enableAutomaticImageOptimisations",
@@ -321,26 +331,35 @@ const COMPETITOR_A_WATCHERS: [&str; 5] = [
     "enableAutomaticPDFOptimisations",
 ];
 
-/// Competitor A's CLI, when Competitor A is running with all its watchers off. The harness never starts Competitor A
-/// and never changes its settings; it only reads them.
+/// Competitor A's CLI (`COMPETITOR_A`), when the app is running with all its watchers off. The
+/// harness never starts competitor A and never changes its settings; it only reads them.
 fn find_competitor_a() -> Result<PathBuf, String> {
-    let path = PathBuf::from(std::env::var("COMPETITOR_A").unwrap_or_else(|_| DEFAULT_COMPETITOR_A.into()));
-    if !path.exists() {
-        return Err(format!(
-            "Competitor A is missing: its CLI is not at {}. Install Competitor A (brew install --cask competitor_a) \
-             or set COMPETITOR_A.",
-            path.display()
-        ));
-    }
-    let not_ready = |why: String| {
+    let missing = |why: String| {
         format!(
-            "Competitor A is not ready: {why}. Start Competitor A yourself and, in its settings, turn off the \
-             clipboard optimiser and every automatic optimisation (watch paths for images, \
-             videos, audio and PDFs), so it cannot act on your Desktop or clipboard while the \
-             benchmark runs. Then rerun. The harness never starts Competitor A or changes its settings."
+            "Competitor A is missing: {why}. Install it and set COMPETITOR_A to the CLI in its \
+             app bundle (see bench/README.md)."
         )
     };
-    // The CLI talks to the running app; this fails when Competitor A is not running.
+    let path = match std::env::var_os("COMPETITOR_A") {
+        None => return Err(missing("COMPETITOR_A is not set".into())),
+        Some(path) if !Path::new(&path).exists() => {
+            return Err(missing(format!(
+                "COMPETITOR_A is set to {}, and nothing is there",
+                Path::new(&path).display()
+            )));
+        }
+        Some(path) => PathBuf::from(path),
+    };
+    let not_ready = |why: String| {
+        format!(
+            "Competitor A is not ready: {why}. Start it yourself and, in its settings, turn off \
+             the clipboard optimiser and every automatic optimisation (watch paths for images, \
+             videos, audio and PDFs), so it cannot act on your Desktop or clipboard while the \
+             benchmark runs. Then rerun. The harness never starts competitor A or changes its \
+             settings."
+        )
+    };
+    // The CLI talks to the running app; this fails when the app is not running.
     let out = Command::new(&path)
         .args(["settings", "get", "imageCompression"])
         .output()
@@ -364,7 +383,7 @@ fn find_competitor_a() -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// One Competitor A setting's value, read with `competitor-a settings get`.
+/// One of competitor A's settings, read with its CLI's `settings get`.
 fn competitor_a_setting(cli: &Path, key: &str) -> Option<String> {
     let out = Command::new(cli)
         .args(["settings", "get", key])
@@ -379,15 +398,22 @@ fn competitor_a_setting(cli: &Path, key: &str) -> Option<String> {
     })
 }
 
+/// Competitor B's CLI (`COMPETITOR_B`), when it runs.
 fn find_competitor_b() -> Result<PathBuf, String> {
-    let path = PathBuf::from(std::env::var("COMPETITOR_B").unwrap_or_else(|_| "competitor-b".into()));
-    match Command::new(&path).arg("--version").output() {
-        Ok(out) if out.status.success() => Ok(path),
-        _ => Err(format!(
-            "Competitor B is missing: no working CLI at `{}`. Build it (see bench/README.md) and set \
-             COMPETITOR_B to its path.",
-            path.display()
-        )),
+    let path = std::env::var_os("COMPETITOR_B").map(PathBuf::from);
+    let works = |p: &Path| {
+        Command::new(p)
+            .arg("--version")
+            .output()
+            .is_ok_and(|out| out.status.success())
+    };
+    match path {
+        Some(path) if works(&path) => Ok(path),
+        _ => Err(
+            "Competitor B is missing: COMPETITOR_B does not name a working CLI. Build it \
+             and set COMPETITOR_B to its path (see bench/README.md)."
+                .into(),
+        ),
     }
 }
 
@@ -432,7 +458,7 @@ fn measure(
         let input = run_dir.join(format!("in.{ext}"));
         std::fs::write(&input, original).expect("copy fixture");
         let mut command = command(tool, apps, &input, &run_dir, ext);
-        command_line = describe(&command, &run_dir);
+        command_line = describe(&command, tool, &run_dir);
         let start = Instant::now();
         let out = command.output().expect("spawn");
         let ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -447,8 +473,9 @@ fn measure(
                 "the app changed its input file although an output path was given",
             );
         }
-        // Competitor A says where it wrote the output, or nothing when it kept the original. For the
-        // others, the output is whatever new file they wrote; none means they kept the original.
+        // Competitor A says where it wrote the output, or nothing when it kept the original. For
+        // the others, the output is whatever new file they wrote; none means they kept the
+        // original.
         let output = match tool {
             Tool::CompetitorA { .. } => match competitor_a_output(&out.stdout) {
                 Ok(path) => path,
@@ -546,7 +573,7 @@ fn command(tool: &Tool, apps: &Apps, input: &Path, run_dir: &Path, ext: &str) ->
         }
         Tool::CompetitorA { compression } => {
             let mut c = Command::new(apps.competitor_a.as_ref().unwrap());
-            // -n: no progress on stderr; -f: process even if Competitor A marked the file optimised.
+            // -n: no progress on stderr; -f: process even if the app marked the file optimised.
             c.args(["optimise", "image", "-n", "-f", "--json"]);
             if let Some(compression) = compression {
                 c.args(["--compression", compression]);
@@ -564,14 +591,19 @@ fn command(tool: &Tool, apps: &Apps, input: &Path, run_dir: &Path, ext: &str) ->
     }
 }
 
-/// The command as a reader would type it, with the run folder shortened to `$RUN`.
-fn describe(command: &Command, run_dir: &Path) -> String {
+/// The command as a reader would type it, with the run folder shortened to `$RUN`. A competitor's
+/// CLI is shown by its key (`COMPETITOR_A_KEY`, `COMPETITOR_B_KEY`), not by its file name.
+fn describe(command: &Command, tool: &Tool, run_dir: &Path) -> String {
     let dir = run_dir.to_string_lossy();
-    let program = Path::new(command.get_program())
-        .file_name()
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
+    let program = match tool {
+        Tool::CompetitorA { .. } => COMPETITOR_A_KEY.to_string(),
+        Tool::CompetitorB { .. } => COMPETITOR_B_KEY.to_string(),
+        _ => Path::new(command.get_program())
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned(),
+    };
     std::iter::once(program)
         .chain(
             command
@@ -582,7 +614,7 @@ fn describe(command: &Command, run_dir: &Path) -> String {
         .join(" ")
 }
 
-/// The output path from `competitor-a optimise --json`, or None when Competitor A kept the original.
+/// The output path from competitor A's `optimise --json`, or None when it kept the original.
 fn competitor_a_output(stdout: &[u8]) -> Result<Option<PathBuf>, String> {
     let text = String::from_utf8_lossy(stdout);
     let json: Value = text
@@ -781,16 +813,28 @@ fn app_versions(apps: &Apps) -> Value {
     };
     let competitor_b = match &apps.competitor_b {
         Ok(cli) => json!({
-            "version": shell(&cli.to_string_lossy(), &["--version"]),
+            "version": without_program_name(&shell(&cli.to_string_lossy(), &["--version"]), cli),
             "source_commit": std::env::var("COMPETITOR_B_COMMIT").ok(),
         }),
         Err(reason) => json!({ "not_measured": reason }),
     };
     json!({
         "scrunch": { "commit": commit, "engine_uncommitted_changes": dirty },
-        "competitor-a": competitor_a,
-        "competitor-b": competitor_b,
+        COMPETITOR_A_KEY: competitor_a,
+        COMPETITOR_B_KEY: competitor_b,
     })
+}
+
+/// A `--version` line without the program's name in front, which would name the competitor.
+fn without_program_name(version: &str, cli: &Path) -> String {
+    let name = cli
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_default();
+    match version.split_once(char::is_whitespace) {
+        Some((first, rest)) if first.eq_ignore_ascii_case(&name) => rest.trim().to_string(),
+        _ => version.to_string(),
+    }
 }
 
 /// Marks a headline kept from an earlier run whose results differ from this run's.
@@ -866,7 +910,7 @@ fn markdown(report: &Value, headline: Option<String>) -> String {
             })
     };
     let mut out = format!(
-        "# Benchmark: Scrunch, Competitor A and Competitor B ({})\n\n",
+        "# Benchmark: Scrunch and competitors ({})\n\n",
         report["date"].as_str().unwrap()
     );
     out += "Generated by `scripts/bench.sh`; raw results in the JSON file next to this one.\n\n";
@@ -891,16 +935,18 @@ fn markdown(report: &Value, headline: Option<String>) -> String {
         },
         report["scrunch_app_budget_ms"]
     );
-    let competitor_a = &apps["competitor-a"];
+    let competitor_a = &apps[COMPETITOR_A_KEY];
     out += &format!("- Competitor A: {}", version(competitor_a));
     if let Some(build) = competitor_a["build"].as_str() {
         out += &format!(
-            " (build {build}), `competitor-a` from the app bundle, driving the running app; app setting `imageCompression = {}` (the install default)",
-            competitor_a["image_compression_setting"].as_str().unwrap_or("?")
+            " (build {build}), its CLI from the app bundle, driving the running app; app setting `imageCompression = {}` (the install default)",
+            competitor_a["image_compression_setting"]
+                .as_str()
+                .unwrap_or("?")
         );
     }
     out += "\n";
-    let competitor_b = &apps["competitor-b"];
+    let competitor_b = &apps[COMPETITOR_B_KEY];
     out += &format!("- Competitor B: {}", version(competitor_b));
     if let Some(commit) = competitor_b["source_commit"].as_str() {
         out += &format!(
@@ -967,7 +1013,7 @@ fn markdown(report: &Value, headline: Option<String>) -> String {
         out += "\n";
     }
     out += "## Rerun\n\n";
-    out += "Install Competitor A (`brew install --cask competitor-a`) and build Competitor B's CLI from <competitor B repository URL> (`cargo build --release --manifest-path core/Cargo.toml`) outside this repository, start Competitor A with its clipboard optimiser and automatic optimisations turned off, then run `COMPETITOR_B=/path/to/competitor-b scripts/bench.sh`. The harness never starts Competitor A or changes its settings. See `bench/README.md`.\n";
+    out += "Install competitor A and build competitor B's CLI outside this repository, and set `COMPETITOR_A` and `COMPETITOR_B` to their CLIs, in the environment or in `bench/competitors.env`. Start competitor A with its clipboard optimiser and automatic optimisations turned off, then run `scripts/bench.sh`. The harness never starts competitor A or changes its settings. See `bench/README.md`.\n";
     out
 }
 
@@ -1020,5 +1066,16 @@ mod tests {
     #[test]
     fn no_earlier_report_means_no_kept_headline() {
         assert_eq!(kept_headline(None, None, &report(100)), None);
+    }
+
+    #[test]
+    fn version_drops_the_program_name_in_any_case() {
+        let cli = Path::new("/opt/tool/Tool");
+        assert_eq!(
+            without_program_name("tool 1.0.0 (a · b)", cli),
+            "1.0.0 (a · b)"
+        );
+        assert_eq!(without_program_name("1.0.0", cli), "1.0.0");
+        assert_eq!(without_program_name("other 1.0.0", cli), "other 1.0.0");
     }
 }

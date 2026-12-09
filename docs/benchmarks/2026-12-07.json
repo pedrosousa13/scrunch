@@ -1,7 +1,7 @@
 {
   "apps": {
     "competitor-a": {
-      "not_measured": "Competitor A is missing: its CLI is not at /Applications/<app>.app/Contents/Helpers/<cli>. Install Competitor A (brew install --cask competitor_a) or set COMPETITOR_A."
+      "not_measured": "Competitor A is missing: COMPETITOR_A is not set. Install it and set COMPETITOR_A to the CLI in its app bundle (see bench/README.md)."
     },
     "scrunch": {
       "commit": "946d14f",
@@ -9,7 +9,7 @@
     },
     "competitor-b": {
       "source_commit": "4ada06d",
-      "version": "competitor-b 1.0.0 (oxipng 10 · libimagequant 4 · mozjpeg 4 · libwebp · rav1e (ravif) · OXVG · fast_image_resize)"
+      "version": "1.0.0 (oxipng 10 · libimagequant 4 · mozjpeg 4 · libwebp · rav1e (ravif) · OXVG · fast_image_resize)"
     }
   },
   "date": "2026-12-07",
@@ -82,7 +82,7 @@
         {
           "app": "Competitor A",
           "measured": false,
-          "reason": "Competitor A is missing: its CLI is not at /Applications/<app>.app/Contents/Helpers/<cli>. Install Competitor A (brew install --cask competitor_a) or set COMPETITOR_A.",
+          "reason": "Competitor A is missing: COMPETITOR_A is not set. Install it and set COMPETITOR_A to the CLI in its app bundle (see bench/README.md).",
           "setting": "default (no flags)",
           "view": "default"
         },
@@ -176,7 +176,7 @@
         {
           "app": "Competitor A",
           "measured": false,
-          "reason": "Competitor A is missing: its CLI is not at /Applications/<app>.app/Contents/Helpers/<cli>. Install Competitor A (brew install --cask competitor_a) or set COMPETITOR_A.",
+          "reason": "Competitor A is missing: COMPETITOR_A is not set. Install it and set COMPETITOR_A to the CLI in its app bundle (see bench/README.md).",
           "setting": "--compression 100",
           "view": "most-aggressive"
         },
@@ -299,7 +299,7 @@
         {
           "app": "Competitor A",
           "measured": false,
-          "reason": "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change Competitor A's settings",
+          "reason": "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change competitor A's settings",
           "setting": "lossless",
           "view": "lossless"
         },
@@ -403,7 +403,7 @@
         {
           "app": "Competitor A",
           "measured": false,
-          "reason": "Competitor A is missing: its CLI is not at /Applications/<app>.app/Contents/Helpers/<cli>. Install Competitor A (brew install --cask competitor_a) or set COMPETITOR_A.",
+          "reason": "Competitor A is missing: COMPETITOR_A is not set. Install it and set COMPETITOR_A to the CLI in its app bundle (see bench/README.md).",
           "setting": "default (no flags)",
           "view": "default"
         },
@@ -499,7 +499,7 @@
         {
           "app": "Competitor A",
           "measured": false,
-          "reason": "Competitor A is missing: its CLI is not at /Applications/<app>.app/Contents/Helpers/<cli>. Install Competitor A (brew install --cask competitor_a) or set COMPETITOR_A.",
+          "reason": "Competitor A is missing: COMPETITOR_A is not set. Install it and set COMPETITOR_A to the CLI in its app bundle (see bench/README.md).",
           "setting": "--compression 100",
           "view": "most-aggressive"
         },
@@ -622,7 +622,7 @@
         {
           "app": "Competitor A",
           "measured": false,
-          "reason": "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change Competitor A's settings",
+          "reason": "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change competitor A's settings",
           "setting": "lossless",
           "view": "lossless"
         },
@@ -726,7 +726,7 @@
         {
           "app": "Competitor A",
           "measured": false,
-          "reason": "Competitor A is missing: its CLI is not at /Applications/<app>.app/Contents/Helpers/<cli>. Install Competitor A (brew install --cask competitor_a) or set COMPETITOR_A.",
+          "reason": "Competitor A is missing: COMPETITOR_A is not set. Install it and set COMPETITOR_A to the CLI in its app bundle (see bench/README.md).",
           "setting": "default (no flags)",
           "view": "default"
         },
@@ -820,7 +820,7 @@
         {
           "app": "Competitor A",
           "measured": false,
-          "reason": "Competitor A is missing: its CLI is not at /Applications/<app>.app/Contents/Helpers/<cli>. Install Competitor A (brew install --cask competitor_a) or set COMPETITOR_A.",
+          "reason": "Competitor A is missing: COMPETITOR_A is not set. Install it and set COMPETITOR_A to the CLI in its app bundle (see bench/README.md).",
           "setting": "--compression 100",
           "view": "most-aggressive"
         },
@@ -943,7 +943,7 @@
         {
           "app": "Competitor A",
           "measured": false,
-          "reason": "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change Competitor A's settings",
+          "reason": "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change competitor A's settings",
           "setting": "lossless",
           "view": "lossless"
         },
