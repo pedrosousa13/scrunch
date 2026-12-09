@@ -61,6 +61,13 @@ mkdir -p "$(dirname "$lock")"
 # empty, where mv would move <from> into it.
 rename() { perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' "$1" "$2"; }
 running() { ps -p "$1" >/dev/null 2>&1; }
+# remove <dir>: deletes a lock directory, if it exists. It is renamed away first: rm -rf deletes
+# the pid file before the directory, and in between another run's take could rename its own
+# lock into the empty directory's place, which the rm then fails to delete (#182).
+remove() {
+  rm -rf "$1.gone.$$"
+  if rename "$1" "$1.gone.$$"; then rm -rf "$1.gone.$$"; fi
+}
 # pid_in <dir>: the PID recorded in a lock directory, or nothing.
 pid_in() { cat "$1/pid" 2>/dev/null || true; }
 holder() { pid_in "$lock"; }
@@ -85,20 +92,20 @@ take_over() {
   local dead="$1" pid
   if ! take "$lock.takeover"; then
     pid="$(pid_in "$lock.takeover")"
-    if [[ -n "$pid" ]] && ! running "$pid"; then rm -rf "$lock.takeover"; fi
+    if [[ -n "$pid" ]] && ! running "$pid"; then remove "$lock.takeover"; fi
     return 0
   fi
   if [[ "$(holder)" == "$dead" ]]; then
-    rm -rf "$lock"
+    remove "$lock"
     echo "Took over the engine build lock $lock from PID $dead, which is no longer running." >&2
   fi
-  rm -rf "$lock.takeover"
+  remove "$lock.takeover"
 }
 
 release() {
-  if [[ "$(pid_in "$lock.takeover")" == "$$" ]]; then rm -rf "$lock.takeover"; fi
-  if [[ "$(holder)" == "$$" ]]; then rm -rf "$lock"; fi
-  rm -rf "$lock.new.$$" "$lock.takeover.new.$$"
+  if [[ "$(pid_in "$lock.takeover")" == "$$" ]]; then remove "$lock.takeover"; fi
+  if [[ "$(holder)" == "$$" ]]; then remove "$lock"; fi
+  rm -rf "$lock.new.$$" "$lock.takeover.new.$$" "$lock.gone.$$" "$lock.takeover.gone.$$"
 }
 
 # Takes the lock, waiting while a live run holds it. Sets $waited to the PID it waited for.
