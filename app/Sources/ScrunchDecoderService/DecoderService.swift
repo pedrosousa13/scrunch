@@ -269,10 +269,6 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             guard let percent = UInt8(exactly: percent), (1...100).contains(percent) else {
                 return reply(nil, 0, 0, "the scale must be 1 to 100 percent")
             }
-            // The engine resizes the formats it decodes itself: PNG and JPEG.
-            guard ImageIOInput.format(of: image) == nil else {
-                return reply(nil, 0, 0, "only PNG and JPEG images are downscaled")
-            }
             do {
                 let options = OptimizeOptions(
                     quality: preset.engineQuality, timeBudgetMs: nil,
@@ -280,6 +276,14 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                     pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer, pureRustWebp: false,
                     pureRustJpeg: pureRustJPEG
                 )
+                // The engine resizes the formats it decodes itself, PNG and JPEG; the others are
+                // resized here and written again in their format, as a shrink writes them.
+                if let format = ImageIOInput.format(of: image) {
+                    let resized = try ImageIODownscale.downscale(
+                        image, as: format, percent: Int(percent), options: options, conversion: conversion
+                    )
+                    return reply(resized.data, resized.width, resized.height, nil)
+                }
                 let resized = try optimizeResized(input: image, resize: .scale(percent: percent), options: options)
                 reply(resized.bytes, Int(resized.width), Int(resized.height), nil)
             } catch {

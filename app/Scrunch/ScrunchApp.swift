@@ -903,7 +903,7 @@ final class AppModel {
     /// The minus button's downscaler for a run's result (#116): one smaller image, in its own
     /// format and not HDR, on the clipboard (`OriginalKeeper.downscaleSource`) or in the one user
     /// file a drop wrote. Nil for anything else: copied files, several files, a file saved in
-    /// another format, a HEIC, WebP, AVIF or TIFF.
+    /// another format.
     private func makeDownscaler(
         for outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun], fileSource: DownscaleSource?
     ) -> ResultDownscaler? {

@@ -114,10 +114,10 @@ public protocol Engine: Sendable {
     ) async throws(EngineFailure) -> Data
     /// Decodes the first frame of an image to RGBA8.
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage
-    /// Downscales a PNG or JPEG to `percent` (1 to 100) of its width and height, then optimizes it
-    /// at `quality` in its format, with the metadata `metadata` keeps, its color profile and
-    /// orientation (#116). No time limit, as a full search. Fails for an HDR, animated or CMYK
-    /// image and for every other format. The flags are `optimize`'s.
+    /// Downscales an image to `percent` (1 to 100) of its width and height, then optimizes it at
+    /// `quality` in its format, with the metadata `metadata` keeps, its color profile and
+    /// orientation (#116). No time limit, as a full search. Fails for an HDR, animated,
+    /// multi-page or CMYK image. The flags are `optimize`'s.
     func downscale(
         _ image: Data, toPercent percent: Int, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustJPEG: Bool

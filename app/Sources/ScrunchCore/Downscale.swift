@@ -32,8 +32,8 @@ public struct DownscaleSteps: Equatable, Sendable {
     }
 }
 
-/// What the minus button downscales: the original of a run's one result, in its format, PNG or
-/// JPEG, and the preset the run used. Every press starts again from this original.
+/// What the minus button downscales: the original of a run's one result, in its format, and the
+/// preset the run used. Every press starts again from this original.
 public struct DownscaleSource: Equatable, Sendable {
     public let original: Data
     public let type: ImageType
@@ -43,12 +43,6 @@ public struct DownscaleSource: Equatable, Sendable {
         self.original = original
         self.type = type
         self.preset = preset
-    }
-
-    /// A source only for a format the engine downscales: PNG or JPEG.
-    init?(downscaling original: Data, type: ImageType, preset: QualityPreset) {
-        guard type == .png || type == .jpeg else { return nil }
-        self.init(original: original, type: type, preset: preset)
     }
 }
 

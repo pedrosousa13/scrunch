@@ -39,6 +39,8 @@ fn photo_png(chunks: &[Vec<u8>]) -> Vec<u8> {
     )
 }
 
+/// Made once per test: the encoded profile holds the time it was made, so two encodes a second
+/// apart differ.
 fn display_p3() -> Vec<u8> {
     ColorProfile::new_display_p3().encode().unwrap()
 }
@@ -65,7 +67,8 @@ fn icc(bytes: &[u8]) -> Option<Vec<u8>> {
 
 #[test]
 fn a_png_resized_to_half_has_half_its_width_and_height_and_keeps_its_color_profile() {
-    let input = photo_png(&[iccp(&display_p3())]);
+    let profile = display_p3();
+    let input = photo_png(&[iccp(&profile)]);
 
     let resized = optimize_resized(
         input,
@@ -78,7 +81,7 @@ fn a_png_resized_to_half_has_half_its_width_and_height_and_keeps_its_color_profi
     let decoded = common::decode_rgb(&resized.bytes);
     assert_eq!((decoded.width, decoded.height), (128, 96));
     assert_eq!((resized.width, resized.height), (128, 96));
-    assert_eq!(icc(&resized.bytes), Some(display_p3()));
+    assert_eq!(icc(&resized.bytes), Some(profile));
 }
 
 /// A phone photo stored sideways: the stored pixels are resized, the orientation stays, and the
@@ -86,7 +89,8 @@ fn a_png_resized_to_half_has_half_its_width_and_height_and_keeps_its_color_profi
 #[test]
 fn a_jpeg_resized_to_half_keeps_its_color_profile_and_orientation() {
     let exif = common::png_chunk(b"eXIf", &common::camera_exif(Some(6)));
-    let png = photo_png(&[iccp(&display_p3()), exif]);
+    let profile = display_p3();
+    let png = photo_png(&[iccp(&profile), exif]);
     let input = convert(png, ImageFormat::Jpeg, options(Quality::Lossless)).unwrap();
     assert_eq!(common::exif_orientation(&input), Some(6));
 
@@ -101,7 +105,7 @@ fn a_jpeg_resized_to_half_keeps_its_color_profile_and_orientation() {
     let decoded = common::decode_rgb(&resized.bytes);
     assert_eq!((decoded.width, decoded.height), (128, 96));
     assert_eq!((resized.width, resized.height), (96, 128));
-    assert_eq!(icc(&resized.bytes), Some(display_p3()));
+    assert_eq!(icc(&resized.bytes), Some(profile));
     assert_eq!(common::exif_orientation(&resized.bytes), Some(6));
 }
 

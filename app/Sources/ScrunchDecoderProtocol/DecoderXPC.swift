@@ -58,11 +58,11 @@ import Foundation
     func exitIfIdle()
     /// Replies with RGBA8 pixels and the image width and height.
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void)
-    /// Replies with a PNG or JPEG downscaled to `percent` (1 to 100) of its width and height and
+    /// Replies with an image downscaled to `percent` (1 to 100) of its width and height and
     /// optimized at `quality` in its format, and its width and height as it shows; or with an
-    /// error alone (#116). The color profile, the EXIF orientation and the metadata the policy
-    /// keeps stay. No time limit, under the search's hang guard. Any other format, an HDR, animated
-    /// or CMYK image is refused. The other arguments are `optimize`'s.
+    /// error alone (#116). The color profile, the orientation and the metadata the policy keeps
+    /// stay. No time limit, under the search's hang guard. An HDR, animated, multi-page or CMYK
+    /// image is refused. The other arguments are `optimize`'s.
     func downscale(
         _ image: Data, percent: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustJPEG: Bool, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void

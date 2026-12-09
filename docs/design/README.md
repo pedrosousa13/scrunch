@@ -218,7 +218,7 @@ capsule"). That setting does not cover Restored (#87).
   a run too.
 - **Shrunk.** "2.4 MB → **380 KB** −84%", then Undo and Compare. Undo puts the original back on the
   clipboard. An HDR image that gets smaller and stays HDR (#171) shows Shrunk too, without Compare.
-  A PNG or JPEG result shows the minus button "−" before Undo, as below.
+  A result in its own format shows the minus button "−" before Undo, as below.
 - **Downscale (#116).** The minus button is a capsule button like Undo, with a true minus sign
   ("−"); VoiceOver reads "Make Smaller". Each press makes the result smaller in pixels, from the
   original, not from the last result: 75% of the original's width and height, then 50%, then 10
@@ -228,9 +228,8 @@ capsule"). That setting does not cover Restored (#87).
   same capsule shows the new size and the pixel size, "2.4 MB → **152 KB** −94% 1512 × 982", with
   no second drop, and its 2 seconds start again, so the user can press again. The button is off
   while a press runs. Undo puts the original back, after any number of presses; Recent, History
-  and Compare show the new result. The button shows only for one PNG or JPEG result in its own
-  format: not for copied files, several files, a file saved in another format, an HDR image, or a
-  HEIC, WebP, AVIF or TIFF.
+  and Compare show the new result. The button shows only for one result in its own format: not
+  for copied files, several files, a file saved in another format, or an HDR image.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
   An animated image (a HEIC, WebP or AVIF) shows "Skipped: animated image", and a TIFF with more

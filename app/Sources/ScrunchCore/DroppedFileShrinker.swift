@@ -20,7 +20,7 @@ public final class DroppedFileShrinker: Sendable {
         public let outcome: ClipboardOutcome
         public let userFileRuns: [HistoryStore.UserFileRun]
         /// What the capsule's minus button downscales (#116): the drop's one file, when it wrote
-        /// exactly one, a PNG or JPEG in its own format and not HDR. Nil otherwise.
+        /// exactly one, in its own format and not HDR. Nil otherwise.
         public var downscaleSource: DownscaleSource?
     }
 
@@ -249,7 +249,7 @@ public final class DroppedFileShrinker: Sendable {
                 runs.append(run)
                 // Only the first file's original is kept: several files have nothing to downscale.
                 if runs.count == 1, case .replaced(_, _, _, nil, nil) = outcome {
-                    source = DownscaleSource(downscaling: data, type: type, preset: options.quality)
+                    source = DownscaleSource(original: data, type: type, preset: options.quality)
                 }
             }
             return outcome
