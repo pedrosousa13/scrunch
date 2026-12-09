@@ -565,7 +565,7 @@ import Testing
 
             let undo = await setup.history.undo(result.userFileRuns, to: pasteboard) { false }
 
-            #expect(undo == .restoredFiles(inFile: 1, onClipboard: 2))
+            #expect(undo == .restoredFiles(inFile: 1, onClipboard: 2, lost: 0))
             #expect(undo.putsNewFile)
             #expect(try Data(contentsOf: files[0]) == Data("edited".utf8))
             #expect(try Data(contentsOf: files[2]) == inputs[2])

@@ -99,14 +99,24 @@ import Testing
     }
 
     /// Undo of a drop (#103) where some files could not get their original back: how many did,
-    /// and how many originals went on the clipboard instead.
-    @Test func anUndoOfSeveralFilesSaysHowManyWentEachWay() {
-        let some = ResultCapsule(HistoryStore.RestoreResult.restoredFiles(inFile: 3, onClipboard: 2))
-        let none = ResultCapsule(HistoryStore.RestoreResult.restoredFiles(inFile: 0, onClipboard: 1))
+    /// how many originals went on the clipboard instead, and how many could not be put back
+    /// (#169). A count of 0 is left out.
+    @Test(arguments: [
+        (3, 2, 0, "3 restored, 2 on the clipboard"),
+        (2, 0, 1, "2 restored, 1 could not be restored"),
+        (3, 2, 1, "3 restored, 2 on the clipboard, 1 could not be restored"),
+        (0, 2, 1, "2 on the clipboard, 1 could not be restored"),
+        (0, 2, 0, "2 originals on the clipboard as new files"),
+        (0, 1, 0, "1 original on the clipboard as a new file"),
+        (2, 0, 3, "2 restored, 3 could not be restored"),
+    ])
+    func anUndoOfSeveralFilesSaysHowManyWentEachWay(_ inFile: Int, _ onClipboard: Int, _ lost: Int, _ text: String) {
+        let capsule = ResultCapsule(HistoryStore.RestoreResult.restoredFiles(inFile: inFile, onClipboard: onClipboard, lost: lost))
 
-        #expect(some?.accessibilityLabel == "3 restored, 2 on the clipboard")
-        #expect(none?.accessibilityLabel == "0 restored, 1 on the clipboard")
-        #expect(some?.isCompact == true && some?.hasButtons == false)
+        #expect(capsule == .restoredFiles(inFile: inFile, onClipboard: onClipboard, lost: lost))
+        #expect(capsule?.accessibilityLabel == text)
+        #expect(ResultCapsule.restoredFilesText(inFile: inFile, onClipboard: onClipboard, lost: lost) == text)
+        #expect(capsule?.isCompact == true && capsule?.hasButtons == false)
     }
 
     /// The user file changed since Scrunch wrote it: Restore left it as it is.

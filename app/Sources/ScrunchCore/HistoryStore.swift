@@ -377,8 +377,9 @@ public actor HistoryStore {
         case backupMissing
         /// Undo of several user files, a drop (#103), not every one back in its file: `inFile`
         /// got their originals back; the originals of `onClipboard` others went on the clipboard
-        /// together, as new files.
-        case restoredFiles(inFile: Int, onClipboard: Int)
+        /// together, as new files; the originals of `lost` others could not be put back (#169):
+        /// their backups are gone, or the clipboard changed while they were written.
+        case restoredFiles(inFile: Int, onClipboard: Int, lost: Int)
         /// The original is gone from disk: nothing was written.
         case originalMissing
         /// The clipboard changed while Restore wrote: nothing was written.
@@ -386,7 +387,7 @@ public actor HistoryStore {
 
         /// The original went on the clipboard as a new file, a shrunk copy (#105).
         public var putsNewFile: Bool {
-            if case let .restoredFiles(_, onClipboard) = self { return onClipboard > 0 }
+            if case let .restoredFiles(_, onClipboard, _) = self { return onClipboard > 0 }
             return [.restoredAsNewFile, .fileNotWritten, .fileChanged, .backupMissing].contains(self)
         }
     }
@@ -408,7 +409,8 @@ public actor HistoryStore {
     /// clipboard with `restoreClipboard` (#79), which says whether it wrote. Over several files,
     /// the originals that cannot go back in their files go on the clipboard together, as new
     /// files, in one write; the result is `.restoredInFile` when every file got its original
-    /// back, else `.restoredFiles` with how many went each way. Over several shrunk files in the
+    /// back, else `.restoredFiles` with how many went each way, lost ones too (#169); when every
+    /// file is lost, the one-file result for that case. Over several shrunk files in the
     /// output folder (#109), `.copiesNotDeleted` says how many could not be deleted.
     /// `keepFileAttributes` is "Keep file dates and tags" (#110), as `BackupStore.restore` takes
     /// it.
@@ -422,7 +424,7 @@ public actor HistoryStore {
                 backup: runs[0].backup, originalType: runs[0].originalType, keepFileAttributes: keepFileAttributes, to: pasteboard
             )
         }
-        var inFile = 0
+        var (inFile, lost) = (0, 0)
         var (copiesKept, copiesNotDeleted) = (0, 0)
         var originals: [(data: Data, type: ImageType)] = []
         for run in runs {
@@ -433,16 +435,18 @@ public actor HistoryStore {
                 copiesKept += 1
             case .copyNotDeleted: copiesNotDeleted += 1
             case let .fileGone(data), let .fileChanged(data), let .writeFailed(data): originals.append((data, run.originalType))
-            case .backupMissing, nil: break
+            case .backupMissing, nil: lost += 1
             }
         }
         // The files of one drop all went one way: in place, or in the output folder (#109).
         if copiesNotDeleted > 0, originals.isEmpty { return .copiesNotDeleted(count: copiesNotDeleted) }
         if inFile == runs.count { return copiesKept > 0 ? .restoredCopyKept : .restoredInFile }
-        if originals.isEmpty { return inFile == 0 ? .originalMissing : .restoredFiles(inFile: inFile, onClipboard: 0) }
-        let written = await writeNewFiles(originals, to: pasteboard) != .clipboardChanged
-        if !written && inFile == 0 { return .clipboardChanged }
-        return .restoredFiles(inFile: inFile, onClipboard: written ? originals.count : 0)
+        if originals.isEmpty { return inFile == 0 ? .originalMissing : .restoredFiles(inFile: inFile, onClipboard: 0, lost: lost) }
+        if await writeNewFiles(originals, to: pasteboard) != .clipboardChanged {
+            return .restoredFiles(inFile: inFile, onClipboard: originals.count, lost: lost)
+        }
+        if inFile == 0 { return .clipboardChanged }
+        return .restoredFiles(inFile: inFile, onClipboard: 0, lost: lost + originals.count)
     }
 
     /// History > Restore, Recent > Restore and Compare > Restore Original: the entry's original

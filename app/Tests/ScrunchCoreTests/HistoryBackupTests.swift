@@ -206,6 +206,89 @@ import Testing
         }
     }
 
+    /// Undo of a drop of 3 files (#169) where one backup is gone: the other two get their
+    /// originals back, and the result counts the third as lost, not as nothing.
+    @Test func undoOfSeveralFilesCountsAFileWhoseBackupIsGoneAsLost() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let history = history(stores)
+            let shrunkFiles = try ["A.png", "B.png", "C.png"].map { try shrinkInPlace(in: stores, name: $0) }
+            stores.backups.delete(shrunkFiles[1].backup)
+            let runs = shrunkFiles.map { HistoryStore.UserFileRun(backup: $0.backup, originalType: .png) }
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            let result = await history.undo(runs, to: pasteboard) { false }
+
+            #expect(result == .restoredFiles(inFile: 2, onClipboard: 0, lost: 1))
+            #expect(!result.putsNewFile)
+            #expect(try shrunkFiles.map { try Data(contentsOf: $0.file) } == [original, shrunk, original])
+            #expect(await pasteboard.writeCount == 0)
+        }
+    }
+
+    /// Undo of a drop (#169) where the clipboard changes while the originals that cannot go back
+    /// in their files are written: those originals are lost, not "0 on the clipboard".
+    @Test func undoOfSeveralFilesCountsOriginalsTheClipboardDidNotTakeAsLost() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let history = history(stores)
+            let shrunkFiles = try ["A.png", "B.png", "C.png"].map { try shrinkInPlace(in: stores, name: $0) }
+            try FileManager.default.removeItem(at: shrunkFiles[0].file)
+            try FileManager.default.removeItem(at: shrunkFiles[1].file)
+            let runs = shrunkFiles.map { HistoryStore.UserFileRun(backup: $0.backup, originalType: .png) }
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+            await pasteboard.copyBeforeContentsWrite(Fixture.compressible)
+
+            let result = await history.undo(runs, to: pasteboard) { false }
+
+            #expect(result == .restoredFiles(inFile: 1, onClipboard: 0, lost: 2))
+            #expect(!result.putsNewFile)
+            #expect(try Data(contentsOf: shrunkFiles[2].file) == original)
+            #expect(await pasteboard.png == Fixture.compressible)
+        }
+    }
+
+    /// Undo of a drop (#169) where both the clipboard and the backups lose files: each is lost,
+    /// and the files that went on the clipboard are counted too.
+    @Test func undoOfSeveralFilesCountsEachWayAFileWent() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let history = history(stores)
+            let shrunkFiles = try ["A.png", "B.png", "C.png"].map { try shrinkInPlace(in: stores, name: $0) }
+            try FileManager.default.removeItem(at: shrunkFiles[0].file)
+            stores.backups.delete(shrunkFiles[1].backup)
+            let runs = shrunkFiles.map { HistoryStore.UserFileRun(backup: $0.backup, originalType: .png) }
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            let result = await history.undo(runs, to: pasteboard) { false }
+
+            #expect(result == .restoredFiles(inFile: 1, onClipboard: 1, lost: 1))
+            #expect(result.putsNewFile)
+            #expect(await pasteboard.files.count == 1)
+        }
+    }
+
+    /// Undo of a drop (#169) where every file is lost: the result is the one-file result for
+    /// that case, so the capsule says what a one-file Undo says.
+    @Test(arguments: ["backups gone", "clipboard changed"])
+    func undoOfSeveralFilesWithEveryFileLostGivesTheOneFileResult(_ loss: String) async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let history = history(stores)
+            let shrunkFiles = try ["A.png", "B.png"].map { try shrinkInPlace(in: stores, name: $0) }
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+            for (file, backup) in shrunkFiles {
+                if loss == "backups gone" { stores.backups.delete(backup) } else { try FileManager.default.removeItem(at: file) }
+            }
+            if loss == "clipboard changed" { await pasteboard.copyBeforeContentsWrite(Fixture.compressible) }
+            let runs = shrunkFiles.map { HistoryStore.UserFileRun(backup: $0.backup, originalType: .png) }
+
+            let result = await history.undo(runs, to: pasteboard) { false }
+
+            #expect(result == (loss == "backups gone" ? .originalMissing : .clipboardChanged))
+        }
+    }
+
     @Test func aClipboardEntryStillRestoresItsImageToTheClipboard() async throws {
         try await withTemporaryFolder { folder in
             let stores = Stores(folder)

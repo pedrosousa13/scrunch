@@ -38,8 +38,9 @@ public enum ResultCapsule: Equatable, Sendable {
     /// clipboard as a new file (#105): like Restored.
     case restoredAsNewFile
     /// Undo of a drop (#103) put `inFile` originals back in their files and the originals of
-    /// `onClipboard` others on the clipboard, as new files: like Restored.
-    case restoredFiles(inFile: Int, onClipboard: Int)
+    /// `onClipboard` others on the clipboard, as new files; the originals of `lost` others could
+    /// not be put back (#169): like Restored, with a warning symbol when `lost` is not 0.
+    case restoredFiles(inFile: Int, onClipboard: Int, lost: Int)
     /// Restore could not write the original back into the user file, and put it on the
     /// clipboard as a new file (#105): like Original missing, with a warning symbol.
     case fileNotWritten
@@ -89,9 +90,13 @@ public enum ResultCapsule: Equatable, Sendable {
     /// the user file is gone (#105), or a copied file's entry after a relaunch (#88).
     public static let restoredAsNewFileText = "Original on the clipboard as a new file"
     /// What the capsule shows after Undo of a drop that could not put every original back in
-    /// its file (#103).
-    public static func restoredFilesText(inFile: Int, onClipboard: Int) -> String {
-        "\(inFile) restored, \(onClipboard) on the clipboard"
+    /// its file (#103): how many went each way, with no count of 0 (#169).
+    public static func restoredFilesText(inFile: Int, onClipboard: Int, lost: Int) -> String {
+        if inFile == 0, lost == 0 {
+            return onClipboard == 1 ? "1 original on the clipboard as a new file" : "\(onClipboard) originals on the clipboard as new files"
+        }
+        let parts = [(inFile, "restored"), (onClipboard, "on the clipboard"), (lost, "could not be restored")]
+        return parts.filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }.joined(separator: ", ")
     }
     /// What the File changed capsule shows (#105).
     public static let fileChangedText = "File changed since: original on the clipboard"
@@ -111,7 +116,7 @@ public enum ResultCapsule: Equatable, Sendable {
         case .copyNotDeleted: self = .copyNotDeleted
         case let .copiesNotDeleted(count): self = .copiesNotDeleted(count: count)
         case .restoredAsNewFile: self = .restoredAsNewFile
-        case let .restoredFiles(inFile, onClipboard): self = .restoredFiles(inFile: inFile, onClipboard: onClipboard)
+        case let .restoredFiles(inFile, onClipboard, lost): self = .restoredFiles(inFile: inFile, onClipboard: onClipboard, lost: lost)
         case .fileNotWritten: self = .fileNotWritten
         case .fileChanged: self = .fileChanged
         case .backupMissing: self = .backupMissing
@@ -217,8 +222,8 @@ public enum ResultCapsule: Equatable, Sendable {
             return Self.copiesNotDeletedText(count: count)
         case .restoredAsNewFile:
             return Self.restoredAsNewFileText
-        case let .restoredFiles(inFile, onClipboard):
-            return Self.restoredFilesText(inFile: inFile, onClipboard: onClipboard)
+        case let .restoredFiles(inFile, onClipboard, lost):
+            return Self.restoredFilesText(inFile: inFile, onClipboard: onClipboard, lost: lost)
         case .fileNotWritten:
             return Self.fileNotWrittenText
         case .fileChanged:
