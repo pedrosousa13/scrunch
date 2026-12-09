@@ -230,7 +230,8 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
         self.conversions = conversions
         optimizedData = optimized
         self.copied = copied
-        // PNG and JPEG only: WebP and AVIF are output formats of shrunk files (#159).
+        // The copied type, which can be a HEIC or an AVIF (#114), then PNG and JPEG only: WebP
+        // and AVIF are output formats of shrunk files (#159).
         promisedTypes = [copied] + [ImageType.png, .jpeg].filter { $0 != copied && ($0 != .jpeg || opaque) }
         self.quality = quality
         self.context = context
@@ -322,6 +323,9 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     }
 
     private func request(for type: ImageType, target: String?) -> ConversionRequest {
+        // A HEIC or AVIF copy (#114) goes out as itself only as its optimized bytes: the paste
+        // target formats name PNG and JPEG only.
+        if type == copied, type != .png, type != .jpeg { return optimizedRequest }
         switch context.formats.format(for: type, copied: copied, target: target) {
         case .png: return ConversionRequest(type: .png, quality: quality)
         case .losslessPNG: return ConversionRequest(type: .png, quality: .lossless)

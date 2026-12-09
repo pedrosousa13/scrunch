@@ -55,6 +55,13 @@ actor FakePasteboard: Pasteboard {
         types = [["public.jpeg"]]
     }
 
+    /// One item with only this image (#114).
+    init(image: Data, type: ImageType) {
+        self.image = image
+        imageType = type
+        types = [[type.rawValue]]
+    }
+
     /// One item with these types and bytes; the image is its PNG, or else its JPEG.
     init(item: [PasteboardEntry]) {
         let image = item.first { $0.type == ImageType.png.rawValue } ?? item.first { $0.type == ImageType.jpeg.rawValue }
@@ -367,6 +374,29 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         #expect(promise.data(for: .jpeg)?.starts(with: [0xFF, 0xD8, 0xFF]) == true)
     }
 
+    /// A shrunk HEIC or AVIF (#114) is promised as itself and as a PNG and a JPEG made from the
+    /// original by the decoder helper, as a PNG or JPEG is.
+    @Test(arguments: [(ImageType.heic, Fixture.photoHEIC), (.avif, Fixture.photoAVIF)])
+    func aHEICOrAVIFIsPromisedAsItselfAndAsPNGAndJPEG(_ type: ImageType, _ image: Data) async throws {
+        let pasteboard = FakePasteboard(image: image, type: type)
+        let context = PasteContext(pureRustWebP: false) { nil }
+        let helper = InProcessHelper()
+
+        _ = await ClipboardOptimizer(
+            pasteboard: pasteboard, engine: helper.engine(), pasteContext: context, clock: TestClock(), metadata: MetadataPolicy()
+        ).run(quality: .balanced)
+
+        let promise = try #require(await pasteboard.promise)
+        await promise.prepared()  // Ready before the paste, so the wait budget plays no part.
+        #expect(promise.copied == type)
+        #expect(promise.promisedTypes == [type, .png, .jpeg])
+        let written = try #require(await pasteboard.image)
+        #expect(ImageType(signatureOf: written) == type)
+        #expect(promise.data(for: type) == written)
+        #expect(promise.data(for: .png)?.starts(with: [0x89, 0x50, 0x4E, 0x47]) == true)
+        #expect(promise.data(for: .jpeg)?.starts(with: [0xFF, 0xD8, 0xFF]) == true)
+    }
+
     /// "Pure-Rust WebP encoder" (#185) in the paste context reaches the promised conversions.
     @Test(arguments: [true, false])
     func thePasteContextsPureRustWebPSettingReachesTheConversions(pureRustWebP: Bool) async throws {
@@ -528,6 +558,41 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         #expect(await pasteboard.imageType == .jpeg)
         #expect(written.starts(with: [0xFF, 0xD8, 0xFF]))
         #expect(outcome == .replaced(before: Fixture.photoJPEG.count, after: written.count))
+    }
+
+    /// A HEIC or AVIF copy (#114) is shrunk by the decoder helper, as the app's engine does it,
+    /// into a smaller image of the same type, with its location removed by default.
+    @Test(arguments: [(ImageType.heic, Fixture.photoHEIC), (.avif, Fixture.photoAVIF)])
+    func aHEICOrAVIFIsReplacedWithASmallerOneOfTheSameType(_ type: ImageType, _ image: Data) async throws {
+        #expect(Fixture.hasLocation(image))
+        let pasteboard = FakePasteboard(image: image, type: type)
+        let helper = InProcessHelper()
+
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: helper.engine(), clock: TestClock(), metadata: MetadataPolicy())
+            .runAutomatic(sourceApp: "com.apple.Preview", rules: ClipboardRules(), quality: .balanced)
+
+        let written = try #require(await pasteboard.image)
+        #expect(outcome == .replaced(before: image.count, after: written.count))
+        #expect(written.count < image.count)
+        #expect(await pasteboard.imageType == type)
+        #expect(ImageType(signatureOf: written) == type)
+        #expect(!Fixture.hasLocation(written))
+    }
+
+    /// An HDR HEIC or AVIF that a new encode would flatten (#114) stays on the clipboard as it
+    /// was: "Skipped: HDR image", as for an HDR PNG.
+    @Test(arguments: [(ImageType.heic, Fixture.isoGainMapHEIC), (.heic, Fixture.pqHEIC), (.avif, Fixture.hdrAVIF)])
+    func anHDRHEICOrAVIFIsSkippedAndTheClipboardStaysAsItWas(_ type: ImageType, _ image: Data) async {
+        let pasteboard = FakePasteboard(image: image, type: type)
+        let helper = InProcessHelper()
+
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: helper.engine(), clock: TestClock(), metadata: MetadataPolicy())
+            .runAutomatic(sourceApp: "com.apple.Preview", rules: ClipboardRules(), quality: .balanced)
+
+        #expect(outcome == .unchanged(size: image.count, reason: .hdr))
+        #expect(ResultCapsule(outcome) == .skipped(reason: "HDR image"))
+        #expect(await pasteboard.image == image)
+        #expect(await pasteboard.writeCount == 0)
     }
 
     @Test func theChosenQualityReachesTheEngine() async {

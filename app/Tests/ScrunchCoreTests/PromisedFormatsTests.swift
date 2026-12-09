@@ -169,6 +169,26 @@ final class Frontmost: Sendable {
         }
     }
 
+    /// A HEIC or AVIF copy (#114) is promised as itself, with its optimized bytes for every
+    /// paste target, and as a PNG and a JPEG made from it, as a PNG or JPEG copy is.
+    @Test(arguments: [ImageType.heic, .avif], [nil, "com.figma.Desktop", "com.tinyspeck.slackmacgap"])
+    func aHEICOrAVIFCopyGoesOutAsItselfAndAsPNGAndJPEG(_ type: ImageType, _ target: String?) async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(target)
+            let optimized = Data("optimized \(type.rawValue)".utf8)
+            let (promise, _) = await copyAndWrite(
+                Data("original".utf8), type: type, optimized: optimized, engine: FakeConverter(), to: nsPasteboard
+            )
+            await promise.prepared()  // Ready before the paste, so the wait budget plays no part.
+            let item = try item(nsPasteboard)
+
+            #expect(promise.promisedTypes == [type, .png, .jpeg])
+            #expect(item.data(forType: .init(type.rawValue)) == optimized)
+            #expect(item.data(forType: .png)?.starts(with: pngSignature) == true)
+            #expect(item.data(forType: .init("public.jpeg"))?.starts(with: jpegSignature) == true)
+        }
+    }
+
     static let keepEverything = MetadataPolicy(removeLocation: false, keepOther: true)
 
     @Test func aSmallPNGCopyWithEveryMetadataKeptGetsItsLosslessPNGWhenReadyAndSmaller() async throws {
