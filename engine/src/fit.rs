@@ -2,24 +2,25 @@
 //! preset's own result; then lower quality; then, only when the lowest quality is still too
 //! large, smaller sizes, in steps, each at the best quality that fits.
 
-use std::borrow::Cow;
-
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 
 use crate::budget::Deadline;
 use crate::jpeg_encode::{Image, JpegEncoder, encode};
+use crate::resize::{lanczos, plain_png, rgb_of};
 use crate::{
-    EngineError, FitOutcome, FitResult, ImageFormat, OptimizeOptions, SMALLEST_SCORE, decode_png,
-    input_format, jpeg, metadata, optimize_cancellable, png_search,
+    DecodedImage, EngineError, FitOutcome, FitResult, ImageFormat, OptimizeOptions, SMALLEST_SCORE,
+    decode_png, input_format, jpeg, metadata, optimize_cancellable, png_search, rgb_to_rgba,
 };
 
 /// A downscale stops before either side gets shorter than this: below it, nothing is left to
 /// see, and the limit counts as out of reach.
 const MIN_SIDE: u32 = 16;
-/// Each downscale step scales the sides by at most this, and at least by [`MAX_STEP`]: by the
-/// square root of how far the last step's smallest output was over the limit, a little less.
-const MIN_STEP: f64 = 0.5;
-const MAX_STEP: f64 = 0.9;
+/// The factor each downscale step multiplies the sides by: the square root of how far the last
+/// step's smallest output was over the limit, a little less, but never a bigger step than
+/// halving the sides ([`BIGGEST_STEP`]) nor a smaller one than taking a tenth off
+/// ([`SMALLEST_STEP`]).
+const BIGGEST_STEP: f64 = 0.5;
+const SMALLEST_STEP: f64 = 0.9;
 
 /// See [`crate::fit_under`].
 pub(crate) fn fit(
@@ -76,7 +77,7 @@ fn fitted(bytes: Vec<u8>, downscaled: bool) -> FitResult {
 }
 
 /// What one size gave: the best output that fits, or the size of the smallest output made,
-/// which did not fit; None when nothing could be made.
+/// which did not fit. A search that makes nothing returns no `AtSize` at all.
 enum AtSize {
     Fits(Vec<u8>),
     TooLarge(usize),
@@ -95,7 +96,8 @@ fn downscale_until_fits(
 ) -> Option<(Vec<u8>, bool)> {
     let mut scale = 1.0;
     loop {
-        let step = ((limit as f64 / smallest as f64).sqrt() * 0.95).clamp(MIN_STEP, MAX_STEP);
+        let step =
+            ((limit as f64 / smallest as f64).sqrt() * 0.95).clamp(BIGGEST_STEP, SMALLEST_STEP);
         scale *= step;
         let (w, h) = (
             (f64::from(width) * scale).round() as u32,
@@ -127,13 +129,21 @@ fn fit_jpeg(
     };
     let segments = metadata::jpeg_metadata_segments(source);
     let encoder = JpegEncoder::new(options.pure_rust_jpeg);
-    let pixels: Vec<u8> = if gray {
-        decoded.rgb.iter().step_by(3).copied().collect()
-    } else {
-        decoded.rgb
+    // The encoder takes one channel for a gray image.
+    let samples = |rgb: Vec<u8>| -> Vec<u8> {
+        if gray {
+            rgb.iter().step_by(3).copied().collect()
+        } else {
+            rgb
+        }
     };
-    let channels = if gray { 1 } else { 3 };
-    let (width, height) = (decoded.width, decoded.height);
+    let image = DecodedImage {
+        width: decoded.width,
+        height: decoded.height,
+        rgba: rgb_to_rgba(&decoded.rgb),
+    };
+    let pixels = samples(decoded.rgb);
+    let (width, height) = (image.width, image.height);
     let best = |pixels: &[u8], w: u32, h: u32| {
         let image = Image {
             pixels,
@@ -156,7 +166,7 @@ fn fit_jpeg(
         limit,
         smallest,
         deadline,
-        |w, h| best(&downscale(&pixels, width, height, channels, w, h), w, h),
+        |w, h| best(&samples(rgb_of(&lanczos(&image, w, h).rgba)), w, h),
     ))
 }
 
@@ -234,15 +244,8 @@ fn fit_png(
     let (width, height) = (decoded.width, decoded.height);
     let mut failed = None;
     let found = downscale_until_fits(width, height, limit, smallest, deadline, |w, h| {
-        let rgba = downscale(&decoded.rgba, width, height, 4, w, h);
-        let result = encode_png(
-            &rgba,
-            w,
-            h,
-            facts.icc_profile.as_deref(),
-            facts.exif.as_deref(),
-        )
-        .and_then(|png| search(&png));
+        // With the source's color profile and the metadata the policy keeps.
+        let result = plain_png(source, lanczos(&decoded, w, h)).and_then(|png| search(&png));
         match result {
             Ok(at) => Some(at),
             Err(error) => {
@@ -254,138 +257,5 @@ fn fit_png(
     match failed {
         Some(error) => Err(error),
         None => Ok(found),
-    }
-}
-
-/// RGBA8 pixels as a quickly compressed PNG, with the color profile and the EXIF block (for the
-/// orientation) of the image they come from; the PNG search compresses it properly.
-fn encode_png(
-    rgba: &[u8],
-    width: u32,
-    height: u32,
-    icc_profile: Option<&[u8]>,
-    exif: Option<&[u8]>,
-) -> Result<Vec<u8>, EngineError> {
-    let failed = |_| EngineError::CannotConvert {
-        reason: "the PNG encoder failed".into(),
-    };
-    let mut info = png::Info::with_size(width, height);
-    info.color_type = png::ColorType::Rgba;
-    info.bit_depth = png::BitDepth::Eight;
-    info.icc_profile = icc_profile.map(Cow::Borrowed);
-    info.exif_metadata = exif.map(Cow::Borrowed);
-    let mut out = Vec::new();
-    {
-        let mut encoder = png::Encoder::with_info(&mut out, info).map_err(failed)?;
-        encoder.set_compression(png::Compression::Fast);
-        let mut writer = encoder.write_header().map_err(failed)?;
-        writer.write_image_data(rgba).map_err(failed)?;
-    }
-    Ok(out)
-}
-
-/// Downscales 8-bit pixels with `channels` channels (1, 3, or 4 with alpha last) to `to_width` ×
-/// `to_height`, each no larger than the input's: each output pixel is the average of the input
-/// area it covers, weighted by how much of each input pixel it covers. With alpha, colors are
-/// weighted by it too, so transparent pixels lend no color to their neighbors. One output row
-/// at a time, so it needs little memory beside the output.
-pub(crate) fn downscale(
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-    channels: usize,
-    to_width: u32,
-    to_height: u32,
-) -> Vec<u8> {
-    let (width, height) = (width as usize, height as usize);
-    let (to_width, to_height) = (to_width as usize, to_height as usize);
-    let columns = spans(width, to_width);
-    let alpha = channels == 4;
-    let mut out = Vec::with_capacity(to_width * to_height * channels);
-    // One output row's sums: per channel, colors premultiplied by alpha when there is one.
-    let mut sums = vec![0f32; to_width * channels];
-    for (first_row, row_weights) in spans(height, to_height) {
-        sums.fill(0.0);
-        for (dy, &wy) in row_weights.iter().enumerate() {
-            let row = &pixels[(first_row + dy) * width * channels..][..width * channels];
-            for (x, (first_column, column_weights)) in columns.iter().enumerate() {
-                let sum = &mut sums[x * channels..][..channels];
-                for (dx, &wx) in column_weights.iter().enumerate() {
-                    let pixel = &row[(first_column + dx) * channels..][..channels];
-                    let weight = wx * wy;
-                    let a = if alpha {
-                        f32::from(pixel[3]) / 255.0
-                    } else {
-                        1.0
-                    };
-                    for c in 0..channels {
-                        let value = f32::from(pixel[c]);
-                        sum[c] += if alpha && c < 3 { value * a } else { value } * weight;
-                    }
-                }
-            }
-        }
-        for sum in sums.chunks_exact(channels) {
-            let a = if alpha { sum[3] / 255.0 } else { 1.0 };
-            for (c, &value) in sum.iter().enumerate() {
-                let value = match () {
-                    _ if alpha && c < 3 && a > 0.0 => value / a,
-                    _ if alpha && c < 3 => 0.0,
-                    _ => value,
-                };
-                out.push(value.round().clamp(0.0, 255.0) as u8);
-            }
-        }
-    }
-    out
-}
-
-/// For each of `to` output pixels along one side, the first input pixel it covers and the
-/// weight of each input pixel from there, adding up to 1.
-fn spans(from: usize, to: usize) -> Vec<(usize, Vec<f32>)> {
-    let scale = from as f64 / to as f64;
-    (0..to)
-        .map(|i| {
-            let (start, end) = (i as f64 * scale, ((i + 1) as f64 * scale).min(from as f64));
-            let first = start.floor() as usize;
-            let last = (end.ceil() as usize).min(from);
-            let weights = (first..last)
-                .map(|j| {
-                    let covered = end.min(j as f64 + 1.0) - start.max(j as f64);
-                    (covered / (end - start)) as f32
-                })
-                .collect();
-            (first, weights)
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::downscale;
-
-    /// Halving averages each 2 × 2 block; a fully transparent pixel lends no color.
-    #[test]
-    fn halving_averages_each_block_and_transparent_pixels_lend_no_color() {
-        #[rustfmt::skip]
-        let rgba = [
-            200, 0, 0, 255,   100, 0, 0, 255,
-            0, 0, 0, 0,       0, 0, 0, 0,
-        ];
-
-        let out = downscale(&rgba, 2, 2, 4, 1, 1);
-
-        assert_eq!(out, [150, 0, 0, 128]);
-    }
-
-    /// A third of the way: each output pixel covers one and a half input pixels.
-    #[test]
-    fn a_fractional_scale_weights_each_input_pixel_by_how_much_it_covers() {
-        let gray = [0, 90, 180];
-
-        let out = downscale(&gray, 3, 1, 1, 2, 1);
-
-        // (0 × 1 + 90 × 0.5) / 1.5 and (90 × 0.5 + 180 × 1) / 1.5.
-        assert_eq!(out, [30, 150]);
     }
 }
