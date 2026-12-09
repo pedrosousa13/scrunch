@@ -262,7 +262,7 @@ capsule"). That setting does not cover Restored (#87).
   nothing goes on the clipboard then. No buttons. A restore is the user's own action, so this
   capsule shows even with "Show result capsule" off (#87).
   For a user file Scrunch wrote over (#105), the same form says "Original restored", or, when the
-  file was moved or deleted, "File is gone: original on the clipboard", or, when the file changed
+  file was moved or deleted, "Original on the clipboard as a new file", or, when the file changed
   since Scrunch wrote it, "File changed since: original on the clipboard", or, when the backup is
   gone, "Backup is gone: original on the clipboard". When writing the file fails, a warning
   symbol and "Could not restore the file: original on the clipboard".
@@ -358,14 +358,14 @@ A window that lists past results, newest first. Open it from the menu ("Historyâ
   History on disk. After a relaunch, or when the file was moved or deleted, Restore writes
   History's copy of the original to a new file with a generic name, "Original.png" (the
   extension of the original's format), and puts that file on the clipboard, with Scrunch's
-  marker; the capsule says "File is gone: original on the clipboard" (#88). The new file is kept
+  marker; the capsule says "Original on the clipboard as a new file" (#88). The new file is kept
   with the shrunk copies, and is deleted as they are: when the clipboard no longer refers to it,
   and at launch. An entry from a copied image, not a file, restores its image.
 - Restore of an entry from a user file Scrunch wrote over (a drop, a watched folder or an output
   folder) writes the original back into that file, which keeps its name and place; the capsule
   says "Original restored". When the file was moved or deleted, the original goes on the
-  clipboard as a new file, "Original.png", and the capsule says "File is gone: original on the
-  clipboard" (#105). When the file changed since Scrunch wrote it, Restore leaves it as it is and
+  clipboard as a new file, "Original.png", and the capsule says "Original on the clipboard as a
+  new file" (#105). When the file changed since Scrunch wrote it, Restore leaves it as it is and
   puts the original on the clipboard as a new file too; the same when writing the file fails,
   and when the backup is gone (History's copy of the original goes then).
   The file's backup and bookmark go when the entry goes: Keep history and Maximum stored prune
