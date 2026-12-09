@@ -510,6 +510,12 @@ General say when and where Scrunch works; every other behavior is a setting in A
   tags (on), Skip files Scrunch already shrank (on), Keep history, Maximum stored, Check for
   updates (off), Export Settings… and Import Settings…. Technical names, such as SSIMULACRA2,
   appear only here.
+  - The encoder test switches (#211): Pure-Rust JPEG encoder, Pure-Rust PNG compression and
+    Pure-Rust WebP encoder show only in a Debug build, so benchmarks and tests reach them. Each
+    stays hidden in Release until its encoder is at parity or better than the default on both
+    size and time. A Release build gives the engine the default for each, whatever the stored
+    setting says, and has no JPEG or WebP section. Own PNG quantizer shows in every build: its
+    output is 7–8% smaller and its search 0.81–0.95 times as long as libimagequant's.
   - Shrink HDR images, in its own HDR section after Metadata: it is not about metadata. An HDR
     image gets smaller and stays HDR (#171). Off, it behaves as before
     #171: its metadata is blanked in place, at the same size, and a copied or dropped HDR file is

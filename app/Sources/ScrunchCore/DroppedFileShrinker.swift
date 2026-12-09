@@ -203,12 +203,13 @@ public final class DroppedFileShrinker: Sendable {
     /// files of a **Watched folder** (#108) are written in place, whatever Save shrunk files says.
     @discardableResult
     public func enqueue(_ urls: [URL], settings: Settings, alwaysInPlace: Bool = false) -> Task<Result, Never> {
-        enqueue(urls, options: Options(
+        let encoders = settings.encoderSwitches()
+        return enqueue(urls, options: Options(
             quality: settings.quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
-            pureRustPNG: settings.pureRustPNGCompression, ownPNGQuantizer: settings.ownPNGQuantizer,
-            pureRustJPEG: settings.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags,
+            pureRustPNG: encoders.pureRustPNG, ownPNGQuantizer: encoders.ownPNGQuantizer,
+            pureRustJPEG: encoders.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags,
             destination: alwaysInPlace ? .inPlace : settings.destination, skipShrunkFiles: settings.skipShrunkFiles,
-            outputFormat: settings.outputFormat(for: settings.quality), pureRustWebP: settings.pureRustWebP
+            outputFormat: settings.outputFormat(for: settings.quality), pureRustWebP: encoders.pureRustWebP
         ))
     }
 
