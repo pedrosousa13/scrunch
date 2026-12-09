@@ -10,8 +10,8 @@ public enum ResultCapsule: Equatable, Sendable {
     case shrinking
     /// "2.4 MB → **380 KB**", with the percent change, and Undo. `formats` when the shrunk file
     /// was saved in another format (#159): "PNG → WebP" beside the percent change. `dimensions`
-    /// after a press of the minus button (#116): the new size in pixels, "1512 × 982".
-    case shrunk(before: String, after: String, change: String, formats: FormatChange? = nil, dimensions: String? = nil)
+    /// after a press of the minus button (#116): the new size in pixels.
+    case shrunk(before: String, after: String, change: String, formats: FormatChange? = nil, dimensions: PixelSize? = nil)
     /// Several copied files (#73): "Shrunk 3 of 5", "**3.7 MB** saved", and Undo. No Compare:
     /// each file is its own History entry.
     case shrunkFiles(shrunk: Int, of: Int, saved: String)
@@ -111,7 +111,7 @@ public enum ResultCapsule: Equatable, Sendable {
     public init(_ pressed: ResultDownscaler.Pressed) {
         self = .shrunk(
             before: FileSize.string(pressed.originalSize), after: FileSize.string(pressed.size),
-            change: FileSize.change(from: pressed.originalSize, to: pressed.size), dimensions: "\(pressed.width) × \(pressed.height)"
+            change: FileSize.change(from: pressed.originalSize, to: pressed.size), dimensions: PixelSize(width: pressed.width, height: pressed.height)
         )
     }
 
@@ -153,7 +153,7 @@ public enum ResultCapsule: Equatable, Sendable {
             let percent = change.trimmingCharacters(in: CharacterSet(charactersIn: "−%"))
             var shrunk = "Shrunk from \(Self.spoken(before)) to \(Self.spoken(after)), \(percent) percent smaller"
             if let formats { shrunk += ", \(formats.spokenLabel)" }
-            if let dimensions { shrunk += ", \(dimensions.replacingOccurrences(of: " × ", with: " by ")) pixels" }
+            if let dimensions { shrunk += ", \(dimensions.spokenLabel)" }
             return shrunk
         case let .shrunkFiles(shrunk, files, saved):
             return "Shrunk \(shrunk) of \(files) files, \(Self.spoken(saved)) saved"
@@ -224,6 +224,23 @@ public enum ResultCapsule: Equatable, Sendable {
     private static func spoken(_ size: String) -> String {
         FileSize.spoken(formatted: size)
     }
+}
+
+/// An image's size in pixels, as the result capsule shows it after a press of the minus button
+/// (#116): "1512 × 982".
+public struct PixelSize: Equatable, Sendable {
+    public let width: Int
+    public let height: Int
+
+    public init(width: Int, height: Int) {
+        self.width = width
+        self.height = height
+    }
+
+    /// "1512 × 982".
+    public var label: String { "\(width) × \(height)" }
+    /// "1512 by 982 pixels", for VoiceOver.
+    public var spokenLabel: String { "\(width) by \(height) pixels" }
 }
 
 /// Which capsule shows, from a run's start to its result (docs/design/README.md, "Result

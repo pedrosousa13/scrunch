@@ -168,7 +168,7 @@ import Testing
         let (model, changes) = makeModel()
         model.show(shrunk)
         let shown = try #require(model.shown)
-        let downscaled = ResultCapsule.shrunk(before: "2.4 MB", after: "120 KB", change: "−95%", dimensions: "1512 × 982")
+        let downscaled = ResultCapsule.shrunk(before: "2.4 MB", after: "120 KB", change: "−95%", dimensions: PixelSize(width: 1512, height: 982))
 
         model.replace(downscaled)
 
@@ -181,7 +181,7 @@ import Testing
     /// A downscale that ends after the capsule went away, or while Shrinking shows, shows nothing.
     @Test func aDownscaleWithNoResultShownShowsNothing() async {
         let (model, changes) = makeModel()
-        let downscaled = ResultCapsule.shrunk(before: "2.4 MB", after: "120 KB", change: "−95%", dimensions: "1512 × 982")
+        let downscaled = ResultCapsule.shrunk(before: "2.4 MB", after: "120 KB", change: "−95%", dimensions: PixelSize(width: 1512, height: 982))
 
         model.replace(downscaled)
         #expect(model.shown == nil)

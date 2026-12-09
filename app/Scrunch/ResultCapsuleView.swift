@@ -9,8 +9,6 @@ import SwiftUI
 /// app the user is in.
 @MainActor
 final class ResultCapsulePresenter {
-    /// How long the capsule stays: the one duration the design note sets.
-    private static let shownFor: Duration = .seconds(2)
     /// Room for the capsule and the drop, centered under the icon: a downscaled result (#116)
     /// shows its pixel dimensions and the minus button too.
     private static let panelSize = CGSize(width: 520, height: 56)
@@ -28,7 +26,8 @@ final class ResultCapsulePresenter {
     /// False when the menu bar icon is hidden (#23): the capsule shows where the icon would be.
     private let underMenuBarIcon: () -> Bool
     private var panel: NSPanel?
-    private var hideTask: Task<Void, Never>?
+    /// How long the capsule stays, and what holds it.
+    private let timeout = CapsuleTimeout()
     /// The capsule on screen, as `model` last reported it.
     private var shownID: Int?
 
@@ -45,6 +44,10 @@ final class ResultCapsulePresenter {
         self.downscale = downscale
         self.compareEntry = compareEntry
         model.onChange = { [weak self] in self?.update($0) }
+        timeout.onTimeout = { [weak self] in
+            guard let self, state.content != .shrinking else { return }
+            hide()
+        }
     }
 
     /// A run started: Shrinking shows if it is still going after the delay.
@@ -65,16 +68,23 @@ final class ResultCapsulePresenter {
     }
 
     /// The minus button (#116): one step smaller. The new size takes the result's place in the
-    /// same capsule, whose time starts again (`update`). The button is off while the step runs,
-    /// and stays off after the last step or a step that did not write.
+    /// same capsule. The button is off while the step runs, and stays off after the last step
+    /// or a step that did not write. The step holds the capsule, which can take seconds on a
+    /// large photo, and its time starts again when the step ends, so the user can press again.
     private func pressMinus() {
         guard state.minus == .ready, let id = shownID else { return }
         state.minus = .running
+        timeout.hold(.downscale, true)
         Task { [weak self, downscale] in
             let pressed = await downscale()
-            guard let self, shownID == id else { return }
-            if let pressed { model.replace(ResultCapsule(pressed)) }
-            state.minus = pressed?.canDownscale == true ? .ready : .done
+            guard let self else { return }
+            timeout.hold(.downscale, false)
+            if shownID == id {
+                if let pressed { model.replace(ResultCapsule(pressed)) }
+                state.minus = pressed?.canDownscale == true ? .ready : .done
+            }
+            // The time of whatever capsule shows now starts again: the step held it.
+            if shownID != nil { holdOrHideLater() }
         }
     }
 
@@ -90,7 +100,7 @@ final class ResultCapsulePresenter {
     private func update(_ shown: ResultCapsuleModel.Shown?) {
         guard let shown else {
             shownID = nil
-            hideTask?.cancel()
+            timeout.cancel()
             guard state.isShown else { return }
             withAnimation {
                 state.isShown = false
@@ -102,7 +112,7 @@ final class ResultCapsulePresenter {
         let isNew = shown.id != shownID
         shownID = shown.id
         // An earlier result's timer must not take Shrinking away.
-        hideTask?.cancel()
+        timeout.cancel()
         if isNew {
             state.content = shown.content
             state.outcome = shown.outcome
@@ -143,29 +153,20 @@ final class ResultCapsulePresenter {
         }
     }
 
-    /// Only a result goes away on its own; Shrinking stays until the run ends.
-    private func hideLater() {
-        hideTask?.cancel()
-        guard state.content != .shrinking else { return }
-        hideTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.shownFor)
-            guard !Task.isCancelled, let self, !state.isHeld, state.content != .shrinking else { return }
-            hide()
-        }
-    }
-
     private func hover(_ isHovered: Bool) {
-        state.isHovered = isHovered
+        timeout.hold(.pointer, isHovered)
         holdOrHideLater()
     }
 
     private func focus(_ isFocused: Bool) {
-        state.isFocused = isFocused
+        timeout.hold(.focus, isFocused)
         holdOrHideLater()
     }
 
+    /// Only a result goes away on its own; Shrinking stays until the run ends. Held, the capsule
+    /// waits until it is let go.
     private func holdOrHideLater() {
-        if state.isHeld { hideTask?.cancel() } else { hideLater() }
+        if state.content == .shrinking { timeout.cancel() } else { timeout.restart() }
     }
 
     private func makePanel() -> NSPanel {
@@ -237,10 +238,6 @@ private final class CapsuleState {
     /// The minus button (#116), for a result it can downscale; nil for no button.
     var minus: Minus?
     var isShown = false
-    var isHovered = false
-    var isFocused = false
-    /// The pointer or VoiceOver focus is on the capsule, so it stays.
-    var isHeld: Bool { isHovered || isFocused }
 }
 
 private struct ResultCapsuleView: View {
@@ -417,9 +414,9 @@ struct ShrunkSizes: View {
     let after: String
     let change: String
     let formats: FormatChange?
-    let dimensions: String?
+    let dimensions: PixelSize?
 
-    init(before: String, after: String, change: String, formats: FormatChange? = nil, dimensions: String? = nil) {
+    init(before: String, after: String, change: String, formats: FormatChange? = nil, dimensions: PixelSize? = nil) {
         self.before = before
         self.after = after
         self.change = change
@@ -439,7 +436,7 @@ struct ShrunkSizes: View {
             Text(after).font(.title3.bold())
             Text(change).font(.callout).foregroundStyle(.secondary)
             if let formats { Text(formats.label).font(.callout).foregroundStyle(.secondary) }
-            if let dimensions { Text(dimensions).font(.callout).foregroundStyle(.secondary) }
+            if let dimensions { Text(dimensions.label).font(.callout).foregroundStyle(.secondary) }
         }
         .monospacedDigit()
     }

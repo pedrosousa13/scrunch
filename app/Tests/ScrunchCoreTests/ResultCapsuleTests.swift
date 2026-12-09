@@ -22,11 +22,16 @@ import Testing
 
         let capsule = ResultCapsule(pressed)
 
-        #expect(capsule == .shrunk(before: "2.4 MB", after: "120 KB", change: "−95%", dimensions: "1512 × 982"))
+        #expect(capsule == .shrunk(before: "2.4 MB", after: "120 KB", change: "−95%", dimensions: PixelSize(width: 1512, height: 982)))
         #expect(
             capsule.accessibilityLabel
                 == "Shrunk from 2.4 megabytes to 120 kilobytes, 95 percent smaller, 1512 by 982 pixels"
         )
+    }
+
+    /// The capsule shows the pixel dimensions as "1512 × 982".
+    @Test func pixelDimensionsShowWithATimesSign() {
+        #expect(PixelSize(width: 1512, height: 982).label == "1512 × 982")
     }
 
     /// Several copied files (#73): how many were shrunk, of how many, and the bytes saved.
