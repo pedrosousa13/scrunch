@@ -1,15 +1,15 @@
 {
   "apps": {
-    "clop": {
-      "not_measured": "Clop is missing: its CLI is not at /Applications/Clop.app/Contents/Helpers/ClopCLI. Install Clop (brew install --cask clop) or set CLOP."
+    "competitor-a": {
+      "not_measured": "Competitor A is missing: its CLI is not at the default path in its app bundle. Install it or set its path."
     },
     "scrunch": {
       "commit": "946d14f",
       "engine_uncommitted_changes": false
     },
-    "squish": {
+    "competitor-b": {
       "source_commit": "4ada06d",
-      "version": "squish 1.0.0 (oxipng 10 · libimagequant 4 · mozjpeg 4 · libwebp · rav1e (ravif) · OXVG · fast_image_resize)"
+      "version": "1.0.0 (oxipng 10 · libimagequant 4 · mozjpeg 4 · libwebp · rav1e (ravif) · OXVG · fast_image_resize)"
     }
   },
   "date": "2026-12-07",
@@ -80,15 +80,15 @@
           "width": 2880
         },
         {
-          "app": "Clop",
+          "app": "Competitor A",
           "measured": false,
-          "reason": "Clop is missing: its CLI is not at /Applications/Clop.app/Contents/Helpers/ClopCLI. Install Clop (brew install --cask clop) or set CLOP.",
+          "reason": "Competitor A is missing: its CLI is not at the default path in its app bundle. Install it or set its path.",
           "setting": "default (no flags)",
           "view": "default"
         },
         {
-          "app": "Squish",
-          "command": "squish -o $RUN/out $RUN/in.png",
+          "app": "Competitor B",
+          "command": "competitor-b -o $RUN/out $RUN/in.png",
           "height": 1800,
           "measured": true,
           "median_ms": 1398.3,
@@ -174,15 +174,15 @@
           "width": 2880
         },
         {
-          "app": "Clop",
+          "app": "Competitor A",
           "measured": false,
-          "reason": "Clop is missing: its CLI is not at /Applications/Clop.app/Contents/Helpers/ClopCLI. Install Clop (brew install --cask clop) or set CLOP.",
+          "reason": "Competitor A is missing: its CLI is not at the default path in its app bundle. Install it or set its path.",
           "setting": "--compression 100",
           "view": "most-aggressive"
         },
         {
-          "app": "Squish",
-          "command": "squish -q 65 -e max -o $RUN/out $RUN/in.png",
+          "app": "Competitor B",
+          "command": "competitor-b -q 65 -e max -o $RUN/out $RUN/in.png",
           "height": 1800,
           "measured": true,
           "median_ms": 29782.7,
@@ -210,8 +210,8 @@
           "width": 2880
         },
         {
-          "app": "Squish",
-          "command": "squish -q 1 -e max -o $RUN/out $RUN/in.png",
+          "app": "Competitor B",
+          "command": "competitor-b -q 1 -e max -o $RUN/out $RUN/in.png",
           "height": 1800,
           "measured": true,
           "median_ms": 17001.4,
@@ -297,15 +297,15 @@
           "width": 2880
         },
         {
-          "app": "Clop",
+          "app": "Competitor A",
           "measured": false,
-          "reason": "Clop's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change Clop's settings",
+          "reason": "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change competitor A's settings",
           "setting": "lossless",
           "view": "lossless"
         },
         {
-          "app": "Squish",
-          "command": "squish -l -o $RUN/out $RUN/in.png",
+          "app": "Competitor B",
+          "command": "competitor-b -l -o $RUN/out $RUN/in.png",
           "height": 1800,
           "measured": true,
           "median_ms": 2935.9,
@@ -401,15 +401,15 @@
           "width": 1920
         },
         {
-          "app": "Clop",
+          "app": "Competitor A",
           "measured": false,
-          "reason": "Clop is missing: its CLI is not at /Applications/Clop.app/Contents/Helpers/ClopCLI. Install Clop (brew install --cask clop) or set CLOP.",
+          "reason": "Competitor A is missing: its CLI is not at the default path in its app bundle. Install it or set its path.",
           "setting": "default (no flags)",
           "view": "default"
         },
         {
-          "app": "Squish",
-          "command": "squish -o $RUN/out $RUN/in.png",
+          "app": "Competitor B",
+          "command": "competitor-b -o $RUN/out $RUN/in.png",
           "height": 1440,
           "measured": true,
           "median_ms": 885.1,
@@ -497,15 +497,15 @@
           "width": 1920
         },
         {
-          "app": "Clop",
+          "app": "Competitor A",
           "measured": false,
-          "reason": "Clop is missing: its CLI is not at /Applications/Clop.app/Contents/Helpers/ClopCLI. Install Clop (brew install --cask clop) or set CLOP.",
+          "reason": "Competitor A is missing: its CLI is not at the default path in its app bundle. Install it or set its path.",
           "setting": "--compression 100",
           "view": "most-aggressive"
         },
         {
-          "app": "Squish",
-          "command": "squish -q 65 -e max -o $RUN/out $RUN/in.png",
+          "app": "Competitor B",
+          "command": "competitor-b -q 65 -e max -o $RUN/out $RUN/in.png",
           "height": 1440,
           "measured": true,
           "median_ms": 12646.1,
@@ -533,8 +533,8 @@
           "width": 1920
         },
         {
-          "app": "Squish",
-          "command": "squish -q 1 -e max -o $RUN/out $RUN/in.png",
+          "app": "Competitor B",
+          "command": "competitor-b -q 1 -e max -o $RUN/out $RUN/in.png",
           "height": 1440,
           "measured": true,
           "median_ms": 5946.9,
@@ -620,15 +620,15 @@
           "width": 1920
         },
         {
-          "app": "Clop",
+          "app": "Competitor A",
           "measured": false,
-          "reason": "Clop's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change Clop's settings",
+          "reason": "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change competitor A's settings",
           "setting": "lossless",
           "view": "lossless"
         },
         {
-          "app": "Squish",
-          "command": "squish -l -o $RUN/out $RUN/in.png",
+          "app": "Competitor B",
+          "command": "competitor-b -l -o $RUN/out $RUN/in.png",
           "height": 1440,
           "measured": true,
           "median_ms": 1120.3,
@@ -724,15 +724,15 @@
           "width": 4032
         },
         {
-          "app": "Clop",
+          "app": "Competitor A",
           "measured": false,
-          "reason": "Clop is missing: its CLI is not at /Applications/Clop.app/Contents/Helpers/ClopCLI. Install Clop (brew install --cask clop) or set CLOP.",
+          "reason": "Competitor A is missing: its CLI is not at the default path in its app bundle. Install it or set its path.",
           "setting": "default (no flags)",
           "view": "default"
         },
         {
-          "app": "Squish",
-          "command": "squish -o $RUN/out $RUN/in.jpg",
+          "app": "Competitor B",
+          "command": "competitor-b -o $RUN/out $RUN/in.jpg",
           "height": 3024,
           "measured": true,
           "median_ms": 2014.3,
@@ -818,15 +818,15 @@
           "width": 4032
         },
         {
-          "app": "Clop",
+          "app": "Competitor A",
           "measured": false,
-          "reason": "Clop is missing: its CLI is not at /Applications/Clop.app/Contents/Helpers/ClopCLI. Install Clop (brew install --cask clop) or set CLOP.",
+          "reason": "Competitor A is missing: its CLI is not at the default path in its app bundle. Install it or set its path.",
           "setting": "--compression 100",
           "view": "most-aggressive"
         },
         {
-          "app": "Squish",
-          "command": "squish -q 65 -e max -o $RUN/out $RUN/in.jpg",
+          "app": "Competitor B",
+          "command": "competitor-b -q 65 -e max -o $RUN/out $RUN/in.jpg",
           "height": 3024,
           "measured": true,
           "median_ms": 2222.1,
@@ -854,8 +854,8 @@
           "width": 4032
         },
         {
-          "app": "Squish",
-          "command": "squish -q 1 -e max -o $RUN/out $RUN/in.jpg",
+          "app": "Competitor B",
+          "command": "competitor-b -q 1 -e max -o $RUN/out $RUN/in.jpg",
           "height": 3024,
           "measured": true,
           "median_ms": 1964.0,
@@ -941,15 +941,15 @@
           "width": 4032
         },
         {
-          "app": "Clop",
+          "app": "Competitor A",
           "measured": false,
-          "reason": "Clop's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change Clop's settings",
+          "reason": "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change competitor A's settings",
           "setting": "lossless",
           "view": "lossless"
         },
         {
-          "app": "Squish",
-          "command": "squish -l -o $RUN/out $RUN/in.jpg",
+          "app": "Competitor B",
+          "command": "competitor-b -l -o $RUN/out $RUN/in.jpg",
           "height": 3024,
           "measured": true,
           "median_ms": 757.4,

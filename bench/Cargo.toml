@@ -5,9 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# Runs the fixture set through Scrunch, Clop and Squish and writes the dated report. Run it with
-# scripts/bench.sh. Clop and Squish are only invoked as installed binaries; none of their code
-# is in this repository.
+# Runs the fixture set through Scrunch and two competitors and writes the dated report. Run it
+# with scripts/bench.sh. The competitors are only invoked as installed binaries; none of their
+# code is in this repository.
 
 [dependencies]
 png = "0.18.1"

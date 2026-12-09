@@ -9,3 +9,5 @@ DerivedData/
 .swiftpm/
 /app/Frameworks/
 /app/Sources/ScrunchEngine/
+# The real paths of the benchmark's competitor CLIs (bench/README.md, #89).
+/bench/competitors.env

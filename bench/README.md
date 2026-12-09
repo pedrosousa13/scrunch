@@ -1,27 +1,57 @@
 # Benchmark harness
 
-Runs the engine fixtures (`engine/tests/fixtures`) through Scrunch, Clop and Squish and writes a dated report to `docs/benchmarks/` (Markdown and JSON). The method is in issue #11 and in each report.
+Runs the engine fixtures (`engine/tests/fixtures`) through Scrunch and two competitors, competitor A
+and competitor B, and writes a dated report to `docs/benchmarks/` (Markdown and JSON). The method is
+in issue #11 and in each report.
 
 ```
-SQUISH=/path/to/squish scripts/bench.sh
+scripts/bench.sh
+scripts/bench.sh --help
 ```
 
-Nothing from Clop or Squish is in this repository. The harness only runs their command-line tools.
+Nothing from the competitors is in this repository, not even their names (#89). The harness only
+runs their command-line tools, from the paths you give it.
 
-## Install the other apps
+## Set up the competitors
 
-Do this outside the repository.
+Do this outside the repository. The maintainer keeps which app is competitor A and which is
+competitor B, and where to get them, outside the repository.
 
-- **Clop**: `brew install --cask clop`. The CLI is inside the app bundle: `/Applications/Clop.app/Contents/Helpers/ClopCLI` (set `CLOP` to use another path). It drives the running app. The harness never starts Clop and never changes its settings, because a running Clop acts on your files: by default it optimises new images on `~/Desktop` and anything you copy. Before you run the benchmark, start Clop yourself and, in its settings, turn off the clipboard optimiser and the automatic optimisations (watch paths) for images, videos, audio and PDFs. The harness reads these settings and stops if any is on or Clop is not running. Turn them back on afterwards if you use them.
-- **Squish**: `git clone https://github.com/vunguyentuan/squish`, then `cargo build --release --manifest-path core/Cargo.toml`. The CLI is `core/target/release/squish`; pass it as `SQUISH`.
+- **Competitor A** is a macOS app with a CLI inside its app bundle, in `Contents/Helpers/`. Set
+  `COMPETITOR_A` to that CLI's path. The CLI drives the running app. The harness never starts
+  competitor A and never changes its settings, because the running app acts on your files: by
+  default it optimises new images on `~/Desktop` and anything you copy. Before you run the
+  benchmark, start the app yourself and, in its settings, turn off the clipboard optimiser and the
+  automatic optimisations (watch paths) for images, videos, audio and PDFs. The harness reads these
+  settings and stops if any is on or the app is not running. Turn them back on afterwards if you use
+  them.
+- **Competitor B** is a CLI built from source: clone its repository, then `cargo build --release
+  --manifest-path core/Cargo.toml`. The CLI is `core/target/release/<name>`. Set `COMPETITOR_B` to
+  its path. `scripts/bench.sh` records the clone's commit in the report.
 
-When Clop or Squish is missing or not ready, the run stops before it writes anything. `scripts/bench.sh --allow-missing` writes the report anyway, with that app as "not measured" and the reason.
+Set the two variables in the environment, or put them in `bench/competitors.env`. `scripts/bench.sh`
+reads that file when it exists; values in it replace those in the environment. Git ignores the file,
+so the real paths stay on your Mac:
+
+```
+COMPETITOR_A=/Applications/<app>.app/Contents/Helpers/<cli>
+COMPETITOR_B=/path/to/clone/core/target/release/<cli>
+```
+
+When a competitor is missing or not ready, the run stops before it writes anything.
+`scripts/bench.sh --allow-missing` writes the report anyway, with that app as "not measured" and the
+reason.
 
 ## What it does
 
 - Copies each fixture into a new temporary folder for every app, setting and run. The originals and the clipboard are never touched.
 - Scrunch: calls the engine's `optimize` with each preset, once with the app's 1 s time budget and once with no budget. Not tuned per fixture.
-- Clop and Squish: their CLIs at default settings, at their most aggressive documented setting, and lossless where the CLI offers it.
+- Competitors A and B: their CLIs at default settings, at their most aggressive documented setting,
+  and lossless where the CLI offers it.
 - Times each command from spawn to exit, 5 runs, median.
 - Scores the median-size output against the original with one SSIMULACRA2 implementation (the rust-av `ssimulacra2` crate, not the engine's metric), after decoding with pure-Rust decoders. Outputs in other formats are marked "not scored"; outputs with other dimensions are marked "not comparable".
 - Notes when an output drops the original's ICC profile, changes format, or varies in size between runs.
+- Writes the competitors as "Competitor A" and "Competitor B", their commands as `competitor-a` and
+  `competitor-b`, and their JSON keys as `competitor-a` and `competitor-b`. A competitor's own
+  output, such as an error message, is copied as it is: before you commit a report,
+  `scripts/check-competitor-names.sh` must pass.

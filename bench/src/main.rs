@@ -1,15 +1,16 @@
-//! Runs the engine fixtures through Scrunch, Clop and Squish and writes a dated report: size,
-//! SSIMULACRA2 score and wall-clock time per app and setting. Run it with `scripts/bench.sh`.
+//! Runs the engine fixtures through Scrunch and two competitors, competitor A and competitor B,
+//! and writes a dated report: size, SSIMULACRA2 score and wall-clock time per app and setting.
+//! Run it with `scripts/bench.sh`.
 //!
 //!     scrunch-bench run <report-dir> <date> [--allow-missing]
 //!     scrunch-bench scrunch <lossless|balanced|smallest> <budget-ms|none> <input> <output>
 //!
 //! `run` works on copies of the fixtures in a temporary folder, one folder per app, setting and
 //! run, so the originals are never touched. It never uses the clipboard. Every app runs as a
-//! separate process and is timed the same way: wall clock from spawn to exit. Clop and Squish
-//! are only invoked as installed binaries (`CLOP` and `SQUISH` name them). The harness never
-//! starts Clop or changes its settings: Clop must already be running, with every watcher that
-//! acts on the user's files or clipboard turned off.
+//! separate process and is timed the same way: wall clock from spawn to exit. The competitors
+//! are only invoked as installed binaries (`COMPETITOR_A` and `COMPETITOR_B` name them; see
+//! bench/README.md). The harness never starts competitor A or changes its settings: it must
+//! already be running, with every watcher that acts on the user's files or clipboard turned off.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,7 +24,6 @@ const RUNS: usize = 5;
 /// The app's time budget: `DecoderHelper.optimizerBudget` in
 /// app/Sources/ScrunchDecoderProtocol/DecoderXPC.swift.
 const APP_BUDGET_MS: u64 = 1000;
-const DEFAULT_CLOP: &str = "/Applications/Clop.app/Contents/Helpers/ClopCLI";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -93,10 +93,10 @@ enum Tool {
         preset: &'static str,
         budget: Option<u64>,
     },
-    Clop {
+    CompetitorA {
         compression: Option<&'static str>,
     },
-    Squish {
+    CompetitorB {
         args: &'static [&'static str],
     },
     NotMeasured(&'static str),
@@ -139,15 +139,15 @@ fn settings() -> Vec<Setting> {
         ),
         s(
             Default,
-            "Clop",
+            "Competitor A",
             "default (no flags)",
-            Clop { compression: None },
+            CompetitorA { compression: None },
         ),
         s(
             Default,
-            "Squish",
+            "Competitor B",
             "default (no flags: -q 80, balanced effort)",
-            Squish { args: &[] },
+            CompetitorB { args: &[] },
         ),
         s(
             Aggressive,
@@ -169,25 +169,25 @@ fn settings() -> Vec<Setting> {
         ),
         s(
             Aggressive,
-            "Clop",
+            "Competitor A",
             "--compression 100",
-            Clop {
+            CompetitorA {
                 compression: Some("100"),
             },
         ),
         s(
             Aggressive,
-            "Squish",
+            "Competitor B",
             "app Smallest preset (-q 65 -e max)",
-            Squish {
+            CompetitorB {
                 args: &["-q", "65", "-e", "max"],
             },
         ),
         s(
             Aggressive,
-            "Squish",
+            "Competitor B",
             "-q 1 -e max (CLI minimum)",
-            Squish {
+            CompetitorB {
                 args: &["-q", "1", "-e", "max"],
             },
         ),
@@ -211,20 +211,25 @@ fn settings() -> Vec<Setting> {
         ),
         s(
             Lossless,
-            "Clop",
+            "Competitor A",
             "lossless",
             NotMeasured(
-                "Clop's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change Clop's settings",
+                "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change competitor A's settings",
             ),
         ),
-        s(Lossless, "Squish", "-l", Squish { args: &["-l"] }),
+        s(
+            Lossless,
+            "Competitor B",
+            "-l",
+            CompetitorB { args: &["-l"] },
+        ),
     ]
 }
 
 /// The external tools, or why one cannot be measured.
 struct Apps {
-    clop: Result<PathBuf, String>,
-    squish: Result<PathBuf, String>,
+    competitor_a: Result<PathBuf, String>,
+    competitor_b: Result<PathBuf, String>,
 }
 
 /// A temporary folder that is deleted when dropped, also when the harness panics.
@@ -239,10 +244,10 @@ impl Drop for TempDir {
 fn run(report_dir: &Path, date: &str, allow_missing: bool) {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/tests/fixtures");
     let apps = Apps {
-        clop: find_clop(),
-        squish: find_squish(),
+        competitor_a: find_competitor_a(),
+        competitor_b: find_competitor_b(),
     };
-    let missing: Vec<&String> = [&apps.clop, &apps.squish]
+    let missing: Vec<&String> = [&apps.competitor_a, &apps.competitor_b]
         .into_iter()
         .filter_map(|app| app.as_ref().err())
         .collect();
@@ -270,7 +275,8 @@ fn run(report_dir: &Path, date: &str, allow_missing: bool) {
         let mut rows = Vec::new();
         for (index, setting) in settings().iter().enumerate() {
             eprintln!("    {} {}", setting.app, setting.label);
-            // No dot in folder names: Clop drops ".png" from folder names in its output path.
+            // No dot in folder names: competitor A drops ".png" from folder names in its output
+            // path.
             let stem = name.split('.').next().unwrap();
             let dir = work.join(stem).join(index.to_string());
             rows.push(measure(setting, &apps, name, &original, &reference, &dir));
@@ -312,8 +318,8 @@ fn run(report_dir: &Path, date: &str, allow_missing: bool) {
     eprintln!("wrote {} and {}", md_path.display(), json_path.display());
 }
 
-/// Clop settings that make Clop act on the user's own files or clipboard while it runs.
-const CLOP_WATCHERS: [&str; 5] = [
+/// Competitor A's settings that make it act on the user's own files or clipboard while it runs.
+const COMPETITOR_A_WATCHERS: [&str; 5] = [
     "enableClipboardOptimiser",
     "enableAutomaticImageOptimisations",
     "enableAutomaticVideoOptimisations",
@@ -321,26 +327,29 @@ const CLOP_WATCHERS: [&str; 5] = [
     "enableAutomaticPDFOptimisations",
 ];
 
-/// Clop's CLI, when Clop is running with all its watchers off. The harness never starts Clop
-/// and never changes its settings; it only reads them.
-fn find_clop() -> Result<PathBuf, String> {
-    let path = PathBuf::from(std::env::var("CLOP").unwrap_or_else(|_| DEFAULT_CLOP.into()));
-    if !path.exists() {
-        return Err(format!(
-            "Clop is missing: its CLI is not at {}. Install Clop (brew install --cask clop) \
-             or set CLOP.",
-            path.display()
-        ));
-    }
+/// Competitor A's CLI (`COMPETITOR_A`), when the app is running with all its watchers off. The
+/// harness never starts competitor A and never changes its settings; it only reads them.
+fn find_competitor_a() -> Result<PathBuf, String> {
+    let path = match std::env::var_os("COMPETITOR_A") {
+        Some(path) if Path::new(&path).exists() => PathBuf::from(path),
+        _ => {
+            return Err(
+                "Competitor A is missing: COMPETITOR_A does not name its CLI. Install \
+                 it and set COMPETITOR_A to the CLI in its app bundle (see bench/README.md)."
+                    .into(),
+            );
+        }
+    };
     let not_ready = |why: String| {
         format!(
-            "Clop is not ready: {why}. Start Clop yourself and, in its settings, turn off the \
-             clipboard optimiser and every automatic optimisation (watch paths for images, \
+            "Competitor A is not ready: {why}. Start it yourself and, in its settings, turn off \
+             the clipboard optimiser and every automatic optimisation (watch paths for images, \
              videos, audio and PDFs), so it cannot act on your Desktop or clipboard while the \
-             benchmark runs. Then rerun. The harness never starts Clop or changes its settings."
+             benchmark runs. Then rerun. The harness never starts competitor A or changes its \
+             settings."
         )
     };
-    // The CLI talks to the running app; this fails when Clop is not running.
+    // The CLI talks to the running app; this fails when the app is not running.
     let out = Command::new(&path)
         .args(["settings", "get", "imageCompression"])
         .output()
@@ -354,8 +363,8 @@ fn find_clop() -> Result<PathBuf, String> {
                 .unwrap_or("")
         )));
     }
-    for key in CLOP_WATCHERS {
-        match clop_setting(&path, key).as_deref() {
+    for key in COMPETITOR_A_WATCHERS {
+        match competitor_a_setting(&path, key).as_deref() {
             Some("false") => {}
             Some(value) => return Err(not_ready(format!("{key} is {value}"))),
             None => return Err(not_ready(format!("could not read {key}"))),
@@ -364,8 +373,8 @@ fn find_clop() -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// One Clop setting's value, read with `clop settings get`.
-fn clop_setting(cli: &Path, key: &str) -> Option<String> {
+/// One of competitor A's settings, read with its CLI's `settings get`.
+fn competitor_a_setting(cli: &Path, key: &str) -> Option<String> {
     let out = Command::new(cli)
         .args(["settings", "get", key])
         .output()
@@ -379,15 +388,19 @@ fn clop_setting(cli: &Path, key: &str) -> Option<String> {
     })
 }
 
-fn find_squish() -> Result<PathBuf, String> {
-    let path = PathBuf::from(std::env::var("SQUISH").unwrap_or_else(|_| "squish".into()));
-    match Command::new(&path).arg("--version").output() {
-        Ok(out) if out.status.success() => Ok(path),
-        _ => Err(format!(
-            "Squish is missing: no working CLI at `{}`. Build it (see bench/README.md) and set \
-             SQUISH to its path.",
-            path.display()
-        )),
+/// Competitor B's CLI (`COMPETITOR_B`), when it runs.
+fn find_competitor_b() -> Result<PathBuf, String> {
+    let path = std::env::var_os("COMPETITOR_B").map(PathBuf::from);
+    match path
+        .as_ref()
+        .map(|p| Command::new(p).arg("--version").output())
+    {
+        Some(Ok(out)) if out.status.success() => Ok(path.unwrap()),
+        _ => Err(
+            "Competitor B is missing: COMPETITOR_B does not name a working CLI. Build it \
+             and set COMPETITOR_B to its path (see bench/README.md)."
+                .into(),
+        ),
     }
 }
 
@@ -415,11 +428,11 @@ fn measure(
     let ext = Path::new(name).extension().unwrap().to_str().unwrap();
     let tool = match &setting.tool {
         Tool::NotMeasured(reason) => return not_measured(reason),
-        Tool::Clop { .. } if apps.clop.is_err() => {
-            return not_measured(apps.clop.as_ref().unwrap_err());
+        Tool::CompetitorA { .. } if apps.competitor_a.is_err() => {
+            return not_measured(apps.competitor_a.as_ref().unwrap_err());
         }
-        Tool::Squish { .. } if apps.squish.is_err() => {
-            return not_measured(apps.squish.as_ref().unwrap_err());
+        Tool::CompetitorB { .. } if apps.competitor_b.is_err() => {
+            return not_measured(apps.competitor_b.as_ref().unwrap_err());
         }
         tool => tool,
     };
@@ -432,7 +445,7 @@ fn measure(
         let input = run_dir.join(format!("in.{ext}"));
         std::fs::write(&input, original).expect("copy fixture");
         let mut command = command(tool, apps, &input, &run_dir, ext);
-        command_line = describe(&command, &run_dir);
+        command_line = describe(&command, tool, &run_dir);
         let start = Instant::now();
         let out = command.output().expect("spawn");
         let ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -447,10 +460,11 @@ fn measure(
                 "the app changed its input file although an output path was given",
             );
         }
-        // Clop says where it wrote the output, or nothing when it kept the original. For the
-        // others, the output is whatever new file they wrote; none means they kept the original.
+        // Competitor A says where it wrote the output, or nothing when it kept the original. For
+        // the others, the output is whatever new file they wrote; none means they kept the
+        // original.
         let output = match tool {
-            Tool::Clop { .. } => match clop_output(&out.stdout) {
+            Tool::CompetitorA { .. } => match competitor_a_output(&out.stdout) {
                 Ok(path) => path,
                 Err(reason) => return not_measured(&format!("`{command_line}`: {reason}")),
             },
@@ -544,9 +558,9 @@ fn command(tool: &Tool, apps: &Apps, input: &Path, run_dir: &Path, ext: &str) ->
                 .arg(run_dir.join(format!("out.{ext}")));
             c
         }
-        Tool::Clop { compression } => {
-            let mut c = Command::new(apps.clop.as_ref().unwrap());
-            // -n: no progress on stderr; -f: process even if Clop marked the file optimised.
+        Tool::CompetitorA { compression } => {
+            let mut c = Command::new(apps.competitor_a.as_ref().unwrap());
+            // -n: no progress on stderr; -f: process even if the app marked the file optimised.
             c.args(["optimise", "image", "-n", "-f", "--json"]);
             if let Some(compression) = compression {
                 c.args(["--compression", compression]);
@@ -555,8 +569,8 @@ fn command(tool: &Tool, apps: &Apps, input: &Path, run_dir: &Path, ext: &str) ->
             c.arg(input);
             c
         }
-        Tool::Squish { args } => {
-            let mut c = Command::new(apps.squish.as_ref().unwrap());
+        Tool::CompetitorB { args } => {
+            let mut c = Command::new(apps.competitor_b.as_ref().unwrap());
             c.args(*args).arg("-o").arg(run_dir.join("out")).arg(input);
             c
         }
@@ -564,14 +578,19 @@ fn command(tool: &Tool, apps: &Apps, input: &Path, run_dir: &Path, ext: &str) ->
     }
 }
 
-/// The command as a reader would type it, with the run folder shortened to `$RUN`.
-fn describe(command: &Command, run_dir: &Path) -> String {
+/// The command as a reader would type it, with the run folder shortened to `$RUN`. A competitor's
+/// CLI is shown as `competitor-a` or `competitor-b`, not by its file name.
+fn describe(command: &Command, tool: &Tool, run_dir: &Path) -> String {
     let dir = run_dir.to_string_lossy();
-    let program = Path::new(command.get_program())
-        .file_name()
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
+    let program = match tool {
+        Tool::CompetitorA { .. } => "competitor-a".to_string(),
+        Tool::CompetitorB { .. } => "competitor-b".to_string(),
+        _ => Path::new(command.get_program())
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned(),
+    };
     std::iter::once(program)
         .chain(
             command
@@ -582,8 +601,8 @@ fn describe(command: &Command, run_dir: &Path) -> String {
         .join(" ")
 }
 
-/// The output path from `clop optimise --json`, or None when Clop kept the original.
-fn clop_output(stdout: &[u8]) -> Result<Option<PathBuf>, String> {
+/// The output path from competitor A's `optimise --json`, or None when it kept the original.
+fn competitor_a_output(stdout: &[u8]) -> Result<Option<PathBuf>, String> {
     let text = String::from_utf8_lossy(stdout);
     let json: Value = text
         .find('{')
@@ -591,14 +610,14 @@ fn clop_output(stdout: &[u8]) -> Result<Option<PathBuf>, String> {
         .ok_or_else(|| format!("unexpected output: {}", text.trim()))?;
     if let Some(failed) = json["failed"].as_array().filter(|f| !f.is_empty()) {
         return Err(format!(
-            "Clop reported a failure: {}",
+            "Competitor A reported a failure: {}",
             Value::from(failed.clone())
         ));
     }
     let path = json["done"][0]["path"].as_str().map(PathBuf::from);
     match path {
         Some(path) if !path.exists() => Err(format!(
-            "Clop reported {} but no file is there",
+            "Competitor A reported {} but no file is there",
             path.display()
         )),
         path => Ok(path),
@@ -766,7 +785,7 @@ fn app_versions(apps: &Apps) -> Value {
         &["-C", root, "status", "--porcelain", "--", "engine"],
     )
     .is_empty();
-    let clop = match &apps.clop {
+    let competitor_a = match &apps.competitor_a {
         Ok(cli) => {
             let plist = cli.parent().unwrap().parent().unwrap().join("Info.plist");
             let plist = plist.to_string_lossy();
@@ -774,23 +793,35 @@ fn app_versions(apps: &Apps) -> Value {
             json!({
                 "version": version("CFBundleShortVersionString"),
                 "build": version("CFBundleVersion"),
-                "image_compression_setting": clop_setting(cli, "imageCompression"),
+                "image_compression_setting": competitor_a_setting(cli, "imageCompression"),
             })
         }
         Err(reason) => json!({ "not_measured": reason }),
     };
-    let squish = match &apps.squish {
+    let competitor_b = match &apps.competitor_b {
         Ok(cli) => json!({
-            "version": shell(&cli.to_string_lossy(), &["--version"]),
-            "source_commit": std::env::var("SQUISH_COMMIT").ok(),
+            "version": without_program_name(&shell(&cli.to_string_lossy(), &["--version"]), cli),
+            "source_commit": std::env::var("COMPETITOR_B_COMMIT").ok(),
         }),
         Err(reason) => json!({ "not_measured": reason }),
     };
     json!({
         "scrunch": { "commit": commit, "engine_uncommitted_changes": dirty },
-        "clop": clop,
-        "squish": squish,
+        "competitor-a": competitor_a,
+        "competitor-b": competitor_b,
     })
+}
+
+/// A `--version` line without the program's name in front, which would name the competitor.
+fn without_program_name(version: &str, cli: &Path) -> String {
+    let name = cli
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_default();
+    match version.split_once(char::is_whitespace) {
+        Some((first, rest)) if first.eq_ignore_ascii_case(&name) => rest.trim().to_string(),
+        _ => version.to_string(),
+    }
 }
 
 /// Marks a headline kept from an earlier run whose results differ from this run's.
@@ -866,7 +897,7 @@ fn markdown(report: &Value, headline: Option<String>) -> String {
             })
     };
     let mut out = format!(
-        "# Benchmark: Scrunch, Clop and Squish ({})\n\n",
+        "# Benchmark: Scrunch and competitors ({})\n\n",
         report["date"].as_str().unwrap()
     );
     out += "Generated by `scripts/bench.sh`; raw results in the JSON file next to this one.\n\n";
@@ -891,18 +922,20 @@ fn markdown(report: &Value, headline: Option<String>) -> String {
         },
         report["scrunch_app_budget_ms"]
     );
-    let clop = &apps["clop"];
-    out += &format!("- Clop: {}", version(clop));
-    if let Some(build) = clop["build"].as_str() {
+    let competitor_a = &apps["competitor-a"];
+    out += &format!("- Competitor A: {}", version(competitor_a));
+    if let Some(build) = competitor_a["build"].as_str() {
         out += &format!(
-            " (build {build}), `ClopCLI` from the app bundle, driving the running app; app setting `imageCompression = {}` (the install default)",
-            clop["image_compression_setting"].as_str().unwrap_or("?")
+            " (build {build}), its CLI from the app bundle, driving the running app; app setting `imageCompression = {}` (the install default)",
+            competitor_a["image_compression_setting"]
+                .as_str()
+                .unwrap_or("?")
         );
     }
     out += "\n";
-    let squish = &apps["squish"];
-    out += &format!("- Squish: {}", version(squish));
-    if let Some(commit) = squish["source_commit"].as_str() {
+    let competitor_b = &apps["competitor-b"];
+    out += &format!("- Competitor B: {}", version(competitor_b));
+    if let Some(commit) = competitor_b["source_commit"].as_str() {
         out += &format!(
             ", CLI built from source at commit `{commit}` (`cargo build --release` in `core/`)"
         );
@@ -967,7 +1000,7 @@ fn markdown(report: &Value, headline: Option<String>) -> String {
         out += "\n";
     }
     out += "## Rerun\n\n";
-    out += "Install Clop (`brew install --cask clop`) and build Squish's CLI from https://github.com/vunguyentuan/squish (`cargo build --release --manifest-path core/Cargo.toml`) outside this repository, start Clop with its clipboard optimiser and automatic optimisations turned off, then run `SQUISH=/path/to/squish scripts/bench.sh`. The harness never starts Clop or changes its settings. See `bench/README.md`.\n";
+    out += "Install competitor A and build competitor B's CLI outside this repository, and set `COMPETITOR_A` and `COMPETITOR_B` to their CLIs, in the environment or in `bench/competitors.env`. Start competitor A with its clipboard optimiser and automatic optimisations turned off, then run `scripts/bench.sh`. The harness never starts competitor A or changes its settings. See `bench/README.md`.\n";
     out
 }
 
@@ -1020,5 +1053,16 @@ mod tests {
     #[test]
     fn no_earlier_report_means_no_kept_headline() {
         assert_eq!(kept_headline(None, None, &report(100)), None);
+    }
+
+    #[test]
+    fn version_drops_the_program_name_in_any_case() {
+        let cli = Path::new("/opt/tool/Tool");
+        assert_eq!(
+            without_program_name("tool 1.0.0 (a · b)", cli),
+            "1.0.0 (a · b)"
+        );
+        assert_eq!(without_program_name("1.0.0", cli), "1.0.0");
+        assert_eq!(without_program_name("other 1.0.0", cli), "other 1.0.0");
     }
 }

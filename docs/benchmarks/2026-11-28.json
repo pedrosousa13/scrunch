@@ -1,6 +1,6 @@
 {
   "apps": {
-    "clop": {
+    "competitor-a": {
       "build": "3.7.9",
       "image_compression_setting": "custom:30",
       "version": "3.7.9"
@@ -9,9 +9,9 @@
       "commit": "8e51d03",
       "engine_uncommitted_changes": false
     },
-    "squish": {
+    "competitor-b": {
       "source_commit": "4ada06d",
-      "version": "squish 1.0.0 (oxipng 10 · libimagequant 4 · mozjpeg 4 · libwebp · rav1e (ravif) · OXVG · fast_image_resize)"
+      "version": "1.0.0 (oxipng 10 · libimagequant 4 · mozjpeg 4 · libwebp · rav1e (ravif) · OXVG · fast_image_resize)"
     }
   },
   "date": "2026-11-28",
@@ -82,8 +82,8 @@
           "width": 2880
         },
         {
-          "app": "Clop",
-          "command": "ClopCLI optimise image -n -f --json --output $RUN/out.png $RUN/in.png",
+          "app": "Competitor A",
+          "command": "competitor-a optimise image -n -f --json --output $RUN/out.png $RUN/in.png",
           "height": 1800,
           "measured": true,
           "median_ms": 2074.3,
@@ -111,8 +111,8 @@
           "width": 2880
         },
         {
-          "app": "Squish",
-          "command": "squish -o $RUN/out $RUN/in.png",
+          "app": "Competitor B",
+          "command": "competitor-b -o $RUN/out $RUN/in.png",
           "height": 1800,
           "measured": true,
           "median_ms": 1535.2,
@@ -200,8 +200,8 @@
           "width": 2880
         },
         {
-          "app": "Clop",
-          "command": "ClopCLI optimise image -n -f --json --compression 100 --output $RUN/out.png $RUN/in.png",
+          "app": "Competitor A",
+          "command": "competitor-a optimise image -n -f --json --compression 100 --output $RUN/out.png $RUN/in.png",
           "height": 1800,
           "measured": true,
           "median_ms": 3622.0,
@@ -229,8 +229,8 @@
           "width": 2880
         },
         {
-          "app": "Squish",
-          "command": "squish -q 65 -e max -o $RUN/out $RUN/in.png",
+          "app": "Competitor B",
+          "command": "competitor-b -q 65 -e max -o $RUN/out $RUN/in.png",
           "height": 1800,
           "measured": true,
           "median_ms": 35393.6,
@@ -258,8 +258,8 @@
           "width": 2880
         },
         {
-          "app": "Squish",
-          "command": "squish -q 1 -e max -o $RUN/out $RUN/in.png",
+          "app": "Competitor B",
+          "command": "competitor-b -q 1 -e max -o $RUN/out $RUN/in.png",
           "height": 1800,
           "measured": true,
           "median_ms": 17187.0,
@@ -345,15 +345,15 @@
           "width": 2880
         },
         {
-          "app": "Clop",
+          "app": "Competitor A",
           "measured": false,
-          "reason": "Clop's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change Clop's settings",
+          "reason": "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change competitor A's settings",
           "setting": "lossless",
           "view": "lossless"
         },
         {
-          "app": "Squish",
-          "command": "squish -l -o $RUN/out $RUN/in.png",
+          "app": "Competitor B",
+          "command": "competitor-b -l -o $RUN/out $RUN/in.png",
           "height": 1800,
           "measured": true,
           "median_ms": 5231.4,
@@ -451,8 +451,8 @@
           "width": 1920
         },
         {
-          "app": "Clop",
-          "command": "ClopCLI optimise image -n -f --json --output $RUN/out.png $RUN/in.png",
+          "app": "Competitor A",
+          "command": "competitor-a optimise image -n -f --json --output $RUN/out.png $RUN/in.png",
           "height": 1440,
           "measured": true,
           "median_ms": 1611.0,
@@ -480,8 +480,8 @@
           "width": 1920
         },
         {
-          "app": "Squish",
-          "command": "squish -o $RUN/out $RUN/in.png",
+          "app": "Competitor B",
+          "command": "competitor-b -o $RUN/out $RUN/in.png",
           "height": 1440,
           "measured": true,
           "median_ms": 947.5,
@@ -569,8 +569,8 @@
           "width": 1920
         },
         {
-          "app": "Clop",
-          "command": "ClopCLI optimise image -n -f --json --compression 100 --output $RUN/out.png $RUN/in.png",
+          "app": "Competitor A",
+          "command": "competitor-a optimise image -n -f --json --compression 100 --output $RUN/out.png $RUN/in.png",
           "height": 1440,
           "measured": true,
           "median_ms": 2586.1,
@@ -598,8 +598,8 @@
           "width": 1920
         },
         {
-          "app": "Squish",
-          "command": "squish -q 65 -e max -o $RUN/out $RUN/in.png",
+          "app": "Competitor B",
+          "command": "competitor-b -q 65 -e max -o $RUN/out $RUN/in.png",
           "height": 1440,
           "measured": true,
           "median_ms": 19699.3,
@@ -627,8 +627,8 @@
           "width": 1920
         },
         {
-          "app": "Squish",
-          "command": "squish -q 1 -e max -o $RUN/out $RUN/in.png",
+          "app": "Competitor B",
+          "command": "competitor-b -q 1 -e max -o $RUN/out $RUN/in.png",
           "height": 1440,
           "measured": true,
           "median_ms": 7796.7,
@@ -714,15 +714,15 @@
           "width": 1920
         },
         {
-          "app": "Clop",
+          "app": "Competitor A",
           "measured": false,
-          "reason": "Clop's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change Clop's settings",
+          "reason": "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change competitor A's settings",
           "setting": "lossless",
           "view": "lossless"
         },
         {
-          "app": "Squish",
-          "command": "squish -l -o $RUN/out $RUN/in.png",
+          "app": "Competitor B",
+          "command": "competitor-b -l -o $RUN/out $RUN/in.png",
           "height": 1440,
           "measured": true,
           "median_ms": 1234.7,
@@ -822,8 +822,8 @@
           "width": 4032
         },
         {
-          "app": "Clop",
-          "command": "ClopCLI optimise image -n -f --json --output $RUN/out.jpg $RUN/in.jpg",
+          "app": "Competitor A",
+          "command": "competitor-a optimise image -n -f --json --output $RUN/out.jpg $RUN/in.jpg",
           "height": 3024,
           "measured": true,
           "median_ms": 933.3,
@@ -851,8 +851,8 @@
           "width": 4032
         },
         {
-          "app": "Squish",
-          "command": "squish -o $RUN/out $RUN/in.jpg",
+          "app": "Competitor B",
+          "command": "competitor-b -o $RUN/out $RUN/in.jpg",
           "height": 3024,
           "measured": true,
           "median_ms": 1178.6,
@@ -938,8 +938,8 @@
           "width": 4032
         },
         {
-          "app": "Clop",
-          "command": "ClopCLI optimise image -n -f --json --compression 100 --output $RUN/out.jpg $RUN/in.jpg",
+          "app": "Competitor A",
+          "command": "competitor-a optimise image -n -f --json --compression 100 --output $RUN/out.jpg $RUN/in.jpg",
           "height": 3024,
           "measured": true,
           "median_ms": 915.3,
@@ -967,8 +967,8 @@
           "width": 4032
         },
         {
-          "app": "Squish",
-          "command": "squish -q 65 -e max -o $RUN/out $RUN/in.jpg",
+          "app": "Competitor B",
+          "command": "competitor-b -q 65 -e max -o $RUN/out $RUN/in.jpg",
           "height": 3024,
           "measured": true,
           "median_ms": 1585.7,
@@ -996,8 +996,8 @@
           "width": 4032
         },
         {
-          "app": "Squish",
-          "command": "squish -q 1 -e max -o $RUN/out $RUN/in.jpg",
+          "app": "Competitor B",
+          "command": "competitor-b -q 1 -e max -o $RUN/out $RUN/in.jpg",
           "height": 3024,
           "measured": true,
           "median_ms": 1207.1,
@@ -1087,15 +1087,15 @@
           "width": 4032
         },
         {
-          "app": "Clop",
+          "app": "Competitor A",
           "measured": false,
-          "reason": "Clop's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change Clop's settings",
+          "reason": "Competitor A's CLI takes --compression 5 to 100 or adaptive only; lossless is an app setting, and the harness does not change competitor A's settings",
           "setting": "lossless",
           "view": "lossless"
         },
         {
-          "app": "Squish",
-          "command": "squish -l -o $RUN/out $RUN/in.jpg",
+          "app": "Competitor B",
+          "command": "competitor-b -l -o $RUN/out $RUN/in.jpg",
           "height": 3024,
           "measured": true,
           "median_ms": 466.0,

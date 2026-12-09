@@ -17,17 +17,24 @@ Scrunch can update itself with [Sparkle](https://sparkle-project.org). Update ch
 
 ## Benchmarks
 
-[2026-11-28: Scrunch, Clop and Squish](docs/benchmarks/2026-11-28.md) on the three engine fixtures, scored with one SSIMULACRA2 implementation. Rerun with `scripts/bench.sh` (see `bench/README.md`).
+[2026-11-28: Scrunch, competitor A and competitor B](docs/benchmarks/2026-11-28.md) on the three
+engine fixtures, scored with one SSIMULACRA2 implementation. Rerun with `scripts/bench.sh` (see
+`bench/README.md`).
 
-Headline: Scrunch does not beat Clop or Squish on size where the quality is comparable, and it is not faster than them without its time budget.
+Headline: Scrunch does not beat the competitors on size where the quality is comparable, and it is
+not faster than them without its time budget.
 
 - At default settings Scrunch makes much bigger files, because its Balanced preset kept quality at
   SSIMULACRA2 90 or more when these fixtures were measured (85 after #29, 80 now, #92). On these
   fixtures that meant lossless PNGs (52 to 94% of the input) and an unchanged JPEG, while the
   competitors wrote lossy files at 15 to 75% of the input, scoring 64 to 82. That view is not
   apples-to-apples.
-- At about the same quality, Scrunch Smallest ties Clop's default on the photo PNG, is 9% bigger than Squish's default there, and loses to Clop on the synthetic screenshot (22% bigger at a lower score, with the app's 1 s budget).
-- At the most aggressive settings, Clop and Squish make smaller files at much lower scores. The exception is the JPEG, where Squish ignored `-q` and its file is bigger than Scrunch Smallest.
+- At about the same quality, Scrunch Smallest ties competitor A's default on the photo PNG, is 9%
+  bigger than competitor B's default there, and loses to competitor A on the synthetic screenshot
+  (22% bigger at a lower score, with the app's 1 s budget).
+- At the most aggressive settings, competitors A and B make smaller files at much lower scores. The
+  exception is the JPEG, where competitor B ignored `-q` and its file is bigger than Scrunch
+  Smallest.
 - Losslessly, Scrunch and the one measured competitor are within 0.5% on PNG. On the JPEG, the
   Lossless preset now saves 6% at SSIMULACRA2 100, the same size, to the byte, as that
   competitor's lossless mode ([2026-12-07 rerun](docs/benchmarks/2026-12-07.md)).
