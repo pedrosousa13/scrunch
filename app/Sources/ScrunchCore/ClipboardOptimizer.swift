@@ -275,11 +275,12 @@ public struct ClipboardOptimizer: Sendable {
             }
         }
         /// The run ends with `written` on the clipboard: records it in History, without waiting
-        /// for the disk. `hdr` is `kept` for a smaller HDR image that is still HDR (#171).
-        func replaced(by written: Data, hdr: HistoryEntry.HDR? = nil) -> ClipboardOutcome {
+        /// for the disk. `hdr` is `kept` for a smaller HDR image that is still HDR (#171). `score`
+        /// is the engine's score of `written`, for Compare (#153).
+        func replaced(by written: Data, score: Double? = nil, hdr: HistoryEntry.HDR? = nil) -> ClipboardOutcome {
             let entry = history?.recordLater(
                 original: input, originalType: image.type, optimized: written, optimizedType: image.type, preset: quality,
-                hdr: hdr, originalFile: originalFile
+                score: score, hdr: hdr, originalFile: originalFile
             )
             return .replaced(before: input.count, after: written.count, historyEntry: entry, hdr: hdr)
         }
@@ -371,13 +372,13 @@ public struct ClipboardOptimizer: Sendable {
             // `optimizeFast` only blanks an HDR image's metadata: it never shrinks one.
             case .failed, .unchanged, .hdrShrunk: break
             case .hdrMetadataRemoved where onlySmaller, .hdrFlattened where onlySmaller: break
-            case let .changed(fast, _) where onlySmaller && fast.count >= input.count: break
-            case let .changed(fast, transparent):
+            case let .changed(fast, _, _) where onlySmaller && fast.count >= input.count: break
+            case let .changed(fast, transparent, score):
                 guard let written = await write(fast, transparent: transparent, over: current.changeCount) else {
                     return notWritten()
                 }
                 current = (fast.count, written)
-                firstWrite = { replaced(by: fast) }
+                firstWrite = { replaced(by: fast, score: score) }
             case let .hdrMetadataRemoved(blanked):
                 guard let written = await write(blanked, over: current.changeCount) else { return notWritten() }
                 current = (blanked.count, written)
@@ -400,16 +401,16 @@ public struct ClipboardOptimizer: Sendable {
             )
         }
         switch final {
-        case let .changed(optimized, transparent)? where (firstWrite == nil || optimized.count < current.size)
+        case let .changed(optimized, transparent, score)? where (firstWrite == nil || optimized.count < current.size)
             && !(onlySmaller && optimized.count >= input.count):
             guard await write(optimized, transparent: transparent, over: current.changeCount) != nil else {
                 return firstWrite?() ?? notWritten()
             }
-            return replaced(by: optimized)
+            return replaced(by: optimized, score: score)
         // Smaller than the original, so written over several files too (#171).
-        case let .hdrShrunk(optimized)? where firstWrite == nil || optimized.count < current.size:
+        case let .hdrShrunk(optimized, score)? where firstWrite == nil || optimized.count < current.size:
             guard await write(optimized, over: current.changeCount) != nil else { return firstWrite?() ?? notWritten() }
-            return replaced(by: optimized, hdr: .kept)
+            return replaced(by: optimized, score: score, hdr: .kept)
         case let .hdrMetadataRemoved(blanked)? where firstWrite == nil && !onlySmaller:
             guard await write(blanked, over: current.changeCount) != nil else { return notWritten() }
             return hdr(blanked, .kept)
@@ -466,9 +467,9 @@ struct RunClock: Sendable {
 
 /// What one engine request gave, with a cancelled calling task taking precedence.
 enum RequestOutcome {
-    case changed(Data, transparent: Bool)
+    case changed(Data, transparent: Bool, score: Double?)
     case hdrMetadataRemoved(Data)
-    case hdrShrunk(Data)
+    case hdrShrunk(Data, score: Double?)
     case hdrFlattened(Data)
     case unchanged(UnchangedReason)
     case failed(String)
@@ -496,9 +497,9 @@ enum ShrinkTiers {
         switch result {
         case let .failure(failure): return .failed(failure.reason)
         case let .success(.unchanged(reason)): return .unchanged(reason)
-        case let .success(.changed(data, transparent)): return .changed(data, transparent: transparent)
+        case let .success(.changed(data, transparent, score)): return .changed(data, transparent: transparent, score: score)
         case let .success(.hdrMetadataRemoved(data)): return .hdrMetadataRemoved(data)
-        case let .success(.hdrShrunk(data)): return .hdrShrunk(data)
+        case let .success(.hdrShrunk(data, score)): return .hdrShrunk(data, score: score)
         case let .success(.hdrFlattened(data)): return .hdrFlattened(data)
         }
     }

@@ -188,6 +188,40 @@ private let optimized = Data(repeating: 3, count: 200)
         }
     }
 
+    /// Compare's line (#153) reads the score of the result from History.
+    @Test func anEntryKeepsItsScoreAcrossAReload() async throws {
+        try await withHistoryDirectory { directory in
+            let recorded = try #require(await store(directory).record(
+                original: original, originalType: .png, optimized: optimized, optimizedType: .png, preset: .balanced, score: 84.2
+            ))
+
+            #expect(await store(directory).pruneAndList() == [recorded])
+            #expect(recorded.score == 84.2)
+        }
+    }
+
+    /// An index written before entries had a score (#153), with every field it had then, still
+    /// lists its entries, with no score: Compare shows the preset's verdict for them.
+    @Test func anIndexWrittenBeforeTheScoreListsItsEntriesWithNoScore() async throws {
+        try await withHistoryDirectory { directory in
+            let id = UUID(uuidString: "6F9619FF-8B86-D011-B42D-00C04FC964FF")!
+            let index = """
+            [{"id":"\(id.uuidString)","date":800000000,"preset":"smallest","originalType":"public.png",\
+            "originalSize":1000,"optimizedType":"public.png","optimizedSize":200,"hdr":"kept","copiedFile":true}]
+            """
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data(index.utf8).write(to: directory.appending(path: "index.json"))
+
+            let entries = await store(directory).pruneAndList()
+
+            #expect(entries == [HistoryEntry(
+                id: id, date: Date(timeIntervalSinceReferenceDate: 800_000_000), preset: .smallest, originalType: .png,
+                originalSize: 1_000, optimizedType: .png, optimizedSize: 200, hdr: .kept, isFromCopiedFile: true
+            )])
+            #expect(entries.first?.score == nil)
+        }
+    }
+
     @Test func atLaunchExpiredEntriesAreDeletedFromDisk() async throws {
         try await withHistoryDirectory { directory in
             let old = try #require(await record(store(directory, retention: .oneDay)))
@@ -348,12 +382,13 @@ private let optimized = Data(repeating: 3, count: 200)
 
             let fields = Set(Mirror(reflecting: entry).children.compactMap(\.label))
 
-            // Sizes, formats, the preset, the time, which HDR outcome it was (#13), the id that
-            // names its data files, the id of the backup that holds a user file's bookmark
-            // (#105), and whether it came from a copied file, a flag only (#88). Nothing else.
+            // Sizes, formats, the preset, the time, which HDR outcome it was (#13), the result's
+            // quality score (#153), the id that names its data files, the id of the backup that
+            // holds a user file's bookmark (#105), and whether it came from a copied file, a flag
+            // only (#88). Nothing else.
             #expect(fields == [
-                "id", "date", "preset", "originalType", "originalSize", "optimizedType", "optimizedSize", "hdr", "backup",
-                "copiedFile",
+                "id", "date", "preset", "originalType", "originalSize", "optimizedType", "optimizedSize", "score", "hdr",
+                "backup", "copiedFile",
             ])
         }
     }

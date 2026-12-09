@@ -690,16 +690,6 @@ extension QualityPreset {
         }
     }
 
-    /// Compare's footer: what the preset promises, from `summary`. Scrunch keeps no score per
-    /// image, so this is the preset's target, not a measurement.
-    var verdict: String {
-        switch self {
-        case .lossless: return "Every pixel is the same"
-        case .balanced: return "Looks nearly the same"
-        case .smallest: return "Small changes if you zoom in"
-        }
-    }
-
     /// Plain words from docs/design: no engine terms outside Advanced.
     var summary: String {
         switch self {

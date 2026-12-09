@@ -55,7 +55,7 @@ import Testing
                     Fixture.photoAVIF, id: UUID(), quality: QualityPreset.lossless.rawValue,
                     budgetMilliseconds: DecoderHelper.noBudget, removeLocation: true, keepOtherMetadata: false,
                     shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false
-                ) { done.resume(returning: ($0, $2, $3)) }
+                ) { done.resume(returning: ($0, $3, $4)) }
             }
         }
 

@@ -10,7 +10,8 @@ map; amended (2026-12-05): AppKit callbacks that must answer on the main thread 
 from their pasteboard, and General's switches are not in Advanced; amended (2026-12-05): the
 output folder the user chooses is kept as a bookmark; amended (2026-12-06): the watched folders are
 kept as bookmarks, the only paths watched folders store; amended (2026-12-09): a settings export
-the user starts may carry folder paths
+the user starts may carry folder paths; amended (2026-12-09): History stores each result's quality
+score
 
 ## Context
 
@@ -142,6 +143,10 @@ The maintainer rule (2026-11-28) is "no user info ever".
   read from such a file is never used. On import, Scrunch asks for each folder that exists through
   an open panel and skips the rest, so access is always granted again on that Mac. History,
   backups, statistics, onboarding and update-check state are never exported.
+- Amendment (2026-12-09): the maintainer decided (#153) that History stores each result's quality
+  score, the engine's SSIMULACRA2 score of the result against the original, for Compare's line.
+  It is one number about how much the pixels changed, not image contents, so the rule above
+  still holds. A result the engine reports no score for stores none.
 - Amendment (2026-12-01): Sparkle update checks are built (#4). They are off until the user turns them on (asked once at first launch, changeable in Settings > Advanced) or picks "Check for Updates…". The app has no network entitlement: Sparkle's sandboxed downloader service makes the request, with system profiling off. This replaces "Today the app makes no network traffic at all" and "not built yet" above: the update check is the only network traffic.
 
 ## Consequences

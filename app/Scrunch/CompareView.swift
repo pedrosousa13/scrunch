@@ -31,8 +31,8 @@ struct CompareView: View {
             if let entry {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
-                        // From the preset's target: Scrunch stores no score per image.
-                        Text(entry.preset.verdict).bold()
+                        // From the result's score; the preset's verdict when it has none.
+                        Text(CompareVerdict.line(score: entry.score, preset: entry.preset)).bold()
                         Text(details(entry))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
