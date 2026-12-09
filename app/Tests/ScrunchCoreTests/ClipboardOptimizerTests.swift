@@ -1,6 +1,6 @@
 import Foundation
 import Synchronization
-import ScrunchCore
+@testable import ScrunchCore
 import Testing
 
 actor FakePasteboard: Pasteboard {
@@ -62,9 +62,10 @@ actor FakePasteboard: Pasteboard {
         types = [[type.rawValue]]
     }
 
-    /// One item with these types and bytes; the image is its PNG, or else its JPEG.
+    /// One item with these types and bytes; the image is its first type in
+    /// `ClipboardPolicy.imageTypes`, as `SystemPasteboard` reads it.
     init(item: [PasteboardEntry]) {
-        let image = item.first { $0.type == ImageType.png.rawValue } ?? item.first { $0.type == ImageType.jpeg.rawValue }
+        let image = ClipboardPolicy.imageTypes.lazy.compactMap { type in item.first { $0.type == type.rawValue } }.first
         self.image = image?.data
         imageType = image.map { ImageType(rawValue: $0.type)! } ?? .png
         types = [item.map(\.type)]
@@ -540,6 +541,12 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
     /// A file Scrunch already shrank (#115) shows in the same form as the capsule's skip.
     @Test func theStatusLineSaysAFileWasAlreadyShrunk() {
         #expect(ClipboardOutcome.skipped(.alreadyShrunk).summary == "Skipped: already shrunk")
+    }
+
+    /// An image in a format the clipboard path does not take reads as a copied file in such a
+    /// format does: "Skipped: unsupported format" (#114).
+    @Test func theStatusLineSaysTheFormatIsUnsupported() {
+        #expect(ClipboardOutcome.skipped(.unsupportedImage).summary == "Skipped: unsupported format")
     }
 
     /// Only the user's Cancel shows this (#172): a run that pausing automatic mode stops is not
@@ -1318,5 +1325,35 @@ final class ConversionFlagEngine: Engine, Sendable {
 
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
         fatalError("not used")
+    }
+}
+
+/// ADR-0002's clipboard budget for a 12 MP HEIC copy (#114), which depends on the machine's
+/// speed: the first result (metadata removal only) on the clipboard within 150 ms. The final
+/// result has no time limit (ADR-0002, #172), so only its write is checked. A suite whose name
+/// ends in `TimingTests` runs only in scripts/test.sh's Timing step.
+@Suite struct ClipboardHEICTimingTests {
+    @Test func a12MPHEICCopyHasItsFirstResultOnTheClipboardWithin150ms() async throws {
+        let photo = HEICTimingTests.photo12MP
+        let engine = InProcessHelper().engine()
+        // Once to warm ImageIO up, as a helper that already answered a request is.
+        _ = try await engine.optimizeFast(photo, metadata: MetadataPolicy())
+        let pasteboard = FakePasteboard(image: photo, type: .heic)
+        let writes = Mutex<[ContinuousClock.Instant]>([])
+        await pasteboard.onWrite { _ in writes.withLock { $0.append(.now) } }
+
+        let start = ContinuousClock.now
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy())
+            .run(quality: .balanced)
+
+        guard case .replaced = outcome else {
+            Issue.record("expected a shrink, got \(outcome)")
+            return
+        }
+        // The fast tier's write, then the final search's.
+        #expect(writes.withLock(\.count) == 2)
+        let first = try #require(writes.withLock { $0.first }) - start
+        #expect(!Fixture.hasLocation(try #require(await pasteboard.writes.first)))
+        #expect(first < .milliseconds(150), "\(first)")
     }
 }

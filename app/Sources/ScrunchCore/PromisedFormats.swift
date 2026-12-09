@@ -180,6 +180,10 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     /// a PNG copy with all metadata kept goes out as the original.
     public static let losslessWarmLimit = 1_000_000
 
+    /// The formats `PasteTargetFormats` picks between, which every copy is also promised as:
+    /// PNG and JPEG only. WebP and AVIF are output formats of shrunk files (#159).
+    static let pasteTargetTypes: [ImageType] = [.png, .jpeg]
+
     public let copied: ImageType
     /// The copied type first, then each other type the image can become without loss of
     /// transparency.
@@ -230,9 +234,8 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
         self.conversions = conversions
         optimizedData = optimized
         self.copied = copied
-        // The copied type, which can be a HEIC or an AVIF (#114), then PNG and JPEG only: WebP
-        // and AVIF are output formats of shrunk files (#159).
-        promisedTypes = [copied] + [ImageType.png, .jpeg].filter { $0 != copied && ($0 != .jpeg || opaque) }
+        // The copied type, which can be a HEIC or an AVIF (#114), then the paste target formats.
+        promisedTypes = [copied] + Self.pasteTargetTypes.filter { $0 != copied && ($0 != .jpeg || opaque) }
         self.quality = quality
         self.context = context
         optimizedRequest = ConversionRequest(type: copied, quality: quality)
@@ -323,9 +326,8 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     }
 
     private func request(for type: ImageType, target: String?) -> ConversionRequest {
-        // A HEIC or AVIF copy (#114) goes out as itself only as its optimized bytes: the paste
-        // target formats name PNG and JPEG only.
-        if type == copied, type != .png, type != .jpeg { return optimizedRequest }
+        // A HEIC or AVIF copy (#114) goes out as itself only as its optimized bytes.
+        if type == copied, !Self.pasteTargetTypes.contains(type) { return optimizedRequest }
         switch context.formats.format(for: type, copied: copied, target: target) {
         case .png: return ConversionRequest(type: .png, quality: quality)
         case .losslessPNG: return ConversionRequest(type: .png, quality: .lossless)

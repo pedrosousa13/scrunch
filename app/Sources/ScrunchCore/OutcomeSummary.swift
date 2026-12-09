@@ -36,7 +36,7 @@ extension SkipReason {
     public var summary: String {
         switch self {
         case .noImage: return "no image on the clipboard"
-        case .unsupportedImage: return "this image format is not supported"
+        case .unsupportedImage: return "unsupported format"
         case .multipleItems: return "more than one item was copied"
         case .fileURL: return "a file was copied"
         case .noImageFiles: return "none of the copied files is a PNG or JPEG"
