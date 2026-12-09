@@ -63,13 +63,13 @@ import Testing
     }
 
     private func exportFile(_ settings: Settings) -> Data {
-        SettingsSnapshot(settings, folderPath: { Self.exportPaths[$0] }).fileData()
+        SettingsFile(settings, folderPath: { Self.exportPaths[$0] }).fileData()
     }
 
     @discardableResult
     private func importFile(_ file: Data, into settings: Settings) throws -> [SkippedFolder] {
-        let snapshot = try SettingsSnapshot(fileData: file)
-        return snapshot.apply(to: settings, folderExists: { _ in true }, grantAccess: { Self.grantedBookmarks[$0] })
+        let imported = try SettingsFile(fileData: file)
+        return imported.apply(to: settings, folderExists: { _ in true }, grantAccess: { Self.grantedBookmarks[$0] })
     }
 
     @Test func exportThenImportIntoEmptyDefaultsGivesTheSameValueForEverySetting() throws {
@@ -150,7 +150,7 @@ import Testing
                 var json = try #require(
                     JSONSerialization.jsonObject(with: exportFile(Settings(defaults: source))) as? [String: Any]
                 )
-                json["version"] = SettingsSnapshot.currentVersion + 1
+                json["version"] = SettingsFile.currentVersion + 1
                 let newer = try JSONSerialization.data(withJSONObject: json)
                 Settings(defaults: target).quality = .lossless
                 let before = target.persistentDomain(forName: targetName) as NSDictionary?
@@ -189,7 +189,7 @@ import Testing
             let broken = text.replacingOccurrences(of: #""quality" : "balanced""#, with: #""quality" : "extreme""#)
             #expect(broken != text)
 
-            #expect(throws: SettingsFileError.unreadable) { try SettingsSnapshot(fileData: Data(broken.utf8)) }
+            #expect(throws: SettingsFileError.unreadable) { try SettingsFile(fileData: Data(broken.utf8)) }
         }
     }
 
@@ -211,9 +211,9 @@ import Testing
     @Test func theFolderPlanAsksForFoldersThatExistAndSkipsTheOthers() throws {
         try withPrivateDefaults { source, _ in
             setEverySettingAwayFromItsDefault(Settings(defaults: source))
-            let snapshot = try SettingsSnapshot(fileData: exportFile(Settings(defaults: source)))
+            let imported = try SettingsFile(fileData: exportFile(Settings(defaults: source)))
 
-            let plan = snapshot.folderPlan(folderExists: { $0 != "/Users/someone/Desktop" })
+            let plan = imported.folderPlan(folderExists: { $0 != "/Users/someone/Desktop" })
 
             #expect(plan == FolderPlan(toGrant: ["/Users/someone/Shrunk", "/Users/someone/Downloads"],
                                        missing: ["/Users/someone/Desktop"]))
@@ -224,10 +224,10 @@ import Testing
         try withPrivateDefaults { source, _ in
             try withPrivateDefaults { target, _ in
                 setEverySettingAwayFromItsDefault(Settings(defaults: source))
-                let snapshot = try SettingsSnapshot(fileData: exportFile(Settings(defaults: source)))
+                let imported = try SettingsFile(fileData: exportFile(Settings(defaults: source)))
                 var asked: [String] = []
 
-                let skipped = snapshot.apply(
+                let skipped = imported.apply(
                     to: Settings(defaults: target),
                     folderExists: { $0 != "/Users/someone/Desktop" },
                     grantAccess: { path in
@@ -242,9 +242,9 @@ import Testing
                     SkippedFolder(path: "/Users/someone/Desktop", reason: .notFound),
                     SkippedFolder(path: "/Users/someone/Shrunk", reason: .notGranted),
                 ])
-                let imported = Settings(defaults: target)
-                #expect(imported.destination == .inPlace)
-                #expect(imported.watchedFolders == [Data("new-b".utf8)])
+                let result = Settings(defaults: target)
+                #expect(result.destination == .inPlace)
+                #expect(result.watchedFolders == [Data("new-b".utf8)])
             }
         }
     }
@@ -324,7 +324,7 @@ import Testing
 
     @Test func theConfirmationNamesWhatChanges() throws {
         try withPrivateDefaults { defaults, _ in
-            let current = SettingsSnapshot(Settings(defaults: defaults), folderPath: { Self.exportPaths[$0] })
+            let current = SettingsFile(Settings(defaults: defaults), folderPath: { Self.exportPaths[$0] })
             var imported = current
             imported.quality = .smallest
             imported.hotkey = Shortcut(keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(cmdKey))
@@ -343,8 +343,8 @@ import Testing
     @Test func theSameSettingsChangeNothing() throws {
         try withPrivateDefaults { defaults, _ in
             setEverySettingAwayFromItsDefault(Settings(defaults: defaults))
-            let current = SettingsSnapshot(Settings(defaults: defaults), folderPath: { Self.exportPaths[$0] })
-            let imported = try SettingsSnapshot(fileData: current.fileData())
+            let current = SettingsFile(Settings(defaults: defaults), folderPath: { Self.exportPaths[$0] })
+            let imported = try SettingsFile(fileData: current.fileData())
 
             #expect(imported.changes(from: current).isEmpty)
         }
@@ -355,8 +355,8 @@ import Testing
         try withPrivateDefaults { changed, _ in
             try withPrivateDefaults { defaults, _ in
                 setEverySettingAwayFromItsDefault(Settings(defaults: changed))
-                let current = SettingsSnapshot(Settings(defaults: defaults), folderPath: { Self.exportPaths[$0] })
-                let imported = SettingsSnapshot(Settings(defaults: changed), folderPath: { Self.exportPaths[$0] })
+                let current = SettingsFile(Settings(defaults: defaults), folderPath: { Self.exportPaths[$0] })
+                let imported = SettingsFile(Settings(defaults: changed), folderPath: { Self.exportPaths[$0] })
                 let settingsInTheFile = Mirror(reflecting: imported).children.count - 1  // Less the version.
 
                 let names = imported.changes(from: current)
@@ -365,5 +365,28 @@ import Testing
                 #expect(Set(names).count == names.count)
             }
         }
+    }
+
+    @Test func theConfirmationSaysFoldersAreAskedForWhenTheFileHasFoldersToGrant() {
+        let message = SettingsFile.confirmationMessage(
+            changes: ["Quality preset", "Watched folders"], folderPlan: FolderPlan(toGrant: ["/Users/someone/Downloads"])
+        )
+
+        #expect(message == "They replace these settings: Quality preset, Watched folders. Scrunch asks for each folder again.")
+    }
+
+    @Test func theConfirmationSaysNothingAboutFoldersWhenTheFileHasNone() {
+        let message = SettingsFile.confirmationMessage(changes: ["Quality preset"], folderPlan: FolderPlan())
+
+        #expect(message == "They replace these settings: Quality preset.")
+    }
+
+    /// A folder that is not on this Mac is skipped, not asked for.
+    @Test func theConfirmationSaysNothingAboutFoldersWhenNoneIsOnThisMac() {
+        let message = SettingsFile.confirmationMessage(
+            changes: ["Watched folders"], folderPlan: FolderPlan(missing: ["/Users/someone/Desktop"])
+        )
+
+        #expect(message == "They replace these settings: Watched folders.")
     }
 }

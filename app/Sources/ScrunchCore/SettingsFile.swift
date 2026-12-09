@@ -9,8 +9,10 @@ import ScrunchDecoderProtocol
 /// works only on the Mac that made it. On import, the user grants each folder again.
 ///
 /// To add a setting: a property here, a line in `init(_:folderPath:)`, in `apply` and in
-/// `changes(from:)`. Version 1 files lack it, so it is optional, or the version goes up.
-public struct SettingsSnapshot: Codable, Equatable, Sendable {
+/// `changes(from:)`; in the app, a line in `AppModel.init` and in `AppModel.reloadSettings`, so
+/// an import applies it at once. Version 1 files lack it, so it is optional, or the version
+/// goes up.
+public struct SettingsFile: Codable, Equatable, Sendable {
     /// The format version this build writes, and the newest it reads.
     public static let currentVersion = 1
     /// The file name extension of an exported file.
@@ -69,7 +71,7 @@ public struct SettingsSnapshot: Codable, Equatable, Sendable {
         showInMenuBar = settings.showInMenuBar
         showInDock = settings.showInDock
         quality = settings.quality
-        outputFormats = Dictionary(uniqueKeysWithValues: QualityPreset.allCases.map { ($0, settings.outputFormat(for: $0)) })
+        outputFormats = settings.outputFormats
         pasteTargetFormats = settings.pasteTargetFormats
         appRules = settings.appRules
         removeLocation = settings.removeLocation
@@ -99,10 +101,10 @@ public struct SettingsSnapshot: Codable, Equatable, Sendable {
         struct Header: Decodable { let version: Int }
         guard let header = try? JSONDecoder().decode(Header.self, from: fileData) else { throw .unreadable }
         guard header.version <= Self.currentVersion else { throw .newerVersion }
-        guard header.version >= 1, let snapshot = try? JSONDecoder().decode(Self.self, from: fileData) else {
+        guard header.version >= 1, let file = try? JSONDecoder().decode(Self.self, from: fileData) else {
             throw .unreadable
         }
-        self = snapshot
+        self = file
     }
 
     /// Replaces the settings with these. Each folder that exists (`folderExists`) is granted
@@ -157,7 +159,7 @@ public struct SettingsSnapshot: Codable, Equatable, Sendable {
 
     /// What the confirmation names: each setting these settings would change in `current`,
     /// in the order Settings shows them.
-    public func changes(from current: SettingsSnapshot) -> [String] {
+    public func changes(from current: SettingsFile) -> [String] {
         var names: [String] = []
         func name<Value: Equatable>(_ setting: KeyPath<Self, Value>, _ label: String) {
             if self[keyPath: setting] != current[keyPath: setting] { names.append(label) }
@@ -190,6 +192,13 @@ public struct SettingsSnapshot: Codable, Equatable, Sendable {
         name(\.historyRetention, "Keep history")
         name(\.historyMaximumSize, "Maximum stored")
         return names
+    }
+
+    /// What the confirmation says: the settings that change, and, when the file has a folder on
+    /// this Mac, that Scrunch asks for each folder again.
+    public static func confirmationMessage(changes: [String], folderPlan: FolderPlan) -> String {
+        let message = "They replace these settings: \(changes.joined(separator: ", "))."
+        return folderPlan.toGrant.isEmpty ? message : message + " Scrunch asks for each folder again."
     }
 
     /// Which folders to ask the user for again, and which are not on this Mac, each once, in

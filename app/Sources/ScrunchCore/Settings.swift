@@ -112,6 +112,11 @@ public struct Settings: @unchecked Sendable {
         defaults.string(forKey: Self.outputFormatKey(preset)).flatMap(OutputFormat.init) ?? .sameAsOriginal
     }
 
+    /// `outputFormat(for:)` for every preset.
+    public var outputFormats: [QualityPreset: OutputFormat] {
+        Dictionary(uniqueKeysWithValues: QualityPreset.allCases.map { ($0, outputFormat(for: $0)) })
+    }
+
     public func setOutputFormat(_ format: OutputFormat, for preset: QualityPreset) {
         defaults.set(format.rawValue, forKey: Self.outputFormatKey(preset))
     }

@@ -436,10 +436,7 @@ final class AppModel {
         automaticMode = settings.automaticMode
         quality = settings.quality
         pasteTargetFormats = settings.pasteTargetFormats
-        // A local: the closure below would otherwise capture `self` before init has set every
-        // stored property, which Swift refuses.
-        let stored = self.settings
-        outputFormats = Dictionary(uniqueKeysWithValues: QualityPreset.allCases.map { ($0, stored.outputFormat(for: $0)) })
+        outputFormats = settings.outputFormats
         appRules = settings.appRules
         showResultCapsule = settings.showResultCapsule
         shrinkCopiedFiles = settings.shrinkCopiedFiles
@@ -814,8 +811,9 @@ final class AppModel {
 
     /// An imported settings file waiting for the user to confirm it, with what it changes (#148).
     struct PendingSettingsImport {
-        let snapshot: SettingsSnapshot
-        let changes: [String]
+        let imported: SettingsFile
+        /// What the confirmation says: the settings that change, and the folders when it asks.
+        let message: String
     }
     var pendingSettingsImport: PendingSettingsImport?
     /// What Export or Import has to say: a refused file, a failed write, skipped folders.
@@ -827,20 +825,20 @@ final class AppModel {
     var settingsFileNotice: SettingsFileNotice?
 
     /// The settings as Export writes them; folders by path, found from their bookmarks.
-    private func currentSettingsSnapshot() -> SettingsSnapshot {
-        SettingsSnapshot(settings) { OutputFolder.find($0)?.url.path(percentEncoded: false) }
+    private func currentSettingsFile() -> SettingsFile {
+        SettingsFile(settings) { OutputFolder.find($0)?.url.path(percentEncoded: false) }
     }
 
     /// Settings > Advanced > Export Settings… (#148): a save panel, then one settings file.
     func exportSettings() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.scrunchSettings]
-        panel.nameFieldStringValue = "Scrunch Settings.\(SettingsSnapshot.fileExtension)"
+        panel.nameFieldStringValue = "Scrunch Settings.\(SettingsFile.fileExtension)"
         panel.message = "History, backups and totals stay on this Mac."
         NSApp.activate()
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try currentSettingsSnapshot().fileData().write(to: url, options: .atomic)
+            try currentSettingsFile().fileData().write(to: url, options: .atomic)
         } catch {
             settingsFileNotice = SettingsFileNotice(title: "Couldn't export settings", message: error.localizedDescription)
         }
@@ -855,15 +853,26 @@ final class AppModel {
         panel.prompt = "Import"
         NSApp.activate()
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        let data: Data
         do {
-            let snapshot = try SettingsSnapshot(fileData: (try? Data(contentsOf: url)) ?? Data())
-            let changes = snapshot.changes(from: currentSettingsSnapshot())
+            data = try Data(contentsOf: url)
+        } catch {
+            // A permission problem or a file not yet downloaded from iCloud, not a damaged file.
+            settingsFileNotice = SettingsFileNotice(title: "Couldn't import settings", message: error.localizedDescription)
+            return
+        }
+        do {
+            let imported = try SettingsFile(fileData: data)
+            let changes = imported.changes(from: currentSettingsFile())
             if changes.isEmpty {
                 settingsFileNotice = SettingsFileNotice(
                     title: "Nothing to import", message: "These settings are the same as yours."
                 )
             } else {
-                pendingSettingsImport = PendingSettingsImport(snapshot: snapshot, changes: changes)
+                let message = SettingsFile.confirmationMessage(
+                    changes: changes, folderPlan: imported.folderPlan(folderExists: Self.folderExists)
+                )
+                pendingSettingsImport = PendingSettingsImport(imported: imported, message: message)
             }
         } catch {
             settingsFileNotice = SettingsFileNotice(title: "Couldn't import settings", message: error.message)
@@ -876,7 +885,7 @@ final class AppModel {
         pendingSettingsImport = nil
         let currentHotkey = hotkey.shortcut
         let currentPresence = icons.presence
-        let skipped = pending.snapshot.apply(
+        let skipped = pending.imported.apply(
             to: settings, folderExists: Self.folderExists, grantAccess: grantFolderAccess
         )
         reloadSettings(hotkeyBefore: currentHotkey, presenceBefore: currentPresence)
@@ -929,7 +938,7 @@ final class AppModel {
         automaticMode = settings.automaticMode
         quality = settings.quality
         pasteTargetFormats = settings.pasteTargetFormats
-        outputFormats = Dictionary(uniqueKeysWithValues: QualityPreset.allCases.map { ($0, settings.outputFormat(for: $0)) })
+        outputFormats = settings.outputFormats
         appRules = settings.appRules
         showResultCapsule = settings.showResultCapsule
         shrinkCopiedFiles = settings.shrinkCopiedFiles

@@ -65,10 +65,7 @@ struct SettingsView: View {
             Button("Import") { model.confirmSettingsImport(pending) }
             Button("Cancel", role: .cancel) { model.pendingSettingsImport = nil }
         } message: { pending in
-            Text("""
-                They replace these settings: \(pending.changes.joined(separator: ", ")). Scrunch \
-                asks for each folder again.
-                """)
+            Text(pending.message)
         }
         .alert(item: $model.settingsFileNotice) { notice in
             Alert(title: Text(notice.title), message: Text(notice.message))
