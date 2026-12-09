@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 /// outcome it was; the image data lives in files named by `id`. Never the source app, a window
 /// title, a file name, a path or text in the image (privacy rule in docs/design/README.md). A
 /// run that wrote over a user file names its backup (#105), whose bookmark to that file is kept
-/// in the `BackupStore`, not here.
+/// in the `BackupStore`, not here. A run from a copied image file says so (#88), but not which
+/// file.
 public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     public let date: Date
@@ -24,6 +25,15 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     /// back in that file (#105). Nil for a clipboard run, and in an index written before this
     /// field existed.
     public let backup: BackupStore.ID?
+    /// True when the run shrank a copied image file (#88), so Restore puts a file back even
+    /// after a relaunch. A flag only: never the file's name or path. Nil for any other run, and
+    /// in an index written before this field existed.
+    /// Optional and private, unlike `hdr` and `backup`: nil keeps `false` out of the JSON and
+    /// reads an older index as `false`; callers use `isFromCopiedFile`.
+    private let copiedFile: Bool?
+
+    /// The run shrank a copied image file (#88).
+    public var isFromCopiedFile: Bool { copiedFile == true }
 
     /// What an HDR run did to the image (GLOSSARY.md, "HDR image").
     public enum HDR: String, Codable, Sendable {
@@ -35,7 +45,7 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
 
     public init(
         id: UUID, date: Date, preset: QualityPreset, originalType: ImageType, originalSize: Int, optimizedType: ImageType,
-        optimizedSize: Int, hdr: HDR? = nil, backup: BackupStore.ID? = nil
+        optimizedSize: Int, hdr: HDR? = nil, backup: BackupStore.ID? = nil, isFromCopiedFile: Bool = false
     ) {
         self.id = id
         self.date = date
@@ -46,6 +56,7 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
         self.optimizedSize = optimizedSize
         self.hdr = hdr
         self.backup = backup
+        copiedFile = isFromCopiedFile ? true : nil
     }
 
     /// The image data this entry keeps on disk, for Maximum stored.
@@ -70,7 +81,8 @@ public actor HistoryStore {
     private let writes = Mutex<Task<Void, Never>?>(nil)
     /// The copied image file each entry of this session was made from (#71, #79), so Restore
     /// puts that file back. In memory only: History never stores a path (privacy rule in
-    /// docs/design/README.md), so after a relaunch such an entry restores its image.
+    /// docs/design/README.md), so after a relaunch such an entry restores its original as a new
+    /// file (#88).
     private var originalFiles: [HistoryEntry.ID: URL] = [:]
     /// The backups History did not keep (Keep history Off), by run, so the capsule's Undo still
     /// works (#105): a run still recording keeps them, and so does the run that ended last, the
@@ -209,7 +221,8 @@ public actor HistoryStore {
         guard limits.retention != .off else { return nil }
         let entry = HistoryEntry(
             id: id, date: now(), preset: preset, originalType: originalType, originalSize: original.count,
-            optimizedType: optimizedType, optimizedSize: optimized.count, hdr: hdr, backup: backup
+            optimizedType: optimizedType, optimizedSize: optimized.count, hdr: hdr, backup: backup,
+            isFromCopiedFile: originalFile != nil
         )
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -409,8 +422,9 @@ public actor HistoryStore {
     /// goes on the clipboard, with Scrunch's marker type so automatic mode does not shrink it
     /// again. An entry made from a copied image file this session puts that file's URL back, as
     /// the menu's Restore Original does (#71, #79); when the file is gone, or after a relaunch,
-    /// its image goes back instead. An entry from a user file Scrunch wrote over goes back in that
-    /// file (#105), with `keepFileAttributes` ("Keep file dates and tags", #110).
+    /// its original goes back as a new file, "Original.png", rebuilt from History's copy (#88).
+    /// An entry from a user file Scrunch wrote over goes back in that file (#105), with
+    /// `keepFileAttributes` ("Keep file dates and tags", #110).
     public func copyOriginal(of entry: HistoryEntry, keepFileAttributes: Bool, to pasteboard: any Pasteboard) async -> RestoreResult {
         if let backup = entry.backup, backups != nil {
             return await restore(
@@ -423,6 +437,7 @@ public actor HistoryStore {
             return await write([item], to: pasteboard) ? .restored : .clipboardChanged
         }
         guard let data = originalData(of: entry) else { return .originalMissing }
+        if entry.isFromCopiedFile { return await writeNewFile(data, type: entry.originalType, to: pasteboard) }
         return await write(data, type: entry.originalType, to: pasteboard) ? .restored : .clipboardChanged
     }
 
@@ -462,8 +477,8 @@ public actor HistoryStore {
         }
     }
 
-    /// The original as a new file, "Original.png", in the shrunk copies' folder, deleted once the
-    /// clipboard no longer refers to it. Without that folder, the image itself.
+    /// The original as a new file, "Original.png", in the shrunk copies' folder, which
+    /// `ShrunkCopyStore` cleans up. Without that folder, the image itself.
     private func writeNewFile(_ data: Data, type: ImageType, to pasteboard: any Pasteboard) async -> RestoreResult {
         await writeNewFiles([(data, type)], to: pasteboard)
     }

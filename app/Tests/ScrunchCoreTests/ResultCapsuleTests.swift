@@ -58,7 +58,7 @@ import Testing
         let newFile = ResultCapsule(HistoryStore.RestoreResult.restoredAsNewFile)
 
         #expect(inFile?.accessibilityLabel == "Original restored")
-        #expect(newFile?.accessibilityLabel == "File is gone: original on the clipboard")
+        #expect(newFile?.accessibilityLabel == "Original on the clipboard as a new file")
         #expect(inFile?.isCompact == true && newFile?.isCompact == true)
         #expect(inFile?.hasButtons == false && newFile?.hasButtons == false)
     }
