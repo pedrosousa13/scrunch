@@ -163,12 +163,15 @@ Recent, History… (⌘Y), Settings… (⌘,), Quit Scrunch (⌘Q).
 - **Recent.** The last three results. Each row: thumbnail, "2.4 MB → **380 KB**", "−84%, just now",
   and a Copy button in tint text (#173). Copy puts that result's shrunk image on the clipboard
   again, with Scrunch's marker so it is not shrunk twice: the same action as History's Copy Again.
-  VoiceOver reads it as "Copy shrunk image, <entry>". A row for a file Scrunch shrank in place (a
-  dropped file, or a copied file written in place) has a Restore button before Copy, in the same
-  tint text (#178). Restore puts the original file back, as History's Restore does; VoiceOver
-  reads it as "Restore original, <entry>". A clipboard result has only Copy. Every row's
-  right-click menu has Restore Original, which does the same as History's Restore; VoiceOver lists
-  it in the row's actions. History… opens the full list.
+  VoiceOver reads it as "Copy shrunk image, <entry>". A row for a file Scrunch wrote (a **User
+  file** from a drop, Shrink with Scrunch or a watched folder, or a new file in the **Output
+  folder**; see GLOSSARY.md) has a Restore button before Copy, in the same tint text (#178).
+  Restore does what History's Restore does: it puts the original back from its **Backup**, or
+  deletes the new file in the output folder. VoiceOver reads it as "Restore original, <entry>". A
+  clipboard result, a copied file's included, has only Copy. Sizes too long for one line beside
+  the buttons, as "123.5 MB → 98.8 MB", put the new size on a second line; no size truncates.
+  Every row's right-click menu has Restore Original, which does the same as History's Restore;
+  VoiceOver lists it in the row's actions. History… opens the full list.
 - **Selection.** The highlighted row has an opaque tint fill with `.labelOnTint` text, in place of
   the system menu selection colors (#173).
 
@@ -514,7 +517,7 @@ The approved mockups came before these changes. Build from this note, not from t
 - **Onboarding finish.** Tell the user to choose "Always Allow", not "Allow" (#22).
 - **History rows** show the format; the mock's Recent rows do not.
 - **Color.** The mockups use the system blue. The app uses the marigold tint instead (#173): see
-  Color. Recent rows have Copy, and Restore before it only for a file shrunk in place (#178);
+  Color. Recent rows have Copy, and Restore before it only for a file Scrunch wrote (#178);
   Restore Original is also in every row's right-click menu.
 - **Settings > Quality cards.** The mock's cards still show the old synthetic sizes. The measured sizes in the Quality section of this note win.
 

@@ -51,8 +51,9 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     /// The image data this entry keeps on disk, for Maximum stored.
     public var storedSize: Int { originalSize + optimizedSize }
 
-    /// The run shrank a user file in place, so Restore puts the original back in that file: a
-    /// Recent row then shows Restore and Copy, a clipboard result only Copy (#178).
+    /// The run wrote a file, a user file in place or a new file in the output folder, and kept a
+    /// backup, so Restore undoes the write on disk (GLOSSARY.md, "Backup"). Recent shows its
+    /// Restore button for these entries only (#178).
     public var restoresFile: Bool { backup != nil }
 }
 
