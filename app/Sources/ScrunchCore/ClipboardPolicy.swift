@@ -63,7 +63,8 @@ public enum CopiedFilesDecision: Equatable, Sendable {
 
 public enum SkipReason: Equatable, Sendable {
     case noImage
-    /// The clipboard has an image, but not in a format the engine takes yet (PNG and JPEG only).
+    /// The clipboard has an image, but not in a format the clipboard path takes (PNG, JPEG, HEIC
+    /// and AVIF).
     case unsupportedImage
     case multipleItems
     /// A copied file, with "Shrink copied image files" off: its image is only the file icon.
@@ -116,8 +117,9 @@ public enum ClipboardPolicy {
     /// Scrunch adds this type to every clipboard it writes.
     public static let markerType = "me.pedrosousa.scrunch.optimized"
 
-    static let png = UTType.png.identifier
-    static let jpeg = UTType.jpeg.identifier
+    /// The image types the clipboard path shrinks (#114). An item with several of them is read
+    /// as the first in this order (`Pasteboard.readImage()`).
+    static let imageTypes: [ImageType] = [.png, .jpeg, .heic, .avif]
     static let fileURL = UTType.fileURL.identifier
     static let concealed = "org.nspasteboard.ConcealedType"
     static let transient = "org.nspasteboard.TransientType"
@@ -142,7 +144,7 @@ public enum ClipboardPolicy {
         if shrinksFiles, let files = decideFiles(items: items) { return files }
         guard items.count <= 1 else { return .skip(.multipleItems) }
         if all.contains(fileURL) { return .skip(.fileURL) }
-        if all.contains(png) || all.contains(jpeg) { return .optimize }
+        if imageTypes.contains(where: { all.contains($0.rawValue) }) { return .optimize }
         if all.contains(where: isImage) { return .skip(.unsupportedImage) }
         return .skip(.noImage)
     }

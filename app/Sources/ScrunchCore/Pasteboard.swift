@@ -61,7 +61,8 @@ public protocol Pasteboard: Sendable {
     var changeCount: Int { get async }
     /// The type identifiers of each item on the pasteboard.
     func itemTypes() async -> (types: [[String]], changeCount: Int)
-    /// The image of the first item that has a PNG or a JPEG, PNG first, or nil when there is none.
+    /// The image of the first item that has a PNG, a JPEG, a HEIC or an AVIF, in that order of
+    /// preference (#114), or nil when there is none.
     func readImage() async -> ClipboardImage?
     /// Replaces every image type of that item with this image, keeps every non-image type,
     /// and adds `ClipboardPolicy.markerType`. With `promising`, the image types are promised

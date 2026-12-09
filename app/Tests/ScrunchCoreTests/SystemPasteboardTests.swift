@@ -192,6 +192,49 @@ final class ProvidesNothing: NSObject, NSPasteboardItemDataProvider {
         }
     }
 
+    /// A HEIC or AVIF copy with no PNG or JPEG of it (#114) is read as itself, and replaced with
+    /// the same type.
+    @Test(arguments: [(ImageType.heic, Fixture.photoHEIC), (.avif, Fixture.photoAVIF)])
+    func readsAHEICOrAVIFAndReplacesItWithTheSameType(_ type: ImageType, _ image: Data) async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            let item = NSPasteboardItem()
+            item.setData(image, forType: .init(type.rawValue))
+            item.setData(Data("stale tiff".utf8), forType: .tiff)
+            item.setString("caption", forType: .string)
+            copy([item], to: nsPasteboard)
+            let pasteboard = SystemPasteboard(name: nsPasteboard.name)
+
+            let read = try #require(await pasteboard.readImage())
+            #expect(read.type == type)
+            #expect(read.data == image)
+            let written = await pasteboard.replaceImage(Data([1, 2]), type: type, ifChangeCountIs: read.changeCount)
+
+            #expect(written == nsPasteboard.changeCount)
+            let replaced = try #require(nsPasteboard.pasteboardItems?.first)
+            #expect(replaced.data(forType: .init(type.rawValue)) == Data([1, 2]))
+            #expect(replaced.data(forType: .tiff) == nil)
+            #expect(replaced.string(forType: .string) == "caption")
+        }
+    }
+
+    /// Some apps write a HEIC with a PNG or JPEG of the same image: the PNG or JPEG is read, as
+    /// before #114.
+    @Test(arguments: [ImageType.png, .jpeg])
+    func aPNGOrJPEGBesideAHEICIsRead(_ type: ImageType) async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            let image = type == .png ? Fixture.compressible : Fixture.photoJPEG
+            let item = NSPasteboardItem()
+            item.setData(Fixture.photoHEIC, forType: .init(ImageType.heic.rawValue))
+            item.setData(image, forType: .init(type.rawValue))
+            copy([item], to: nsPasteboard)
+
+            let read = try #require(await SystemPasteboard(name: nsPasteboard.name).readImage())
+
+            #expect(read.type == type)
+            #expect(read.data == image)
+        }
+    }
+
     @Test func replacingThePNGKeepsOtherTypesDropsStaleImagesAndAddsTheMarker() async throws {
         try await withPrivatePasteboard { nsPasteboard in
             copy([imageWithText()], to: nsPasteboard)

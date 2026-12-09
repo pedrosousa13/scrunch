@@ -21,7 +21,7 @@ extension ClipboardOutcome {
         case .unchanged(_, .multiPage): return "Multi-page image; left as is"
         case .hdrMetadataRemoved: return "HDR image; metadata removed"
         case .hdrFlattened: return "HDR image; metadata removed, HDR lost"
-        case .noImage: return "No PNG or JPEG on the clipboard"
+        case .noImage: return "No PNG, JPEG, HEIC or AVIF on the clipboard"
         case let .skipped(reason): return "Skipped: \(reason.summary)"
         case .cancelled: return "Cancelled; clipboard left as is"
         case .clipboardChanged: return "Clipboard changed while optimizing; left as is"
@@ -36,7 +36,7 @@ extension SkipReason {
     public var summary: String {
         switch self {
         case .noImage: return "no image on the clipboard"
-        case .unsupportedImage: return "only PNG and JPEG images are supported for now"
+        case .unsupportedImage: return "unsupported format"
         case .multipleItems: return "more than one item was copied"
         case .fileURL: return "a file was copied"
         case .noImageFiles: return "none of the copied files is a PNG or JPEG"

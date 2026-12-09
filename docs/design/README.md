@@ -219,6 +219,10 @@ capsule"). That setting does not cover Restored (#87).
   output of an image with transparency), "Skipped: new file not written" (the file in the new
   format could not be written beside its original) or "Skipped: lossy format at Lossless" (JPEG
   or AVIF output at Lossless, which would lose detail).
+- **Copied image (#114).** A PNG, JPEG, HEIC or AVIF image copied in an app (Preview, Photos, a
+  browser) is shrunk on the clipboard and stays in its format. Apps that ask for PNG or JPEG still
+  get one, made from the original. When an app copies a HEIC with a PNG or JPEG of the same
+  image, Scrunch shrinks the PNG or JPEG. An HDR HEIC or AVIF shows "Skipped: HDR image".
 - **Copied file (#65).** A PNG, JPEG, HEIC, WebP, AVIF or TIFF file copied in Finder is shrunk into
   a new copy, in a Scrunch folder in the app's caches. The clipboard gets one item: a file URL to
   the copy, with the original file name, the image data and Scrunch's marker. Pasting into Finder
