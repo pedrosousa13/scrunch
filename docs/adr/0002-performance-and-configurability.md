@@ -9,7 +9,8 @@ cancel a run; amended (2026-12-05): an HDR JPEG's final result re-encodes its ba
 map; amended (2026-12-05): AppKit callbacks that must answer on the main thread may read file URLs
 from their pasteboard, and General's switches are not in Advanced; amended (2026-12-05): the
 output folder the user chooses is kept as a bookmark; amended (2026-12-06): the watched folders are
-kept as bookmarks, the only paths watched folders store
+kept as bookmarks, the only paths watched folders store; amended (2026-12-09): a settings export
+the user starts may carry folder paths
 
 ## Context
 
@@ -135,6 +136,12 @@ The maintainer rule (2026-11-28) is "no user info ever".
   shrinks gets a backup and History entry like a drop's (#105). Budget: idle stays at about 0% CPU,
   with a dispatch source on each folder and no polling of its contents; a new file starts within
   2 s once its size has not changed for 1 s, then gets the usual 150 ms and final tiers.
+- Amendment (2026-12-09): the maintainer decided (#148) that Export Settings… may write the
+  output folder and the watched folders as plain paths into the file the user saves. Only the
+  user starts it, and only to a file the user picks. The file holds no bookmarks, and a bookmark
+  read from such a file is never used. On import, Scrunch asks for each folder that exists through
+  an open panel and skips the rest, so access is always granted again on that Mac. History,
+  backups, statistics, onboarding and update-check state are never exported.
 - Amendment (2026-12-01): Sparkle update checks are built (#4). They are off until the user turns them on (asked once at first launch, changeable in Settings > Advanced) or picks "Check for Updates…". The app has no network entitlement: Sparkle's sandboxed downloader service makes the request, with system profiling off. This replaces "Today the app makes no network traffic at all" and "not built yet" above: the update check is the only network traffic.
 
 ## Consequences

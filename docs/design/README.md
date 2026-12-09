@@ -44,7 +44,9 @@ Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-
 - Watched folders (#108) keep only the bookmark of each folder the user chose, shown as the
   folder's name in Settings. These are the only paths stored for the feature. The names of the
   files in a watched folder are never stored.
-- Do not add UI that asks for, shows or exports such data.
+- Do not add UI that asks for, shows or exports such data. The one exception is Export
+  Settings… (#148, ADR-0002): a file the user saves may carry the output folder and watched
+  folders as paths, never bookmarks.
 
 ## Materials
 
@@ -481,7 +483,8 @@ General say when and where Scrunch works; every other behavior is a setting in A
   metadata (off), Shrink HDR images (on), Pure-Rust JPEG encoder (off), Pure-Rust PNG
   compression (off), Own PNG quantizer (off), Pure-Rust WebP encoder (off), Keep file dates and
   tags (on), Skip files Scrunch already shrank (on), Keep history, Maximum stored, Check for
-  updates (off). Technical names, such as SSIMULACRA2, appear only here.
+  updates (off), Export Settings… and Import Settings…. Technical names, such as SSIMULACRA2,
+  appear only here.
   - The encoder test switches (#211): Pure-Rust JPEG encoder, Pure-Rust PNG compression and
     Pure-Rust WebP encoder show only in a Debug build, so benchmarks and tests reach them. Each
     stays hidden in Release until its encoder is at parity or better than the default on both
@@ -521,6 +524,19 @@ General say when and where Scrunch works; every other behavior is a setting in A
     a file shrinks again. Restore removes the mark.
   - Keep history: 1 day, 7 days (default), 30 days, Until I clear it, Off. One control for History and Restore (#24).
   - Maximum stored: 100 MB, 500 MB (default), 1 GB, 5 GB. The oldest entries go first.
+  - Export and Import (#148), last: "All settings", with Export Settings… and Import
+    Settings…: "One file, to move your settings to another Mac. History, backups and totals stay
+    here." Export opens a save panel and writes one `.scrunchsettings` file: JSON with a format
+    version, and every setting in General, Quality, Formats, Apps and Advanced, except Launch at
+    login and Check for updates. History, backups, the totals, onboarding and update-check state
+    stay on this Mac. The output folder and watched folders are kept by path, never as
+    bookmarks. Import opens an open panel, then a confirmation, "Import these settings?", that
+    names each setting that changes, with Import and Cancel. On Import, each folder that exists
+    on this Mac opens a folder picker at it, prompt "Allow", as the sandbox needs; a folder that
+    does not exist, or that the user does not allow, is skipped, and an alert names it. A
+    skipped output folder saves in place. A file from a newer Scrunch, or a broken file, is
+    refused with a plain alert, and nothing changes. Settings that match change nothing:
+    "Nothing to import".
 - **About.** Icon, name with the Beta badge after it, version, the privacy promise in two rows,
   Acknowledgements and Website.
   - Acknowledgements shows [`ACKNOWLEDGEMENTS.md`](../../ACKNOWLEDGEMENTS.md): every bundled third-party component and its license. It includes the line "This software is based in part on the work of the Independent JPEG Group", which the mozjpeg license requires in every binary that Scrunch distributes.

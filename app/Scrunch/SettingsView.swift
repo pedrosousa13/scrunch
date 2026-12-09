@@ -57,6 +57,19 @@ struct SettingsView: View {
         } message: { _ in
             Text("To get back to Settings, open Scrunch again from Finder, Spotlight or Launchpad.")
         }
+        .confirmationDialog(
+            "Import these settings?",
+            isPresented: Binding(get: { model.pendingSettingsImport != nil }, set: { if !$0 { model.pendingSettingsImport = nil } }),
+            presenting: model.pendingSettingsImport
+        ) { pending in
+            Button("Import") { model.confirmSettingsImport(pending) }
+            Button("Cancel", role: .cancel) { model.pendingSettingsImport = nil }
+        } message: { pending in
+            Text(pending.message)
+        }
+        .alert(item: $model.settingsFileNotice) { notice in
+            Alert(title: Text(notice.title), message: Text(notice.message))
+        }
     }
 }
 
@@ -519,11 +532,12 @@ struct AboutPane: View {
 
 /// Settings > Advanced: the metadata switches (#10), Shrink HDR images (#171), Pure-Rust JPEG
 /// encoder (#186), Pure-Rust PNG compression (#183), Own PNG quantizer (#184), Pure-Rust WebP
-/// encoder (#185), Keep file dates and tags (#110), Skip files Scrunch already shrank (#115) and
-/// History limits (#24); the other rows come in later issues. Pure-Rust JPEG encoder, Pure-Rust
-/// PNG compression and Pure-Rust WebP encoder show only in a Debug build (#211): their encoders
-/// do not yet match the default on both size and time, and a Release build gives the engine the
-/// default whatever is stored (`Settings.encoderSwitches`). The JPEG and WebP sections go too.
+/// encoder (#185), Keep file dates and tags (#110), Skip files Scrunch already shrank (#115),
+/// History limits (#24) and Export and Import Settings (#148); the other rows come in later
+/// issues. Pure-Rust JPEG encoder, Pure-Rust PNG compression and Pure-Rust WebP encoder show only
+/// in a Debug build (#211): their encoders do not yet match the default on both size and time,
+/// and a Release build gives the engine the default whatever is stored
+/// (`Settings.encoderSwitches`). The JPEG and WebP sections go too.
 struct AdvancedPane: View {
     @Bindable var model: AppModel
     @Environment(\.openWindow) private var openWindow
@@ -623,6 +637,19 @@ struct AdvancedPane: View {
                 }
             } header: {
                 Text("Updates")
+            }
+            Section {
+                LabeledContent {
+                    HStack {
+                        Button("Export Settings…") { model.exportSettings() }
+                        Button("Import Settings…") { model.importSettings() }
+                    }
+                } label: {
+                    Text("All settings")
+                    Text("One file, to move your settings to another Mac. History, backups and totals stay here.")
+                }
+            } header: {
+                Text("Export and Import")
             }
         }
         .formStyle(.grouped)
