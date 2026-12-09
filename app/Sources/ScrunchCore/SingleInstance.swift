@@ -43,6 +43,21 @@ public enum SingleInstance {
     /// but it can post this notification.
     public static let quitRequest = Notification.Name("me.pedrosousa.scrunch.quit-request")
 
+    /// The variables XCTest sets in a test host's environment. In Xcode 26 the integration test
+    /// host had all three (2026-12-09): `XCTestConfigurationFilePath` empty,
+    /// `XCTestBundlePath` the test bundle, `XCTestSessionIdentifier` a UUID. The Run action sets
+    /// none of them; `XCODE_SCHEME_NAME` it does set, so that one is no sign of a test host.
+    static let testHostVariables = ["XCTestConfigurationFilePath", "XCTestBundlePath", "XCTestSessionIdentifier"]
+
+    /// Whether the process with `environment` takes part in the single-instance check: not when
+    /// it is an XCTest host (#180). Worktrees build Debug apps with one bundle ID, so parallel
+    /// test runs would quit each other's host. A test host does not quit for another Scrunch,
+    /// ignores quit requests and asks none to quit. Trade-off: a Debug Scrunch launched before a
+    /// test host and started again while it runs quits itself, as a newer Scrunch runs.
+    public static func takesPart(environment: [String: String]) -> Bool {
+        !testHostVariables.contains { environment[$0] != nil }
+    }
+
     /// The other Scrunch instances in `running`, which the instance with `ownPID` asks to quit.
     public static func appsToQuit(in running: [RunningApp], ownPID: pid_t) -> [RunningApp] {
         running.filter { isOtherScrunch($0, ownPID: ownPID) }
