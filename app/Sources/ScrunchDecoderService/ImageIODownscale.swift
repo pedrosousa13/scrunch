@@ -6,10 +6,11 @@ import ScrunchDecoderProtocol
 import ScrunchEngine
 
 /// The result capsule's minus button (#116) for the formats the helper reads with ImageIO: HEIC,
-/// WebP, AVIF and TIFF. The first image is resized with Core Image's Lanczos filter in its own
-/// color space, then written again in its format as a shrink writes it: a HEIC with ImageIO's
-/// HEVC encoder and the engine's quality search, a TIFF with ImageIO's lossless compressions, a
-/// WebP or an AVIF with the engine's encoder for it. Every output keeps the **Color profile**,
+/// WebP, AVIF and TIFF. The first image is resized with Core Image's Lanczos filter (in Core
+/// Image's linear working space, rendered back to the image's color space), then written again
+/// in its format as a shrink writes it: a HEIC with ImageIO's HEVC encoder and the engine's
+/// quality search, a TIFF with ImageIO's lossless compressions, a WebP or an AVIF with the
+/// engine's encoder for it. Every output keeps the **Color profile**,
 /// the **Orientation** and the **Metadata** the policy keeps. The output is 8 bits per channel.
 /// An animated, multi-page or HDR file, and a CMYK one, is refused rather than flattened.
 enum ImageIODownscale {
@@ -57,8 +58,9 @@ enum ImageIODownscale {
     }
 
     /// `image` at `percent` (1 to 100) of its width and height, rounded to the nearest pixel and
-    /// at least 1, as the engine rounds: Lanczos, in the image's own color space, 8 bits per
-    /// channel, with an alpha channel only when `image` has one.
+    /// at least 1, as the engine rounds: Lanczos in Core Image's linear working space, rendered
+    /// back to the image's color space, 8 bits per channel, with an alpha channel only when
+    /// `image` has one.
     static func resized(_ image: CGImage, percent: Int) throws(ImageIOInput.Failure) -> CGImage {
         guard (1...100).contains(percent) else { throw cannot("the scale must be 1 to 100 percent") }
         let scaled = { (side: Int) in max(1, (side * percent + 50) / 100) }
