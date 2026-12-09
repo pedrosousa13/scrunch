@@ -48,6 +48,18 @@ import Testing
         #expect(app.calls == [.policy(.regular), .activate, .orderFront, .activate, .orderFront])
     }
 
+    @Test func anActiveAppWhoseWindowIsNotKeyActivatesAndOrdersFrontOnceMoreOnTheNextPass() {
+        defer { cleanUp() }
+        app.refusesKeyWindow = true
+        let activation = FrontActivation(app: app)
+        showOnboarding(activation)
+
+        app.runNextPasses()
+        app.runNextPasses()
+
+        #expect(app.calls == [.policy(.regular), .activate, .orderFront, .activate, .orderFront])
+    }
+
     @Test func anAppThatBecameActiveIsNotActivatedAgain() {
         defer { cleanUp() }
         let activation = FrontActivation(app: app)
@@ -71,7 +83,9 @@ import Testing
 }
 
 @MainActor final class FakeApplication: ActivatingApplication {
-    final class Window {}
+    final class Window {
+        var isKey = false
+    }
     enum Call: Equatable {
         case policy(NSApplication.ActivationPolicy)
         case activate
@@ -82,6 +96,8 @@ import Testing
     var isActive = false
     /// macOS refuses the activation, as while the Gatekeeper prompt is active.
     var refusesActivation = false
+    /// The window does not become key, as when another window takes focus.
+    var refusesKeyWindow = false
     private var passes: [@MainActor () -> Void] = []
 
     func setActivationPolicy(_ policy: NSApplication.ActivationPolicy) { calls.append(.policy(policy)) }
@@ -91,7 +107,12 @@ import Testing
         if !refusesActivation { isActive = true }
     }
 
-    func orderFront(_ window: Window) { calls.append(.orderFront) }
+    func orderFront(_ window: Window) {
+        calls.append(.orderFront)
+        if isActive && !refusesKeyWindow { window.isKey = true }
+    }
+
+    func isKey(_ window: Window) -> Bool { window.isKey }
 
     func onNextPass(_ body: @escaping @MainActor () -> Void) { passes.append(body) }
 

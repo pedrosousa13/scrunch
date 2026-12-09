@@ -623,7 +623,7 @@ final class AppModel {
     /// Opens the onboarding window, with a Dock icon while it is open.
     func showOnboarding() {
         let window = onboardingWindow ?? makeOnboardingWindow()
-        // Regular before activating, as for Settings, so the window does not go behind.
+        // Regular before activating, so the window does not go behind.
         onboardingActivation.bringToFront(window) { icons.onboardingWindowShown() }
     }
 
