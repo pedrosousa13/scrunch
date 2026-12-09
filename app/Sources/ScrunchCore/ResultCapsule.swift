@@ -52,6 +52,20 @@ public enum ResultCapsule: Equatable, Sendable {
     /// Restore Original found the original gone and wrote nothing (#79): quiet, with a warning
     /// symbol.
     case originalMissing
+    /// Fit under (#121) put a result of at most `limit` where the run put its result, on the
+    /// clipboard or in the user file: Shrunk's sizes, from the original, then `fitNote`, Undo and
+    /// Fit under, for another size. No Compare.
+    case fitted(before: String, after: String, change: String, limit: String, downscaled: Bool)
+    /// Fit under found the result already at or under `limit`, and changed nothing: quiet, with a
+    /// check symbol.
+    case alreadyUnder(limit: String)
+    /// Fit under found nothing that fits under `limit`, and the result stays as it was: quiet,
+    /// with a warning symbol.
+    case doesNotFit(limit: String)
+
+    /// The sizes Fit under offers (#121), in bytes, in `FileSize`'s units: 1 MB is 1,000,000
+    /// bytes, as the capsule shows sizes.
+    public static let fitUnderLimits = [1, 8, 10, 25].map { $0 * 1_000_000 }
 
     /// What the HDR lost capsule shows and VoiceOver reads.
     public static let hdrLostText = "HDR image: metadata removed, HDR lost"
@@ -105,6 +119,32 @@ public enum ResultCapsule: Equatable, Sendable {
         case .clipboardChanged: return nil
         }
     }
+
+    /// What a Fit under run shows (#121); nil when nothing was fitted and nothing changed.
+    public init?(_ fit: FitResult) {
+        switch fit {
+        case let .fitted(before, after, limit, downscaled):
+            self = .fitted(
+                before: FileSize.string(before), after: FileSize.string(after), change: FileSize.change(from: before, to: after),
+                limit: FileSize.string(limit), downscaled: downscaled
+            )
+        case let .alreadyUnder(limit): self = .alreadyUnder(limit: FileSize.string(limit))
+        case let .doesNotFit(limit): self = .doesNotFit(limit: FileSize.string(limit))
+        case .notFitted: return nil
+        }
+    }
+
+    /// What the Fitted capsule shows after the sizes: "under 1 MB", with ", downscaled" when the
+    /// image took a smaller size. Nil for any other capsule.
+    public var fitNote: String? {
+        guard case let .fitted(_, _, _, limit, downscaled) = self else { return nil }
+        return downscaled ? "under \(limit), downscaled" : "under \(limit)"
+    }
+
+    /// What the Already under capsule shows (#121).
+    public static func alreadyUnderText(limit: String) -> String { "Already under \(limit)" }
+    /// What the Does not fit capsule shows (#121).
+    public static func doesNotFitText(limit: String) -> String { "Could not fit under \(limit)" }
 
     /// A press of the minus button (#116): the new size against the original's, and the new
     /// pixel dimensions.
@@ -187,6 +227,14 @@ public enum ResultCapsule: Equatable, Sendable {
             return Self.backupMissingText
         case .originalMissing:
             return Self.originalMissingText
+        case let .fitted(before, after, change, limit, downscaled):
+            let percent = change.trimmingCharacters(in: CharacterSet(charactersIn: "−%"))
+            let fitted = "Fit under \(limit): shrunk from \(Self.spoken(before)) to \(Self.spoken(after)), \(percent) percent smaller"
+            return downscaled ? "\(fitted), downscaled" : fitted
+        case let .alreadyUnder(limit):
+            return Self.alreadyUnderText(limit: limit)
+        case let .doesNotFit(limit):
+            return Self.doesNotFitText(limit: limit)
         }
     }
 
@@ -194,8 +242,8 @@ public enum ResultCapsule: Equatable, Sendable {
     /// puts the original back on the clipboard: for HDR lost, the original with its HDR (#13).
     public var hasButtons: Bool {
         switch self {
-        case .shrunk, .shrunkFiles, .hdrLost, .shrinking: return true
-        case .alreadyOptimal, .skipped, .restored, .restoredInFile, .restoredCopyKept, .copyNotDeleted, .copiesNotDeleted,
+        case .shrunk, .shrunkFiles, .hdrLost, .shrinking, .fitted: return true
+        case .alreadyOptimal, .skipped, .alreadyUnder, .doesNotFit, .restored, .restoredInFile, .restoredCopyKept, .copyNotDeleted, .copiesNotDeleted,
              .restoredAsNewFile, .restoredFiles, .fileNotWritten, .fileChanged, .backupMissing,
              .originalMissing:
             return false
@@ -207,9 +255,9 @@ public enum ResultCapsule: Equatable, Sendable {
         switch self {
         case .skipped, .hdrLost, .restored, .restoredInFile, .restoredCopyKept, .copyNotDeleted, .copiesNotDeleted,
              .restoredAsNewFile, .restoredFiles, .fileNotWritten, .fileChanged, .backupMissing,
-             .originalMissing:
+             .originalMissing, .alreadyUnder, .doesNotFit:
             return true
-        case .shrunk, .shrunkFiles, .alreadyOptimal, .shrinking: return false
+        case .shrunk, .shrunkFiles, .alreadyOptimal, .shrinking, .fitted: return false
         }
     }
 
@@ -223,6 +271,19 @@ public enum ResultCapsule: Equatable, Sendable {
     /// "2.4 MB" as "2.4 megabytes".
     private static func spoken(_ size: String) -> String {
         FileSize.spoken(formatted: size)
+    }
+}
+
+public extension FitResult {
+    /// Whether the capsule offers Fit under again after this fit (#121): after a fitted result,
+    /// for another size, but not after Already under or Could not fit. Nil when nothing was
+    /// fitted: the capsule keeps its minus button and Fit under as they were.
+    var offersFitUnderAgain: Bool? {
+        switch self {
+        case .fitted: true
+        case .alreadyUnder, .doesNotFit: false
+        case .notFitted: nil
+        }
     }
 }
 
@@ -303,6 +364,19 @@ public final class ResultCapsuleModel {
             return
         }
         shown = Shown(id: isShrinking ? shown!.id : nextID(), content: content, outcome: outcome)
+    }
+
+    /// A Fit under run ended (#121): its result takes the Shrinking capsule's place, or a new
+    /// capsule drops, as for a run's result. Nothing fitted takes Shrinking away. Fit under is the
+    /// user's own action from a capsule, so it shows as a restore does.
+    public func show(_ fit: FitResult) {
+        shrinkingTask?.cancel()
+        shrinkingTask = nil
+        guard let content = ResultCapsule(fit) else {
+            if isShrinking { shown = nil }
+            return
+        }
+        shown = Shown(id: isShrinking ? shown!.id : nextID(), content: content, outcome: nil)
     }
 
     /// Restore Original's confirmation or message (#79), in a new capsule: no run, so no outcome.

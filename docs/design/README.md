@@ -44,7 +44,9 @@ Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-
 - Watched folders (#108) keep only the bookmark of each folder the user chose, shown as the
   folder's name in Settings. These are the only paths stored for the feature. The names of the
   files in a watched folder are never stored.
-- Do not add UI that asks for, shows or exports such data.
+- Do not add UI that asks for, shows or exports such data. The one exception is Export
+  Settings… (#148, ADR-0002): a file the user saves may carry the output folder and watched
+  folders as paths, never bookmarks.
 
 ## Materials
 
@@ -114,7 +116,8 @@ Values come from the mock CSS. 1 CSS px = 1 pt. Use native control sizes; do not
 | Menu separator | 1 pt, inset 10 left and right, 4 above and below |
 | Recent row | thumbnail 34 × 25 (radius 5), gap 10, padding 4; gap 8 before and between buttons |
 | Capsule | height 38, full capsule shape, padding 14 leading / 5 trailing, gap 6 |
-| Capsule button | height 28, padding 11, capsule shape; the minus button (#116) too |
+| Capsule button | height 28, padding 11, capsule shape; the minus button (#116) and Fit under (#121) too |
+| Capsule panel | 600 × 56, the capsule centered at its top: room for the widest capsule, a downscaled result with "−", Undo, Compare and Fit under (about 535) |
 | Skipped capsule | height 28, padding 10 leading / 12 trailing, icon 14 |
 | HDR lost capsule | as Skipped, with Undo: height 38, padding 10 leading / 5 trailing |
 | Shrinking capsule | as Capsule, with Cancel: height 38, padding 14 leading / 5 trailing |
@@ -230,6 +233,24 @@ capsule"). That setting does not cover Restored (#87).
   while a press runs. Undo puts the original back, after any number of presses; Recent, History
   and Compare show the new result. The button shows only for one result in its own format: not
   for copied files, several files, a file saved in another format, or an HDR image.
+- **Fit under (#121).** Fit under shows where the minus button shows, after Undo and Compare:
+  "Fit under", a capsule button that opens a menu of 1 MB, 8 MB, 10 MB and 25 MB, in the units
+  the capsule shows sizes in (1 MB is 1,000,000 bytes). While the menu is open, the capsule
+  stays. Picking a size shrinks the original again, in its format, as a run: Shrinking shows
+  after 150 ms, and Cancel stops it. The image first gets a lower quality, from the run's
+  preset down; only when the lowest quality is still too large does it get smaller, in steps.
+  The result goes where the run's result went: on the clipboard, in the paste target formats
+  as any result, or into the dropped file (in place or in the output folder). History's entry
+  shows it, and the totals count the image once. Undo puts the original back, as after any
+  shrink. The capsule shows Shrunk's sizes from the original, then "under 1 MB", or "under 1 MB,
+  downscaled", then Undo and Fit under, for another size; no minus button and no Compare. Each
+  size starts again from the run's own result: after 1 MB, 8 MB gives the quality back. When
+  the run's result is already at or under the size and nothing changed it, nothing is written,
+  and a quiet capsule with a check symbol says "Already under 8 MB". When nothing fits, or the
+  engine fails, the result stays as it is, and a quiet capsule with a warning symbol says
+  "Could not fit under 1 MB". When nothing was fitted
+  for another reason (the clipboard changed, or a step was already running), the capsule stays
+  as it was, with its buttons.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
   An animated image (a HEIC, WebP or AVIF) shows "Skipped: animated image", and a TIFF with more
@@ -480,7 +501,8 @@ General say when and where Scrunch works; every other behavior is a setting in A
   metadata (off), Shrink HDR images (on), Pure-Rust JPEG encoder (off), Pure-Rust PNG
   compression (off), Own PNG quantizer (off), Pure-Rust WebP encoder (off), Keep file dates and
   tags (on), Skip files Scrunch already shrank (on), Keep history, Maximum stored, Check for
-  updates (off). Technical names, such as SSIMULACRA2, appear only here.
+  updates (off), Export Settings… and Import Settings…. Technical names, such as SSIMULACRA2,
+  appear only here.
   - Shrink HDR images, in its own HDR section after Metadata: it is not about metadata. An HDR
     image gets smaller and stays HDR (#171). Off, it behaves as before
     #171: its metadata is blanked in place, at the same size, and a copied or dropped HDR file is
@@ -514,6 +536,19 @@ General say when and where Scrunch works; every other behavior is a setting in A
     a file shrinks again. Restore removes the mark.
   - Keep history: 1 day, 7 days (default), 30 days, Until I clear it, Off. One control for History and Restore (#24).
   - Maximum stored: 100 MB, 500 MB (default), 1 GB, 5 GB. The oldest entries go first.
+  - Export and Import (#148), last: "All settings", with Export Settings… and Import
+    Settings…: "One file, to move your settings to another Mac. History, backups and totals stay
+    here." Export opens a save panel and writes one `.scrunchsettings` file: JSON with a format
+    version, and every setting in General, Quality, Formats, Apps and Advanced, except Launch at
+    login and Check for updates. History, backups, the totals, onboarding and update-check state
+    stay on this Mac. The output folder and watched folders are kept by path, never as
+    bookmarks. Import opens an open panel, then a confirmation, "Import these settings?", that
+    names each setting that changes, with Import and Cancel. On Import, each folder that exists
+    on this Mac opens a folder picker at it, prompt "Allow", as the sandbox needs; a folder that
+    does not exist, or that the user does not allow, is skipped, and an alert names it. A
+    skipped output folder saves in place. A file from a newer Scrunch, or a broken file, is
+    refused with a plain alert, and nothing changes. Settings that match change nothing:
+    "Nothing to import".
 - **About.** Icon, name with the Beta badge after it, version, the privacy promise in two rows,
   Acknowledgements and Website.
   - Acknowledgements shows [`ACKNOWLEDGEMENTS.md`](../../ACKNOWLEDGEMENTS.md): every bundled third-party component and its license. It includes the line "This software is based in part on the work of the Independent JPEG Group", which the mozjpeg license requires in every binary that Scrunch distributes.

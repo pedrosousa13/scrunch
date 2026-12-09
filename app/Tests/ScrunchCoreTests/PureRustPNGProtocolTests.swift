@@ -69,6 +69,15 @@ final class RecordsEncoderFlags: NSObject, DecoderXPC, @unchecked Sendable {
         record(pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG)
         reply(nil, false, nil, ScrunchDecoderProtocol.UnchangedReason.alreadyOptimal.rawValue, nil)
     }
+    /// Fit under (#121) is not part of what this fake helper tests.
+    func fitUnder(
+        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+    ) {
+        reply(nil, false, nil, "not in this fake")
+    }
+
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) { reply() }
     func optimizeFast(
         _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,

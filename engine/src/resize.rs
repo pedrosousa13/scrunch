@@ -103,13 +103,7 @@ pub(crate) fn optimize_resized(
             let (width, height) = size(image.width, image.height);
             let resized = lanczos(&image, width, height);
             drop(image);
-            let rgb: Vec<u8> = resized
-                .rgba
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .flat_map(|&[r, g, b, _]| [r, g, b])
-                .collect();
+            let rgb = rgb_of(&resized.rgba);
             // Every metadata segment the policy keeps, the color profile and EXIF among them.
             let segments = metadata::jpeg_metadata_segments(source);
             let encoder = JpegEncoder::new(options.pure_rust_jpeg);
@@ -132,6 +126,15 @@ pub(crate) fn optimize_resized(
         width,
         height,
     })
+}
+
+/// RGBA8 pixels as RGB8: the alpha dropped.
+pub(crate) fn rgb_of(rgba: &[u8]) -> Vec<u8> {
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|&[r, g, b, _]| [r, g, b])
+        .collect()
 }
 
 /// The smallest JPEG of these pixels that meets `target`; at Lossless, or when nothing passes,
@@ -192,7 +195,7 @@ fn jpeg_of(
 
 /// The resized pixels as a PNG with `source`'s ancillary chunks (its color profile and the
 /// metadata the policy keeps), quickly compressed: the PNG search compresses it properly.
-fn plain_png(source: &[u8], image: DecodedImage) -> Result<Vec<u8>, EngineError> {
+pub(crate) fn plain_png(source: &[u8], image: DecodedImage) -> Result<Vec<u8>, EngineError> {
     let failed = || cannot("the PNG encoder failed");
     let mut raw = oxipng::RawImage::new(
         image.width,

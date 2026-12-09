@@ -63,6 +63,31 @@ struct LocalEngine: Engine {
         }
     }
 
+    func fit(
+        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy, pureRustPNG: Bool,
+        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+    ) async throws(EngineFailure) -> ScrunchCore.FitOutcome {
+        do {
+            let options = OptimizeOptions(
+                quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata), pureRustPng: pureRustPNG,
+                ownPngQuantizer: ownPNGQuantizer, pureRustWebp: false, pureRustJpeg: pureRustJPEG
+            )
+            let result = try ScrunchEngine.fitUnder(
+                input: image, maxBytes: UInt64(maxBytes), options: options, cancellation: Cancellation()
+            )
+            switch result.outcome {
+            case let .fitted(downscaled): return .fitted(result.bytes, downscaled: downscaled)
+            case .underLimit: return .underLimit
+            case .doesNotFit: return .doesNotFit
+            case .cancelled: throw EngineFailure.cancelled
+            }
+        } catch let failure as EngineFailure {
+            throw failure
+        } catch {
+            throw .rejected("\(error)")
+        }
+    }
+
     func decode(_ image: Data) async throws(EngineFailure) -> ScrunchCore.DecodedImage {
         do {
             let decoded = try ScrunchEngine.decode(input: image)
@@ -90,5 +115,16 @@ struct LocalEngine: Engine {
 
     private static func engine(_ metadata: ScrunchCore.MetadataPolicy) -> ScrunchEngine.MetadataPolicy {
         ScrunchEngine.MetadataPolicy(removeLocation: metadata.removeLocation, keepOther: metadata.keepOther)
+    }
+}
+
+extension Engine {
+    /// The test engines that only shrink do not fit (#121); `LocalEngine` does, with the real
+    /// engine.
+    func fit(
+        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy, pureRustPNG: Bool,
+        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+    ) async throws(EngineFailure) -> ScrunchCore.FitOutcome {
+        throw .rejected("this test engine does not fit")
     }
 }

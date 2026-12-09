@@ -2,8 +2,8 @@ import Foundation
 
 /// How long the result capsule stays (docs/design/README.md, "Result capsule"): `shownFor` from
 /// each `restart`, held while the pointer, VoiceOver focus or a step of the minus button (#116) is
-/// on it. A hold does not start the time again when it ends: the presenter calls `restart`, so a
-/// let-go capsule stays its full time.
+/// on it, or its Fit under menu (#121) is open. A hold does not start the time again when it
+/// ends: the presenter calls `restart`, so a let-go capsule stays its full time.
 @MainActor
 public final class CapsuleTimeout {
     /// How long the capsule stays: the one duration the design note sets.
@@ -16,6 +16,9 @@ public final class CapsuleTimeout {
         /// A step of the minus button is running (#116): its new size must still find the
         /// capsule, and the user can press again.
         case downscale
+        /// The Fit under menu (#121) is open: the capsule must still be there when the user picks
+        /// a size.
+        case menu
     }
 
     /// Called when the time is over and nothing holds the capsule.

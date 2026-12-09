@@ -94,5 +94,25 @@
 	<true/>
 	<key>SUVerifyUpdateBeforeExtraction</key>
 	<true/>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.json</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Scrunch Settings</string>
+			<key>UTTypeIdentifier</key>
+			<string>me.pedrosousa.scrunch.settings</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>scrunchsettings</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
 </dict>
 </plist>

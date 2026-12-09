@@ -1,5 +1,6 @@
 import ScrunchCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 struct ScrunchApp: App {
@@ -407,6 +408,7 @@ final class AppModel {
         undo: { [weak self] in self?.restoreOriginal() },
         cancel: { [weak self] in self?.cancelShrinking() },
         downscale: { [weak self] in await self?.downscaleResult() },
+        fitUnder: { [weak self] in self?.fitUnder($0) },
         compareEntry: { [history] in await ResultCapsule.compare($0, in: history) }
     )
     @ObservationIgnored private var watcher: ClipboardWatcher?
@@ -435,10 +437,7 @@ final class AppModel {
         automaticMode = settings.automaticMode
         quality = settings.quality
         pasteTargetFormats = settings.pasteTargetFormats
-        // A local: the closure below would otherwise capture `self` before init has set every
-        // stored property, which Swift refuses.
-        let stored = self.settings
-        outputFormats = Dictionary(uniqueKeysWithValues: QualityPreset.allCases.map { ($0, stored.outputFormat(for: $0)) })
+        outputFormats = settings.outputFormats
         appRules = settings.appRules
         showResultCapsule = settings.showResultCapsule
         shrinkCopiedFiles = settings.shrinkCopiedFiles
@@ -728,6 +727,20 @@ final class AppModel {
         }
     }
 
+    /// The capsule's Fit under (#121): shrinks the last run's result again from its original, to
+    /// at most `limit` bytes, where the run put it, as a run: Shrinking shows, and Cancel stops
+    /// it. The capsule says what it did; Undo then puts the original back. The totals counted
+    /// the image at its first shrink.
+    func fitUnder(_ limit: Int) {
+        guard let downscaler else { return }
+        gate.start { [weak self] in
+            let result = await downscaler.fit(under: limit)
+            guard let self else { return }
+            capsule.show(result)
+            if case .fitted = result { refreshHistory() }
+        }
+    }
+
     /// Settings > General > "In a folder you choose…" (#109): a folder picker with read-write
     /// access; the folder is kept as an app-scoped bookmark. Cancel keeps the current choice.
     func chooseOutputFolder() {
@@ -809,6 +822,158 @@ final class AppModel {
             let watchable = folder.map { !folderWatcher.isUnwatchable($0.url) } ?? false
             return WatchedFolderRow(bookmark: bookmark, name: watchable ? folder?.name : nil)
         }
+    }
+
+    /// An imported settings file waiting for the user to confirm it, with what it changes (#148).
+    struct PendingSettingsImport {
+        let imported: SettingsFile
+        /// What the confirmation says: the settings that change, and the folders when it asks.
+        let message: String
+    }
+    var pendingSettingsImport: PendingSettingsImport?
+    /// What Export or Import has to say: a refused file, a failed write, skipped folders.
+    struct SettingsFileNotice: Identifiable {
+        let title: String
+        let message: String
+        let id = UUID()
+    }
+    var settingsFileNotice: SettingsFileNotice?
+
+    /// The settings as Export writes them; folders by path, found from their bookmarks.
+    private func currentSettingsFile() -> SettingsFile {
+        SettingsFile(settings) { OutputFolder.find($0)?.url.path(percentEncoded: false) }
+    }
+
+    /// Settings > Advanced > Export Settings… (#148): a save panel, then one settings file.
+    func exportSettings() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.scrunchSettings]
+        panel.nameFieldStringValue = "Scrunch Settings.\(SettingsFile.fileExtension)"
+        panel.message = "History, backups and totals stay on this Mac."
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try currentSettingsFile().fileData().write(to: url, options: .atomic)
+        } catch {
+            settingsFileNotice = SettingsFileNotice(title: "Couldn't export settings", message: error.localizedDescription)
+        }
+    }
+
+    /// Settings > Advanced > Import Settings… (#148): an open panel, then the confirmation that
+    /// names what changes. A refused file changes nothing.
+    func importSettings() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.scrunchSettings]
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Import"
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            // A permission problem or a file not yet downloaded from iCloud, not a damaged file.
+            settingsFileNotice = SettingsFileNotice(title: "Couldn't import settings", message: error.localizedDescription)
+            return
+        }
+        do {
+            let imported = try SettingsFile(fileData: data)
+            let changes = imported.changes(from: currentSettingsFile())
+            if changes.isEmpty {
+                settingsFileNotice = SettingsFileNotice(
+                    title: "Nothing to import", message: "These settings are the same as yours."
+                )
+            } else {
+                let message = SettingsFile.confirmationMessage(
+                    changes: changes, folderPlan: imported.folderPlan(folderExists: Self.folderExists)
+                )
+                pendingSettingsImport = PendingSettingsImport(imported: imported, message: message)
+            }
+        } catch {
+            settingsFileNotice = SettingsFileNotice(title: "Couldn't import settings", message: error.message)
+        }
+    }
+
+    /// The user confirmed the import: each folder that is on this Mac is asked for again, then
+    /// the imported settings replace the current ones and apply at once.
+    func confirmSettingsImport(_ pending: PendingSettingsImport) {
+        pendingSettingsImport = nil
+        let currentHotkey = hotkey.shortcut
+        let currentPresence = icons.presence
+        let skipped = pending.imported.apply(
+            to: settings, folderExists: Self.folderExists, grantAccess: grantFolderAccess
+        )
+        reloadSettings(hotkeyBefore: currentHotkey, presenceBefore: currentPresence)
+        if !skipped.isEmpty {
+            let lines = skipped.map { folder in
+                let name = URL(filePath: folder.path).lastPathComponent
+                return switch folder.reason {
+                case .notFound: "\(name): not on this Mac"
+                case .notGranted: "\(name): not allowed"
+                }
+            }
+            settingsFileNotice = SettingsFileNotice(
+                title: "Settings imported", message: "Some folders were skipped:\n" + lines.joined(separator: "\n")
+            )
+        }
+    }
+
+    private static func folderExists(_ path: String) -> Bool {
+        var isFolder: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) && isFolder.boolValue
+    }
+
+    /// The open panel that grants a folder from an imported file again: the sandbox needs the
+    /// user to pick it. Nil when the user cancels.
+    private func grantFolderAccess(_ path: String) -> Data? {
+        let folder = URL(filePath: path, directoryHint: .isDirectory)
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = folder
+        panel.prompt = "Allow"
+        panel.message = "The imported settings use the folder “\(folder.lastPathComponent)”. Choose it to let Scrunch use it."
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        return try? SecurityScopedFileAccess().bookmark(for: url)
+    }
+
+    /// Reads every setting again after an import, so each applies at once, as a change in
+    /// Settings does. The hotkey and the icons go through their controllers: a refused hotkey
+    /// keeps the current one, and hiding both icons asks first.
+    private func reloadSettings(hotkeyBefore: Shortcut, presenceBefore: AppPresence) {
+        let importedHotkey = settings.hotkey
+        settings.hotkey = hotkeyBefore
+        hotkey.change(to: importedHotkey)
+        let importedPresence = AppPresence(showInMenuBar: settings.showInMenuBar, showInDock: settings.showInDock)
+        settings.showInMenuBar = presenceBefore.showInMenuBar
+        settings.showInDock = presenceBefore.showInDock
+        if importedPresence != presenceBefore { icons.request(importedPresence) }
+        automaticMode = settings.automaticMode
+        quality = settings.quality
+        pasteTargetFormats = settings.pasteTargetFormats
+        outputFormats = settings.outputFormats
+        appRules = settings.appRules
+        showResultCapsule = settings.showResultCapsule
+        shrinkCopiedFiles = settings.shrinkCopiedFiles
+        shrinkWithScrunchService = settings.shrinkWithScrunchService
+        destination = settings.destination
+        watchedFolders = settings.watchedFolders
+        shakeToShowDropZone = settings.shakeToShowDropZone
+        optionShowsDropZone = settings.optionShowsDropZone
+        shrinkFilesDroppedOnIcon = settings.shrinkFilesDroppedOnIcon
+        removeLocation = settings.removeLocation
+        keepOtherMetadata = settings.keepOtherMetadata
+        shrinkHDRImages = settings.shrinkHDRImages
+        pureRustPNGCompression = settings.pureRustPNGCompression
+        ownPNGQuantizer = settings.ownPNGQuantizer
+        keepFileDatesAndTags = settings.keepFileDatesAndTags
+        skipShrunkFiles = settings.skipShrunkFiles
+        pureRustWebP = settings.pureRustWebP
+        pureRustJPEG = settings.pureRustJPEG
+        historyRetention = settings.historyRetention
+        historyMaximumSize = settings.historyMaximumSize
     }
 
     /// Makes the menu bar icon accept file drags (#103).
@@ -901,31 +1066,18 @@ final class AppModel {
         pruneCopies()
     }
 
-    /// The minus button's downscaler for a run's result (#116): one smaller image, in its own
-    /// format and not HDR, on the clipboard (`OriginalKeeper.downscaleSource`) or in the one user
-    /// file a drop wrote. Nil for anything else: copied files, several files, a file saved in
-    /// another format.
+    /// The minus button's and Fit under's downscaler for a run's result (#116, #121):
+    /// `ResultDownscaler.init(for:...)` says which results have one.
     private func makeDownscaler(
         for outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun], fileSource: DownscaleSource?
     ) -> ResultDownscaler? {
-        guard case let .replaced(before, after, entry, nil, nil) = outcome, after < before else { return nil }
-        let target: ResultDownscaler.Target
-        let source: DownscaleSource
-        switch (userFileRuns.count, fileSource, original.downscaleSource) {
-        case let (1, file?, _):
-            (target, source) = (.file(backups, userFileRuns[0].backup), file)
-        // The kept original is this run's: the same size as the run's original.
-        case let (0, nil, clipboard?) where clipboard.original.count == before:
-            (target, source) = (.clipboard(original), clipboard)
-        default:
-            return nil
-        }
         let settings = ResultDownscaler.Settings(
             metadata: settings.metadata, pureRustPNG: settings.pureRustPNGCompression, ownPNGQuantizer: settings.ownPNGQuantizer,
             pureRustJPEG: settings.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags
         )
         return ResultDownscaler(
-            source: source, target: target, engine: engine, settings: settings, history: history, historyEntry: entry
+            for: outcome, userFileRuns: userFileRuns, fileSource: fileSource, clipboard: original, backups: backups,
+            engine: engine, settings: settings, history: history
         )
     }
 
@@ -1252,4 +1404,9 @@ extension AppModel {
         let images = "\(imagesOptimized.formatted()) \(Statistics.imagesOptimizedLabel(imagesOptimized))"
         return "\(images), \(FileSize.string(bytesSaved)) saved"
     }
+}
+
+extension UTType {
+    /// An exported settings file (#148): JSON inside, declared in Info.plist.
+    static let scrunchSettings = UTType(exportedAs: "me.pedrosousa.scrunch.settings", conformingTo: .json)
 }
