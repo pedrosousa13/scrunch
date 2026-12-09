@@ -240,13 +240,15 @@ capsule"). That setting does not cover Restored (#87).
   The result goes where the run's result went: on the clipboard, in the paste target formats
   as any result, or into the dropped file (in place or in the output folder). History's entry
   shows it, and the totals count the image once. Undo puts the original back, as after any
-  shrink, and the minus button still works after a fit. The capsule shows Shrunk's sizes from
-  the original, then "under 1 MB", or "under 1 MB, downscaled", then Undo and Fit under, for
-  another size; no Compare. Each size starts again from the run's own result: after 1 MB,
-  8 MB gives the quality back. When the run's result is already at or under the size and
-  nothing changed it, nothing is written, and a quiet capsule with a check symbol says
-  "Already under 8 MB". When nothing fits, the result stays as it is, and a quiet capsule with
-  a warning symbol says "Could not fit under 1 MB".
+  shrink. The capsule shows Shrunk's sizes from the original, then "under 1 MB", or "under 1 MB,
+  downscaled", then Undo and Fit under, for another size; no minus button and no Compare. Each
+  size starts again from the run's own result: after 1 MB, 8 MB gives the quality back. When
+  the run's result is already at or under the size and nothing changed it, nothing is written,
+  and a quiet capsule with a check symbol says "Already under 8 MB". When nothing fits, or the
+  engine fails, the result stays as it is, and a quiet capsule with a warning symbol says
+  "Could not fit under 1 MB". When nothing was fitted
+  for another reason (the clipboard changed, or a step was already running), the capsule stays
+  as it was, with its buttons.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
   An animated image (a HEIC, WebP or AVIF) shows "Skipped: animated image", and a TIFF with more
