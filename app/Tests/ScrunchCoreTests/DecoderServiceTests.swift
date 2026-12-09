@@ -40,6 +40,39 @@ import Testing
         }
     }
 
+    /// Runs `fitUnder` (#121) on `service`. Returns its reply: the image, whether it was
+    /// downscaled, the reason and the error.
+    static func fit(_ image: Data, under maxBytes: Int, on service: DecoderService) async -> (Data?, Bool, String?, String?) {
+        await withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                service.fitUnder(
+                    image, id: UUID(), maxBytes: maxBytes, quality: QualityPreset.balanced.rawValue, removeLocation: true,
+                    keepOtherMetadata: false, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false
+                ) {
+                    done.resume(returning: ($0, $1, $2, $3))
+                }
+            }
+        }
+    }
+
+    /// Fit under (#121) carries the limit to the engine and its outcome back: the fitted JPEG,
+    /// or why the image stays. A HEIC is not fitted.
+    @Test func fitUnderRepliesWithTheFittedImageOrWhyItStays() async {
+        let service = DecoderService()
+        let limit = Fixture.photoJPEG.count / 2
+
+        let (fitted, _, noReason, noError) = await Self.fit(Fixture.photoJPEG, under: limit, on: service)
+        let (_, _, under, _) = await Self.fit(Fixture.photoJPEG, under: Fixture.photoJPEG.count, on: service)
+        let (none, _, doesNotFit, _) = await Self.fit(Fixture.photoJPEG, under: 100, on: service)
+        let (_, _, _, heic) = await Self.fit(Fixture.photoHEIC, under: 100, on: service)
+
+        #expect(fitted.map { $0.count <= limit } == true)
+        #expect(noReason == nil && noError == nil)
+        #expect(under == FitReason.underLimit.rawValue)
+        #expect(none == nil && doesNotFit == FitReason.doesNotFit.rawValue)
+        #expect(heic != nil)
+    }
+
     /// Far longer than any delay before a cancel, as in the engine's cancel.rs: a search with
     /// this budget is still running when the cancel lands, however busy the machine.
     static let longBudget: Duration = .seconds(10)

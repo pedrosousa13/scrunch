@@ -404,6 +404,7 @@ final class AppModel {
         underMenuBarIcon: { [weak self] in self?.icons.showsMenuBarIcon ?? true },
         undo: { [weak self] in self?.restoreOriginal() },
         cancel: { [weak self] in self?.cancelShrinking() },
+        fitUnder: { [weak self] in self?.fitUnder($0) },
         compareEntry: { [history] in await ResultCapsule.compare($0, in: history) }
     )
     @ObservationIgnored private var watcher: ClipboardWatcher?
@@ -725,6 +726,24 @@ final class AppModel {
         }
     }
 
+    /// The capsule's Fit under (#121): shrinks the original of the image on the clipboard again,
+    /// to at most `limit` bytes, as a clipboard run, so Cancel stops it. The capsule says what it
+    /// did; Undo then puts the original back. The totals counted the image at its first shrink.
+    func fitUnder(_ limit: Int) {
+        let optimizer = Self.optimizer(pasteboard, engine, settings, original, history, copies)
+        let quality = quality
+        gate.start { [weak self] in
+            let result = await optimizer.fit(under: limit, quality: quality)
+            guard let self else { return }
+            capsule.show(result)
+            if case let .fitted(before, after, _, _, entry) = result {
+                lastOutcome = .replaced(before: before, after: after, historyEntry: entry)
+                refreshRestore()
+                refreshHistory()
+            }
+        }
+    }
+
     /// Settings > General > "In a folder you choose…" (#109): a folder picker with read-write
     /// access; the folder is kept as an app-scoped bookmark. Cancel keeps the current choice.
     func chooseOutputFolder() {
@@ -881,7 +900,9 @@ final class AppModel {
         statistics.record(outcome)
         imagesOptimized = statistics.imagesOptimized
         bytesSaved = statistics.bytesSaved
-        capsule.show(outcome)
+        // Fit under (#121) shrinks an image on the clipboard again: a run that wrote files, or
+        // shrank a copied file, offers none.
+        capsule.show(outcome, offersFitUnder: userFileRuns.isEmpty && original.keepsFittableImage)
         refreshRestore()
         switch outcome {
         case .replaced, .filesReplaced: refreshHistory()

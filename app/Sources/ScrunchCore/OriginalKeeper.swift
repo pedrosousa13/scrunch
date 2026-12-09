@@ -35,6 +35,15 @@ public final class OriginalKeeper: Sendable {
         }
     }
 
+    /// Whether the kept original is a PNG or a JPEG image, which Fit under (#121) can shrink
+    /// again: not a copied file's file URLs. Read without the clipboard, so a capsule can ask at
+    /// once.
+    public var keepsFittableImage: Bool {
+        kept.withLock { kept in
+            kept?.items.first?.contains { $0.type == ImageType.png.rawValue || $0.type == ImageType.jpeg.rawValue } ?? false
+        }
+    }
+
     /// Puts the original clipboard back exactly as copied: every item, every type, the same
     /// bytes. The one deliberate difference is Scrunch's marker type, added so automatic mode
     /// does not optimize the restored clipboard again. Returns false, and writes nothing, after

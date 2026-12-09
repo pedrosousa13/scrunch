@@ -415,6 +415,22 @@ import Testing
         }
     }
 
+    /// Fit under (#121) shrinks an image on the clipboard again, not a copied file's copy: its
+    /// kept original is the file URL, so the capsule offers no Fit under.
+    @Test func aShrunkCopiedFileKeepsNoImageForFitUnder() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try write(Fixture.compressible, named: "a.png", in: folder)
+            let pasteboard = FakePasteboard(files: [file])
+            let original = OriginalKeeper(pasteboard: pasteboard)
+            let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+
+            let outcome = await automatic(optimizer(pasteboard, copies: copies, original: original))
+
+            #expect(outcome.offersFitUnder)
+            #expect(!original.keepsFittableImage)
+        }
+    }
+
     @Test func undoPutsEveryFileURLBackWhenTheClipboardCouldNotBeReadAsItWas() async throws {
         try await withTemporaryFolder { folder in
             let files = [

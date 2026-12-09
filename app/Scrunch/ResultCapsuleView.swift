@@ -11,14 +11,17 @@ import SwiftUI
 final class ResultCapsulePresenter {
     /// How long the capsule stays: the one duration the design note sets.
     private static let shownFor: Duration = .seconds(2)
-    /// Room for the capsule and the drop, centered under the icon.
-    private static let panelSize = CGSize(width: 420, height: 56)
+    /// Room for the capsule and the drop, centered under the icon: Shrunk with Undo, Compare and
+    /// Fit under (#121) fits.
+    private static let panelSize = CGSize(width: 520, height: 56)
 
     private let state = CapsuleState()
     private let model: ResultCapsuleModel
     private let undo: () -> Void
     /// Shrinking's Cancel (#172): stops the run in progress.
     private let cancel: () -> Void
+    /// Fit under (#121): shrinks the clipboard again, to at most this many bytes.
+    private let fitUnder: (Int) -> Void
     /// The History entry Compare opens for a run, once its write is on disk; nil when it is not
     /// in History: `ResultCapsule.compare`.
     private let compareEntry: (ClipboardOutcome) async -> HistoryEntry.ID?
@@ -32,12 +35,14 @@ final class ResultCapsulePresenter {
     /// - Parameter isEnabled: the "Show result capsule" setting.
     init(
         isEnabled: @escaping () -> Bool, underMenuBarIcon: @escaping () -> Bool, undo: @escaping () -> Void,
-        cancel: @escaping () -> Void, compareEntry: @escaping (ClipboardOutcome) async -> HistoryEntry.ID?
+        cancel: @escaping () -> Void, fitUnder: @escaping (Int) -> Void,
+        compareEntry: @escaping (ClipboardOutcome) async -> HistoryEntry.ID?
     ) {
         model = ResultCapsuleModel(isEnabled: isEnabled)
         self.underMenuBarIcon = underMenuBarIcon
         self.undo = undo
         self.cancel = cancel
+        self.fitUnder = fitUnder
         self.compareEntry = compareEntry
         model.onChange = { [weak self] in self?.update($0) }
     }
@@ -45,8 +50,12 @@ final class ResultCapsulePresenter {
     /// A run started: Shrinking shows if it is still going after the delay.
     func runStarted() { model.runStarted() }
 
-    /// The run ended with `outcome`: shows its result, if it has one.
-    func show(_ outcome: ClipboardOutcome) { model.show(outcome) }
+    /// The run ended with `outcome`: shows its result, if it has one. `offersFitUnder` when the
+    /// run shrank the clipboard, not files (#121).
+    func show(_ outcome: ClipboardOutcome, offersFitUnder: Bool) { model.show(outcome, offersFitUnder: offersFitUnder) }
+
+    /// A Fit under run ended (#121): shows what it did, if it did anything.
+    func show(_ fit: FitResult) { model.show(fit) }
 
     /// Restore Original's confirmation or message (#79).
     func show(_ content: ResultCapsule) { model.show(content) }
@@ -79,6 +88,7 @@ final class ResultCapsulePresenter {
         if isNew {
             state.content = shown.content
             state.outcome = shown.outcome
+            state.offersFitUnder = shown.offersFitUnder
             state.compareEntryID = nil
             let panel = panel ?? makePanel()
             self.panel = panel
@@ -91,6 +101,7 @@ final class ResultCapsulePresenter {
             withAnimation {
                 state.content = shown.content
                 state.outcome = shown.outcome
+                state.offersFitUnder = shown.offersFitUnder
                 state.compareEntryID = nil
             }
         }
@@ -155,7 +166,7 @@ final class ResultCapsulePresenter {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.contentView = NSHostingView(
             rootView: ResultCapsuleView(
-                state: state, undo: undo, cancel: cancel, dismiss: { [weak self] in self?.hide() },
+                state: state, undo: undo, cancel: cancel, fitUnder: fitUnder, dismiss: { [weak self] in self?.hide() },
                 hover: { [weak self] in self?.hover($0) }, focus: { [weak self] in self?.focus($0) }
             )
             .scrunchTint()
@@ -196,6 +207,8 @@ private final class CapsuleState {
     var outcome: ClipboardOutcome?
     /// The History entry of the run, once found: Compare shows while it is set.
     var compareEntryID: HistoryEntry.ID?
+    /// The capsule has the Fit under control (#121).
+    var offersFitUnder = false
     var isShown = false
     var isHovered = false
     var isFocused = false
@@ -207,6 +220,7 @@ private struct ResultCapsuleView: View {
     let state: CapsuleState
     let undo: () -> Void
     let cancel: () -> Void
+    let fitUnder: (Int) -> Void
     /// Hides the capsule.
     let dismiss: () -> Void
     let hover: (Bool) -> Void
@@ -216,7 +230,7 @@ private struct ResultCapsuleView: View {
     @AccessibilityFocusState private var focused: Part?
 
     /// The parts of the capsule VoiceOver can focus.
-    private enum Part { case result, undo, compare, cancel }
+    private enum Part { case result, undo, compare, cancel, fitUnder }
 
     var body: some View {
         VStack {
@@ -258,6 +272,27 @@ private struct ResultCapsuleView: View {
                         .accessibilityHidden(id == nil)
                         .accessibilityFocused($focused, equals: .compare)
                     }
+                    if state.offersFitUnder { fitUnderMenu }
+                case let .fitted(before, after, change, _, _):
+                    // Fit under (#121): the sizes from the original, the limit, Undo, and Fit
+                    // under again for another size. No Compare.
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        ShrunkSizes(before: before, after: after, change: change)
+                        if let note = content.fitNote { Text(note).font(.callout).foregroundStyle(.secondary) }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(content.accessibilityLabel)
+                    .accessibilityFocused($focused, equals: .result)
+                    CapsuleButton(title: "Undo", action: undo)
+                        .accessibilityFocused($focused, equals: .undo)
+                    if state.offersFitUnder { fitUnderMenu }
+                case let .alreadyUnder(limit):
+                    quiet(content, symbol: "checkmark", symbolStyle: .secondary, text: ResultCapsule.alreadyUnderText(limit: limit))
+                case let .doesNotFit(limit):
+                    quiet(
+                        content, symbol: "exclamationmark.triangle.fill", symbolStyle: .orange,
+                        text: ResultCapsule.doesNotFitText(limit: limit)
+                    )
                 case let .shrunkFiles(shrunk, files, saved):
                     // Several copied files (#73): the total. No Compare; each file is its own
                     // History entry.
@@ -345,6 +380,21 @@ private struct ResultCapsuleView: View {
             }
             .resultCapsuleShape(content)
         }
+    }
+
+    /// Fit under (#121): a menu of the sizes, 1, 8, 10 and 25 MB, styled as a capsule button.
+    private var fitUnderMenu: some View {
+        Menu("Fit under") {
+            ForEach(ResultCapsule.fitUnderLimits, id: \.self) { limit in
+                Button(FileSize.string(limit)) { fitUnder(limit) }
+            }
+        }
+        .menuIndicator(.hidden)
+        .font(.callout.weight(.medium))
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .fixedSize()
+        .accessibilityFocused($focused, equals: .fitUnder)
     }
 
     /// The smaller, quieter capsule's content: a symbol and one line.

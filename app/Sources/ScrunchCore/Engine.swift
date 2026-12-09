@@ -29,6 +29,17 @@ public enum OptimizeOutcome: Equatable, Sendable {
     case unchanged(UnchangedReason)
 }
 
+/// What a Fit under request (#121) gave.
+public enum FitOutcome: Equatable, Sendable {
+    /// The image in the same format at or under the limit; `downscaled` when it took a smaller
+    /// size, because the lowest quality was still too large.
+    case fitted(Data, downscaled: Bool)
+    /// The image is already at or under the limit; it stays as it is.
+    case underLimit
+    /// Nothing fits under the limit; the image stays as it is.
+    case doesNotFit
+}
+
 /// Decoded pixels: 8-bit RGBA, unpremultiplied, rows top to bottom with no padding.
 public struct DecodedImage: Equatable, Sendable {
     public let width: Int
@@ -114,9 +125,24 @@ public protocol Engine: Sendable {
     ) async throws(EngineFailure) -> Data
     /// Decodes the first frame of an image to RGBA8.
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage
+    /// Fit under (#121): the best PNG or JPEG, in the image's format, of at most `maxBytes`
+    /// bytes, from `quality`'s own result down: lower quality first, then a smaller size only when
+    /// the lowest quality is still too large. No time limit, as the full search (#172). The other
+    /// arguments are as for `optimize`. By default `.doesNotFit`, for engines that do not fit.
+    func fit(
+        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
+        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+    ) async throws(EngineFailure) -> FitOutcome
 }
 
 public extension Engine {
+    func fit(
+        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
+        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+    ) async throws(EngineFailure) -> FitOutcome {
+        .doesNotFit
+    }
+
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?,
         pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool

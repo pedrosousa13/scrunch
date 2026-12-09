@@ -218,6 +218,20 @@ capsule"). That setting does not cover Restored (#87).
   a run too.
 - **Shrunk.** "2.4 MB → **380 KB** −84%", then Undo and Compare. Undo puts the original back on the
   clipboard. An HDR image that gets smaller and stays HDR (#171) shows Shrunk too, without Compare.
+- **Fit under (#121).** A Shrunk capsule for an image shrunk on the clipboard (PNG or JPEG, not
+  HDR, in its own format) has a third button after Undo and Compare: "Fit under", a menu of
+  1 MB, 8 MB, 10 MB and 25 MB, in the units the capsule shows sizes in (1 MB is 1,000,000
+  bytes). Picking a size shrinks the original again, as a clipboard run: Shrinking shows after
+  150 ms, and Cancel stops it. The engine starts from the preset's own result, then lowers the
+  quality in the image's format, and makes the image smaller, in steps, only when the lowest
+  quality is still too large. The result goes on the clipboard and in History; the totals count
+  the image once. Undo puts the original back, as after any shrink. The capsule shows Shrunk's
+  sizes from the original, then "under 1 MB", or "under 1 MB, downscaled", then Undo and Fit
+  under, for another size; no Compare. When the image on the clipboard is already at or under
+  the size, nothing changes, and a quiet capsule with a check symbol says "Already under 8 MB".
+  When nothing fits, the clipboard stays as it is, and a quiet capsule with a warning symbol
+  says "Could not fit under 1 MB". Files shrunk in place or into the output folder, copied
+  files and several images get no Fit under.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
   An animated image (a HEIC, WebP or AVIF) shows "Skipped: animated image", and a TIFF with more

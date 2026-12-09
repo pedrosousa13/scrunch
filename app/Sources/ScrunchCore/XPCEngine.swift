@@ -181,6 +181,34 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         }
     }
 
+    public func fit(
+        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
+        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+    ) async throws(EngineFailure) -> FitOutcome {
+        let id = UUID()
+        // No time limit, as the full search (#172): only the search's hang guard ends it.
+        return try await call(endsSearchWhenCancelled: id, limits: searchLimits) { helper, finish in
+            helper.fitUnder(
+                image, id: id, maxBytes: maxBytes, quality: quality.rawValue, removeLocation: metadata.removeLocation,
+                keepOtherMetadata: metadata.keepOther, pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer,
+                pureRustJPEG: pureRustJPEG
+            ) { data, downscaled, reason, error in
+                if let error {
+                    finish(.failure(.rejected(error)))
+                } else if let data {
+                    finish(.success(.fitted(data, downscaled: downscaled)))
+                } else {
+                    switch reason.flatMap(FitReason.init(rawValue:)) {
+                    case .underLimit?: finish(.success(.underLimit))
+                    case .doesNotFit?: finish(.success(.doesNotFit))
+                    case .outOfTime?: finish(.failure(.cancelled))
+                    case nil: finish(.failure(.rejected("the decoder sent no image and no reason")))
+                    }
+                }
+            }
+        }
+    }
+
     public func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
         try await call { helper, finish in
             helper.decode(image) { rgba, width, height, error in

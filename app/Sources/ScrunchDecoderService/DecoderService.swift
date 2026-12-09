@@ -134,6 +134,44 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         reply()
     }
 
+    public func fitUnder(
+        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+    ) {
+        guard let preset = QualityPreset(rawValue: quality) else {
+            return reply(nil, false, nil, "unknown quality preset \(quality)")
+        }
+        // The engine fits PNG and JPEG only; the app offers Fit under for those only.
+        guard ImageIOInput.format(of: image) == nil, maxBytes > 0 else {
+            return reply(nil, false, nil, "Fit under takes a PNG or a JPEG and a limit above 0")
+        }
+        let reply = OptimizeReply(reply)
+        guard let (cancellation, _) = searches.start(id, reply) else { return reply.outOfTime() }
+        defer { searches.end(id) }
+        // No time limit, as a full search (#172): only the search's hang guard ends it.
+        watched(for: searchWatchdog) {
+            do {
+                let options = OptimizeOptions(
+                    quality: preset.engineQuality, timeBudgetMs: nil,
+                    metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata), shrinkHdr: true,
+                    pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer, pureRustWebp: false, pureRustJpeg: pureRustJPEG
+                )
+                let result = try ScrunchEngine.fitUnder(
+                    input: image, maxBytes: UInt64(maxBytes), options: options, cancellation: cancellation
+                )
+                switch result.outcome {
+                case let .fitted(downscaled): reply.send(result.bytes, downscaled, nil, nil)
+                case .underLimit: reply.send(nil, false, FitReason.underLimit.rawValue, nil)
+                case .doesNotFit: reply.send(nil, false, FitReason.doesNotFit.rawValue, nil)
+                case .cancelled: reply.outOfTime()
+                }
+            } catch {
+                reply.send(nil, false, nil, Self.message(error))
+            }
+        }
+    }
+
     public func optimizeFast(
         _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void

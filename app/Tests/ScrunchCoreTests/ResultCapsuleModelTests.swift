@@ -172,6 +172,103 @@ import Testing
         #expect(!ResultCapsule.shrinking.isCompact)
     }
 
+    // MARK: - Fit under (#121)
+
+    /// The sizes the control offers, in `FileSize`'s units: 1 MB is 1,000,000 bytes.
+    @Test func fitUnderOffersOneEightTenAndTwentyFiveMegabytes() {
+        #expect(ResultCapsule.fitUnderLimits == [1_000_000, 8_000_000, 10_000_000, 25_000_000])
+        #expect(ResultCapsule.fitUnderLimits.map(FileSize.string) == ["1 MB", "8 MB", "10 MB", "25 MB"])
+    }
+
+    @Test func aShrunkImageOnTheClipboardOffersFitUnder() {
+        let (model, _) = makeModel()
+
+        model.show(shrunk, offersFitUnder: true)
+
+        #expect(model.shown?.offersFitUnder == true)
+    }
+
+    /// A shrunk file, a smaller HDR image, a file saved in another format and a result with no
+    /// size to fit do not offer it.
+    @Test func otherResultsOfferNoFitUnder() {
+        let (model, _) = makeModel()
+        let caller: [(ClipboardOutcome, Bool)] = [
+            (shrunk, false),
+            (.replaced(before: 2_400_000, after: 380_000, hdr: .kept), true),
+            (.replaced(before: 2_400_000, after: 380_000, formats: FormatChange(from: .png, to: .webp)), true),
+            (.unchanged(size: 512_000, reason: .alreadyOptimal), true),
+            (.filesReplaced(shrunk: 2, files: 3, before: 4_000_000, after: 1_000_000), true),
+        ]
+
+        for (outcome, offered) in caller {
+            model.show(outcome, offersFitUnder: offered)
+
+            #expect(model.shown?.offersFitUnder == false, "\(outcome)")
+        }
+    }
+
+    /// The fitted result takes Shrinking's place, as a run's result does, and offers Fit under
+    /// again, for another size.
+    @Test func aFittedResultTakesShrinkingsPlaceWithItsSizesAndTheLimit() async throws {
+        let (model, changes) = makeModel()
+        await showShrinking(model)
+        let shrinking = try #require(model.shown)
+
+        model.show(FitResult.fitted(before: 2_400_000, after: 950_000, limit: 1_000_000, downscaled: false))
+        model.runEnded()
+
+        let content = ResultCapsule.fitted(before: "2.4 MB", after: "950 KB", change: "−60%", limit: "1 MB", downscaled: false)
+        #expect(model.shown?.content == content)
+        #expect(model.shown?.id == shrinking.id)
+        #expect(Set(changes.ids).count == 1)
+        #expect(model.shown?.offersFitUnder == true)
+        #expect(content.hasButtons && !content.isCompact)
+        #expect(content.fitNote == "under 1 MB")
+        #expect(content.accessibilityLabel == "Fit under 1 MB: shrunk from 2.4 megabytes to 950 kilobytes, 60 percent smaller")
+    }
+
+    @Test func aDownscaledResultSaysSo() {
+        let content = ResultCapsule(FitResult.fitted(before: 30_000_000, after: 900_000, limit: 1_000_000, downscaled: true))
+
+        #expect(content?.fitNote == "under 1 MB, downscaled")
+        #expect(content?.accessibilityLabel == "Fit under 1 MB: shrunk from 30 megabytes to 900 kilobytes, 97 percent smaller, downscaled")
+    }
+
+    @Test func aResultAlreadyUnderTheLimitSaysSo() {
+        let (model, _) = makeModel()
+
+        model.show(FitResult.alreadyUnder(limit: 8_000_000))
+
+        #expect(model.shown?.content == .alreadyUnder(limit: "8 MB"))
+        #expect(model.shown?.content.accessibilityLabel == "Already under 8 MB")
+        #expect(model.shown?.content.isCompact == true)
+        #expect(model.shown?.content.hasButtons == false)
+        #expect(model.shown?.offersFitUnder == false)
+    }
+
+    /// The unreachable case: the capsule says it could not fit, and the result stays.
+    @Test func aLimitNothingReachesSaysItCouldNotFit() {
+        let (model, _) = makeModel()
+
+        model.show(FitResult.doesNotFit(limit: 1_000_000))
+
+        #expect(model.shown?.content == .doesNotFit(limit: "1 MB"))
+        #expect(model.shown?.content.accessibilityLabel == "Could not fit under 1 MB")
+        #expect(model.shown?.content.isCompact == true)
+        #expect(model.shown?.content.hasButtons == false)
+    }
+
+    /// Nothing fitted and nothing changed (a new copy, a helper failure): Shrinking goes, and no
+    /// capsule says anything.
+    @Test func nothingFittedShowsNothing() async {
+        let (model, _) = makeModel()
+        await showShrinking(model)
+
+        model.show(FitResult.notFitted)
+
+        #expect(model.shown == nil)
+    }
+
     // MARK: - Helpers
 
     private final class Changes {
