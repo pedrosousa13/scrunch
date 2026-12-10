@@ -321,18 +321,19 @@ public actor ResultDownscaler {
     /// clipboard or the file changed since the run.
     public func convert(to target: ImageType) async -> ConvertResult {
         guard !isPressing, target != format else { return .notConverted }
-        // As for a file saved in another format (#159): no lossy output at Lossless.
-        if source.preset == .lossless, target.isLossyOutput { return .refused(.lossyFormatAtLossless) }
+        if let refusal = target.conversionRefusal(at: source.preset) { return .refused(refusal) }
         isPressing = true
         defer { isPressing = false }
         let image: Made
         do throws(EngineFailure) {
             image = try await made(crop: crop, percent: steps.percent, in: target)
         } catch {
-            if error == .cancelled || Task.isCancelled { return .notConverted }
-            if case let .unchanged(reason) = error { return .unchanged(reason) }
-            if target == .jpeg, await engine.hasTransparency(source.start) { return .refused(.hasTransparency) }
-            return .failed
+            switch await ConversionFailure.of(error, converting: source.start, to: target, engine: engine) {
+            case .cancelled: return .notConverted
+            case let .unchanged(reason): return .unchanged(reason)
+            case let .refused(reason): return .refused(reason)
+            case .failed: return .failed
+            }
         }
         guard !Task.isCancelled, await write(image.data, as: target) else { return .notConverted }
         format = target

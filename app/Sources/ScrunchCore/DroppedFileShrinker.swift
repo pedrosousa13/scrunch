@@ -381,7 +381,7 @@ public final class DroppedFileShrinker: Sendable {
         _ file: URL, _ input: Data, from type: ImageType, to target: ImageType, limit: MaximumSizeLimit?, options: Options,
         into folder: OutputTarget?, run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?, capped: Data?) {
-        if options.quality == .lossless, target.isLossyOutput { return (.skipped(.lossyFormatAtLossless), nil, nil) }
+        if let refusal = target.conversionRefusal(at: options.quality) { return (.skipped(refusal), nil, nil) }
         let converted: Data
         var capped: Data?
         do throws(EngineFailure) {
@@ -397,12 +397,12 @@ public final class DroppedFileShrinker: Sendable {
                 pureRustJPEG: options.pureRustJPEG
             )
         } catch {
-            if error == .cancelled || Task.isCancelled { return (.cancelled, nil, nil) }
-            // An HDR or animated HEIC (#161) or AVIF (#163), an animated WebP (#162), or an HDR or
-            // multi-page TIFF (#164) stays as it is, never flattened or cut to one frame or page.
-            if case let .unchanged(reason) = error { return (.unchanged(size: input.count, reason: reason), nil, nil) }
-            if target == .jpeg, await engine.hasTransparency(input) { return (.skipped(.hasTransparency), nil, nil) }
-            return (.failed(reason: error.reason), nil, nil)
+            switch await ConversionFailure.of(error, converting: input, to: target, engine: engine) {
+            case .cancelled: return (.cancelled, nil, nil)
+            case let .unchanged(reason): return (.unchanged(size: input.count, reason: reason), nil, nil)
+            case let .refused(reason): return (.skipped(reason), nil, nil)
+            case let .failed(error): return (.failed(reason: error.reason), nil, nil)
+            }
         }
         if Task.isCancelled { return (.cancelled, nil, nil) }
         // The capped image is written even when it is not smaller: the limit comes first.
