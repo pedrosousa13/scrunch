@@ -53,7 +53,7 @@ enum ImageIOFit {
         for percent in percents {
             if stopped() { return .stopped }
             let smaller = try ImageIODownscale.downscale(
-                data, as: format, crop: nil, percent: percent, options: options, conversion: conversion
+                data, as: format, crop: nil, percent: percent, longestSide: nil, options: options, conversion: conversion
             )
             if smaller.data.count <= maxBytes { return .fitted(smaller.data, downscaled: true) }
         }

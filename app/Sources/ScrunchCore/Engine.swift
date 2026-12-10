@@ -138,14 +138,15 @@ public protocol Engine: Sendable {
         ownPNGQuantizer: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> FitOutcome
     /// Crops an image to `crop` (#118), in the image as it shows (`shownSize`), when given, and
-    /// downscales it to `percent` (1 to 100) of the crop's width and height, then optimizes it at
+    /// downscales it to `percent` (1 to 100) of the crop's width and height, with its longest
+    /// side at most `longestSide` (Maximum size, #119) when given, then optimizes it at
     /// `quality` in its format, with the metadata `metadata` keeps, its color profile and
     /// orientation (#116). No time limit, as a full search. Fails for an HDR, animated,
     /// multi-page or CMYK image, and for a crop that is not inside the image. The flags are
     /// `optimize`'s.
     func downscale(
-        _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, quality: QualityPreset, metadata: MetadataPolicy,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, longestSide: Int?, quality: QualityPreset,
+        metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> DownscaledImage
     /// The size an image shows at, by its orientation (#118): a crop is in this size.
     func shownSize(of image: Data) async throws(EngineFailure) -> PixelSize
@@ -154,8 +155,8 @@ public protocol Engine: Sendable {
 public extension Engine {
     /// By default, no downscale: for engines that only shrink.
     func downscale(
-        _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, quality: QualityPreset, metadata: MetadataPolicy,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, longestSide: Int?, quality: QualityPreset,
+        metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> DownscaledImage {
         throw .rejected("this engine does not downscale")
     }

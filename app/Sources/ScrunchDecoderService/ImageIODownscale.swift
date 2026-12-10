@@ -5,14 +5,15 @@ import ImageIO
 import ScrunchDecoderProtocol
 import ScrunchEngine
 
-/// The result capsule's minus button (#116) and Crop menu (#118) for the formats the helper reads
-/// with ImageIO: HEIC, WebP, AVIF and TIFF. The first image is cropped, then resized with Core
-/// Image's Lanczos filter (in Core Image's linear working space, rendered back to the image's
-/// color space), then written again in its format as a shrink writes it: a HEIC with ImageIO's
-/// HEVC encoder and the engine's quality search, a TIFF with ImageIO's lossless compressions, a
-/// WebP or an AVIF with the engine's encoder for it. Every output keeps the **Color profile**,
-/// the **Orientation** and the **Metadata** the policy keeps. The output is 8 bits per channel.
-/// An animated, multi-page or HDR file, and a CMYK one, is refused rather than flattened.
+/// The result capsule's minus button (#116), its Crop menu (#118) and Maximum size (#119) for the
+/// formats the helper reads with ImageIO: HEIC, WebP, AVIF and TIFF. The first image is cropped,
+/// then resized with Core Image's Lanczos filter (in Core Image's linear working space, rendered
+/// back to the image's color space), then written again in its format as a shrink writes it: a
+/// HEIC with ImageIO's HEVC encoder and the engine's quality search, a TIFF with ImageIO's
+/// lossless compressions, a WebP or an AVIF with the engine's encoder for it. Every output keeps
+/// the **Color profile**, the **Orientation** and the **Metadata** the policy keeps. The output is
+/// 8 bits per channel. An animated, multi-page or HDR file, and a CMYK one, is refused rather than
+/// flattened.
 enum ImageIODownscale {
     /// The output, and its size as it shows: with an orientation that turns the image a quarter
     /// turn, the stored width and height swapped.
@@ -20,11 +21,15 @@ enum ImageIODownscale {
         let data: Data
         let width: Int
         let height: Int
+        /// The output has an alpha channel, as a shrink of it reports.
+        let transparent: Bool
     }
 
+    /// `longestSide`: Maximum size (#119), the longest side at most this many pixels after the
+    /// scale; nil for no limit.
     static func downscale(
-        _ data: Data, as format: ImageIOInput.Format, crop: CropRect?, percent: Int, options: OptimizeOptions,
-        conversion: DecoderService.Conversion
+        _ data: Data, as format: ImageIOInput.Format, crop: CropRect?, percent: Int, longestSide: Int?,
+        options: OptimizeOptions, conversion: DecoderService.Conversion
     ) throws -> Downscaled {
         let (still, source): (CGImage, CGImageSource)
         switch try ImageIOInput.still(data, as: format) {
@@ -40,9 +45,14 @@ enum ImageIODownscale {
         let output: Data
         switch format {
         case .heic:
-            output = try HEIC.downscaled(try resized(image, percent: percent), metadata: metadata, policy: policy, quality: options.quality)
+            output = try HEIC.downscaled(
+                try resized(image, percent: percent, longestSide: longestSide), metadata: metadata, policy: policy,
+                quality: options.quality
+            )
         case .tiff:
-            let resized = try resized(TIFF.withoutAddedProfile(image, source: source), percent: percent)
+            let resized = try resized(
+                TIFF.withoutAddedProfile(image, source: source), percent: percent, longestSide: longestSide
+            )
             let written = TIFF.compressions.compactMap {
                 TIFF.written(resized, compression: $0, metadata: metadata, removeLocation: policy.removeLocation)
             }
@@ -50,23 +60,32 @@ enum ImageIODownscale {
             output = smallest
         case .webp, .avif:
             // The engine turns the pixels upright by the orientation, as when it shrinks them.
-            let png = try ImageIOInput.png(of: resized(image, percent: percent), source: source, policy: policy)
+            let png = try ImageIOInput.png(
+                of: resized(image, percent: percent, longestSide: longestSide), source: source, policy: policy
+            )
             var options = options
             options.timeBudgetMs = nil
             output = try conversion(png, format == .avif ? .avif : .webP, options)
         }
         let (width, height) = try readBackSize(of: output)
-        return Downscaled(data: output, width: width, height: height)
+        return Downscaled(data: output, width: width, height: height, transparent: ImageIOInput.hasAlpha(image))
     }
 
-    /// `image` at `percent` (1 to 100) of its width and height, rounded to the nearest pixel and
-    /// at least 1, as the engine rounds: Lanczos in Core Image's linear working space, rendered
-    /// back to the image's color space, 8 bits per channel, with an alpha channel only when
-    /// `image` has one.
-    static func resized(_ image: CGImage, percent: Int) throws(ImageIOInput.Failure) -> CGImage {
+    /// `image` at `percent` (1 to 100) of its width and height, then with its longest side at
+    /// most `longestSide` (#119), the other side in proportion, each rounded to the nearest
+    /// pixel and at least 1, as the engine rounds: Lanczos in Core Image's linear working space,
+    /// rendered back to the image's color space, 8 bits per channel, with an alpha channel only
+    /// when `image` has one.
+    static func resized(_ image: CGImage, percent: Int, longestSide: Int?) throws(ImageIOInput.Failure) -> CGImage {
         guard (1...100).contains(percent) else { throw cannot("the scale must be 1 to 100 percent") }
+        if let longestSide, longestSide < 1 { throw cannot("the maximum size must be at least 1 pixel") }
         let scaled = { (side: Int) in max(1, (side * percent + 50) / 100) }
-        let (width, height) = (scaled(image.width), scaled(image.height))
+        var (width, height) = (scaled(image.width), scaled(image.height))
+        if let longestSide, max(width, height) > longestSide {
+            let longest = max(width, height)
+            let capped = { (side: Int) in max(1, (side * longestSide + longest / 2) / longest) }
+            (width, height) = (capped(width), capped(height))
+        }
         let alpha = ImageIOInput.hasAlpha(image)
         guard let space = image.colorSpace else { throw cannot("the image has no color space") }
         let (format, channels, bitmapInfo): (CIFormat, Int, CGImageAlphaInfo)

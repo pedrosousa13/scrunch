@@ -313,23 +313,31 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func downscale(
-        _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, quality: String,
-        removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
+        _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, longestSide: Int,
+        quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
+        pureRustJPEG: Bool, reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
     ) {
         watched(for: searchWatchdog) {
             guard let preset = QualityPreset(rawValue: quality) else {
-                return reply(nil, 0, 0, "unknown quality preset \(quality)")
+                return reply(nil, 0, 0, false, "unknown quality preset \(quality)")
             }
             guard let percent = UInt8(exactly: percent), (1...100).contains(percent) else {
-                return reply(nil, 0, 0, "the scale must be 1 to 100 percent")
+                return reply(nil, 0, 0, false, "the scale must be 1 to 100 percent")
             }
             var crop: CropRect?
             if cropWidth != 0 {
                 guard let x = UInt32(exactly: cropX), let y = UInt32(exactly: cropY), let width = UInt32(exactly: cropWidth),
                       let height = UInt32(exactly: cropHeight)
-                else { return reply(nil, 0, 0, "the crop is not inside the image") }
+                else { return reply(nil, 0, 0, false, "the crop is not inside the image") }
                 crop = CropRect(x: x, y: y, width: width, height: height)
+            }
+            // Maximum size (#119); 0 is no limit.
+            var maxSide: UInt32?
+            if longestSide != 0 {
+                guard let side = UInt32(exactly: longestSide), side > 0 else {
+                    return reply(nil, 0, 0, false, "the maximum size must be at least 1 pixel")
+                }
+                maxSide = side
             }
             do {
                 let options = OptimizeOptions(
@@ -342,14 +350,17 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 // resized here and written again in their format, as a shrink writes them.
                 if let format = ImageIOInput.format(of: image) {
                     let resized = try ImageIODownscale.downscale(
-                        image, as: format, crop: crop, percent: Int(percent), options: options, conversion: conversion
+                        image, as: format, crop: crop, percent: Int(percent), longestSide: maxSide.map(Int.init),
+                        options: options, conversion: conversion
                     )
-                    return reply(resized.data, resized.width, resized.height, nil)
+                    return reply(resized.data, resized.width, resized.height, resized.transparent, nil)
                 }
-                let resized = try optimizeResized(input: image, resize: Resize(crop: crop, percent: percent), options: options)
-                reply(resized.bytes, Int(resized.width), Int(resized.height), nil)
+                let resized = try optimizeResized(
+                    input: image, resize: Resize(crop: crop, percent: percent, maxSide: maxSide), options: options
+                )
+                reply(resized.bytes, Int(resized.width), Int(resized.height), resized.transparent, nil)
             } catch {
-                reply(nil, 0, 0, Self.message(error))
+                reply(nil, 0, 0, false, Self.message(error))
             }
         }
     }
