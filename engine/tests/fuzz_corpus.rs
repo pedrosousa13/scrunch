@@ -57,3 +57,44 @@ fn every_fuzz_corpus_input_returns_without_panicking() {
         "inputs converted to WebP and AVIF: {encoded:?}"
     );
 }
+
+/// Replays the GIF fuzz target's corpus (#131) as the target runs it.
+#[test]
+fn every_gif_fuzz_corpus_input_returns_without_panicking() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/fuzz/corpus/gif_input");
+    let mut shrunk = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let input = std::fs::read(&path).unwrap();
+        let replay = std::panic::catch_unwind(|| scrunch_engine_fuzz_gif(&input));
+        let Ok(changed) = replay else {
+            panic!("{} panicked", path.display());
+        };
+        shrunk += usize::from(changed);
+    }
+    assert!(shrunk >= 2, "only {shrunk} GIFs in the corpus shrank");
+}
+
+/// What the GIF fuzz target runs: every preset under both metadata settings, and the fast tier.
+/// True when a preset shrank the GIF.
+fn scrunch_engine_fuzz_gif(input: &[u8]) -> bool {
+    let mut changed = false;
+    for quality in [Quality::Lossless, Quality::Smallest] {
+        for (remove_location, keep_other) in [(true, false), (false, true)] {
+            let options = OptimizeOptions {
+                quality,
+                time_budget_ms: Some(1000),
+                metadata: MetadataPolicy {
+                    remove_location,
+                    keep_other,
+                },
+                ..OptimizeOptions::default()
+            };
+            if let Ok(result) = optimize(input.to_vec(), options) {
+                changed |= result.report.changed;
+            }
+        }
+    }
+    let _ = optimize_fast(input.to_vec(), MetadataPolicy::default(), false);
+    changed
+}
