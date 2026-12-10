@@ -203,7 +203,8 @@ pub(crate) fn optimize(
         .candidates
         .extend(lossless(same_frames(&decoded, &extensions)));
     let canvas = u64::from(decoded.width) * u64::from(decoded.height);
-    if canvas * decoded.frames.len() as u64 > MAX_CANVAS_PIXELS {
+    // An empty canvas shows nothing to rebuild the frames from.
+    if canvas == 0 || canvas * decoded.frames.len() as u64 > MAX_CANVAS_PIXELS {
         search.transparent = decoded.frames.iter().any(|f| f.transparent.is_some());
         return Ok(search);
     }
@@ -388,10 +389,11 @@ fn play(decoded: &Decoded) -> Vec<Vec<u8>> {
         }
         shown.push(screen.clone());
         match frame.dispose {
-            ::gif::DisposalMethod::Background => {
+            // A frame wholly to the right of the canvas has no columns on it.
+            ::gif::DisposalMethod::Background if !xs.is_empty() => {
                 for y in ys {
                     let at = ((top + y) * w + left) * 4;
-                    screen[at + xs.start * 4..at + xs.end * 4].fill(0);
+                    screen[at..at + xs.end * 4].fill(0);
                 }
             }
             ::gif::DisposalMethod::Previous => {

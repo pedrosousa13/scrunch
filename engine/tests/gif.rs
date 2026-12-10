@@ -388,3 +388,65 @@ fn the_fast_tier_leaves_a_gif_as_it_is() {
     assert_eq!(result.bytes, input);
     assert_eq!(result.report.format, ImageFormat::Gif);
 }
+
+/// A frame partly or wholly outside the canvas shows only where it is on the canvas, and is
+/// disposed of there; found by fuzzing.
+#[test]
+fn a_frame_outside_the_canvas_is_clipped() {
+    use gif::DisposalMethod::{Background, Keep};
+    let patch = |left, top, dispose| Frame {
+        left,
+        top,
+        width: 12,
+        height: 10,
+        rgba: (0..12 * 10)
+            .flat_map(|i| [200, (i * 2) as u8, 10, 255])
+            .collect(),
+        delay: 10,
+        dispose,
+        interlaced: false,
+    };
+    let frames = [
+        full(canvas(0, false), 10, Keep),
+        patch(2000, 2, Background),
+        patch(WIDTH - 6, HEIGHT - 4, Background),
+        full(canvas(12, false), 10, Keep),
+    ];
+    let input = encode(&frames, &[]);
+
+    for quality in [Quality::Lossless, Quality::Smallest] {
+        let result = shrink(&input, options(quality));
+
+        let played = play(&result.bytes);
+        assert_eq!(played.frames.len(), 4);
+        if quality == Quality::Lossless {
+            assert_eq!(played.frames, play(&input).frames);
+        }
+    }
+}
+
+/// A canvas 0 pixels high shows nothing, but its frames still stay; found by fuzzing.
+#[test]
+fn a_gif_with_an_empty_canvas_keeps_its_frames() {
+    let mut input = Vec::new();
+    {
+        let mut encoder = gif::Encoder::new(&mut input, 8, 0, &[]).unwrap();
+        for delay in [10, 20] {
+            let frame = gif::Frame {
+                delay,
+                width: 2,
+                height: 2,
+                palette: Some(vec![255, 0, 0, 0, 0, 255]),
+                buffer: vec![0, 1, 1, 0].into(),
+                ..gif::Frame::default()
+            };
+            encoder.write_frame(&frame).unwrap();
+        }
+    }
+
+    for quality in [Quality::Lossless, Quality::Smallest] {
+        let result = shrink(&input, options(quality));
+
+        assert_eq!(play(&result.bytes).delays, [10, 20]);
+    }
+}
