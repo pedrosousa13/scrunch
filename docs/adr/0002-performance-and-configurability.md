@@ -94,7 +94,7 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   original's pixel size, so for 150 ms or more the clipboard would hold an image over the
   limit. The capped image replaces the original even when it is not smaller in bytes. An image
   whose size cannot be read gets no first tier either while a limit is set. An image that the
-  engine does not resize (HDR, animated, multi-page or CMYK JPEG) gets the full search, with no
+  engine does not resize (HDR, animated, multi-page or CMYK) gets the full search, with no
   first tier, and keeps its size. This replaces "Copied files and dropped files use the same two
   tiers" above for such images.
 

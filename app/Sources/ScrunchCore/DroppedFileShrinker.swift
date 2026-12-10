@@ -377,8 +377,8 @@ public final class DroppedFileShrinker: Sendable {
     /// The result is written only when smaller. A JPEG of an image with transparency is never
     /// made: the file is skipped, not flattened. At Lossless, nor is a JPEG or AVIF, which the
     /// engine encodes lossy even then: the file is skipped, not written lossy. A file over Maximum
-    /// size (#119) is capped without loss first (`MaximumSizeLimit.lossless`), then converted, and
-    /// written even when it is not smaller.
+    /// size (#119) is capped at the highest quality first (`MaximumSizeLimit.atHighestQuality`),
+    /// then converted, and written even when it is not smaller.
     private func convert(
         _ file: URL, _ input: Data, from type: ImageType, to target: ImageType, limit: MaximumSizeLimit?, options: Options,
         into folder: OutputTarget?, run runID: HistoryStore.RunID
@@ -387,9 +387,9 @@ public final class DroppedFileShrinker: Sendable {
         let converted: Data
         var capped: Data?
         do throws(EngineFailure) {
-            // Over Maximum size (#119), the image capped without loss is what is converted, so the
-            // file goes through one lossy encode only: the conversion's.
-            capped = try await limit?.lossless(
+            // Over Maximum size (#119), the image capped at the highest quality is what is
+            // converted: a PNG capped without loss, a JPEG re-encoded at the highest quality.
+            capped = try await limit?.atHighestQuality(
                 input, metadata: options.metadata, pureRustPNG: options.pureRustPNG,
                 ownPNGQuantizer: options.ownPNGQuantizer, pureRustJPEG: options.pureRustJPEG, engine: engine
             )

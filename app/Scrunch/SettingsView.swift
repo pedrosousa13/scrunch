@@ -530,13 +530,13 @@ struct AboutPane: View {
     }
 }
 
-/// Settings > Advanced: the metadata switches (#10), Shrink HDR images (#171), Pure-Rust JPEG
-/// encoder (#186), Pure-Rust PNG compression (#183), Own PNG quantizer (#184), Pure-Rust WebP
-/// encoder (#185), Keep file dates and tags (#110), Skip files Scrunch already shrank (#115),
-/// History limits (#24) and Export and Import Settings (#148); the other rows come in later
-/// issues. Pure-Rust JPEG encoder, Pure-Rust PNG compression and Pure-Rust WebP encoder show only
-/// in a Debug build (#211): their encoders do not yet match the default on both size and time,
-/// and a Release build gives the engine the default whatever is stored
+/// Settings > Advanced: Maximum size (#119), the metadata switches (#10), Shrink HDR images (#171),
+/// Pure-Rust JPEG encoder (#186), Pure-Rust PNG compression (#183), Own PNG quantizer (#184),
+/// Pure-Rust WebP encoder (#185), Keep file dates and tags (#110), Skip files Scrunch already
+/// shrank (#115), History limits (#24) and Export and Import Settings (#148); the other rows come
+/// in later issues. Pure-Rust JPEG encoder, Pure-Rust PNG compression and Pure-Rust WebP encoder
+/// show only in a Debug build (#211): their encoders do not yet match the default on both size and
+/// time, and a Release build gives the engine the default whatever is stored
 /// (`Settings.encoderSwitches`). The JPEG and WebP sections go too.
 struct AdvancedPane: View {
     @Bindable var model: AppModel

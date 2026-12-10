@@ -54,10 +54,11 @@ struct MaximumSizeLimit: Sendable {
         return (outcome, capped)
     }
 
-    /// `image` capped without loss, for a conversion to another format (#159) at the preset: a
-    /// PNG as a lossless PNG, a JPEG at the highest quality the engine's search uses. Nil when the
-    /// engine does not resize it: it is converted at its size.
-    func lossless(
+    /// `image` capped at the highest quality, for a conversion to another format (#159) at the
+    /// preset: a PNG or other lossless format without loss, a JPEG re-encoded at the highest
+    /// quality the engine's search uses (lossy). Nil when the engine does not resize it: it is
+    /// converted at its size.
+    func atHighestQuality(
         _ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
         engine: any Engine
     ) async throws(EngineFailure) -> Data? {

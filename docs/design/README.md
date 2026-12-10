@@ -532,7 +532,7 @@ General say when and where Scrunch works; every other behavior is a setting in A
     clipboard never holds it over the limit. The capped image replaces the original even when it
     is not smaller in bytes. An image at or under the limit keeps its size. The exceptions, which
     the engine does not resize and which keep their size over the limit, are HDR, animated,
-    multi-page and CMYK JPEG images. The capsule's minus button, Crop and Fit under start from the
+    multi-page and CMYK images. The capsule's minus button, Crop and Fit under start from the
     capped result.
   - The encoder test switches (#211): Pure-Rust JPEG encoder, Pure-Rust PNG compression and
     Pure-Rust WebP encoder show only in a Debug build, so benchmarks and tests reach them. Each

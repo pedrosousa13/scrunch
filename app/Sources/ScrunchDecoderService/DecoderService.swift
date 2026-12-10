@@ -332,12 +332,12 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 crop = CropRect(x: x, y: y, width: width, height: height)
             }
             // Maximum size (#119); 0 is no limit.
-            var maxSide: UInt32?
+            var side: UInt32?
             if longestSide != 0 {
-                guard let side = UInt32(exactly: longestSide) else {
-                    return reply(nil, 0, 0, false, "the maximum size must be at least 1 pixel")
+                guard let exact = UInt32(exactly: longestSide) else {
+                    return reply(nil, 0, 0, false, "the maximum size is out of range")
                 }
-                maxSide = side
+                side = exact
             }
             do {
                 let options = OptimizeOptions(
@@ -350,13 +350,13 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 // resized here and written again in their format, as a shrink writes them.
                 if let format = ImageIOInput.format(of: image) {
                     let resized = try ImageIODownscale.downscale(
-                        image, as: format, crop: crop, percent: Int(percent), longestSide: maxSide.map(Int.init),
+                        image, as: format, crop: crop, percent: Int(percent), longestSide: side.map(Int.init),
                         options: options, conversion: conversion
                     )
                     return reply(resized.data, resized.width, resized.height, resized.transparent, nil)
                 }
                 let resized = try optimizeResized(
-                    input: image, resize: Resize(crop: crop, percent: percent, maxSide: maxSide), options: options
+                    input: image, resize: Resize(crop: crop, percent: percent, maxSide: side), options: options
                 )
                 reply(resized.bytes, Int(resized.width), Int(resized.height), resized.transparent, nil)
             } catch {
