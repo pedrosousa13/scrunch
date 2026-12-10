@@ -83,6 +83,14 @@ replaces the result where it went: the clipboard, the **User file**, or the new 
 **Output folder**. Undo puts the original back.
 _Avoid_: Scale down, downsample, shrink (a **Downscale** is a shrink in pixels, not in bytes)
 
+**Crop**:
+What the result capsule's "Crop" menu does (#118). The user picks a ratio (16:9, 4:3, 1:1 or
+9:16), and the largest centred part of the original with that ratio, as the image shows, is kept
+and optimized at the run's preset, in its format, at the share of the size a **Downscale**
+reached. The result replaces the last one where it went: the clipboard, the **User file**, or the
+new file in the **Output folder**. Undo puts the original back.
+_Avoid_: Trim, aspect fit
+
 **Fit under**:
 What the result capsule's "Fit under" menu does (#121). The user picks a size (1 MB, 8 MB, 10 MB
 or 25 MB), and the original is shrunk again, in its format, to at most that size: first at

@@ -116,8 +116,8 @@ Values come from the mock CSS. 1 CSS px = 1 pt. Use native control sizes; do not
 | Menu separator | 1 pt, inset 10 left and right, 4 above and below |
 | Recent row | thumbnail 34 × 25 (radius 5), gap 10, padding 4; gap 8 before and between buttons |
 | Capsule | height 38, full capsule shape, padding 14 leading / 5 trailing, gap 6 |
-| Capsule button | height 28, padding 11, capsule shape; the minus button (#116) and Fit under (#121) too |
-| Capsule panel | 600 × 56, the capsule centered at its top: room for the widest capsule, a downscaled result with "−", Undo, Compare and Fit under (about 535) |
+| Capsule button | height 28, padding 11, capsule shape; the minus button (#116), Fit under (#121) and Crop (#118) too |
+| Capsule panel | 660 × 56, the capsule centered at its top: room for the widest capsule, a downscaled result with "−", Undo, Compare, Fit under and Crop (about 595) |
 | Skipped capsule | height 28, padding 10 leading / 12 trailing, icon 14 |
 | HDR lost capsule | as Skipped, with Undo: height 38, padding 10 leading / 5 trailing |
 | Shrinking capsule | as Capsule, with Cancel: height 38, padding 14 leading / 5 trailing |
@@ -253,6 +253,18 @@ capsule"). That setting does not cover Restored (#87).
   "Could not fit under 1 MB". When nothing was fitted
   for another reason (the clipboard changed, or a step was already running), the capsule stays
   as it was, with its buttons.
+- **Crop (#118).** Crop shows with the minus button, after Fit under: "Crop", a capsule button
+  styled as Fit under, that opens a menu of 16:9, 4:3, 1:1 and 9:16. While the menu is open, the
+  capsule stays. Picking a ratio keeps the largest centred part of the original with that
+  ratio, as the image shows, and optimizes it at the run's preset, in its format, as a press of
+  the minus button does: the same capsule shows the new size and the pixel size, with no second
+  drop, and the result goes where the run's result went. A 1920 × 1200 image cropped to 16:9 is
+  1920 × 1080, with 60 pixels gone from the top and from the bottom. Crop and the minus button
+  combine: a press after a crop keeps the ratio, and a crop after a press keeps the press's share
+  of the size. Each ratio starts again from the original, so another ratio replaces the last
+  crop. The ratio the result has already (the original's, before any crop, or the last crop's)
+  changes nothing. The minus button and Crop are off while a crop runs. Undo puts the original
+  back, as after a press. No crop window: the crop is always centred.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
   An animated image (a HEIC, WebP or AVIF) shows "Skipped: animated image", and a TIFF with more
