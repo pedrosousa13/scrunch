@@ -42,7 +42,7 @@ import UniformTypeIdentifiers
                     image, id: UUID(), quality: quality.rawValue, budgetMilliseconds: DecoderHelper.noBudget,
                     removeLocation: removeLocation, keepOtherMetadata: keepOther, shrinkHDR: true, pureRustPNG: false,
                     ownPNGQuantizer: false, pureRustJPEG: false
-                ) { done.resume(returning: ($0, $2, $3)) }
+                ) { done.resume(returning: ($0, $3, $4)) }
             }
         }
     }
@@ -83,7 +83,7 @@ import UniformTypeIdentifiers
     func optimizeFast(_ image: Data) async -> (data: Data?, reason: String?, error: String?) {
         await withCheckedContinuation { done in
             service.optimizeFast(image, removeLocation: true, keepOtherMetadata: false, pureRustPNG: false) {
-                done.resume(returning: ($0, $2, $3))
+                done.resume(returning: ($0, $3, $4))
             }
         }
     }
@@ -319,7 +319,7 @@ import UniformTypeIdentifiers
         let start = ContinuousClock.now
         let (data, _, error) = await withCheckedContinuation { done in
             service.optimizeFast(Self.photo12MP, removeLocation: true, keepOtherMetadata: false, pureRustPNG: false) {
-                done.resume(returning: ($0, $2, $3))
+                done.resume(returning: ($0, $3, $4))
             }
         }
         let elapsed = ContinuousClock.now - start

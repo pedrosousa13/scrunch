@@ -32,10 +32,10 @@ Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-
 - Nothing leaves the Mac, except update checks that the user turns on.
 - History and Recent never show the source app name, window titles, file names, paths, or text
   in images, and never store them on disk. An entry has only sizes, formats, preset, time,
-  whether HDR was kept or lost (#13), a thumbnail and the image data for Restore and Compare
-  (#24). The one exception is in memory only: the path of a copied image file, so History's
-  Restore can put that file back while Scrunch runs (#79). On disk, an entry records only that
-  its source was a copied file, never which one (#88).
+  whether HDR was kept or lost (#13), the quality score of its result (#153), a thumbnail and the
+  image data for Restore and Compare (#24). The one exception is in memory only: the path of a
+  copied image file, so History's Restore can put that file back while Scrunch runs (#79). On
+  disk, an entry records only that its source was a copied file, never which one (#88).
 - A file entry, from a user file Scrunch wrote over, keeps a backup of the original and a
   bookmark to that file until the entry is pruned, deleted or cleared (#105). The bookmark is
   never shown, and is read only to restore. A file saved in place in another format (#159) also
@@ -218,7 +218,9 @@ capsule"). That setting does not cover Restored (#87).
   files, the file in progress is not written, and the files after it, queued drops included,
   are not shrunk. A file whose write already started is written whole first. Files already
   written stay written, with their backups, and the capsule shows them. A new copy still cancels
-  a run too.
+  a run too. When the run wrote nothing, the menu's status line says "Cancelled; clipboard left
+  as is", or, for files the user sent (a drop, a watched folder, Shrink with Scrunch),
+  "Cancelled; files left as they were" (#175).
 - **Shrunk.** "2.4 MB → **380 KB** −84%", then Undo and Compare. Undo puts the original back on the
   clipboard. An HDR image that gets smaller and stays HDR (#171) shows Shrunk too, without Compare.
   A result in its own format shows the minus button "−" before Undo, as below.
@@ -297,7 +299,12 @@ capsule"). That setting does not cover Restored (#87).
   Undo and Compare. For several, it shows the total, as for several copied files: "Shrunk 3 of 5",
   "**3.7 MB** saved", then Undo; no Compare. Undo puts every original back in its file. The
   originals it cannot put back go on the clipboard together, as new files, and the capsule says how
-  many went each way: "3 restored, 2 on the clipboard". A drop during another drop waits for it;
+  many went each way: "3 restored, 2 on the clipboard". An original whose backup is gone, or that
+  the clipboard did not take because it changed during the write, could not be restored (#169):
+  "2 restored, 1 could not be restored", or "3 restored, 2 on the clipboard, 1 could not be
+  restored", with a warning symbol. A count of 0 is left out; when no file is back in place and
+  none is lost, "2 originals on the clipboard as new files". When every file is lost, the capsule
+  is the one for one file. A drop during another drop waits for it;
   paused automatic mode does not stop a drop, because it is the user's own action.
 - **Restored (#79).** Restore Original, from the menu, Undo, History, Recent or Compare, says
   what it did, in the same form as Skipped: a check symbol and "Original on the clipboard". When
@@ -380,9 +387,27 @@ dropped on it or not.
 
 A window with the original and the optimized image in one frame and a divider at 50%. Tags in the
 top corners: "Original 2.4 MB" and "Optimized 380 KB". A popup selects "Actual Size". The footer
-says "Looks nearly the same" and "Balanced preset, PNG, 2560 × 1600", with Restore Original and
-Done (default). Restore Original is the same action as Undo. The user can drag the divider, or
-focus it and use the arrow keys.
+says "Looks nearly the same (score 84)" and "Balanced preset, PNG, 2560 × 1600", with Restore
+Original and Done (default). Restore Original is the same action as Undo. The user can drag the
+divider, or focus it and use the arrow keys.
+
+The first line comes from the result's quality score (#153): the engine's SSIMULACRA2 score of the
+optimized image against the original, kept with the History entry and rounded to a whole number.
+The words follow the engine's scale (85 shows no visible difference, 80 is Balanced's target, 70
+Smallest's):
+
+| Score | Line |
+|---|---|
+| 100 (identical pixels) | "Every pixel is the same", with no score |
+| 85 to 99 | "Looks the same (score 92)" |
+| 80 to 84 | "Looks nearly the same (score 84)" |
+| 70 to 79 | "Small changes if you zoom in (score 74)" |
+| below 70 | "Visible changes (score 65)" |
+
+A result with no score shows the preset's verdict ("Looks nearly the same" for Balanced): an entry
+made before #153, a HEIC, WebP, AVIF or TIFF, a file converted to another format, and a
+downscaled result, for which the engine does not report a score. A smaller HDR image shows the
+score of its primary image.
 
 ### History (#24)
 
@@ -485,6 +510,12 @@ General say when and where Scrunch works; every other behavior is a setting in A
   tags (on), Skip files Scrunch already shrank (on), Keep history, Maximum stored, Check for
   updates (off), Export Settings… and Import Settings…. Technical names, such as SSIMULACRA2,
   appear only here.
+  - The encoder test switches (#211): Pure-Rust JPEG encoder, Pure-Rust PNG compression and
+    Pure-Rust WebP encoder show only in a Debug build, so benchmarks and tests reach them. Each
+    stays hidden in Release until its encoder is at parity or better than the default on both
+    size and time. A Release build gives the engine the default for each, whatever the stored
+    setting says, and has no JPEG or WebP section. Own PNG quantizer shows in every build: its
+    output is 7–8% smaller and its search 0.81–0.95 times as long as libimagequant's.
   - Shrink HDR images, in its own HDR section after Metadata: it is not about metadata. An HDR
     image gets smaller and stays HDR (#171). Off, it behaves as before
     #171: its metadata is blanked in place, at the same size, and a copied or dropped HDR file is

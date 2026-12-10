@@ -431,10 +431,11 @@ private struct ResultCapsuleView: View {
                     )
                 case .restoredAsNewFile:
                     quiet(content, symbol: "checkmark", symbolStyle: .secondary, text: ResultCapsule.restoredAsNewFileText)
-                case let .restoredFiles(inFile, onClipboard):
+                case let .restoredFiles(inFile, onClipboard, lost):
                     quiet(
-                        content, symbol: "checkmark", symbolStyle: .secondary,
-                        text: ResultCapsule.restoredFilesText(inFile: inFile, onClipboard: onClipboard)
+                        content, symbol: lost > 0 ? "exclamationmark.triangle.fill" : "checkmark",
+                        symbolStyle: lost > 0 ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary),
+                        text: ResultCapsule.restoredFilesText(inFile: inFile, onClipboard: onClipboard, lost: lost)
                     )
                 case .fileChanged:
                     quiet(content, symbol: "checkmark", symbolStyle: .secondary, text: ResultCapsule.fileChangedText)

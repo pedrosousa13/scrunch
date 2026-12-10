@@ -64,10 +64,10 @@ final class RecordsEncoderFlags: NSObject, DecoderXPC, @unchecked Sendable {
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
         shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {
         record(pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG)
-        reply(nil, false, ScrunchDecoderProtocol.UnchangedReason.alreadyOptimal.rawValue, nil)
+        reply(nil, false, nil, ScrunchDecoderProtocol.UnchangedReason.alreadyOptimal.rawValue, nil)
     }
     /// Fit under (#121) is not part of what this fake helper tests.
     func fitUnder(
@@ -81,10 +81,10 @@ final class RecordsEncoderFlags: NSObject, DecoderXPC, @unchecked Sendable {
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) { reply() }
     func optimizeFast(
         _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {
         record(pureRustPNG: pureRustPNG)
-        reply(nil, false, ScrunchDecoderProtocol.UnchangedReason.alreadyOptimal.rawValue, nil)
+        reply(nil, false, nil, ScrunchDecoderProtocol.UnchangedReason.alreadyOptimal.rawValue, nil)
     }
     func convert(
         _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,

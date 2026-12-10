@@ -38,7 +38,7 @@ import UniformTypeIdentifiers
     @Test func aJPEGShrinksInTheHelperAndStaysAJPEG() async throws {
         let input = try Self.resource("Fixtures", "photo.jpg")
 
-        guard case let .changed(output, _) = try await engine.optimize(input, quality: .smallest, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: DecoderHelper.optimizerBudget) else {
+        guard case let .changed(output, _, _) = try await engine.optimize(input, quality: .smallest, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: DecoderHelper.optimizerBudget) else {
             Issue.record("expected a smaller JPEG")
             return
         }

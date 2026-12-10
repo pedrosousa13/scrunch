@@ -3,12 +3,12 @@ import Synchronization
 import UniformTypeIdentifiers
 
 /// One past run that changed the clipboard: it shrank the image, or blanked an HDR image's
-/// metadata at the same size (#13). Only sizes, formats, the preset, the time and which HDR
-/// outcome it was; the image data lives in files named by `id`. Never the source app, a window
-/// title, a file name, a path or text in the image (privacy rule in docs/design/README.md). A
-/// run that wrote over a user file names its backup (#105), whose bookmark to that file is kept
-/// in the `BackupStore`, not here. A run from a copied image file says so (#88), but not which
-/// file.
+/// metadata at the same size (#13). Only sizes, formats, the preset, the time, which HDR
+/// outcome it was and the result's score (#153); the image data lives in files named by `id`.
+/// Never the source app, a window title, a file name, a path or text in the image (privacy rule
+/// in docs/design/README.md). A run that wrote over a user file names its backup (#105), whose
+/// bookmark to that file is kept in the `BackupStore`, not here. A run from a copied image file
+/// says so (#88), but not which file.
 public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     public let date: Date
@@ -21,6 +21,12 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     /// sides (#13), or smaller and still HDR (#171). Nil for any other shrink, and in an index
     /// written before this field existed.
     public let hdr: HDR?
+    /// The engine's SSIMULACRA2 score of the result against the original, 100 when the pixels
+    /// are the same, for Compare's line (#153); for a smaller HDR image, the score of its primary
+    /// image. Nil for a result the engine reports no score for (a HEIC, WebP, AVIF or TIFF, a
+    /// conversion, a downscale), for an HDR image whose metadata only was blanked, and in an index
+    /// written before this field existed.
+    public let score: Double?
     /// The `BackupStore` backup of the user file the run wrote over, so Restore puts the original
     /// back in that file (#105). Nil for a clipboard run, and in an index written before this
     /// field existed.
@@ -45,7 +51,8 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
 
     public init(
         id: UUID, date: Date, preset: QualityPreset, originalType: ImageType, originalSize: Int, optimizedType: ImageType,
-        optimizedSize: Int, hdr: HDR? = nil, backup: BackupStore.ID? = nil, isFromCopiedFile: Bool = false
+        optimizedSize: Int, score: Double? = nil, hdr: HDR? = nil, backup: BackupStore.ID? = nil,
+        isFromCopiedFile: Bool = false
     ) {
         self.id = id
         self.date = date
@@ -54,12 +61,14 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
         self.originalSize = originalSize
         self.optimizedType = optimizedType
         self.optimizedSize = optimizedSize
+        self.score = score
         self.hdr = hdr
         self.backup = backup
         copiedFile = isFromCopiedFile ? true : nil
     }
 
-    /// This entry with a new optimized size, after a downscale (#116).
+    /// This entry with a new optimized size, after a downscale (#116). The engine does not score
+    /// a downscale, so the entry has no score.
     func withOptimizedSize(_ size: Int) -> HistoryEntry {
         HistoryEntry(
             id: id, date: date, preset: preset, originalType: originalType, originalSize: originalSize,
@@ -138,7 +147,8 @@ public actor HistoryStore {
     @discardableResult
     public nonisolated func recordLater(
         original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
-        hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil, run: RunID? = nil
+        score: Double? = nil, hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil,
+        run: RunID? = nil
     ) -> HistoryEntry.ID? {
         let off = isOff.withLock { $0 }
         // With retention Off, a run still goes to `record` when there are backups: it keeps this
@@ -152,7 +162,7 @@ public actor HistoryStore {
                 await previous?.value
                 await self.record(
                     original: original, originalType: originalType, optimized: optimized, optimizedType: optimizedType, preset: preset,
-                    hdr: hdr, originalFile: originalFile, backup: backup, run: run, id: id
+                    score: score, hdr: hdr, originalFile: originalFile, backup: backup, run: run, id: id
                 )
             }
         }
@@ -203,6 +213,7 @@ public actor HistoryStore {
     }
 
     /// Stores a run that shrank the clipboard, or an HDR run (`hdr`). With retention Off, writes nothing and returns nil.
+    /// `score` is the engine's score of `optimized` (#153), nil when it has none.
     /// `originalFile` is the copied image file the run shrank (#71), kept in memory only, for
     /// Restore. `backup` is the backup of the user file the run wrote over (#105): it goes with
     /// the entry, or, when no entry is kept, once a later run ends, or at quit. `run` is the run
@@ -211,12 +222,12 @@ public actor HistoryStore {
     @discardableResult
     public func record(
         original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
-        hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil, run: RunID? = nil,
-        id: HistoryEntry.ID = UUID()
+        score: Double? = nil, hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil,
+        run: RunID? = nil, id: HistoryEntry.ID = UUID()
     ) -> HistoryEntry? {
         let entry = insert(
             original: original, originalType: originalType, optimized: optimized, optimizedType: optimizedType, preset: preset,
-            hdr: hdr, originalFile: originalFile, backup: backup, id: id
+            score: score, hdr: hdr, originalFile: originalFile, backup: backup, id: id
         )
         if let backup { backups?.claim(backup) }
         let runID = run ?? RunID()
@@ -228,13 +239,13 @@ public actor HistoryStore {
 
     private func insert(
         original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
-        hdr: HistoryEntry.HDR?, originalFile: URL?, backup: BackupStore.ID?, id: HistoryEntry.ID
+        score: Double?, hdr: HistoryEntry.HDR?, originalFile: URL?, backup: BackupStore.ID?, id: HistoryEntry.ID
     ) -> HistoryEntry? {
         var entries = load()
         guard limits.retention != .off else { return nil }
         let entry = HistoryEntry(
             id: id, date: now(), preset: preset, originalType: originalType, originalSize: original.count,
-            optimizedType: optimizedType, optimizedSize: optimized.count, hdr: hdr, backup: backup,
+            optimizedType: optimizedType, optimizedSize: optimized.count, score: score, hdr: hdr, backup: backup,
             isFromCopiedFile: originalFile != nil
         )
         do {
@@ -377,8 +388,9 @@ public actor HistoryStore {
         case backupMissing
         /// Undo of several user files, a drop (#103), not every one back in its file: `inFile`
         /// got their originals back; the originals of `onClipboard` others went on the clipboard
-        /// together, as new files.
-        case restoredFiles(inFile: Int, onClipboard: Int)
+        /// together, as new files; the originals of `lost` others could not be put back (#169):
+        /// their backups are gone, or the clipboard changed while they were written.
+        case restoredFiles(inFile: Int, onClipboard: Int, lost: Int)
         /// The original is gone from disk: nothing was written.
         case originalMissing
         /// The clipboard changed while Restore wrote: nothing was written.
@@ -386,7 +398,7 @@ public actor HistoryStore {
 
         /// The original went on the clipboard as a new file, a shrunk copy (#105).
         public var putsNewFile: Bool {
-            if case let .restoredFiles(_, onClipboard) = self { return onClipboard > 0 }
+            if case let .restoredFiles(_, onClipboard, _) = self { return onClipboard > 0 }
             return [.restoredAsNewFile, .fileNotWritten, .fileChanged, .backupMissing].contains(self)
         }
     }
@@ -408,7 +420,8 @@ public actor HistoryStore {
     /// clipboard with `restoreClipboard` (#79), which says whether it wrote. Over several files,
     /// the originals that cannot go back in their files go on the clipboard together, as new
     /// files, in one write; the result is `.restoredInFile` when every file got its original
-    /// back, else `.restoredFiles` with how many went each way. Over several shrunk files in the
+    /// back, else `.restoredFiles` with how many went each way, lost ones too (#169); when every
+    /// file is lost, the one-file result for that case. Over several shrunk files in the
     /// output folder (#109), `.copiesNotDeleted` says how many could not be deleted.
     /// `keepFileAttributes` is "Keep file dates and tags" (#110), as `BackupStore.restore` takes
     /// it.
@@ -422,7 +435,7 @@ public actor HistoryStore {
                 backup: runs[0].backup, originalType: runs[0].originalType, keepFileAttributes: keepFileAttributes, to: pasteboard
             )
         }
-        var inFile = 0
+        var (inFile, lost) = (0, 0)
         var (copiesKept, copiesNotDeleted) = (0, 0)
         var originals: [(data: Data, type: ImageType)] = []
         for run in runs {
@@ -433,16 +446,18 @@ public actor HistoryStore {
                 copiesKept += 1
             case .copyNotDeleted: copiesNotDeleted += 1
             case let .fileGone(data), let .fileChanged(data), let .writeFailed(data): originals.append((data, run.originalType))
-            case .backupMissing, nil: break
+            case .backupMissing, nil: lost += 1
             }
         }
         // The files of one drop all went one way: in place, or in the output folder (#109).
         if copiesNotDeleted > 0, originals.isEmpty { return .copiesNotDeleted(count: copiesNotDeleted) }
         if inFile == runs.count { return copiesKept > 0 ? .restoredCopyKept : .restoredInFile }
-        if originals.isEmpty { return inFile == 0 ? .originalMissing : .restoredFiles(inFile: inFile, onClipboard: 0) }
-        let written = await writeNewFiles(originals, to: pasteboard) != .clipboardChanged
-        if !written && inFile == 0 { return .clipboardChanged }
-        return .restoredFiles(inFile: inFile, onClipboard: written ? originals.count : 0)
+        if originals.isEmpty { return inFile == 0 ? .originalMissing : .restoredFiles(inFile: inFile, onClipboard: 0, lost: lost) }
+        if await writeNewFiles(originals, to: pasteboard) != .clipboardChanged {
+            return .restoredFiles(inFile: inFile, onClipboard: originals.count, lost: lost)
+        }
+        if inFile == 0 { return .clipboardChanged }
+        return .restoredFiles(inFile: inFile, onClipboard: 0, lost: lost + originals.count)
     }
 
     /// History > Restore, Recent > Restore and Compare > Restore Original: the entry's original

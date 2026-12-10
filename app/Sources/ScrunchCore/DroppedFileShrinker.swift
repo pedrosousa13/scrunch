@@ -203,12 +203,13 @@ public final class DroppedFileShrinker: Sendable {
     /// files of a **Watched folder** (#108) are written in place, whatever Save shrunk files says.
     @discardableResult
     public func enqueue(_ urls: [URL], settings: Settings, alwaysInPlace: Bool = false) -> Task<Result, Never> {
-        enqueue(urls, options: Options(
+        let encoders = settings.encoderSwitches()
+        return enqueue(urls, options: Options(
             quality: settings.quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
-            pureRustPNG: settings.pureRustPNGCompression, ownPNGQuantizer: settings.ownPNGQuantizer,
-            pureRustJPEG: settings.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags,
+            pureRustPNG: encoders.pureRustPNG, ownPNGQuantizer: encoders.ownPNGQuantizer,
+            pureRustJPEG: encoders.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags,
             destination: alwaysInPlace ? .inPlace : settings.destination, skipShrunkFiles: settings.skipShrunkFiles,
-            outputFormat: settings.outputFormat(for: settings.quality), pureRustWebP: settings.pureRustWebP
+            outputFormat: settings.outputFormat(for: settings.quality), pureRustWebP: encoders.pureRustWebP
         ))
     }
 
@@ -229,7 +230,7 @@ public final class DroppedFileShrinker: Sendable {
 
     private func run(_ urls: [URL], options: Options) async -> Result {
         // A Cancel that came first wins over a missing output folder.
-        guard !Task.isCancelled else { return Result(outcome: .cancelled, userFileRuns: []) }
+        guard !Task.isCancelled else { return Result(outcome: .filesCancelled, userFileRuns: []) }
         var folder: OutputTarget?
         if case let .folder(bookmark) = options.destination {
             guard let found = OutputFolder.find(bookmark, access: access) else {
@@ -254,7 +255,11 @@ public final class DroppedFileShrinker: Sendable {
             }
             return outcome
         }
-        return Result(outcome: outcome, userFileRuns: runs, downscaleSource: runs.count == 1 ? source : nil)
+        // A cancelled run of files left the files as they were, not the clipboard (#175).
+        return Result(
+            outcome: outcome == .cancelled ? .filesCancelled : outcome, userFileRuns: runs,
+            downscaleSource: runs.count == 1 ? source : nil
+        )
     }
 
     /// The output folder a run writes in (#109), and its bookmark, for Restore to delete a copy.
@@ -304,13 +309,14 @@ public final class DroppedFileShrinker: Sendable {
             return await convert(file, input, from: type, to: target, options: options, into: folder, run: runID)
         }
         let (quality, metadata) = (options.quality, options.metadata)
-        var best: Data?
+        // The smallest result so far, and the engine's score of it for Compare (#153).
+        var best: (data: Data, score: Double?)?
         if ShrinkTiers.runsFast(type, metadata: metadata),
-            case let .changed(fast, _) = await ShrinkTiers.outcome(of: { () async throws(EngineFailure) in
+            case let .changed(fast, _, score) = await ShrinkTiers.outcome(of: { () async throws(EngineFailure) in
                 try await engine.optimizeFast(input, metadata: metadata, pureRustPNG: options.pureRustPNG)
             }),
             fast.count < input.count {
-            best = fast
+            best = (fast, score)
         }
         let final = await ShrinkTiers.outcome { () async throws(EngineFailure) in
             try await engine.optimize(
@@ -321,9 +327,10 @@ public final class DroppedFileShrinker: Sendable {
         }
         var hdr: HistoryEntry.HDR?
         switch final {
-        case let .changed(optimized, _) where optimized.count < (best?.count ?? input.count): best = optimized
-        case let .hdrShrunk(optimized) where optimized.count < (best?.count ?? input.count):
-            best = optimized
+        case let .changed(optimized, _, score) where optimized.count < (best?.data.count ?? input.count):
+            best = (optimized, score)
+        case let .hdrShrunk(optimized, score) where optimized.count < (best?.data.count ?? input.count):
+            best = (optimized, score)
             hdr = .kept
         default: break
         }
@@ -338,7 +345,10 @@ public final class DroppedFileShrinker: Sendable {
             case .changed: return (.unchanged(size: input.count, reason: .alreadyOptimal), nil)
             }
         }
-        return save(best, of: input, type, as: type, for: file, hdr: hdr, options: options, into: folder, run: runID)
+        return save(
+            best.data, of: input, type, as: type, for: file, score: best.score, hdr: hdr, options: options, into: folder,
+            run: runID
+        )
     }
 
     /// Shrinks one file into `target`, another format (#159), with the engine's conversion at the
@@ -368,7 +378,10 @@ public final class DroppedFileShrinker: Sendable {
         }
         if Task.isCancelled { return (.cancelled, nil) }
         guard converted.count < input.count else { return (.unchanged(size: input.count, reason: .alreadyOptimal), nil) }
-        return save(converted, of: input, type, as: target, for: file, hdr: nil, options: options, into: folder, run: runID)
+        return save(
+            converted, of: input, type, as: target, for: file, score: nil, hdr: nil, options: options, into: folder,
+            run: runID
+        )
     }
 
     /// Whether `image` has a pixel that is not fully opaque, from the engine's decode: what
@@ -381,9 +394,10 @@ public final class DroppedFileShrinker: Sendable {
     }
 
     /// Writes `best`, the shrunk `input` in `target`, for `file` (`place`), unless Cancel came
-    /// first, and records it in History.
+    /// first, and records it in History with `score`, the engine's score of `best` (#153).
     private func save(
-        _ best: Data, of input: Data, _ type: ImageType, as target: ImageType, for file: URL, hdr: HistoryEntry.HDR?,
+        _ best: Data, of input: Data, _ type: ImageType, as target: ImageType, for file: URL, score: Double?,
+        hdr: HistoryEntry.HDR?,
         options: Options, into folder: OutputTarget?, run runID: HistoryStore.RunID
     ) -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
         let name = target == type
@@ -402,8 +416,8 @@ public final class DroppedFileShrinker: Sendable {
         case .failure?: return (.failed(reason: "could not write the file"), nil)
         }
         let entry = history?.recordLater(
-            original: input, originalType: type, optimized: best, optimizedType: target, preset: options.quality, hdr: hdr,
-            backup: backup, run: runID
+            original: input, originalType: type, optimized: best, optimizedType: target, preset: options.quality,
+            score: score, hdr: hdr, backup: backup, run: runID
         )
         let formats = FormatChange(from: type, to: target)
         return (

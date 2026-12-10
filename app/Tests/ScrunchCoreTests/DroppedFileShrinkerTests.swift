@@ -383,6 +383,7 @@ import Testing
 
     /// The user's Cancel (#172) during a drop: the file in progress is not written, even with a
     /// smaller fast result, and no file after it, in its drop or a queued one, is shrunk.
+    /// Both drops report the files left as they were, not the clipboard (#175).
     @Test func cancelLeavesTheFileInProgressAndSkipsTheQueue() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)
@@ -403,8 +404,8 @@ import Testing
             #expect(try Data(contentsOf: inProgress) == Fixture.compressible)
             #expect(try Data(contentsOf: next) == Fixture.photoJPEG)
             #expect(try Data(contentsOf: queued) == Fixture.compressible)
-            #expect(results.0.outcome == .cancelled && results.0.userFileRuns.isEmpty)
-            #expect(results.1.outcome == .cancelled && results.1.userFileRuns.isEmpty)
+            #expect(results.0.outcome == .filesCancelled && results.0.userFileRuns.isEmpty)
+            #expect(results.1.outcome == .filesCancelled && results.1.userFileRuns.isEmpty)
             #expect(folders(in: setup.backups.directory).isEmpty)
         }
     }
@@ -565,7 +566,7 @@ import Testing
 
             let undo = await setup.history.undo(result.userFileRuns, to: pasteboard) { false }
 
-            #expect(undo == .restoredFiles(inFile: 1, onClipboard: 2))
+            #expect(undo == .restoredFiles(inFile: 1, onClipboard: 2, lost: 0))
             #expect(undo.putsNewFile)
             #expect(try Data(contentsOf: files[0]) == Data("edited".utf8))
             #expect(try Data(contentsOf: files[2]) == inputs[2])
@@ -793,7 +794,7 @@ import Testing
             engine.release()
             _ = await firstRun.value
 
-            #expect(await queuedRun.value.outcome == .cancelled)
+            #expect(await queuedRun.value.outcome == .filesCancelled)
         }
     }
 

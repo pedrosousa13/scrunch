@@ -22,7 +22,7 @@ struct LocalEngine: Engine {
             guard result.report.changed else {
                 return .unchanged(ScrunchDecoderProtocol.UnchangedReason(result.report.unchangedReason))
             }
-            return .changed(result.bytes, transparent: result.transparent)
+            return .changed(result.bytes, transparent: result.transparent, score: result.report.score)
         } catch {
             throw .rejected("\(error)")
         }
@@ -34,7 +34,7 @@ struct LocalEngine: Engine {
             guard result.report.changed else {
                 return .unchanged(ScrunchDecoderProtocol.UnchangedReason(result.report.unchangedReason))
             }
-            return .changed(result.bytes, transparent: result.transparent)
+            return .changed(result.bytes, transparent: result.transparent, score: result.report.score)
         } catch {
             throw .rejected("\(error)")
         }

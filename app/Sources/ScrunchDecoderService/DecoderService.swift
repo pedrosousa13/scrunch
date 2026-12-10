@@ -70,10 +70,10 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     public func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
         shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {
         guard let preset = QualityPreset(rawValue: quality) else {
-            return reply(nil, false, nil, "unknown quality preset \(quality)")
+            return reply(nil, false, nil, nil, "unknown quality preset \(quality)")
         }
         let reply = OptimizeReply(reply)
         // Waits while two cancelled searches are still draining, before this request's
@@ -121,7 +121,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 case nil: Self.reply(try search(image, options, cancellation), reply.send)
                 }
             } catch {
-                reply.send(nil, false, nil, Self.message(error))
+                reply.send(nil, false, nil, nil, Self.message(error))
             }
         }
     }
@@ -143,7 +143,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             return reply(nil, false, nil, "unknown quality preset \(quality)")
         }
         guard maxBytes > 0 else { return reply(nil, false, nil, "Fit under takes a limit above 0") }
-        let reply = OptimizeReply(reply)
+        // A fitted image has no score (#153): the reply drops it.
+        let reply = OptimizeReply { data, downscaled, _, reason, error in reply(data, downscaled, reason, error) }
         guard let (cancellation, _) = searches.start(id, reply) else { return reply.outOfTime() }
         defer { searches.end(id) }
         // No time limit, as a full search (#172): only the search's hang guard ends it.
@@ -162,9 +163,9 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                         cancellation: cancellation, stopped: { reply.isAnswered }
                     )
                     switch outcome {
-                    case let .fitted(data, downscaled): reply.send(data, downscaled, nil, nil)
-                    case .underLimit: reply.send(nil, false, FitReason.underLimit.rawValue, nil)
-                    case .doesNotFit: reply.send(nil, false, FitReason.doesNotFit.rawValue, nil)
+                    case let .fitted(data, downscaled): reply.send(data, downscaled, nil, nil, nil)
+                    case .underLimit: reply.send(nil, false, nil, FitReason.underLimit.rawValue, nil)
+                    case .doesNotFit: reply.send(nil, false, nil, FitReason.doesNotFit.rawValue, nil)
                     case .stopped: reply.outOfTime()
                     }
                     return
@@ -173,20 +174,20 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                     input: image, maxBytes: UInt64(maxBytes), options: options, cancellation: cancellation
                 )
                 switch result.outcome {
-                case let .fitted(downscaled): reply.send(result.bytes, downscaled, nil, nil)
-                case .underLimit: reply.send(nil, false, FitReason.underLimit.rawValue, nil)
-                case .doesNotFit: reply.send(nil, false, FitReason.doesNotFit.rawValue, nil)
+                case let .fitted(downscaled): reply.send(result.bytes, downscaled, nil, nil, nil)
+                case .underLimit: reply.send(nil, false, nil, FitReason.underLimit.rawValue, nil)
+                case .doesNotFit: reply.send(nil, false, nil, FitReason.doesNotFit.rawValue, nil)
                 case .cancelled: reply.outOfTime()
                 }
             } catch {
-                reply.send(nil, false, nil, Self.message(error))
+                reply.send(nil, false, nil, nil, Self.message(error))
             }
         }
     }
 
     public func optimizeFast(
         _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {
         watched {
             do {
@@ -205,7 +206,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 case nil: Self.reply(try ScrunchEngine.optimizeFast(input: image, metadata: metadata, pureRustPng: pureRustPNG), reply)
                 }
             } catch {
-                reply(nil, false, nil, Self.message(error))
+                reply(nil, false, nil, nil, Self.message(error))
             }
         }
     }
@@ -214,24 +215,27 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         ScrunchEngine.MetadataPolicy(removeLocation: removeLocation, keepOther: keepOther)
     }
 
-    /// Replies with the changed image and whether it has transparent pixels, or with why the
-    /// image stays as it is (and `false`, as on errors: no image goes out). A changed HDR JPEG
-    /// comes with both: the image and the `hdr`, `hdrShrunk` or `hdrFlattened` reason.
-    private static func reply(_ result: OptimizeResult, _ reply: @Sendable (Data?, Bool, String?, String?) -> Void) {
+    /// Replies with the changed image, whether it has transparent pixels and its score, or with
+    /// why the image stays as it is (and `false`, as on errors: no image goes out). A changed HDR
+    /// JPEG comes with both: the image and the `hdr`, `hdrShrunk` or `hdrFlattened` reason.
+    private static func reply(_ result: OptimizeResult, _ reply: @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void) {
         let reason = ScrunchDecoderProtocol.UnchangedReason(result.report.unchangedReason)
         if result.report.changed {
-            reply(result.bytes, result.transparent, [.hdr, .hdrShrunk, .hdrFlattened].contains(reason) ? reason.rawValue : nil, nil)
+            reply(
+                result.bytes, result.transparent, NSNumber(value: result.report.score),
+                [.hdr, .hdrShrunk, .hdrFlattened].contains(reason) ? reason.rawValue : nil, nil
+            )
         } else {
-            reply(nil, false, reason.rawValue, nil)
+            reply(nil, false, nil, reason.rawValue, nil)
         }
     }
 
     /// Replies with a HEIC's, a WebP's, an AVIF's or a TIFF's outcome: the smaller file, or why it
-    /// stays as it is.
-    private static func reply(_ outcome: ImageIOInput.Outcome, _ reply: @Sendable (Data?, Bool, String?, String?) -> Void) {
+    /// stays as it is. The engine does not score these, so no score goes out.
+    private static func reply(_ outcome: ImageIOInput.Outcome, _ reply: @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void) {
         switch outcome {
-        case let .shrunk(image, transparent): reply(image, transparent, nil, nil)
-        case let .unchanged(reason): reply(nil, false, reason.rawValue, nil)
+        case let .shrunk(image, transparent): reply(image, transparent, nil, nil, nil)
+        case let .unchanged(reason): reply(nil, false, nil, reason.rawValue, nil)
         }
     }
 
@@ -508,22 +512,22 @@ private final class Searches: @unchecked Sendable {
 /// An `optimize` reply that goes out once: with the engine's result, or out of time when the
 /// request is cancelled first (#42).
 private final class OptimizeReply: Sendable {
-    private let reply: Mutex<(@Sendable (Data?, Bool, String?, String?) -> Void)?>
+    private let reply: Mutex<(@Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void)?>
 
-    init(_ reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void) {
+    init(_ reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void) {
         self.reply = Mutex(reply)
     }
 
-    @Sendable func send(_ data: Data?, _ transparent: Bool, _ reason: String?, _ error: String?) {
+    @Sendable func send(_ data: Data?, _ transparent: Bool, _ score: NSNumber?, _ reason: String?, _ error: String?) {
         let reply = self.reply.withLock { reply in
             defer { reply = nil }
             return reply
         }
-        reply?(data, transparent, reason, error)
+        reply?(data, transparent, score, reason, error)
     }
 
     func outOfTime() {
-        send(nil, false, ScrunchDecoderProtocol.UnchangedReason.outOfTime.rawValue, nil)
+        send(nil, false, nil, ScrunchDecoderProtocol.UnchangedReason.outOfTime.rawValue, nil)
     }
 
     /// The reply went: a cancel answered the request before its work ended.
