@@ -366,16 +366,102 @@ fn the_metadata_policy_removes_comments_and_application_data_but_never_the_loop(
     assert!(contains(&keep_other, b"NETSCAPE2.0"));
 }
 
+/// A location marker split over two sub-blocks, each as a writer may split it: a comment at the
+/// 255-byte boundary, XMP whose length bytes are part of its text (a sub-block's length is the
+/// "P"), and XMP split at the 255-byte boundary as plain data.
+#[test]
+fn a_location_split_over_sub_blocks_goes_with_the_location() {
+    let ends_in_g = |n: usize| [vec![b' '; n - 1], b"G".to_vec()].concat();
+    let split_comment = (0xFE, vec![ends_in_g(255), b"PS: 38,43N".to_vec()]);
+    let xmp_text = |rest: Vec<u8>| (0xFF, vec![b"XMP DataXMP".to_vec(), ends_in_g(255), rest]);
+    let in_length = xmp_text([b"S".to_vec(), vec![b' '; usize::from(b'P') - 1]].concat());
+    let in_data = xmp_text(b"PSLatitude".to_vec());
+    let policy = OptimizeOptions {
+        metadata: MetadataPolicy {
+            remove_location: true,
+            keep_other: true,
+        },
+        ..options(Quality::Lossless)
+    };
+
+    for (extension, mark) in [
+        (split_comment, b"38,43N".as_slice()),
+        (in_length, b"XMP DataXMP"),
+        (in_data, b"XMP DataXMP"),
+    ] {
+        let input = animation(&[netscape_loop(0), extension]);
+        assert!(contains(&input, mark));
+
+        let output = shrink(&input, policy.clone()).bytes;
+
+        assert!(
+            !contains(&output, mark),
+            "{}",
+            String::from_utf8_lossy(mark)
+        );
+        assert!(contains(&output, b"NETSCAPE2.0"));
+    }
+}
+
 #[test]
 fn a_cut_short_gif_is_an_error() {
     let input = animated();
 
-    let result = optimize(
-        input[..input.len() / 2].to_vec(),
-        options(Quality::Balanced),
-    );
+    // Cut in a frame's data, and before the empty sub-block that ends the last frame.
+    for end in [input.len() / 2, input.len() - 2] {
+        let result = optimize(input[..end].to_vec(), options(Quality::Balanced));
 
-    assert!(matches!(result, Err(EngineError::InvalidGif { .. })));
+        assert!(
+            matches!(result, Err(EngineError::InvalidGif { .. })),
+            "{end}"
+        );
+    }
+}
+
+/// A GIF that ends after its last frame, without the trailer, is read as the gif crate reads it.
+#[test]
+fn a_gif_without_its_trailer_shrinks() {
+    let whole = animated();
+    assert_eq!(whole.last(), Some(&0x3B));
+
+    let result = shrink(&whole[..whole.len() - 1], options(Quality::Lossless));
+
+    assert!(result.report.changed);
+    assert_eq!(play(&result.bytes).frames, play(&whole).frames);
+}
+
+/// A frame disposed to the previous canvas: the next frame shows over the canvas as it was
+/// before that frame.
+#[test]
+fn a_frame_disposed_to_the_previous_canvas_stays_pixel_identical() {
+    use gif::DisposalMethod::{Keep, Previous};
+    let patch = |left, top, dispose| Frame {
+        left,
+        top,
+        width: 12,
+        height: 10,
+        rgba: (0..12 * 10)
+            .flat_map(|i| [200, (i * 2) as u8, 10, 255])
+            .collect(),
+        delay: 10,
+        dispose,
+        interlaced: false,
+    };
+    let frames = [
+        full(canvas(0, false), 10, Keep),
+        patch(4, 4, Previous),
+        patch(20, 10, Previous),
+        patch(30, 20, Keep),
+        full(canvas(12, true), 10, Previous),
+        patch(2, 2, Keep),
+    ];
+    let input = encode(&frames, &[]);
+
+    let result = shrink(&input, options(Quality::Lossless));
+
+    let (played, original) = (play(&result.bytes), play(&input));
+    assert_eq!(played.frames.len(), 6);
+    assert_eq!(played.frames, original.frames);
 }
 
 #[test]

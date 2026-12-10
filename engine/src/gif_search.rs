@@ -57,7 +57,8 @@ struct Extension {
 }
 
 /// The extensions the output keeps under `policy`, in their order in the input. Reads the
-/// block structure of the whole file through the trailer, so a file cut short is an error.
+/// block structure of the whole file through the trailer, so a block cut short is an error. A
+/// file that ends after a frame without the trailer ends there, as the gif crate reads it.
 fn kept_extensions(input: &[u8], policy: MetadataPolicy) -> Result<Vec<Extension>, EngineError> {
     let cut = || invalid("the file is cut short");
     let byte = |at: usize| input.get(at).copied().ok_or_else(cut);
@@ -84,7 +85,11 @@ fn kept_extensions(input: &[u8], policy: MetadataPolicy) -> Result<Vec<Extension
     };
     let mut at = 13 + table(byte(10)?);
     let mut kept = Vec::new();
+    let mut framed = false;
     loop {
+        if framed && at == input.len() {
+            return Ok(kept);
+        }
         match byte(at)? {
             0x21 => {
                 let label = byte(at + 1)?;
@@ -99,6 +104,7 @@ fn kept_extensions(input: &[u8], policy: MetadataPolicy) -> Result<Vec<Extension
                 // The descriptor, the local color table, then the LZW minimum code size.
                 let data = at + 10 + table(flags) + 1;
                 at = sub_blocks(data)?.1;
+                framed = true;
             }
             0x3B => return Ok(kept),
             other => return Err(invalid(format!("unknown block 0x{other:02X}"))),
@@ -109,19 +115,25 @@ fn kept_extensions(input: &[u8], policy: MetadataPolicy) -> Result<Vec<Extension
 /// Whether an extension stays under `policy`. Graphic control extensions are written again
 /// with each frame, and plain text ones are dropped. The loop count and the ICC profile always
 /// stay; comments and other application data are other metadata: an XMP packet or a comment
-/// that mentions GPS may hold a location, and so may application data that is not read.
+/// that mentions GPS may hold a location, and so may application data that is not read. The
+/// sub-blocks are searched joined, so a GPS split over two is seen.
 fn keeps(label: u8, blocks: &[Vec<u8>], policy: MetadataPolicy) -> bool {
+    let gps = |bytes: &[u8]| crate::metadata::contains(bytes, b"GPS");
     match label {
-        0xFE => policy.keeps_other(blocks.iter().any(|b| crate::metadata::contains(b, b"GPS"))),
+        0xFE => policy.keeps_other(gps(&blocks.concat())),
         0xFF => {
             let id = blocks.first().map(Vec::as_slice).unwrap_or_default();
             match id {
                 b"NETSCAPE2.0" | b"ANIMEXTS1.0" | b"ICCRGBG1012" => true,
-                b"XMP DataXMP" => policy.keeps_other(
-                    blocks[1..]
+                b"XMP DataXMP" => {
+                    // XMP's text has the length bytes of its sub-blocks in it; a writer that
+                    // splits it as plain data does not.
+                    let text: Vec<u8> = blocks[1..]
                         .iter()
-                        .any(|b| crate::metadata::contains(b, b"GPS")),
-                ),
+                        .flat_map(|b| [&[b.len() as u8][..], b].concat())
+                        .collect();
+                    policy.keeps_other(gps(&text) || gps(&blocks[1..].concat()))
+                }
                 _ => policy.keeps_other(true),
             }
         }
@@ -150,7 +162,15 @@ fn decode(input: &[u8]) -> Result<Decoded, EngineError> {
     let global = decoder.global_palette().map(<[u8]>::to_vec);
     let mut frames = Vec::new();
     let mut pixels: u64 = 0;
-    while let Some(frame) = decoder.read_next_frame().map_err(invalid)? {
+    loop {
+        let frame = match decoder.read_next_frame() {
+            Ok(Some(frame)) => frame,
+            Ok(None) => break,
+            // The file ends after a frame without the trailer: [`kept_extensions`] has read
+            // every block whole.
+            Err(::gif::DecodingError::UnexpectedEof) if !frames.is_empty() => break,
+            Err(error) => return Err(invalid(error)),
+        };
         pixels += u64::from(frame.width) * u64::from(frame.height);
         if pixels > MAX_FRAME_PIXELS {
             return Err(EngineError::ImageTooLarge {
