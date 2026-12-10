@@ -71,6 +71,20 @@ pub(crate) fn decode_jpeg(input: &[u8]) -> Result<Jpeg, EngineError> {
     })
 }
 
+/// The stored width and height, from the headers only.
+pub(crate) fn dimensions(input: &[u8]) -> Result<(u32, u32), EngineError> {
+    let options = DecoderOptions::default()
+        .set_strict_mode(true)
+        .set_max_width(MAX_DIMENSION as usize)
+        .set_max_height(MAX_DIMENSION as usize);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(input), options);
+    decoder.decode_headers().map_err(invalid)?;
+    let (width, height) = decoder
+        .dimensions()
+        .ok_or_else(|| invalid("no frame header"))?;
+    Ok((width as u32, height as u32))
+}
+
 /// The smallest JPEG this input can become: the lossless rewrite, and the smallest output of
 /// the quality search that meets `target`.
 ///

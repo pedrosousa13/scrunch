@@ -184,11 +184,14 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func downscale(
-        _ image: Data, percent: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
+        _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, quality: String,
+        removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
     ) {
         reply(nil, 0, 0, "unused")
     }
+
+    func shownSize(_ image: Data, reply: @escaping @Sendable (Int, Int, String?) -> Void) { reply(0, 0, "unused") }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
         answer { self.real.decode(image, reply: reply) }
@@ -594,11 +597,14 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func downscale(
-        _ image: Data, percent: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
+        _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, quality: String,
+        removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
     ) {
         reply(nil, 0, 0, "unused")
     }
+
+    func shownSize(_ image: Data, reply: @escaping @Sendable (Int, Int, String?) -> Void) { reply(0, 0, "unused") }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
         reply(nil, 0, 0, "unused")
@@ -718,11 +724,14 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func downscale(
-        _ image: Data, percent: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
+        _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, quality: String,
+        removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
     ) {
         reply(nil, 0, 0, "unused")
     }
+
+    func shownSize(_ image: Data, reply: @escaping @Sendable (Int, Int, String?) -> Void) { reply(0, 0, "unused") }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
         _ = arrive()
@@ -835,11 +844,14 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
     }
 
     func downscale(
-        _ image: Data, percent: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
+        _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, quality: String,
+        removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
     ) {
         reply(nil, 0, 0, "unused")
     }
+
+    func shownSize(_ image: Data, reply: @escaping @Sendable (Int, Int, String?) -> Void) { reply(0, 0, "unused") }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
         let answer: @Sendable () -> Void = { reply(Data(count: 4), 1, 1, nil) }

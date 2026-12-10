@@ -74,12 +74,14 @@ public enum FitResult: Equatable, Sendable {
     case notFitted
 }
 
-/// The result capsule's minus button (#116) and Fit under (#121) for the last run's one result.
-/// The minus button downscales it from its original (`DownscaleSteps`), optimized at the run's
-/// preset in the original's format; Fit under shrinks the original again, under a size. Either
-/// puts the new result where the run put its result: on the clipboard, or in the user file the
-/// run wrote. Undo still puts the original back, as after any run; History's entry shows the new
-/// result. A step while another runs does nothing.
+/// The result capsule's minus button (#116), Crop menu (#118) and Fit under (#121) for the last
+/// run's one result. The minus button downscales it from its original (`DownscaleSteps`), and
+/// Crop keeps the largest centred part of the original with a ratio (`CropRatio`), each
+/// optimized at the run's preset in the original's format. The two combine: a step after a crop
+/// keeps the crop, and a crop after a step keeps the step's share of the size. Fit under shrinks
+/// the original again, under a size. Each puts the new result where the run put its result: on
+/// the clipboard, or in the user file the run wrote. Undo still puts the original back, as after
+/// any run; History's entry shows the new result. A step while another runs does nothing.
 public actor ResultDownscaler {
     /// Where the run put its result.
     public enum Target: Sendable {
@@ -108,7 +110,7 @@ public actor ResultDownscaler {
         }
     }
 
-    /// What one press made.
+    /// What one press of the minus button, or one crop, made.
     public struct Pressed: Equatable, Sendable {
         public let originalSize: Int
         public let size: Int
@@ -137,6 +139,11 @@ public actor ResultDownscaler {
     /// engine.
     private let resultSize: Int?
     private var steps = DownscaleSteps()
+    /// The part of the original each step keeps (#118), in the original as it shows; nil for
+    /// all of it.
+    private var crop: PixelRect?
+    /// The size the original shows at, once a crop read it.
+    private var shownSize: PixelSize?
     private var isPressing = false
     /// A step wrote over the run's own result.
     private var isChanged = false
@@ -164,13 +171,42 @@ public actor ResultDownscaler {
         guard !isPressing, let percent = steps.next else { return nil }
         isPressing = true
         defer { isPressing = false }
+        guard let image = await downscaled(crop: crop, percent: percent) else { return nil }
+        steps.press()
+        return pressed(image)
+    }
+
+    /// Crop (#118): crops the original to the largest centred part with `ratio`, at the share of
+    /// its size the minus button reached, and writes the result. Each crop starts again from the
+    /// original. Nil, and nothing written, when the result has that ratio already (the original
+    /// has it and nothing cropped it, or the last crop was to it), another step is running, the
+    /// engine fails, or the clipboard or the file changed since the run.
+    public func crop(to ratio: CropRatio) async -> Pressed? {
+        guard !isPressing else { return nil }
+        isPressing = true
+        defer { isPressing = false }
+        if shownSize == nil { shownSize = try? await engine.shownSize(of: source.original) }
+        guard let shownSize else { return nil }
+        let rect = ratio.rect(in: shownSize)
+        guard rect != crop, let image = await downscaled(crop: rect, percent: steps.percent) else { return nil }
+        crop = rect
+        return pressed(image)
+    }
+
+    /// The original cropped to `crop` and at `percent` of its size, written where the run put its
+    /// result; nil, and nothing written, when the engine fails or the write finds the clipboard
+    /// or the file changed since the run.
+    private func downscaled(crop: PixelRect?, percent: Int) async -> DownscaledImage? {
         guard let image = try? await engine.downscale(
-            source.original, toPercent: percent, quality: source.preset, metadata: settings.metadata,
+            source.original, cropTo: crop, toPercent: percent, quality: source.preset, metadata: settings.metadata,
             pureRustPNG: settings.pureRustPNG, ownPNGQuantizer: settings.ownPNGQuantizer, pureRustJPEG: settings.pureRustJPEG
         ) else { return nil }
         guard await write(image.data) else { return nil }
-        steps.press()
-        return Pressed(
+        return image
+    }
+
+    private func pressed(_ image: DownscaledImage) -> Pressed {
+        Pressed(
             originalSize: source.original.count, size: image.data.count, width: image.width, height: image.height,
             canDownscale: steps.canPress
         )
@@ -179,6 +215,8 @@ public actor ResultDownscaler {
     /// Fit under (#121): shrinks the original again, to at most `limit` bytes, at the run's
     /// preset and below (`Engine.fit`), and writes the result. Compared with the run's own
     /// result, not the last step's: after a smaller size, a larger one gives the quality back.
+    /// The minus button's steps and a crop (#118) do not carry over: after a crop, it shrinks
+    /// the run's original, uncropped.
     /// Writes nothing when the run's result is under `limit` and nothing changed it, when nothing
     /// fits, or when the clipboard or the file changed since the run.
     public func fit(under limit: Int) async -> FitResult {
@@ -223,10 +261,11 @@ public actor ResultDownscaler {
 }
 
 public extension ResultDownscaler {
-    /// The capsule's minus button and Fit under for a run's result (#116, #121): one smaller
-    /// image, in its own format and not HDR, on the clipboard (`OriginalKeeper.downscaleSource`)
-    /// or in the one user file a drop wrote (`fileSource`, with its backup in `backups`). Nil for
-    /// anything else: copied files, several files, a file saved in another format.
+    /// The capsule's minus button, Crop and Fit under for a run's result (#116, #118, #121): one
+    /// smaller image, in its own format and not HDR, on the clipboard
+    /// (`OriginalKeeper.downscaleSource`) or in the one user file a drop wrote (`fileSource`,
+    /// with its backup in `backups`). Nil for anything else: copied files, several files, a file
+    /// saved in another format.
     init?(
         for outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun], fileSource: DownscaleSource?,
         clipboard: OriginalKeeper, backups: BackupStore, engine: any Engine, settings: Settings, history: HistoryStore? = nil

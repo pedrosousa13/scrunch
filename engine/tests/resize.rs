@@ -5,7 +5,8 @@ mod common;
 
 use moxcms::ColorProfile;
 use scrunch_engine::{
-    ImageFormat, MetadataPolicy, OptimizeOptions, Quality, Resize, convert, optimize_resized,
+    CropRect, EngineError, ImageFormat, MetadataPolicy, OptimizeOptions, Quality, Resize,
+    ShownSize, convert, optimize_resized, shown_size,
 };
 
 fn options(quality: Quality) -> OptimizeOptions {
@@ -18,6 +19,26 @@ fn options(quality: Quality) -> OptimizeOptions {
         own_png_quantizer: false,
         pure_rust_webp: false,
         pure_rust_jpeg: false,
+    }
+}
+
+/// Each side at `percent`, uncropped.
+fn scale(percent: u8) -> Resize {
+    Resize {
+        crop: None,
+        percent,
+    }
+}
+
+fn crop(x: u32, y: u32, width: u32, height: u32, percent: u8) -> Resize {
+    Resize {
+        crop: Some(CropRect {
+            x,
+            y,
+            width,
+            height,
+        }),
+        percent,
     }
 }
 
@@ -70,12 +91,7 @@ fn a_png_resized_to_half_has_half_its_width_and_height_and_keeps_its_color_profi
     let profile = display_p3();
     let input = photo_png(&[iccp(&profile)]);
 
-    let resized = optimize_resized(
-        input,
-        Resize::Scale { percent: 50 },
-        options(Quality::Balanced),
-    )
-    .unwrap();
+    let resized = optimize_resized(input, scale(50), options(Quality::Balanced)).unwrap();
 
     assert!(resized.bytes.starts_with(b"\x89PNG"));
     let decoded = common::decode_rgb(&resized.bytes);
@@ -94,12 +110,7 @@ fn a_jpeg_resized_to_half_keeps_its_color_profile_and_orientation() {
     let input = convert(png, ImageFormat::Jpeg, options(Quality::Lossless)).unwrap();
     assert_eq!(common::exif_orientation(&input), Some(6));
 
-    let resized = optimize_resized(
-        input,
-        Resize::Scale { percent: 50 },
-        options(Quality::Balanced),
-    )
-    .unwrap();
+    let resized = optimize_resized(input, scale(50), options(Quality::Balanced)).unwrap();
 
     assert!(resized.bytes.starts_with(&[0xFF, 0xD8]));
     let decoded = common::decode_rgb(&resized.bytes);
@@ -125,12 +136,7 @@ fn a_flat_color_stays_the_same_color_when_resized() {
         .collect();
     let input = common::encode_rgba(width as u32, height as u32, &rgba);
 
-    let resized = optimize_resized(
-        input,
-        Resize::Scale { percent: 30 },
-        options(Quality::Lossless),
-    )
-    .unwrap();
+    let resized = optimize_resized(input, scale(30), options(Quality::Lossless)).unwrap();
 
     assert_eq!((resized.width, resized.height), (27, 18));
     let decoded = common::decode_rgba(&resized.bytes);
@@ -141,4 +147,177 @@ fn a_flat_color_stays_the_same_color_when_resized() {
     }
     // The opaque part, right of the transparent band, is opaque.
     assert_eq!(decoded.pixels[(27 - 1) * 4 + 3], 255);
+}
+
+/// Cropping (#118): the part the crop keeps, at the preset, in the input's format.
+#[test]
+fn a_png_cropped_keeps_only_the_pixels_inside_the_crop() {
+    let input = photo_png(&[]);
+    let source = common::decode_rgb(&input);
+
+    let cropped = optimize_resized(
+        input,
+        crop(10, 20, 100, 50, 100),
+        options(Quality::Lossless),
+    )
+    .unwrap();
+
+    assert!(cropped.bytes.starts_with(b"\x89PNG"));
+    assert_eq!((cropped.width, cropped.height), (100, 50));
+    let decoded = common::decode_rgb(&cropped.bytes);
+    assert_eq!((decoded.width, decoded.height), (100, 50));
+    for y in 0..50 {
+        let row = &decoded.pixels[y * 100 * 3..(y + 1) * 100 * 3];
+        let from = ((y + 20) * 256 + 10) * 3;
+        assert_eq!(row, &source.pixels[from..from + 100 * 3], "row {y}");
+    }
+}
+
+#[test]
+fn a_jpeg_cropped_comes_out_at_the_size_of_the_crop() {
+    let input = convert(
+        photo_png(&[]),
+        ImageFormat::Jpeg,
+        options(Quality::Lossless),
+    )
+    .unwrap();
+
+    let cropped =
+        optimize_resized(input, crop(0, 6, 256, 144, 100), options(Quality::Balanced)).unwrap();
+
+    assert!(cropped.bytes.starts_with(&[0xFF, 0xD8]));
+    assert_eq!((cropped.width, cropped.height), (256, 144));
+    let decoded = common::decode_rgb(&cropped.bytes);
+    assert_eq!((decoded.width, decoded.height), (256, 144));
+}
+
+/// The scale is a share of the crop's size, not of the image's.
+#[test]
+fn a_crop_and_a_scale_give_the_scaled_size_of_the_crop() {
+    let cropped = optimize_resized(
+        photo_png(&[]),
+        crop(32, 0, 192, 192, 50),
+        options(Quality::Balanced),
+    )
+    .unwrap();
+
+    assert_eq!((cropped.width, cropped.height), (96, 96));
+    let decoded = common::decode_rgb(&cropped.bytes);
+    assert_eq!((decoded.width, decoded.height), (96, 96));
+}
+
+#[test]
+fn a_crop_outside_the_image_is_refused() {
+    for resize in [
+        crop(200, 0, 100, 100, 100),
+        crop(0, 0, 256, 193, 100),
+        crop(0, 0, 0, 10, 100),
+    ] {
+        let result = optimize_resized(photo_png(&[]), resize, options(Quality::Balanced));
+
+        assert!(
+            matches!(result, Err(EngineError::CannotResize { .. })),
+            "{resize:?}: {result:?}"
+        );
+    }
+}
+
+/// The crop is in the image as it shows. Stored sideways (orientation 6, a quarter turn
+/// clockwise), the stored pixels it keeps are another rectangle, and the orientation stays.
+#[test]
+fn a_crop_of_an_image_stored_sideways_is_in_the_image_as_it_shows() {
+    // Stored 40 × 20, so it shows 20 × 40; each pixel's color says where it is stored.
+    let (width, height) = (40, 20);
+    let rgba: Vec<u8> = (0..width * height)
+        .flat_map(|i| [(i % width * 6) as u8, (i / width * 12) as u8, 0, 255])
+        .collect();
+    let exif = common::png_chunk(b"eXIf", &common::camera_exif(Some(6)));
+    let input = common::png_with_chunks(
+        &common::encode_rgba(width as u32, height as u32, &rgba),
+        &[exif],
+    );
+
+    // As it shows: 10 across, 20 down, from 5 across and 10 down.
+    let cropped =
+        optimize_resized(input, crop(5, 10, 10, 20, 100), options(Quality::Lossless)).unwrap();
+
+    assert_eq!((cropped.width, cropped.height), (10, 20));
+    assert_eq!(common::exif_orientation(&cropped.bytes), Some(6));
+    // Stored: 20 across from 10, 10 down from 5.
+    let decoded = common::decode_rgba(&cropped.bytes);
+    assert_eq!((decoded.width, decoded.height), (20, 10));
+    for y in 0..10 {
+        for x in 0..20 {
+            let i = (y * 20 + x) * 4;
+            let expected = [((x + 10) * 6) as u8, ((y + 5) * 12) as u8, 0, 255];
+            assert_eq!(decoded.pixels[i..i + 4], expected, "pixel {x}, {y}");
+        }
+    }
+}
+
+#[test]
+fn a_jpeg_stored_sideways_is_cropped_in_the_image_as_it_shows() {
+    let exif = common::png_chunk(b"eXIf", &common::camera_exif(Some(8)));
+    let input = convert(
+        photo_png(&[exif]),
+        ImageFormat::Jpeg,
+        options(Quality::Lossless),
+    )
+    .unwrap();
+    assert_eq!(common::exif_orientation(&input), Some(8));
+
+    // It shows 192 × 256: the crop is 192 wide and 108 high, as it shows.
+    let cropped = optimize_resized(
+        input,
+        crop(0, 74, 192, 108, 100),
+        options(Quality::Balanced),
+    )
+    .unwrap();
+
+    assert_eq!((cropped.width, cropped.height), (192, 108));
+    let decoded = common::decode_rgb(&cropped.bytes);
+    assert_eq!((decoded.width, decoded.height), (108, 192));
+    assert_eq!(common::exif_orientation(&cropped.bytes), Some(8));
+}
+
+/// The size a crop is worked out from: the image as it shows.
+#[test]
+fn the_shown_size_of_an_image_stored_sideways_has_its_sides_swapped() {
+    let exif = common::png_chunk(b"eXIf", &common::camera_exif(Some(6)));
+    let png = photo_png(&[exif]);
+    let jpeg = convert(png.clone(), ImageFormat::Jpeg, options(Quality::Lossless)).unwrap();
+
+    let sideways = ShownSize {
+        width: 192,
+        height: 256,
+    };
+    assert_eq!(shown_size(png).unwrap(), sideways);
+    assert_eq!(shown_size(jpeg).unwrap(), sideways);
+    assert_eq!(
+        shown_size(photo_png(&[])).unwrap(),
+        ShownSize {
+            width: 256,
+            height: 192
+        }
+    );
+}
+
+/// The issue's example (#118), end to end: a 1920 × 1200 image cropped to 16:9 keeps
+/// 1920 × 1080, with 60 pixels gone from the top and from the bottom.
+#[test]
+fn a_1920_by_1200_png_cropped_to_16_by_9_comes_out_1920_by_1080() {
+    let rgba: Vec<u8> = [40, 120, 200, 255].repeat(1920 * 1200);
+    let input = common::encode_rgba(1920, 1200, &rgba);
+
+    let cropped = optimize_resized(
+        input,
+        crop(0, 60, 1920, 1080, 100),
+        options(Quality::Lossless),
+    )
+    .unwrap();
+
+    assert!(cropped.bytes.starts_with(b"\x89PNG"));
+    assert_eq!((cropped.width, cropped.height), (1920, 1080));
+    let decoded = common::decode_rgba(&cropped.bytes);
+    assert_eq!((decoded.width, decoded.height), (1920, 1080));
 }

@@ -72,15 +72,22 @@ import Foundation
     func exitIfIdle()
     /// Replies with RGBA8 pixels and the image width and height.
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void)
-    /// Replies with an image downscaled to `percent` (1 to 100) of its width and height and
-    /// optimized at `quality` in its format, and its width and height as it shows; or with an
-    /// error alone (#116). The color profile, the orientation and the metadata the policy keeps
+    /// Replies with an image cropped (#118) and downscaled to `percent` (1 to 100) of the crop's
+    /// width and height and optimized at `quality` in its format, and its width and height as it
+    /// shows; or with an error alone (#116). The crop is the rectangle at `cropX`, `cropY` of
+    /// `cropWidth` × `cropHeight` pixels, in the image as it shows (`shownSize`); a `cropWidth`
+    /// of 0 is no crop. The color profile, the orientation and the metadata the policy keeps
     /// stay. No time limit, under the search's hang guard. An HDR, animated, multi-page or CMYK
-    /// image is refused. The other arguments are `optimize`'s.
+    /// image is refused, and so is a crop that is not inside the image. The other arguments are
+    /// `optimize`'s.
     func downscale(
-        _ image: Data, percent: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
+        _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, quality: String,
+        removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
     )
+    /// Replies with the width and height the image shows at, by its orientation (#118), read
+    /// from its headers; or with an error alone.
+    func shownSize(_ image: Data, reply: @escaping @Sendable (Int, Int, String?) -> Void)
     #if DEBUG
     // Test hooks, never compiled into release builds.
     /// Makes the helper crash, to test that the app recovers.

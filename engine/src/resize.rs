@@ -1,6 +1,7 @@
-//! Downscaling (#116): the capsule's minus button makes the result smaller in pixels. The engine
-//! resizes the input's pixels with a Lanczos filter, then runs the usual search on the smaller
-//! image, in the input's format, so the output meets the preset against the resized pixels.
+//! Downscaling (#116) and cropping (#118): the capsule's minus button makes the result smaller in
+//! pixels, and its Crop menu keeps a part of it. The engine crops the input's pixels, resizes
+//! them with a Lanczos filter, then runs the usual search on the smaller image, in the input's
+//! format, so the output meets the preset against the resized pixels.
 
 use rayon::prelude::*;
 
@@ -13,12 +14,31 @@ use crate::{
 };
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 
-/// How [`crate::optimize_resized`] resizes an image.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum Resize {
-    /// Each side at `percent` of the input's, 1 to 100, rounded to the nearest pixel and at
-    /// least 1 pixel.
-    Scale { percent: u8 },
+/// How [`crate::optimize_resized`] resizes an image: first the crop, then the scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct Resize {
+    /// The part of the image to keep; None for all of it.
+    pub crop: Option<CropRect>,
+    /// Each side at `percent` of the crop's, 1 to 100, rounded to the nearest pixel and at least
+    /// 1 pixel.
+    pub percent: u8,
+}
+
+/// A rectangle of an image in pixels, from its top left corner, in the image as it shows: turned
+/// upright by its EXIF orientation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct CropRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// An image's width and height as it shows: [`crate::shown_size`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct ShownSize {
+    pub width: u32,
+    pub height: u32,
 }
 
 /// What [`crate::optimize_resized`] made.
@@ -43,7 +63,7 @@ pub(crate) fn optimize_resized(
     resize: Resize,
     options: OptimizeOptions,
 ) -> Result<ResizedImage, EngineError> {
-    let Resize::Scale { percent } = resize;
+    let Resize { crop, percent } = resize;
     if !(1..=100).contains(&percent) {
         return Err(cannot("the scale must be 1 to 100 percent"));
     }
@@ -56,6 +76,12 @@ pub(crate) fn optimize_resized(
     // The metadata the policy removes goes first; the rest is carried into the output.
     let stripped = metadata::strip(format, &input, options.metadata)?;
     let source = stripped.as_deref().unwrap_or(&input);
+    let shown = orientation(format, &input);
+    // The stored pixels the crop covers, or all of them.
+    let cropped = |image: DecodedImage| match crop {
+        Some(crop) => stored_crop(image, crop, shown),
+        None => Ok(image),
+    };
     let scaled = |side: u32| (u64::from(side) * u64::from(percent) + 50) / 100;
     let size =
         |width: u32, height: u32| (scaled(width).max(1) as u32, scaled(height).max(1) as u32);
@@ -65,9 +91,9 @@ pub(crate) fn optimize_resized(
             if facts.animated {
                 return Err(cannot("it is an animated image"));
             }
+            let image = cropped(image)?;
             let (width, height) = size(image.width, image.height);
-            let resized = lanczos(&image, width, height);
-            drop(image);
+            let resized = resize_to(image, width, height);
             let plain = plain_png(source, resized)?;
             let best = png_search::optimize(
                 &plain,
@@ -100,9 +126,9 @@ pub(crate) fn optimize_resized(
                 rgba: rgb_to_rgba(&decoded.rgb),
             };
             drop(decoded);
+            let image = cropped(image)?;
             let (width, height) = size(image.width, image.height);
-            let resized = lanczos(&image, width, height);
-            drop(image);
+            let resized = resize_to(image, width, height);
             let rgb = rgb_of(&resized.rgba);
             // Every metadata segment the policy keeps, the color profile and EXIF among them.
             let segments = metadata::jpeg_metadata_segments(source);
@@ -113,10 +139,7 @@ pub(crate) fn optimize_resized(
             (bytes, (width, height))
         }
     };
-    let quarter_turn = exif(format, &bytes)
-        .and_then(|exif| metadata::exif_orientation(&exif))
-        .is_some_and(|orientation| orientation >= 5);
-    let (width, height) = if quarter_turn {
+    let (width, height) = if quarter_turn(orientation(format, &bytes)) {
         (stored.1, stored.0)
     } else {
         stored
@@ -126,6 +149,101 @@ pub(crate) fn optimize_resized(
         width,
         height,
     })
+}
+
+/// The size `input` shows at: [`crate::shown_size`].
+pub(crate) fn shown_size(input: &[u8]) -> Result<ShownSize, EngineError> {
+    let format = input_format(input)?;
+    let (width, height) = match format {
+        ImageFormat::Png => {
+            let reader = crate::png_reader(input, png::Transformations::IDENTITY)?;
+            (reader.info().width, reader.info().height)
+        }
+        _ => jpeg::dimensions(input)?,
+    };
+    Ok(if quarter_turn(orientation(format, input)) {
+        ShownSize {
+            width: height,
+            height: width,
+        }
+    } else {
+        ShownSize { width, height }
+    })
+}
+
+/// The EXIF orientation of `input`, 1 to 8; 1 (upright) when it has none.
+fn orientation(format: ImageFormat, input: &[u8]) -> u16 {
+    exif(format, input)
+        .and_then(|exif| metadata::exif_orientation(&exif))
+        .filter(|orientation| (1..=8).contains(orientation))
+        .unwrap_or(1)
+}
+
+/// Orientations 5 to 8 turn the image a quarter turn: it shows with its width and height
+/// swapped.
+fn quarter_turn(orientation: u16) -> bool {
+    orientation >= 5
+}
+
+/// The stored pixels of `image` that `crop`, in the image as it shows by `orientation`, covers.
+/// Refuses a crop that is empty or not inside the image.
+fn stored_crop(
+    image: DecodedImage,
+    crop: CropRect,
+    orientation: u16,
+) -> Result<DecodedImage, EngineError> {
+    let (width, height) = (u64::from(image.width), u64::from(image.height));
+    let (shown_width, shown_height) = if quarter_turn(orientation) {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    let (x, y, w, h) = (
+        u64::from(crop.x),
+        u64::from(crop.y),
+        u64::from(crop.width),
+        u64::from(crop.height),
+    );
+    if w == 0 || h == 0 || x + w > shown_width || y + h > shown_height {
+        return Err(cannot("the crop is not inside the image"));
+    }
+    // Where the shown rectangle is in the stored pixels: each orientation's turn or mirror,
+    // undone.
+    let (x, y, w, h) = match orientation {
+        2 => (width - x - w, y, w, h),
+        3 => (width - x - w, height - y - h, w, h),
+        4 => (x, height - y - h, w, h),
+        5 => (y, x, h, w),
+        6 => (y, height - x - w, h, w),
+        7 => (width - y - h, height - x - w, h, w),
+        8 => (width - y - h, x, h, w),
+        _ => (x, y, w, h),
+    };
+    let (x, y, w, h) = (x as usize, y as usize, w as usize, h as usize);
+    let row = image.width as usize * 4;
+    let rgba = image
+        .rgba
+        .chunks_exact(row)
+        .skip(y)
+        .take(h)
+        .flat_map(|line| &line[x * 4..(x + w) * 4])
+        .copied()
+        .collect();
+    Ok(DecodedImage {
+        width: w as u32,
+        height: h as u32,
+        rgba,
+    })
+}
+
+/// `image` at `width` × `height`; as it is when that is its size already, as after a crop
+/// alone.
+fn resize_to(image: DecodedImage, width: u32, height: u32) -> DecodedImage {
+    if (image.width, image.height) == (width, height) {
+        image
+    } else {
+        lanczos(&image, width, height)
+    }
 }
 
 /// RGBA8 pixels as RGB8: the alpha dropped.
@@ -212,7 +330,7 @@ pub(crate) fn plain_png(source: &[u8], image: DecodedImage) -> Result<Vec<u8>, E
         .map_err(|_| failed())
 }
 
-/// The EXIF block (a TIFF file) of the output, to read its orientation.
+/// The EXIF block (a TIFF file) of an input or output, to read its orientation.
 fn exif(format: ImageFormat, bytes: &[u8]) -> Option<Vec<u8>> {
     match format {
         ImageFormat::Png => png::Decoder::new(std::io::Cursor::new(bytes))

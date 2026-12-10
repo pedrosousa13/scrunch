@@ -10,9 +10,9 @@ import SwiftUI
 @MainActor
 final class ResultCapsulePresenter {
     /// Room for the capsule and the drop, centered under the icon: the widest capsule, a
-    /// downscaled result (#116) with its pixel dimensions, the minus button, Undo, Compare and
-    /// Fit under (#121), is about 535 points.
-    private static let panelSize = CGSize(width: 600, height: 56)
+    /// downscaled result (#116) with its pixel dimensions, the minus button, Undo, Compare, Fit
+    /// under (#121) and Crop (#118), is about 595 points.
+    private static let panelSize = CGSize(width: 660, height: 56)
 
     private let state = CapsuleState()
     private let model: ResultCapsuleModel
@@ -21,6 +21,8 @@ final class ResultCapsulePresenter {
     private let cancel: () -> Void
     /// The minus button (#116): downscales the shown result one step; nil when it did not.
     private let downscale: () async -> ResultDownscaler.Pressed?
+    /// Crop (#118): crops the shown result to a ratio; nil when it did not.
+    private let crop: (CropRatio) async -> ResultDownscaler.Pressed?
     /// Fit under (#121): shrinks the clipboard again, to at most this many bytes.
     private let fitUnder: (Int) -> Void
     /// The History entry Compare opens for a run, once its write is on disk; nil when it is not
@@ -38,7 +40,7 @@ final class ResultCapsulePresenter {
     init(
         isEnabled: @escaping () -> Bool, underMenuBarIcon: @escaping () -> Bool, undo: @escaping () -> Void,
         cancel: @escaping () -> Void, downscale: @escaping () async -> ResultDownscaler.Pressed?,
-        fitUnder: @escaping (Int) -> Void,
+        crop: @escaping (CropRatio) async -> ResultDownscaler.Pressed?, fitUnder: @escaping (Int) -> Void,
         compareEntry: @escaping (ClipboardOutcome) async -> HistoryEntry.ID?
     ) {
         model = ResultCapsuleModel(isEnabled: isEnabled)
@@ -46,6 +48,7 @@ final class ResultCapsulePresenter {
         self.undo = undo
         self.cancel = cancel
         self.downscale = downscale
+        self.crop = crop
         self.fitUnder = fitUnder
         self.compareEntry = compareEntry
         model.onChange = { [weak self] in self?.update($0) }
@@ -53,10 +56,10 @@ final class ResultCapsulePresenter {
             guard let self, state.content != .shrinking else { return }
             hide()
         }
-        // While the Fit under menu (#121) is open, the capsule stays. SwiftUI's Menu says
-        // nothing when it opens, so any menu of this app holds the capsule; another of its menus
-        // open while a capsule shows only keeps it a little longer. Other apps' menus post
-        // nothing here.
+        // While the Fit under (#121) or Crop (#118) menu is open, the capsule stays. SwiftUI's
+        // Menu says nothing when it opens, so any menu of this app holds the capsule; another of
+        // its menus open while a capsule shows only keeps it a little longer. Other apps' menus
+        // post nothing here.
         for (name, isOpen) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.menu(isOpen) }
@@ -67,8 +70,8 @@ final class ResultCapsulePresenter {
     /// A run started: Shrinking shows if it is still going after the delay.
     func runStarted() { model.runStarted() }
 
-    /// The run ended with `outcome`: shows its result, if it has one, with the minus button and
-    /// Fit under when `canDownscale` (#116, #121).
+    /// The run ended with `outcome`: shows its result, if it has one, with the minus button, Fit
+    /// under and Crop when `canDownscale` (#116, #121, #118).
     func show(_ outcome: ClipboardOutcome, canDownscale: Bool) {
         state.minus = nil
         state.offersFitUnder = false
@@ -116,6 +119,26 @@ final class ResultCapsulePresenter {
                 state.minus = pressed?.canDownscale == true ? .ready : .done
             }
             // The time of whatever capsule shows now starts again: the step held it.
+            if shownID != nil { holdOrHideLater() }
+        }
+    }
+
+    /// Crop (#118): the result cropped to `ratio`, from its original, at the minus button's
+    /// share. The new size takes the result's place in the same capsule, as after a press. The
+    /// minus button and Crop are off while it runs; a crop that did not write leaves them as they
+    /// were. The crop holds the capsule, as a press does.
+    private func pressCrop(_ ratio: CropRatio) {
+        guard let minus = state.minus, minus != .running, let id = shownID else { return }
+        state.minus = .running
+        timeout.hold(.downscale, true)
+        Task { [weak self, crop] in
+            let cropped = await crop(ratio)
+            guard let self else { return }
+            timeout.hold(.downscale, false)
+            if shownID == id {
+                if let cropped { model.replace(ResultCapsule(cropped)) }
+                state.minus = cropped.map { $0.canDownscale ? Minus.ready : Minus.done } ?? minus
+            }
             if shownID != nil { holdOrHideLater() }
         }
     }
@@ -190,8 +213,8 @@ final class ResultCapsulePresenter {
         holdOrHideLater()
     }
 
-    /// The Fit under menu opened or closed (#121): held while it is open, and its time starts
-    /// again once it closes.
+    /// The Fit under (#121) or Crop (#118) menu opened or closed: held while it is open, and its
+    /// time starts again once it closes.
     private func menu(_ isOpen: Bool) {
         guard shownID != nil || !isOpen else { return }
         timeout.hold(.menu, isOpen)
@@ -224,7 +247,7 @@ final class ResultCapsulePresenter {
         panel.contentView = NSHostingView(
             rootView: ResultCapsuleView(
                 state: state, undo: undo, cancel: cancel, downscale: { [weak self] in self?.pressMinus() },
-                fitUnder: fitUnder, dismiss: { [weak self] in self?.hide() },
+                crop: { [weak self] in self?.pressCrop($0) }, fitUnder: fitUnder, dismiss: { [weak self] in self?.hide() },
                 hover: { [weak self] in self?.hover($0) }, focus: { [weak self] in self?.focus($0) }
             )
             .scrunchTint()
@@ -275,7 +298,8 @@ private final class CapsuleState {
     var outcome: ClipboardOutcome?
     /// The History entry of the run, once found: Compare shows while it is set.
     var compareEntryID: HistoryEntry.ID?
-    /// The minus button (#116), for a result it can downscale; nil for no button.
+    /// The minus button (#116), for a result it can downscale; nil for no button. Crop (#118)
+    /// shows with it, and is off while it is.
     var minus: Minus?
     /// The capsule has the Fit under control (#121).
     var offersFitUnder = false
@@ -288,6 +312,8 @@ private struct ResultCapsuleView: View {
     let cancel: () -> Void
     /// The minus button (#116).
     let downscale: () -> Void
+    /// Crop (#118).
+    let crop: (CropRatio) -> Void
     let fitUnder: (Int) -> Void
     /// Hides the capsule.
     let dismiss: () -> Void
@@ -298,7 +324,7 @@ private struct ResultCapsuleView: View {
     @AccessibilityFocusState private var focused: Part?
 
     /// The parts of the capsule VoiceOver can focus.
-    private enum Part { case result, minus, undo, compare, cancel, fitUnder }
+    private enum Part { case result, minus, undo, compare, cancel, fitUnder, crop }
 
     var body: some View {
         VStack {
@@ -347,6 +373,7 @@ private struct ResultCapsuleView: View {
                         .accessibilityFocused($focused, equals: .compare)
                     }
                     if state.offersFitUnder { fitUnderMenu }
+                    if let minus = state.minus { cropMenu.disabled(minus == .running) }
                 case let .fitted(before, after, change, _, _):
                     // Fit under (#121): the sizes from the original, the limit, Undo, and Fit
                     // under again for another size. No Compare.
@@ -470,6 +497,21 @@ private struct ResultCapsuleView: View {
         .buttonBorderShape(.capsule)
         .fixedSize()
         .accessibilityFocused($focused, equals: .fitUnder)
+    }
+
+    /// Crop (#118): a menu of the ratios, 16:9, 4:3, 1:1 and 9:16, styled as Fit under.
+    private var cropMenu: some View {
+        Menu("Crop") {
+            ForEach(CropRatio.allCases, id: \.self) { ratio in
+                Button(ratio.label) { crop(ratio) }
+            }
+        }
+        .menuIndicator(.hidden)
+        .font(.callout.weight(.medium))
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .fixedSize()
+        .accessibilityFocused($focused, equals: .crop)
     }
 
     /// The smaller, quieter capsule's content: a symbol and one line.

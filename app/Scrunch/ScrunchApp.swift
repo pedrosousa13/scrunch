@@ -408,6 +408,7 @@ final class AppModel {
         undo: { [weak self] in self?.restoreOriginal() },
         cancel: { [weak self] in self?.cancelShrinking() },
         downscale: { [weak self] in await self?.downscaleResult() },
+        crop: { [weak self] in await self?.cropResult(to: $0) },
         fitUnder: { [weak self] in self?.fitUnder($0) },
         compareEntry: { [history] in await ResultCapsule.compare($0, in: history) }
     )
@@ -1067,8 +1068,8 @@ final class AppModel {
         pruneCopies()
     }
 
-    /// The minus button's and Fit under's downscaler for a run's result (#116, #121):
-    /// `ResultDownscaler.init(for:...)` says which results have one.
+    /// The minus button's, Crop's and Fit under's downscaler for a run's result (#116, #118,
+    /// #121): `ResultDownscaler.init(for:...)` says which results have one.
     private func makeDownscaler(
         for outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun], fileSource: DownscaleSource?
     ) -> ResultDownscaler? {
@@ -1088,6 +1089,13 @@ final class AppModel {
         guard let pressed = await downscaler?.press() else { return nil }
         refreshHistory()
         return pressed
+    }
+
+    /// The capsule's Crop (#118): the result cropped to `ratio`, then Recent and History show it.
+    private func cropResult(to ratio: CropRatio) async -> ResultDownscaler.Pressed? {
+        guard let cropped = await downscaler?.crop(to: ratio) else { return nil }
+        refreshHistory()
+        return cropped
     }
 
     /// Deletes the shrunk copies the clipboard no longer refers to, off the main actor. Checks
