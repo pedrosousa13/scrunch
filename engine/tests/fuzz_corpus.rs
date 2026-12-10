@@ -75,9 +75,14 @@ fn every_gif_fuzz_corpus_input_returns_without_panicking() {
     assert!(shrunk >= 2, "only {shrunk} GIFs in the corpus shrank");
 }
 
-/// What the GIF fuzz target runs: every preset under both metadata settings, and the fast tier.
-/// True when a preset shrank the GIF.
-fn scrunch_engine_fuzz_gif(input: &[u8]) -> bool {
+/// What the GIF fuzz target runs: the input behind a GIF signature when it has none, every
+/// preset under both metadata settings, and the fast tier. True when a preset shrank the GIF.
+fn scrunch_engine_fuzz_gif(data: &[u8]) -> bool {
+    let input = &if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+        data.to_vec()
+    } else {
+        [b"GIF89a".as_slice(), data].concat()
+    };
     let mut changed = false;
     for quality in [Quality::Lossless, Quality::Smallest] {
         for (remove_location, keep_other) in [(true, false), (false, true)] {
