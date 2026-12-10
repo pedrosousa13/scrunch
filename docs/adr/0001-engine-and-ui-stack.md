@@ -225,4 +225,5 @@ This note changes the decision above. The text above stays as it was written.
   as before. This narrows "Decoding untrusted input" as the 2026-11-30 amendment does:
   zune-jpeg still decodes every pixel the engine scores. The fuzz target
   (`engine/fuzz/fuzz_targets/untrusted_input.rs`) runs `optimize` with the setting on, so
-  zenjpeg's parse and rewrite of the input are fuzzed, the gain-map rewrite included.
+  zenjpeg's parse and rewrite of the input are fuzzed. Random input reaches the gain-map
+  rewrite only when it forms an Ultra HDR file.
