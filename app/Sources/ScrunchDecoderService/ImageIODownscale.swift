@@ -55,7 +55,7 @@ enum ImageIODownscale {
             options.timeBudgetMs = nil
             output = try conversion(png, format == .avif ? .avif : .webP, options)
         }
-        let (width, height) = try shownSize(of: output)
+        let (width, height) = try readBackSize(of: output)
         return Downscaled(data: output, width: width, height: height)
     }
 
@@ -103,7 +103,7 @@ enum ImageIODownscale {
     /// size. Read from its properties; the image is not decoded.
     static func shownSize(of data: Data, as format: ImageIOInput.Format) throws(ImageIOInput.Failure) -> (Int, Int) {
         let opened = try ImageIOInput.open(data, as: format)
-        return orientation(of: opened.source) >= 5 ? (opened.height, opened.width) : (opened.width, opened.height)
+        return isSideways(orientation(of: opened.source)) ? (opened.height, opened.width) : (opened.width, opened.height)
     }
 
     /// The orientation of the first image of `source`, 1 to 8; 1 when it has none.
@@ -113,13 +113,18 @@ enum ImageIODownscale {
         return (1...8).contains(orientation) ? orientation : 1
     }
 
+    /// Whether `orientation` turns the image a quarter turn, so it shows with its sides swapped.
+    private static func isSideways(_ orientation: Int) -> Bool {
+        (5...8).contains(orientation)
+    }
+
     /// The stored pixels of `image` that `crop`, in the image as it shows by `orientation`,
     /// covers, as the engine crops a PNG or JPEG. Refuses a crop that is empty or not inside
     /// the image.
     static func cropped(_ image: CGImage, to crop: CropRect, orientation: Int) throws(ImageIOInput.Failure) -> CGImage {
         let (width, height) = (image.width, image.height)
         let (x, y, w, h) = (Int(crop.x), Int(crop.y), Int(crop.width), Int(crop.height))
-        let (shownWidth, shownHeight) = orientation >= 5 ? (height, width) : (width, height)
+        let (shownWidth, shownHeight) = isSideways(orientation) ? (height, width) : (width, height)
         guard w > 0, h > 0, x + w <= shownWidth, y + h <= shownHeight else {
             throw cannot("the crop is not inside the image")
         }
@@ -141,15 +146,14 @@ enum ImageIODownscale {
         return cropped
     }
 
-    /// The size `image` shows at, by its orientation.
-    private static func shownSize(of image: Data) throws(ImageIOInput.Failure) -> (Int, Int) {
-        guard let source = CGImageSourceCreateWithData(image as CFData, nil),
+    /// The size the downscaled `output` shows at, by its orientation, read back from it.
+    private static func readBackSize(of output: Data) throws(ImageIOInput.Failure) -> (Int, Int) {
+        guard let source = CGImageSourceCreateWithData(output as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int
         else { throw cannot("the output does not read back") }
-        let turned = (5...8).contains(properties[kCGImagePropertyOrientation] as? Int ?? 1)
-        return turned ? (height, width) : (width, height)
+        return isSideways(orientation(of: source)) ? (height, width) : (width, height)
     }
 
     private static func cannot(_ reason: String) -> ImageIOInput.Failure {

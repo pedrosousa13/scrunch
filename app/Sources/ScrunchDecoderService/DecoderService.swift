@@ -328,7 +328,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             if cropWidth != 0 {
                 guard let x = UInt32(exactly: cropX), let y = UInt32(exactly: cropY), let width = UInt32(exactly: cropWidth),
                       let height = UInt32(exactly: cropHeight)
-                else { return reply(nil, 0, 0, "cannot downscale: the crop is not inside the image") }
+                else { return reply(nil, 0, 0, "the crop is not inside the image") }
                 crop = CropRect(x: x, y: y, width: width, height: height)
             }
             do {

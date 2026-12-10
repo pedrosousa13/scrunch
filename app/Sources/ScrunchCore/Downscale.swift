@@ -215,6 +215,8 @@ public actor ResultDownscaler {
     /// Fit under (#121): shrinks the original again, to at most `limit` bytes, at the run's
     /// preset and below (`Engine.fit`), and writes the result. Compared with the run's own
     /// result, not the last step's: after a smaller size, a larger one gives the quality back.
+    /// The minus button's steps and a crop (#118) do not carry over: after a crop, it shrinks
+    /// the run's original, uncropped.
     /// Writes nothing when the run's result is under `limit` and nothing changed it, when nothing
     /// fits, or when the clipboard or the file changed since the run.
     public func fit(under limit: Int) async -> FitResult {

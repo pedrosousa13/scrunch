@@ -264,7 +264,9 @@ capsule"). That setting does not cover Restored (#87).
   of the size. Each ratio starts again from the original, so another ratio replaces the last
   crop. The ratio the result has already (the original's, before any crop, or the last crop's)
   changes nothing. The minus button and Crop are off while a crop runs. Undo puts the original
-  back, as after a press. No crop window: the crop is always centred.
+  back, as after a press. No crop window: the crop is always centred. The Fitted capsule has no
+  Crop, as it has no minus button. Fit under after a crop shrinks the run's original, uncropped,
+  as it ignores the minus button's steps.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
   An animated image (a HEIC, WebP or AVIF) shows "Skipped: animated image", and a TIFF with more
