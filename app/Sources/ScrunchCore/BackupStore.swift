@@ -369,7 +369,7 @@ public final class BackupStore: Sendable {
     /// fails, which may leave the file part-written: Restore then finds it changed and puts the
     /// original on the clipboard as a new file.
     public func rewrite(_ id: ID, with data: Data, keepFileAttributes: Bool) -> Bool {
-        guard let file = written(id) else { return false }
+        guard let file = currentFile(id) else { return false }
         return access.withAccess(to: file) {
             guard FileManager.default.isWritableFile(atPath: file.path(percentEncoded: false)),
                   let written = try? Data(contentsOf: fingerprintFile(id)), Self.matches(file, fingerprint: written) else {
@@ -396,15 +396,15 @@ public final class BackupStore: Sendable {
     /// gets Scrunch's mark (`ShrunkMark`, #115). False, and the file as it was, when it is gone,
     /// out of reach or changed since, or the new file cannot be written.
     public func rewrite(_ id: ID, with data: Data, as type: ImageType, keepFileAttributes: Bool) -> Bool {
-        guard let file = written(id) else { return false }
+        guard let file = currentFile(id) else { return false }
         let isCopy = FileManager.default.fileExists(atPath: copyMarkerFile(id).path(percentEncoded: false))
-        let isConverted = FileManager.default.fileExists(atPath: convertedFile(id).path(percentEncoded: false))
+        let isConverted = self.isConverted(id)
         // In place, the original's name: of a file saved in another format, the one the backup
         // keeps; of a file written over, the file's own.
         let originalName = isConverted
             ? (try? Data(contentsOf: nameFile(id))).map { String(decoding: $0, as: UTF8.self) } : file.lastPathComponent
         guard let originalName else { return false }
-        let isBackToOriginal = !isCopy && Self.name(originalName, isOf: type)
+        let isBackToOriginal = !isCopy && Self.fileName(originalName, matches: type)
         let stem = (file.lastPathComponent as NSString).deletingPathExtension
         let name = isBackToOriginal ? originalName : "\(stem).\(type.fileExtension)"
         func writeNew() throws -> URL {
@@ -451,14 +451,18 @@ public final class BackupStore: Sendable {
 
     /// The file Scrunch wrote for backup `id`, as its bookmark finds it: the file in another
     /// format (#159, #122), or the file written over, or the new file in the output folder.
-    private func written(_ id: ID) -> URL? {
-        let isConverted = FileManager.default.fileExists(atPath: convertedFile(id).path(percentEncoded: false))
-        guard let bookmark = try? Data(contentsOf: isConverted ? convertedFile(id) : bookmarkFile(id)) else { return nil }
+    private func currentFile(_ id: ID) -> URL? {
+        guard let bookmark = try? Data(contentsOf: isConverted(id) ? convertedFile(id) : bookmarkFile(id)) else { return nil }
         return access.resolve(bookmark)
     }
 
+    /// Whether backup `id`'s file is in another format than its original (#159, #122).
+    private func isConverted(_ id: ID) -> Bool {
+        FileManager.default.fileExists(atPath: convertedFile(id).path(percentEncoded: false))
+    }
+
     /// Whether the file name `name` is of a file in `type`, by its extension.
-    private static func name(_ name: String, isOf type: ImageType) -> Bool {
+    private static func fileName(_ name: String, matches type: ImageType) -> Bool {
         let fileExtension = (name as NSString).pathExtension
         guard let fileType = UTType(filenameExtension: fileExtension) else { return false }
         return fileType.conforms(to: UTType(type.rawValue) ?? .image)

@@ -236,7 +236,7 @@ public actor ResultDownscaler {
         guard !isPressing, let percent = steps.next else { return nil }
         isPressing = true
         defer { isPressing = false }
-        guard let image = await written(crop: crop, percent: percent) else { return nil }
+        guard let image = await renderAndWrite(crop: crop, percent: percent) else { return nil }
         steps.press()
         return pressed(image)
     }
@@ -253,7 +253,7 @@ public actor ResultDownscaler {
         if shownSize == nil { shownSize = try? await engine.shownSize(of: source.start) }
         guard let shownSize else { return nil }
         let rect = ratio.rect(in: shownSize)
-        guard rect != crop, let image = await written(crop: rect, percent: steps.percent) else { return nil }
+        guard rect != crop, let image = await renderAndWrite(crop: rect, percent: steps.percent) else { return nil }
         crop = rect
         return pressed(image)
     }
@@ -261,20 +261,20 @@ public actor ResultDownscaler {
     /// The original cropped to `crop` and at `percent` of its size, in the result's format,
     /// written where the run put its result; nil, and nothing written, when the engine fails or
     /// the write finds the clipboard or the file changed since the run.
-    private func written(crop: PixelRect?, percent: Int) async -> Made? {
-        guard let image = try? await made(crop: crop, percent: percent, in: format), await write(image.data, as: format)
+    private func renderAndWrite(crop: PixelRect?, percent: Int) async -> RenderedImage? {
+        guard let image = try? await render(crop: crop, percent: percent, in: format), await write(image.data, as: format)
         else { return nil }
         return image
     }
 
-    /// An image `made` makes, and its size in pixels when it was cropped or downscaled.
-    private typealias Made = (data: Data, size: PixelSize?)
+    /// An image `render` makes, and its size in pixels when it was cropped or downscaled.
+    private typealias RenderedImage = (data: Data, size: PixelSize?)
 
     /// The original cropped to `crop` and at `percent` of its size, optimized at the run's preset
     /// in `format`. In the original's format, the engine's downscale. In another (#122), the
     /// downscale at Lossless, of a JPEG as a PNG, then the conversion to `format` at the preset;
     /// uncropped at its full size, the conversion only.
-    private func made(crop: PixelRect?, percent: Int, in format: ImageType) async throws(EngineFailure) -> Made {
+    private func render(crop: PixelRect?, percent: Int, in format: ImageType) async throws(EngineFailure) -> RenderedImage {
         let resizes = crop != nil || percent < 100
         let sameFormat = format == source.type
         var image = source.start
@@ -306,7 +306,7 @@ public actor ResultDownscaler {
         )
     }
 
-    private func pressed(_ image: Made) -> Pressed {
+    private func pressed(_ image: RenderedImage) -> Pressed {
         Pressed(
             originalSize: source.original.count, size: image.data.count, width: image.size?.width ?? 0,
             height: image.size?.height ?? 0, canDownscale: steps.canPress, formats: FormatChange(from: source.type, to: format)
@@ -324,9 +324,9 @@ public actor ResultDownscaler {
         if let refusal = target.conversionRefusal(at: source.preset) { return .refused(refusal) }
         isPressing = true
         defer { isPressing = false }
-        let image: Made
+        let image: RenderedImage
         do throws(EngineFailure) {
-            image = try await made(crop: crop, percent: steps.percent, in: target)
+            image = try await render(crop: crop, percent: steps.percent, in: target)
         } catch {
             switch await ConversionFailure.of(error, converting: source.start, to: target, engine: engine) {
             case .cancelled: return .notConverted
