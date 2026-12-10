@@ -150,7 +150,7 @@ fi
 
 # The fuzz corpus: scripts/fuzz.sh runs in engine and keeps new inputs in the checkout, in
 # engine/fuzz/local-corpus, not in the build root, so a clean does not delete them.
-if grep -qx 'corpus=fuzz/local-corpus' scripts/fuzz.sh; then
+if grep -qx '  corpus="fuzz/local-corpus/$target"' scripts/fuzz.sh; then
   pass "scripts/fuzz.sh keeps the corpus in the checkout"
 else
   flunk "scripts/fuzz.sh does not keep the corpus in engine/fuzz/local-corpus"
