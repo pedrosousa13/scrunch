@@ -272,17 +272,21 @@ public actor ResultDownscaler {
 
     /// The original cropped to `crop` and at `percent` of its size, optimized at the run's preset
     /// in `format`. In the original's format, the engine's downscale. In another (#122), the
-    /// downscale at the highest quality, then the conversion to `format` at the preset, as a file
-    /// over Maximum size is capped, then converted (#119, #159); uncropped at its full size, the
-    /// conversion only.
+    /// downscale at Lossless, of a JPEG as a PNG, then the conversion to `format` at the preset;
+    /// uncropped at its full size, the conversion only.
     private func made(crop: PixelRect?, percent: Int, in format: ImageType) async throws(EngineFailure) -> Made {
         let resizes = crop != nil || percent < 100
         let sameFormat = format == source.type
         var image = source.start
         var size: PixelSize?
         if resizes {
+            // The engine has no call that resizes and converts at once, so the image is resized
+            // first, at Lossless, and that result is converted. A JPEG at Lossless is still
+            // encoded as a JPEG again, which loses detail, so a JPEG is turned into a PNG first,
+            // without loss and with its EXIF orientation, and resized as that PNG.
+            if !sameFormat, source.type == .jpeg { image = try await convert(image, to: .png, quality: .lossless) }
             let downscaled = try await engine.downscale(
-                source.start, cropTo: crop, toPercent: percent, longestSide: nil, quality: sameFormat ? source.preset : .lossless,
+                image, cropTo: crop, toPercent: percent, longestSide: nil, quality: sameFormat ? source.preset : .lossless,
                 metadata: settings.metadata, pureRustPNG: settings.pureRustPNG, ownPNGQuantizer: settings.ownPNGQuantizer,
                 pureRustJPEG: settings.pureRustJPEG
             )

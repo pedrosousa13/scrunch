@@ -357,4 +357,23 @@ import Testing
         #expect(run.downscaler.offersFitUnder)
         #expect(run.downscaler.runResultFormat == .png)
     }
+
+    /// A JPEG pressed after Convert is never encoded as a JPEG again on its way: it is turned
+    /// into a PNG, without loss, downscaled as that PNG, then converted at the preset.
+    @Test func aJPEGDownscaledAfterAConversionGoesThroughALosslessPNG() async throws {
+        try await withTemporaryFolder { folder in
+            let engine = CappingEngine(size: Self.size)
+            let drop = try await drop(in: folder, engine: engine)
+            _ = await drop.downscaler.convert(to: .webp)
+
+            let pressed = try #require(await drop.downscaler.press())
+
+            #expect(pressed.formats == FormatChange(from: .jpeg, to: .webp))
+            #expect(await engine.requests.suffix(3) == [
+                .convert(Self.jpeg, to: .png),
+                .downscale(CappingEngine.converted, crop: nil, percent: 75, longestSide: nil, quality: .lossless),
+                .convert(CappingEngine.capped, to: .webp),
+            ])
+        }
+    }
 }
