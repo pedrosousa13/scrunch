@@ -55,7 +55,9 @@ pub(crate) fn fit(
     let found = match format {
         ImageFormat::Png => fit_png(source, limit, &options, deadline)?,
         ImageFormat::Jpeg => fit_jpeg(source, limit, &options, deadline)?,
-        ImageFormat::WebP | ImageFormat::Avif => return Err(EngineError::UnsupportedFormat),
+        ImageFormat::WebP | ImageFormat::Avif | ImageFormat::Gif => {
+            return Err(EngineError::UnsupportedFormat);
+        }
     };
     Ok(match found {
         _ if deadline.cancelled() => stays(input, FitOutcome::Cancelled),

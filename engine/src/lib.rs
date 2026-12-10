@@ -17,6 +17,7 @@ mod content;
 mod convert;
 mod fit;
 mod foreign;
+mod gif_search;
 mod hdr;
 mod jpeg;
 mod jpeg_encode;
@@ -177,6 +178,8 @@ pub enum ImageFormat {
     WebP,
     /// Output only: [`convert()`] makes AVIF, nothing decodes it.
     Avif,
+    /// Input and output of [`optimize`] only (#131): a GIF stays a GIF, every frame kept.
+    Gif,
 }
 
 /// What an image shows, from its pixels (#6). It picks the encoder within a format: lossless for
@@ -271,6 +274,8 @@ pub enum EngineError {
     InvalidPng { reason: String },
     #[error("input is not a valid JPEG: {reason}")]
     InvalidJpeg { reason: String },
+    #[error("input is not a valid GIF: {reason}")]
+    InvalidGif { reason: String },
     #[error("input is not an image format the engine decodes")]
     UnsupportedFormat,
     #[error("image is {width}x{height}, larger than the engine accepts")]
@@ -436,6 +441,9 @@ pub(crate) fn decode_png(input: &[u8]) -> Result<(DecodedImage, PngFacts), Engin
 /// smaller passes, the output is the input, without the metadata the policy removes, and when
 /// the policy removes nothing either, the report says why the input stays.
 ///
+/// A GIF (#131), animated or not, stays a GIF with every frame, its delay, the loop count and
+/// transparency.
+///
 /// An HDR PNG gets lossless compression only. An HDR JPEG has its primary image and gain map
 /// re-encoded and stays HDR ([`UnchangedReason::HdrShrunk`]); when that is not possible, not
 /// smaller, or [`OptimizeOptions::shrink_hdr`] is off, it stays as it is, but for the metadata
@@ -461,6 +469,10 @@ pub fn optimize_cancellable(
         cancellation,
     );
     let target = options.quality.min_score();
+    if gif_search::is_gif(&input) {
+        let search = gif_search::optimize(&input, target, options.metadata, &deadline)?;
+        return Ok(smallest(input, None, ImageFormat::Gif, search, &deadline));
+    }
     let format = input_format(&input)?;
     let hdr = metadata::is_hdr(format, &input);
     let jpeg_encoder = JpegEncoder::new(options.pure_rust_jpeg);
@@ -619,13 +631,24 @@ fn hdr_jpeg(input: Vec<u8>, policy: MetadataPolicy) -> OptimizeResult {
 /// fast oxipng compression. A JPEG has no fast lossless step, so it only loses the metadata
 /// `metadata` removes. The first result is what is pasted first, so it follows the metadata
 /// policy as [`optimize`] does. Never returns anything larger than the input. `pure_rust_png`
-/// is [`OptimizeOptions::pure_rust_png`], with no default in the bindings.
+/// is [`OptimizeOptions::pure_rust_png`], with no default in the bindings. A GIF (#131) has no
+/// fast step: it stays as it is, already optimal, until the second tier.
 #[uniffi::export]
 pub fn optimize_fast(
     input: Vec<u8>,
     metadata: MetadataPolicy,
     pure_rust_png: bool,
 ) -> Result<OptimizeResult, EngineError> {
+    if gif_search::is_gif(&input) {
+        let no_budget = Deadline::new(None);
+        return Ok(smallest(
+            input,
+            None,
+            ImageFormat::Gif,
+            Search::default(),
+            &no_budget,
+        ));
+    }
     let format = input_format(&input)?;
     if format == ImageFormat::Jpeg && metadata::is_hdr(format, &input) {
         return Ok(hdr_jpeg(input, metadata));

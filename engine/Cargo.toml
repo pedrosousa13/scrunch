@@ -21,6 +21,10 @@ avif-parse = "=2.1.0"
 # release is a deliberate update.
 enough = "=0.4.5"
 fast-ssim2 = { version = "0.9.1", features = ["rayon"] }
+# Pure-Rust GIF decoder and encoder (#131, ADR-0001): decodes untrusted GIFs and writes the
+# shrunk ones. No color_quant: libimagequant makes the lossy palettes. Pinned exactly, like the
+# other codecs: a new release can change output sizes.
+gif = { version = "=0.14.2", default-features = false, features = ["std", "raii_no_panic"] }
 # Pure-Rust WebP decoder, to score the engine's own WebP output (never input).
 image-webp = "=0.2.4"
 # The WebP encoder (ADR-0001). libwebp is only used to encode: nothing it decodes reaches it.
