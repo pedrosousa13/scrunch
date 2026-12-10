@@ -332,9 +332,9 @@ public actor ResultDownscaler {
     /// Writes nothing when the run's result is under `limit` and nothing changed it, when nothing
     /// fits, or when the clipboard or the file changed since the run.
     /// After Convert (#122), the original is converted to the result's format at the highest
-    /// quality first, then fitted in it: only a PNG or a JPEG, the formats the engine fits.
+    /// quality first, then fitted in it: only to a PNG or a JPEG, the formats the engine fits.
     public func fit(under limit: Int) async -> FitResult {
-        guard !isPressing, ImageType.fitsUnder.contains(format) else { return .notFitted }
+        guard !isPressing, format == source.type || ImageType.fitsUnder.contains(format) else { return .notFitted }
         if !isChanged, let resultSize, resultSize <= limit { return .alreadyUnder(limit: limit) }
         isPressing = true
         defer { isPressing = false }
