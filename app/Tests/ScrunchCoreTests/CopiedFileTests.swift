@@ -709,6 +709,20 @@ import Testing
         #expect(ImageType(signatureOf: Data(header) + Data(count: 100)) == expected)
     }
 
+    /// A GIF (#131) is judged by its signature: "GIF87a" or "GIF89a". Another version, or the
+    /// signature in lowercase, is not a GIF.
+    @Test(arguments: [
+        ("GIF87a", .gif),
+        ("GIF89a", .gif),
+        ("GIF88a", nil),
+        ("gif89a", nil),
+        ("GIF89", nil),
+    ] as [(String, Optional<ImageType>)])
+    func aGIFIsJudgedByItsSignature(_ signature: String, _ expected: Optional<ImageType>) {
+        #expect(ImageType(signatureOf: Data(signature.utf8) + Data(count: 100)) == expected)
+        #expect(ImageType(signatureOf: Data(signature.utf8)) == expected)
+    }
+
     /// A JPEG with a HEIC name is judged by its bytes too.
     @Test func aJPEGWithAHEICNameKeepsItsFormat() async throws {
         try await withTemporaryFolder { folder in

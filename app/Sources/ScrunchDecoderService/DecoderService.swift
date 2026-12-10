@@ -257,8 +257,9 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             case .jpeg: target = .jpeg
             case .webp: target = .webP
             case .avif: target = .avif
-            // HEIC and TIFF are not output formats (#161, #164): Settings > Formats offers neither.
-            case .heic, .tiff, nil:
+            // HEIC, TIFF and GIF are not output formats (#161, #164, #131): Settings > Formats
+            // offers none of them.
+            case .heic, .tiff, .gif, nil:
                 reply(nil, nil, "unknown image format \(format)")
                 return
             }
@@ -427,6 +428,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         switch error {
         case let EngineError.InvalidPng(reason): return "not a valid PNG: \(reason)"
         case let EngineError.InvalidJpeg(reason): return "not a valid JPEG: \(reason)"
+        case let EngineError.InvalidGif(reason): return "not a valid GIF: \(reason)"
         case EngineError.UnsupportedFormat: return "not an image format Scrunch decodes"
         case let EngineError.ImageTooLarge(width, height): return "image is \(width)×\(height), too large"
         case let EngineError.CannotConvert(reason): return "cannot convert: \(reason)"

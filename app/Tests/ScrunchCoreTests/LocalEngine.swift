@@ -50,7 +50,7 @@ struct LocalEngine: Engine {
         case .jpeg: target = .jpeg
         case .webp: target = .webP
         case .avif: target = .avif
-        case .heic, .tiff: throw .rejected("\(format.name) is not an output format")
+        case .heic, .tiff, .gif: throw .rejected("\(format.name) is not an output format")
         }
         do {
             let options = OptimizeOptions(
