@@ -15,6 +15,7 @@
 //! comment and application extensions; the loop count (NETSCAPE2.0, ANIMEXTS1.0) and an ICC
 //! profile (ICCRGBG1) always stay. Plain text extensions, which no browser draws, are dropped.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use imagequant::RGBA;
@@ -31,16 +32,19 @@ pub(crate) fn is_gif(input: &[u8]) -> bool {
 /// The most frame pixels a GIF may have in all, each one byte (a palette index) as decoded.
 const MAX_FRAME_PIXELS: u64 = 2 * MAX_PIXELS;
 
-/// The most canvas pixels the rebuilt and lossy candidates hold, the canvas times the frame
-/// count, each RGBA: 400 MB, as one image at [`MAX_PIXELS`]. A longer animation gets only the
-/// lossless candidate that keeps its frames.
+/// The most canvas pixels the frames as they show may have, the canvas times the frame count,
+/// each RGBA: 400 MB, as one image at [`MAX_PIXELS`]. The rebuilt and lossy candidates hold
+/// them, and besides them only a few canvases at a time: the lossy search remaps one frame at a
+/// time, to score it or to rebuild it. A longer animation gets only the lossless candidate that
+/// keeps its frames.
 const MAX_CANVAS_PIXELS: u64 = MAX_PIXELS;
 
 /// The palette sizes the lossy search tries, largest first. One entry of 256 stays free for the
 /// transparent index.
 const LOSSY_COLORS: [u32; 8] = [255, 128, 64, 32, 16, 8, 4, 2];
 
-/// How many frames, spread over the animation, the palette is made from and scored.
+/// How many frames, spread over the animation, are scored; the palette is made from 4 times as
+/// many.
 const SAMPLED_FRAMES: usize = 8;
 
 fn invalid(reason: impl std::fmt::Display) -> EngineError {
@@ -235,8 +239,8 @@ pub(crate) fn optimize(
     search.candidates.extend(lossless(rebuilt(
         width,
         height,
-        &shown,
         &delays,
+        |n| Cow::Borrowed(&shown[n]),
         &extensions,
     )));
     if let Some(target) = target {
@@ -481,7 +485,7 @@ fn opaque(color: u32) -> bool {
 
 /// The palette every rebuilt frame shares, when the opaque colors of every frame fit in 255
 /// entries: sorted, with the transparent entry after them.
-fn global_palette(shown: &[Vec<u8>]) -> Option<Vec<u32>> {
+fn global_palette<'a>(shown: impl Iterator<Item = Cow<'a, [u8]>>) -> Option<Vec<u32>> {
     let mut colors = std::collections::BTreeSet::new();
     for frame in shown {
         for &color in frame.as_chunks::<4>().0 {
@@ -563,20 +567,21 @@ fn rebuilt_frame(
     })
 }
 
-/// The candidate rebuilt from how each frame shows (`shown`): each frame covers only what
-/// changed since the last, and is kept on the canvas. Where a frame clears pixels the last one
-/// showed, the last one is disposed to the background, its area grown to cover them, and the
-/// frame draws again what stays. None when a frame's changed pixels have more than 255 colors
-/// and the frames share no palette.
-fn rebuilt(
+/// The candidate rebuilt from how each frame shows (`shown`, frame `n` of `delays.len()`, read
+/// twice): each frame covers only what changed since the last, and is kept on the canvas. Where
+/// a frame clears pixels the last one showed, the last one is disposed to the background, its
+/// area grown to cover them, and the frame draws again what stays. None when a frame's changed
+/// pixels have more than 255 colors and the frames share no palette.
+fn rebuilt<'a>(
     width: u16,
     height: u16,
-    shown: &[Vec<u8>],
     delays: &[u16],
+    mut shown: impl FnMut(usize) -> Cow<'a, [u8]>,
     extensions: &[Extension],
 ) -> Option<Vec<u8>> {
     let (w, h) = (usize::from(width), usize::from(height));
-    let global = global_palette(shown);
+    let count = delays.len();
+    let global = global_palette((0..count).map(&mut shown));
     let lookup: Option<HashMap<u32, u8>> = global.as_ref().map(|colors| {
         colors
             .iter()
@@ -585,13 +590,15 @@ fn rebuilt(
             .collect()
     });
     let clear_canvas = vec![0u8; w * h * 4];
-    let mut frames: Vec<::gif::Frame<'static>> = Vec::with_capacity(shown.len());
-    let mut rects: Vec<Rect> = Vec::with_capacity(shown.len());
-    // What the canvas shows before the frame being made, and before the one made last.
+    let mut frames: Vec<::gif::Frame<'static>> = Vec::with_capacity(count);
+    let mut rects: Vec<Rect> = Vec::with_capacity(count);
+    // What the canvas shows before the frame being made (the last frame as it shows), and
+    // before the one made last.
     let mut before: Vec<u8> = clear_canvas.clone();
     let mut before_last: Vec<u8> = clear_canvas;
-    for (n, now) in shown.iter().enumerate() {
-        let clears = |i: usize| opaque(pixel(&before, i)) && !opaque(pixel(now, i));
+    for n in 0..count {
+        let now = shown(n);
+        let clears = |i: usize| opaque(pixel(&before, i)) && !opaque(pixel(&now, i));
         if let Some(cleared) = bounds(w, h, clears) {
             // The first frame starts on a clear canvas, so only a later one clears.
             let last = n - 1;
@@ -599,7 +606,7 @@ fn rebuilt(
             let mut frame = rebuilt_frame(
                 w,
                 &before_last,
-                &shown[last],
+                &before,
                 rect,
                 lookup.as_ref(),
                 delays[last],
@@ -611,7 +618,7 @@ fn rebuilt(
                 before[(y * w + rect.left) * 4..(y * w + rect.left + rect.width) * 4].fill(0);
             }
         }
-        let differs = |i: usize| pixel(&before, i) != pixel(now, i);
+        let differs = |i: usize| pixel(&before, i) != pixel(&now, i);
         // A frame that changes nothing still shows for its delay: one unchanged pixel.
         let rect = bounds(w, h, differs).unwrap_or(Rect {
             left: 0,
@@ -622,13 +629,13 @@ fn rebuilt(
         frames.push(rebuilt_frame(
             w,
             &before,
-            now,
+            &now,
             rect,
             lookup.as_ref(),
             delays[n],
         )?);
         rects.push(rect);
-        before_last = std::mem::replace(&mut before, now.clone());
+        before_last = std::mem::replace(&mut before, now.into_owned());
     }
     let global: Vec<u8> = global
         .map(|colors| {
@@ -703,8 +710,9 @@ fn lossy_palette(
     (!palette.is_empty()).then_some(palette)
 }
 
-/// Each frame in `palette`: every opaque pixel the nearest color in it, every clear one clear.
-fn remap(shown: &[Vec<u8>], palette: &[[u8; 3]]) -> Vec<Vec<u8>> {
+/// A frame in `palette`: every opaque pixel the nearest color in it, every clear one clear.
+/// `memo` keeps the nearest color of each color found, from frame to frame.
+fn remap(frame: &[u8], palette: &[[u8; 3]], memo: &mut HashMap<[u8; 3], [u8; 3]>) -> Vec<u8> {
     let nearest = |[r, g, b]: [u8; 3]| -> [u8; 3] {
         let distance = |c: &&[u8; 3]| {
             let d = |a: u8, b: u8| (i32::from(a) - i32::from(b)).pow(2);
@@ -712,22 +720,16 @@ fn remap(shown: &[Vec<u8>], palette: &[[u8; 3]]) -> Vec<Vec<u8>> {
         };
         *palette.iter().min_by_key(distance).expect("not empty")
     };
-    let mut memo: HashMap<[u8; 3], [u8; 3]> = HashMap::new();
-    shown
+    frame
+        .as_chunks::<4>()
+        .0
         .iter()
-        .map(|frame| {
-            frame
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .flat_map(|&[r, g, b, a]| {
-                    if a == 0 {
-                        return [0, 0, 0, 0];
-                    }
-                    let [r, g, b] = *memo.entry([r, g, b]).or_insert_with(|| nearest([r, g, b]));
-                    [r, g, b, 255]
-                })
-                .collect()
+        .flat_map(|&[r, g, b, a]| {
+            if a == 0 {
+                return [0, 0, 0, 0];
+            }
+            let [r, g, b] = *memo.entry([r, g, b]).or_insert_with(|| nearest([r, g, b]));
+            [r, g, b, 255]
         })
         .collect()
 }
@@ -768,10 +770,11 @@ fn lossy(
             search.encode_failed = !deadline.cancelled();
             return;
         };
-        let remapped = remap(shown, &palette);
+        let mut memo = HashMap::new();
         let mut lowest = f64::INFINITY;
         for (scorer, &n) in scorers.iter().zip(&sampled) {
-            let Some(score) = scorer.score_rgba(&remapped[n], deadline) else {
+            let remapped = remap(&shown[n], &palette, &mut memo);
+            let Some(score) = scorer.score_rgba(&remapped, deadline) else {
                 return;
             };
             lowest = lowest.min(score);
@@ -779,7 +782,8 @@ fn lossy(
         if lowest < target {
             return;
         }
-        match rebuilt(width, height, &remapped, delays, extensions) {
+        let remapped = |n: usize| Cow::Owned(remap(&shown[n], &palette, &mut memo));
+        match rebuilt(width, height, delays, remapped, extensions) {
             Some(bytes) => search.candidates.push(Candidate {
                 bytes,
                 score: lowest,
