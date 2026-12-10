@@ -56,4 +56,124 @@ import Testing
         #expect(await run.pasteboard.image == Self.png)
         #expect(await run.pasteboard.imageType == .png)
     }
+
+    /// A drop of `Photo.jpg`, in place or into the output folder (#109), and the capsule's
+    /// downscaler for it, as the app makes them.
+    private struct Drop {
+        let file: URL
+        /// Where the run wrote its result: the file itself, or the new file in the output folder.
+        let written: URL
+        let backups: BackupStore
+        let history: HistoryStore
+        let result: DroppedFileShrinker.Result
+        let downscaler: ResultDownscaler
+    }
+
+    private func drop(in folder: URL, engine: CappingEngine, intoOutputFolder: Bool = false) async throws -> Drop {
+        let backups = BackupStore(directory: folder.appending(path: "Store/Backups"))
+        let history = HistoryStore(
+            directory: folder.appending(path: "Store/History"),
+            limits: HistoryLimits(retention: .sevenDays, maximumSize: 500_000_000), backups: backups,
+            copies: ShrunkCopyStore(directory: folder.appending(path: "Store/Copies"))
+        )
+        let file = folder.appending(path: "Photo.jpg")
+        try Self.jpeg.write(to: file)
+        var destination = ShrunkFileDestination.inPlace
+        var written = file
+        if intoOutputFolder {
+            let output = folder.appending(path: "Out", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+            destination = .folder(bookmark: try SecurityScopedFileAccess().bookmark(for: output))
+            written = output.appending(path: "Photo.jpg")
+        }
+        let result = await DroppedFileShrinker(engine: engine, backups: backups, history: history).enqueue([file], options: .init(
+            quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
+            pureRustJPEG: false, destination: destination
+        )).value
+        let downscaler = try #require(ResultDownscaler(
+            for: result.outcome, userFileRuns: result.userFileRuns, fileSource: result.downscaleSource,
+            clipboard: OriginalKeeper(pasteboard: FakePasteboard(png: nil)), backups: backups, engine: engine,
+            settings: settings, history: history
+        ))
+        return Drop(file: file, written: written, backups: backups, history: history, result: result, downscaler: downscaler)
+    }
+
+    /// In place, the JPEG gives way to `Photo.png`, as a file saved in another format (#159);
+    /// Restore puts `Photo.jpg` back and removes `Photo.png`.
+    @Test func aDroppedJPEGConvertedToPNGInPlaceIsSavedUnderTheNewExtensionAndRestorePutsTheJPEGBack() async throws {
+        try await withTemporaryFolder { folder in
+            let engine = CappingEngine(size: Self.size)
+            let drop = try await drop(in: folder, engine: engine)
+            let png = folder.appending(path: "Photo.png")
+
+            let result = await drop.downscaler.convert(to: .png)
+
+            #expect(result == .converted(before: Self.jpeg.count, after: CappingEngine.converted.count, from: .jpeg, to: .png, dimensions: nil))
+            #expect(try Data(contentsOf: png) == CappingEngine.converted)
+            #expect(!FileManager.default.fileExists(atPath: drop.file.path))
+            #expect(await engine.requests.last == .convert(Self.jpeg, to: .png))
+            // History's entry shows the result in its new format.
+            let entry = try #require(await drop.history.pruneAndList().first)
+            #expect(entry.optimizedType == .png)
+            #expect(entry.optimizedSize == CappingEngine.converted.count)
+
+            let restore = drop.backups.restore(try #require(drop.result.userFileRuns.first).backup, keepFileAttributes: false)
+
+            #expect(restore == .restored)
+            #expect(try Data(contentsOf: drop.file) == Self.jpeg)
+            #expect(!FileManager.default.fileExists(atPath: png.path))
+        }
+    }
+
+    /// In the output folder (#109), the new file gets the new extension and the run's new file
+    /// goes; the original was never changed, and Restore deletes the new file.
+    @Test func aResultInTheOutputFolderGetsTheNewExtensionAndThePreviousNewFileIsRemoved() async throws {
+        try await withTemporaryFolder { folder in
+            let drop = try await drop(in: folder, engine: CappingEngine(size: Self.size), intoOutputFolder: true)
+            let webp = drop.written.deletingLastPathComponent().appending(path: "Photo.webp")
+            #expect(FileManager.default.fileExists(atPath: drop.written.path))
+
+            let result = await drop.downscaler.convert(to: .webp)
+
+            #expect(result == .converted(before: Self.jpeg.count, after: CappingEngine.converted.count, from: .jpeg, to: .webp, dimensions: nil))
+            #expect(try Data(contentsOf: webp) == CappingEngine.converted)
+            #expect(!FileManager.default.fileExists(atPath: drop.written.path))
+            #expect(try Data(contentsOf: drop.file) == Self.jpeg)
+
+            let restore = drop.backups.restore(try #require(drop.result.userFileRuns.first).backup, keepFileAttributes: false)
+
+            #expect(restore == .restored)
+            #expect(!FileManager.default.fileExists(atPath: webp.path))
+            #expect(try Data(contentsOf: drop.file) == Self.jpeg)
+        }
+    }
+
+    /// A second conversion replaces the first: in place, the file in the first new format goes,
+    /// and back in the original's format the file is under the original's name again, where
+    /// Restore puts the original back.
+    @Test func aSecondConversionReplacesTheFirstAndTheOriginalsFormatTakesTheOriginalsName() async throws {
+        try await withTemporaryFolder { folder in
+            let drop = try await drop(in: folder, engine: CappingEngine(size: Self.size))
+            let png = folder.appending(path: "Photo.png")
+            let webp = folder.appending(path: "Photo.webp")
+
+            _ = await drop.downscaler.convert(to: .png)
+            _ = await drop.downscaler.convert(to: .webp)
+
+            #expect(!FileManager.default.fileExists(atPath: png.path))
+            #expect(try Data(contentsOf: webp) == CappingEngine.converted)
+
+            let back = await drop.downscaler.convert(to: .jpeg)
+
+            #expect(back == .converted(before: Self.jpeg.count, after: CappingEngine.converted.count, from: .jpeg, to: .jpeg, dimensions: nil))
+            #expect(!FileManager.default.fileExists(atPath: webp.path))
+            #expect(try Data(contentsOf: drop.file) == CappingEngine.converted)
+
+            let restore = drop.backups.restore(try #require(drop.result.userFileRuns.first).backup, keepFileAttributes: false)
+
+            #expect(restore == .restored)
+            #expect(try Data(contentsOf: drop.file) == Self.jpeg)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("Photo") } == ["Photo.jpg"])
+        }
+    }
 }
