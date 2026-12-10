@@ -45,7 +45,7 @@ use jpeg_encode::JpegEncoder;
 pub use png_search::{compressions_running, palette_trial};
 #[doc(hidden)]
 pub use quantize::{Quantized, quantize};
-pub use resize::{Resize, ResizedImage};
+pub use resize::{CropRect, Resize, ResizedImage, ShownSize};
 
 /// The SSIMULACRA2 score [`Quality::Balanced`] must reach: the middle of the competitors' default
 /// scores (78.2 to 82.0, #92), below the #29 calibration's 85.
@@ -552,13 +552,15 @@ pub fn fit_under(
     fit::fit(input, max_bytes, options, &deadline)
 }
 
-/// Downscales a PNG or JPEG (#116), then optimizes the smaller image as [`optimize`] does, in the
-/// input's format: the output meets `options.quality` against the resized pixels, and keeps the
-/// color profile, the EXIF orientation and the other metadata `options.metadata` keeps. The
-/// stored pixels are resized with a Lanczos3 filter and the orientation stays as it is. A JPEG is
-/// encoded again whatever the preset: at Lossless, or when nothing passes, at the highest quality
-/// the search uses. A 16-bit PNG comes out 8-bit. Refuses an HDR image, an animated PNG and a
-/// CMYK JPEG rather than flatten them, and a scale outside 1 to 100 percent: no upscaling.
+/// Crops (#118) and downscales (#116) a PNG or JPEG, then optimizes the smaller image as
+/// [`optimize`] does, in the input's format: the output meets `options.quality` against the
+/// resized pixels, and keeps the color profile, the EXIF orientation and the other metadata
+/// `options.metadata` keeps. The crop is in the image as it shows, by its EXIF orientation; the
+/// stored pixels it covers are kept, then resized with a Lanczos3 filter, and the orientation
+/// stays as it is. A JPEG is encoded again whatever the preset: at Lossless, or when nothing
+/// passes, at the highest quality the search uses. A 16-bit PNG comes out 8-bit. Refuses an HDR
+/// image, an animated PNG and a CMYK JPEG rather than flatten them, a crop that is empty or not
+/// inside the image, and a scale outside 1 to 100 percent: no upscaling.
 #[uniffi::export]
 pub fn optimize_resized(
     input: Vec<u8>,
@@ -566,6 +568,14 @@ pub fn optimize_resized(
     options: OptimizeOptions,
 ) -> Result<ResizedImage, EngineError> {
     resize::optimize_resized(input, resize, options)
+}
+
+/// The size a PNG or JPEG shows at (#118), from its headers: the stored width and height,
+/// swapped when its EXIF orientation turns it a quarter turn. A crop for
+/// [`optimize_resized`] is in this size.
+#[uniffi::export]
+pub fn shown_size(input: Vec<u8>) -> Result<ShownSize, EngineError> {
+    resize::shown_size(&input)
 }
 
 /// PNG or JPEG, from the first bytes; the engine decodes nothing else.
