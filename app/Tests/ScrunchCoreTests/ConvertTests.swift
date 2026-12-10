@@ -57,6 +57,41 @@ import Testing
         #expect(await run.pasteboard.imageType == .png)
     }
 
+    /// A conversion the format cannot take (an HDR image it would flatten), or one the engine
+    /// fails, writes nothing: the last result stays as it was, and the capsule says it skipped.
+    @Test(arguments: [
+        (EngineFailure.unchanged(.hdr), ConvertResult.unchanged(.hdr)),
+        (EngineFailure.helperFailed("the helper crashed"), ConvertResult.failed),
+    ])
+    func aConversionThatFailsLeavesTheLastResultAsItWas(failure: EngineFailure, expected: ConvertResult) async throws {
+        let run = try await clipboardRun(CappingEngine(size: Self.size, convertFailure: failure))
+        let writes = await run.pasteboard.writeCount
+
+        let result = await run.downscaler.convert(to: .webp)
+
+        #expect(result == expected)
+        #expect(await run.pasteboard.writeCount == writes)
+        #expect(await run.pasteboard.image == CappingEngine.optimized)
+        #expect(await run.pasteboard.imageType == .png)
+        // The minus button still works on the result in its own format.
+        let pressed = try #require(await run.downscaler.press())
+        #expect(pressed.formats == nil)
+        #expect(await run.pasteboard.imageType == .png)
+    }
+
+    /// As for a file saved in another format (#159): at Lossless, no JPEG or AVIF, which the
+    /// engine makes lossy even then.
+    @Test(arguments: [ImageType.jpeg, .avif])
+    func aLossyFormatAtLosslessIsSkipped(format: ImageType) async throws {
+        let engine = CappingEngine(size: Self.size)
+        let run = try await clipboardRun(engine, quality: .lossless)
+        let requests = await engine.requests.count
+
+        #expect(await run.downscaler.convert(to: format) == .skipped(.lossyFormatAtLossless))
+        #expect(await engine.requests.count == requests)
+        #expect(await run.pasteboard.imageType == .png)
+    }
+
     /// A drop of `Photo.jpg`, in place or into the output folder (#109), and the capsule's
     /// downscaler for it, as the app makes them.
     private struct Drop {
