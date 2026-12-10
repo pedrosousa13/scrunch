@@ -313,8 +313,9 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func downscale(
-        _ image: Data, percent: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
+        _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, quality: String,
+        removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
     ) {
         watched(for: searchWatchdog) {
             guard let preset = QualityPreset(rawValue: quality) else {
@@ -322,6 +323,13 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             }
             guard let percent = UInt8(exactly: percent), (1...100).contains(percent) else {
                 return reply(nil, 0, 0, "the scale must be 1 to 100 percent")
+            }
+            var crop: CropRect?
+            if cropWidth != 0 {
+                guard let x = UInt32(exactly: cropX), let y = UInt32(exactly: cropY), let width = UInt32(exactly: cropWidth),
+                      let height = UInt32(exactly: cropHeight)
+                else { return reply(nil, 0, 0, "cannot downscale: the crop is not inside the image") }
+                crop = CropRect(x: x, y: y, width: width, height: height)
             }
             do {
                 let options = OptimizeOptions(
@@ -334,14 +342,29 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 // resized here and written again in their format, as a shrink writes them.
                 if let format = ImageIOInput.format(of: image) {
                     let resized = try ImageIODownscale.downscale(
-                        image, as: format, percent: Int(percent), options: options, conversion: conversion
+                        image, as: format, crop: crop, percent: Int(percent), options: options, conversion: conversion
                     )
                     return reply(resized.data, resized.width, resized.height, nil)
                 }
-                let resized = try optimizeResized(input: image, resize: .scale(percent: percent), options: options)
+                let resized = try optimizeResized(input: image, resize: Resize(crop: crop, percent: percent), options: options)
                 reply(resized.bytes, Int(resized.width), Int(resized.height), nil)
             } catch {
                 reply(nil, 0, 0, Self.message(error))
+            }
+        }
+    }
+
+    public func shownSize(_ image: Data, reply: @escaping @Sendable (Int, Int, String?) -> Void) {
+        watched {
+            do {
+                if let format = ImageIOInput.format(of: image) {
+                    let (width, height) = try ImageIODownscale.shownSize(of: image, as: format)
+                    return reply(width, height, nil)
+                }
+                let size = try ScrunchEngine.shownSize(input: image)
+                reply(Int(size.width), Int(size.height), nil)
+            } catch {
+                reply(0, 0, Self.message(error))
             }
         }
     }

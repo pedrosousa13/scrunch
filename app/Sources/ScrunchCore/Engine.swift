@@ -137,23 +137,32 @@ public protocol Engine: Sendable {
         _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> FitOutcome
-    /// Downscales an image to `percent` (1 to 100) of its width and height, then optimizes it at
+    /// Crops an image to `crop` (#118), in the image as it shows (`shownSize`), when given, and
+    /// downscales it to `percent` (1 to 100) of the crop's width and height, then optimizes it at
     /// `quality` in its format, with the metadata `metadata` keeps, its color profile and
     /// orientation (#116). No time limit, as a full search. Fails for an HDR, animated,
-    /// multi-page or CMYK image. The flags are `optimize`'s.
+    /// multi-page or CMYK image, and for a crop that is not inside the image. The flags are
+    /// `optimize`'s.
     func downscale(
-        _ image: Data, toPercent percent: Int, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, quality: QualityPreset, metadata: MetadataPolicy,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> DownscaledImage
+    /// The size an image shows at, by its orientation (#118): a crop is in this size.
+    func shownSize(of image: Data) async throws(EngineFailure) -> PixelSize
 }
 
 public extension Engine {
     /// By default, no downscale: for engines that only shrink.
     func downscale(
-        _ image: Data, toPercent percent: Int, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, quality: QualityPreset, metadata: MetadataPolicy,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> DownscaledImage {
         throw .rejected("this engine does not downscale")
+    }
+
+    /// By default, no size: for engines that only shrink.
+    func shownSize(of image: Data) async throws(EngineFailure) -> PixelSize {
+        throw .rejected("this engine does not read sizes")
     }
 
     func convert(

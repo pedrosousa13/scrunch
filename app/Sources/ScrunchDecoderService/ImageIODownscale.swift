@@ -5,12 +5,12 @@ import ImageIO
 import ScrunchDecoderProtocol
 import ScrunchEngine
 
-/// The result capsule's minus button (#116) for the formats the helper reads with ImageIO: HEIC,
-/// WebP, AVIF and TIFF. The first image is resized with Core Image's Lanczos filter (in Core
-/// Image's linear working space, rendered back to the image's color space), then written again
-/// in its format as a shrink writes it: a HEIC with ImageIO's HEVC encoder and the engine's
-/// quality search, a TIFF with ImageIO's lossless compressions, a WebP or an AVIF with the
-/// engine's encoder for it. Every output keeps the **Color profile**,
+/// The result capsule's minus button (#116) and Crop menu (#118) for the formats the helper reads
+/// with ImageIO: HEIC, WebP, AVIF and TIFF. The first image is cropped, then resized with Core
+/// Image's Lanczos filter (in Core Image's linear working space, rendered back to the image's
+/// color space), then written again in its format as a shrink writes it: a HEIC with ImageIO's
+/// HEVC encoder and the engine's quality search, a TIFF with ImageIO's lossless compressions, a
+/// WebP or an AVIF with the engine's encoder for it. Every output keeps the **Color profile**,
 /// the **Orientation** and the **Metadata** the policy keeps. The output is 8 bits per channel.
 /// An animated, multi-page or HDR file, and a CMYK one, is refused rather than flattened.
 enum ImageIODownscale {
@@ -23,16 +23,18 @@ enum ImageIODownscale {
     }
 
     static func downscale(
-        _ data: Data, as format: ImageIOInput.Format, percent: Int, options: OptimizeOptions,
+        _ data: Data, as format: ImageIOInput.Format, crop: CropRect?, percent: Int, options: OptimizeOptions,
         conversion: DecoderService.Conversion
     ) throws -> Downscaled {
-        let (image, source): (CGImage, CGImageSource)
+        let (still, source): (CGImage, CGImageSource)
         switch try ImageIOInput.still(data, as: format) {
-        case let .image(still, stillSource): (image, source) = (still, stillSource)
+        case let .image(image, stillSource): (still, source) = (image, stillSource)
         case .unchanged(.hdr): throw cannot("it is an HDR image")
         case .unchanged(.multiPage): throw cannot("it is a multi-page image")
         case .unchanged: throw cannot("it is an animated image")
         }
+        var image = still
+        if let crop { image = try cropped(still, to: crop, orientation: orientation(of: source)) }
         let policy = options.metadata
         let metadata = ImageIOInput.metadata(of: source, policy: policy)
         let output: Data
@@ -95,6 +97,48 @@ enum ImageIODownscale {
             shouldInterpolate: false, intent: .defaultIntent
         ) else { throw cannot("the resize failed") }
         return resized
+    }
+
+    /// The size `data`, a file in `format`, shows at by its orientation (#118): a crop is in this
+    /// size. Read from its properties; the image is not decoded.
+    static func shownSize(of data: Data, as format: ImageIOInput.Format) throws(ImageIOInput.Failure) -> (Int, Int) {
+        let opened = try ImageIOInput.open(data, as: format)
+        return orientation(of: opened.source) >= 5 ? (opened.height, opened.width) : (opened.width, opened.height)
+    }
+
+    /// The orientation of the first image of `source`, 1 to 8; 1 when it has none.
+    private static func orientation(of source: CGImageSource) -> Int {
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let orientation = properties?[kCGImagePropertyOrientation] as? Int ?? 1
+        return (1...8).contains(orientation) ? orientation : 1
+    }
+
+    /// The stored pixels of `image` that `crop`, in the image as it shows by `orientation`,
+    /// covers, as the engine crops a PNG or JPEG. Refuses a crop that is empty or not inside
+    /// the image.
+    static func cropped(_ image: CGImage, to crop: CropRect, orientation: Int) throws(ImageIOInput.Failure) -> CGImage {
+        let (width, height) = (image.width, image.height)
+        let (x, y, w, h) = (Int(crop.x), Int(crop.y), Int(crop.width), Int(crop.height))
+        let (shownWidth, shownHeight) = orientation >= 5 ? (height, width) : (width, height)
+        guard w > 0, h > 0, x + w <= shownWidth, y + h <= shownHeight else {
+            throw cannot("the crop is not inside the image")
+        }
+        // Where the shown rectangle is in the stored pixels: each orientation's turn or mirror,
+        // undone.
+        let stored = switch orientation {
+        case 2: (width - x - w, y, w, h)
+        case 3: (width - x - w, height - y - h, w, h)
+        case 4: (x, height - y - h, w, h)
+        case 5: (y, x, h, w)
+        case 6: (y, height - x - w, h, w)
+        case 7: (width - y - h, height - x - w, h, w)
+        case 8: (width - y - h, x, h, w)
+        default: (x, y, w, h)
+        }
+        guard let cropped = image.cropping(to: CGRect(x: stored.0, y: stored.1, width: stored.2, height: stored.3)) else {
+            throw cannot("the crop failed")
+        }
+        return cropped
     }
 
     /// The size `image` shows at, by its orientation.

@@ -56,14 +56,27 @@ import Testing
         }
     }
 
-    /// Runs `downscale` on a new service at the Balanced preset. Returns its reply.
-    static func downscale(_ image: Data, percent: Int) async -> (Data?, Int, Int, String?) {
+    /// Runs `downscale` on a new service at the Balanced preset, cropped to `crop` (x, y, width,
+    /// height) when given. Returns its reply.
+    static func downscale(
+        _ image: Data, crop: (Int, Int, Int, Int) = (0, 0, 0, 0), percent: Int
+    ) async -> (Data?, Int, Int, String?) {
         await withCheckedContinuation { done in
             DispatchQueue.global().async {
                 DecoderService().downscale(
-                    image, percent: percent, quality: QualityPreset.balanced.rawValue, removeLocation: true,
-                    keepOtherMetadata: false, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false
+                    image, cropX: crop.0, cropY: crop.1, cropWidth: crop.2, cropHeight: crop.3, percent: percent,
+                    quality: QualityPreset.balanced.rawValue, removeLocation: true, keepOtherMetadata: false,
+                    pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false
                 ) { done.resume(returning: ($0, $1, $2, $3)) }
+            }
+        }
+    }
+
+    /// Runs `shownSize` on a new service. Returns its reply.
+    static func shownSize(_ image: Data) async -> (Int, Int, String?) {
+        await withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                DecoderService().shownSize(image) { done.resume(returning: ($0, $1, $2)) }
             }
         }
     }
@@ -204,6 +217,51 @@ import Testing
         #expect(HEICDecoderTests.type(tiffImage) == ImageType.tiff.rawValue)
         #expect(width == 64)
         #expect(HEICDecoderTests.properties(tiffImage)[kCGImagePropertyDepth] as? Int == 8)
+    }
+
+    /// The Crop menu (#118) goes through the helper, for the formats the engine crops: a 64 × 64
+    /// PNG cropped to its 32 × 32 top left, at 50%, comes back 16 × 16.
+    @Test func downscaleCropsAPNG() async throws {
+        let (shownWidth, shownHeight, sizeError) = await Self.shownSize(Fixture.compressible)
+        let (data, width, height, error) = await Self.downscale(Fixture.compressible, crop: (0, 0, 32, 32), percent: 50)
+
+        #expect(sizeError == nil && (shownWidth, shownHeight) == (64, 64))
+        let image = try #require(data, "\(error ?? "no error")")
+        #expect(image.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+        #expect((width, height) == (16, 16))
+    }
+
+    /// And for the formats ImageIO reads. The fixtures are 256 × 192 with orientation 6, so they
+    /// show 192 × 256, and the crop is in that size. The stored red square at 8, 8 shows at the
+    /// top right: a 1:1 crop of the top right keeps it, and at 50% the crop shows 64 × 64, the
+    /// square where the downscale test finds it in its format.
+    @Test(arguments: [ImageType.heic, .webp, .avif, .tiff])
+    func downscaleCropsTheImageAsItShows(_ type: ImageType) async throws {
+        let input = Self.photo(type)
+        let redShown = type == .heic || type == .tiff ? (4, 4) : (59, 4)
+
+        let (shownWidth, shownHeight, sizeError) = await Self.shownSize(input)
+        let (data, width, height, error) = await Self.downscale(input, crop: (64, 0, 128, 128), percent: 50)
+
+        #expect(sizeError == nil && (shownWidth, shownHeight) == (192, 256))
+        let image = try #require(data, "\(error ?? "no error")")
+        #expect(HEICDecoderTests.type(image) == type.rawValue)
+        #expect((width, height) == (64, 64))
+        #expect(WebPDecoderTests.shownSize(image) == (64, 64))
+        let red = WebPDecoderTests.shownInSRGB(input, 8, 8)
+        let shown = WebPDecoderTests.shownInSRGB(image, redShown.0, redShown.1)
+        #expect(HEICDecoderTests.near(shown, red, tolerance: 10), "\(shown) for \(red)")
+    }
+
+    /// A crop that is not inside the image, as it shows, is refused.
+    @Test func downscaleRefusesACropOutsideTheImage() async {
+        let (data, _, _, error) = await Self.downscale(Fixture.photoHEIC, crop: (0, 0, 256, 192), percent: 100)
+        let (png, _, _, pngError) = await Self.downscale(Fixture.compressible, crop: (32, 0, 64, 64), percent: 100)
+
+        #expect(data == nil)
+        #expect(error == "cannot downscale: the crop is not inside the image")
+        #expect(png == nil)
+        #expect(pngError == "cannot downscale: the crop is not inside the image")
     }
 
     /// An HDR HEIC is refused, not flattened, as a PNG or JPEG one is.
