@@ -155,11 +155,9 @@ public enum ResultCapsule: Equatable, Sendable {
                 before: FileSize.string(before), after: FileSize.string(after), change: FileSize.change(from: before, to: after),
                 formats: FormatChange(from: from, to: to), dimensions: dimensions
             )
-        case .unchanged(.hdr): self = .skipped(reason: "HDR image")
-        case .unchanged(.animated): self = .skipped(reason: "animated image")
-        case .unchanged(.multiPage): self = .skipped(reason: "multi-page image")
+        case let .unchanged(reason): self = .skipped(reason: reason.capsuleLabel ?? Self.couldNotConvertReason)
         case let .refused(reason): self = .skipped(reason: reason.capsuleLabel)
-        case .unchanged, .failed: self = .skipped(reason: Self.couldNotConvertReason)
+        case .failed: self = .skipped(reason: Self.couldNotConvertReason)
         case .notConverted: return nil
         }
     }
@@ -204,18 +202,15 @@ public enum ResultCapsule: Equatable, Sendable {
             self = .shrunkFiles(shrunk: shrunk, of: files, saved: FileSize.string(before - after))
         case let .unchanged(size, .alreadyOptimal):
             self = .alreadyOptimal(size: FileSize.string(size))
-        case .unchanged(_, .hdr):
-            self = .skipped(reason: "HDR image")
-        case .unchanged(_, .animated):
-            self = .skipped(reason: "animated image")
-        case .unchanged(_, .multiPage):
-            self = .skipped(reason: "multi-page image")
+        case let .unchanged(_, reason):
+            guard let label = reason.capsuleLabel else { return nil }
+            self = .skipped(reason: label)
         case let .skipped(reason):
             if reason.isQuiet { return nil }
             self = .skipped(reason: reason.capsuleLabel)
         case .hdrFlattened:
             self = .hdrLost
-        case .unchanged, .hdrMetadataRemoved, .noImage, .cancelled, .filesCancelled, .clipboardChanged, .failed, .accessDenied:
+        case .hdrMetadataRemoved, .noImage, .cancelled, .filesCancelled, .clipboardChanged, .failed, .accessDenied:
             return nil
         }
     }
@@ -424,22 +419,23 @@ public final class ResultCapsuleModel {
     /// A Convert run ended (#122): its result takes the Shrinking capsule's place, or a new capsule
     /// drops, as for Fit under. Nothing converted takes Shrinking away.
     public func show(_ convert: ConvertResult) {
-        shrinkingTask?.cancel()
-        shrinkingTask = nil
-        guard let content = ResultCapsule(convert) else {
-            if isShrinking { shown = nil }
-            return
-        }
-        shown = Shown(id: isShrinking ? shown!.id : nextID(), content: content, outcome: nil)
+        showCapsuleAction(ResultCapsule(convert))
     }
 
     /// A Fit under run ended (#121): its result takes the Shrinking capsule's place, or a new
     /// capsule drops, as for a run's result. Nothing fitted takes Shrinking away. Fit under is the
     /// user's own action from a capsule, so it shows as a restore does.
     public func show(_ fit: FitResult) {
+        showCapsuleAction(ResultCapsule(fit))
+    }
+
+    /// An action from the capsule ended, Fit under (#121) or Convert (#122): `content` takes the
+    /// Shrinking capsule's place, or a new capsule drops, with no outcome. Nil takes Shrinking
+    /// away.
+    private func showCapsuleAction(_ content: ResultCapsule?) {
         shrinkingTask?.cancel()
         shrinkingTask = nil
-        guard let content = ResultCapsule(fit) else {
+        guard let content else {
             if isShrinking { shown = nil }
             return
         }
@@ -479,6 +475,19 @@ public final class ResultCapsuleModel {
     private func nextID() -> Int {
         lastID += 1
         return lastID
+    }
+}
+
+extension UnchangedReason {
+    /// The short reason the Skipped capsule shows for an image the engine left as it is, never
+    /// flattened or cut to one frame or page: "Skipped: HDR image". Nil for any other reason.
+    var capsuleLabel: String? {
+        switch self {
+        case .hdr: "HDR image"
+        case .animated: "animated image"
+        case .multiPage: "multi-page image"
+        case .alreadyOptimal, .outOfTime, .encodeFailed, .hdrShrunk, .hdrFlattened: nil
+        }
     }
 }
 
