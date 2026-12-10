@@ -24,6 +24,10 @@ fuzz_target!(|data: &[u8]| {
         pure_rust_jpeg: false,
     };
     let _ = optimize(data.to_vec(), options.clone());
+    // The Pure-Rust JPEG setting rewrites a JPEG with zenjpeg, which parses the input itself
+    // (#200).
+    let pure_rust_jpeg = OptimizeOptions { pure_rust_jpeg: true, ..options.clone() };
+    let _ = optimize(data.to_vec(), pure_rust_jpeg);
     // Each metadata setting reads the EXIF differently: rebuilt, or with the GPS data blanked.
     for (remove_location, keep_other) in [(false, false), (true, true)] {
         let _ = optimize_fast(data.to_vec(), MetadataPolicy { remove_location, keep_other }, false);

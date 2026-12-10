@@ -85,7 +85,7 @@ fn reencode_gain_map(
 ) -> Option<Vec<u8>> {
     let rewrite = deadline
         .allows_first(estimate(Step::JpegRewrite, pixels))
-        .then(|| transcode(gain_map, markers).ok())
+        .then(|| transcode(gain_map, markers, encoder, deadline).ok())
         .flatten();
     let encoded = (lossy && deadline.allows_first(estimate(Step::JpegEncode, pixels)))
         .then(|| encode_gain_map(gain_map, markers, encoder, deadline))

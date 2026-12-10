@@ -1,8 +1,8 @@
 # 0001: Engine and UI stack
 
 Status: accepted (2026-11-27). Amended 2026-11-28, 2026-11-29, 2026-11-30, 2026-12-01,
-2026-12-04, 2026-12-06, 2026-12-07 and 2026-12-09 (see the amendments at the end). The license
-section is superseded by [ADR-0003](0003-gpl-license.md).
+2026-12-04, 2026-12-06, 2026-12-07, 2026-12-09 and 2026-12-10 (see the amendments at the end).
+The license section is superseded by [ADR-0003](0003-gpl-license.md).
 
 ## Context
 
@@ -209,3 +209,21 @@ This note changes the decision above. The text above stays as it was written.
   say "two other Mac image optimisers" and "the competitors" in place of their names; the
   benchmark reports call them competitor A and competitor B. This is the one exception to "the
   text above stays as it was written". The decision itself is unchanged.
+
+## Amendment (2026-12-10)
+
+- **zenjpeg's lossless JPEG rewrite (#200).** With the "Pure-Rust JPEG encoder" setting on,
+  zenjpeg (pure Rust, its `decoder` feature) reads untrusted JPEG input in place of mozjpeg's
+  libjpeg, to rewrite its DCT coefficients as progressive scans without decoding the pixels
+  (`zenjpeg::lossless::restructure`). It runs inside the sandboxed helper. As for mozjpeg
+  (2026-11-30), it runs on a primary image only after zune-jpeg has decoded the same input
+  without error. An HDR gain map is the exception: the engine rewrites the gain map before
+  anything decodes it (`engine/src/hdr.rs`), as it already did with mozjpeg. A strict read of
+  the coefficients comes first: input it refuses, such as a scan cut short, fails the rewrite,
+  and the input comes back unchanged. Input that zenjpeg would not write as the standard says,
+  or whose Adobe transform libjpeg does not know, goes to mozjpeg, which rewrites or refuses it
+  as before. This narrows "Decoding untrusted input" as the 2026-11-30 amendment does:
+  zune-jpeg still decodes every pixel the engine scores. The fuzz target
+  (`engine/fuzz/fuzz_targets/untrusted_input.rs`) runs `optimize` with the setting on, so
+  zenjpeg's parse and rewrite of the input are fuzzed. Random input reaches the gain-map
+  rewrite only when it forms an Ultra HDR file.

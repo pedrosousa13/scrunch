@@ -1,6 +1,6 @@
-//! JPEG: decoding with the pure-Rust zune-jpeg, a lossless rewrite of the coefficients (mozjpeg),
-//! and re-encoding (jpegli, mozjpeg as fallback; or zenjpeg, #186) at the lowest quality setting
-//! whose output meets the SSIMULACRA2 target.
+//! JPEG: decoding with the pure-Rust zune-jpeg, a lossless rewrite of the coefficients (mozjpeg;
+//! or zenjpeg, #200), and re-encoding (jpegli, mozjpeg as fallback; or zenjpeg, #186) at the
+//! lowest quality setting whose output meets the SSIMULACRA2 target.
 
 use zune_jpeg::JpegDecoder;
 use zune_jpeg::zune_core::bytestream::ZCursor;
@@ -107,7 +107,7 @@ pub(crate) fn optimize_with(
     let pixels = u64::from(jpeg.width) * u64::from(jpeg.height);
     let rewrite = deadline
         .allows_first(estimate(Step::JpegRewrite, pixels))
-        .then(|| transcode(input, segments))
+        .then(|| transcode(input, segments, encoder, deadline))
         .and_then(Result::ok)
         .map(|bytes| Candidate {
             bytes,

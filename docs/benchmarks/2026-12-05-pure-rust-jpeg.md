@@ -41,8 +41,8 @@ gave zenjpeg's output 4.4% larger on `photo-12mp.jpg` and about 5% larger on the
 - **Quality range: 30 to 95, as for jpegli.** On the screenshots at Smallest, zenjpeg's output
   scores about 2 above the target, a sign that the search stops at the bottom of the range. A
   lower bottom makes the totals larger, not smaller (see [Quality range](#quality-range)).
-- **zenjpeg's SIMD color conversion is on** (its `yuv` feature). The decoder feature is off: the
-  engine only encodes with zenjpeg.
+- **zenjpeg's SIMD color conversion is on** (its `yuv` feature). The decoder feature is on, for
+  the lossless rewrite only (#200): the engine still decodes pixels with zune-jpeg.
 - **Cancellation:** zenjpeg has a stop hook (`enough::Stop`, checked per row as the pixels go
   in). A cancel stops a zenjpeg encode at its next check, and no other encoder starts in its
   place. A budget that runs out does not stop the encode; the quality search stops between
@@ -302,6 +302,52 @@ own index, #171). Turn on zenjpeg's `decoder` feature. Tests: the rewrite keeps 
 policy gives the same segments with either library; a cancel stops a rewrite. Benchmark against
 mozjpeg on the JPEG fixtures and on gray images, where zenjpeg was 1.1% larger. Out of scope:
 removing `mozjpeg-sys`, which jpegli's fallback encode still uses.
+
+### zenjpeg rewrite in the engine (#200)
+
+With the setting on, `transcode` now rewrites with zenjpeg. Two findings changed the plan above:
+
+- **Padding blocks.** zenjpeg 0.8.4 writes every block it stores into a progressive scan of one
+  component, the blocks that pad the last MCU row or column included. A decoder reads only the
+  blocks that the component's size covers. `mixed/photo-caption.jpg` (1200 × 900, 4:2:0) has a
+  row of such blocks: libjpeg decodes zenjpeg's output to the same pixels, but zune-jpeg, the
+  engine's decoder, refuses it. The engine checks the component sizes after a strict read of
+  the coefficients and rewrites such input with mozjpeg.
+- **Truncated input.** `restructure` reads with libjpeg's tolerance and fills a truncated scan
+  with zeros. The strict read refuses such input, as the mozjpeg shim does on a warning.
+
+The segments: the engine takes out the APPn and COM segments that `restructure` copies, and
+writes the JFIF or Adobe segment that mozjpeg writes for the input, then the given ones. The
+output has the same segments as mozjpeg's, on every input below.
+
+Measured on the rig with
+`cargo test --release -p scrunch-engine --lib lossless_rewrite_benchmark -- --ignored --nocapture`:
+`transcode` with each library, no segments given, median of 3. Load average 11.6 at the start,
+19.6 at the end, so the times are high on both sides; the ratios compare runs side by side.
+"Writer" is the library that wrote zenjpeg's column. The gray inputs are the photos' luma, encoded
+by jpegli.
+
+| Input | Input size | mozjpeg | zenjpeg | Change | Writer | mozjpeg | zenjpeg |
+|---|---:|---:|---:|---:|---|---:|---:|
+| `photo-12mp.jpg` | 2519.4 KB | 2366.4 KB | 2342.5 KB | −1.0% | zenjpeg | 1118 ms | 285 ms |
+| `photos/sky.jpg` | 520.9 KB | 477.2 KB | 476.9 KB | −0.1% | zenjpeg | 200 ms | 40 ms |
+| `photos/beach.jpg` | 74.5 KB | 70.9 KB | 67.9 KB | −4.3% | zenjpeg | 68 ms | 15 ms |
+| `mixed/photo-caption.jpg` | 535.7 KB | 471.3 KB | 471.3 KB | 0.0% | mozjpeg | 171 ms | 177 ms |
+| `cmyk.jpg` | 4.1 KB | 3.6 KB | 3.3 KB | −9.4% | zenjpeg | 0 ms | 0 ms |
+| Gray pattern, 512 × 512, quality 92 | 113.7 KB | 112.4 KB | 113.6 KB | +1.1% | zenjpeg | 22 ms | 6 ms |
+| `sky.jpg` rewritten by mozjpeg (progressive) | 477.2 KB | 477.2 KB | 476.9 KB | −0.1% | zenjpeg | 211 ms | 48 ms |
+| `photo-12mp.jpg` gray, quality 92 | 2979.8 KB | 2960.6 KB | 2993.3 KB | +1.1% | zenjpeg | 1333 ms | 281 ms |
+| `photo-12mp.jpg` gray, quality 75 | 1772.8 KB | 1765.8 KB | 1775.6 KB | +0.6% | zenjpeg | 1072 ms | 227 ms |
+| `photos/sky.jpg` gray, quality 92 | 341.7 KB | 341.7 KB | 341.7 KB | −0.0% | zenjpeg | 157 ms | 33 ms |
+| `photos/sky.jpg` gray, quality 75 | 176.6 KB | 176.9 KB | 176.7 KB | −0.1% | zenjpeg | 110 ms | 22 ms |
+| `photos/beach.jpg` gray, quality 92 | 93.9 KB | 93.2 KB | 95.0 KB | +1.9% | zenjpeg | 56 ms | 12 ms |
+| `photos/beach.jpg` gray, quality 75 | 69.3 KB | 70.0 KB | 69.3 KB | −0.9% | zenjpeg | 57 ms | 11 ms |
+
+On the color inputs that zenjpeg writes it is smaller, and 3.9 to 5 times as fast; the strict
+read is included in its time. On gray input it is larger on 4 of the 7, by up to 1.9%; on 3 of
+them its output is not smaller than the input, so the engine keeps the input where mozjpeg saved
+0.4% to 0.7%. The gap on gray images holds. Rewriting gray input with mozjpeg, or keeping the
+smaller of the two, is left for a later issue.
 
 ## Apple Silicon
 
