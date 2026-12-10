@@ -235,6 +235,14 @@ capsule"). That setting does not cover Restored (#87).
   while a press runs. Undo puts the original back, after any number of presses; Recent, History
   and Compare show the new result. The button shows only for one result in its own format: not
   for copied files, several files, a file saved in another format, or an HDR image.
+- **Downscale keys (#117).** While the pointer is over a capsule with the minus button, keys 1
+  to 9 downscale the result to 10% to 90% of the original's width and height (1 is 10%, 5 is 50%,
+  9 is 90%), by the minus button's path, at the run's preset; with Command, Control or Option they
+  do nothing. A key works after the last press too, and the next press goes on from the key's
+  size (after 5, "−" gives 40%). Undo puts the original back. The capsule's panel becomes key
+  only while the pointer is over it, without bringing Scrunch to the front, and gives the keyboard
+  back to the app the user is in when the pointer leaves. With the pointer elsewhere, every key
+  goes to that app. No permission is asked and no global shortcut is registered.
 - **Fit under (#121).** Fit under shows where the minus button shows, after Undo and Compare:
   "Fit under", a capsule button that opens a menu of 1 MB, 8 MB, 10 MB and 25 MB, in the units
   the capsule shows sizes in (1 MB is 1,000,000 bytes). While the menu is open, the capsule

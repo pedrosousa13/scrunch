@@ -80,7 +80,8 @@ What the result capsule's minus button, "Make Smaller", does (#116). Each press 
 result smaller in pixels, from its original: 75%, 50%, then 10 points less down to 10% of the
 original's width and height. The image is optimized at the run's preset, in its format, and
 replaces the result where it went: the clipboard, the **User file**, or the new file in the
-**Output folder**. Undo puts the original back.
+**Output folder**. Undo puts the original back. Keys 1 to 9, while the pointer is over the
+capsule, downscale the same way to 10% to 90% (#117).
 _Avoid_: Scale down, downsample, shrink (a **Downscale** is a shrink in pixels, not in bytes)
 
 **Fit under**:
