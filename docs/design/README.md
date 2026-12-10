@@ -503,15 +503,8 @@ General say when and where Scrunch works; every other behavior is a setting in A
   Balanced 71 KB, Smallest 66 KB (#29, with libimagequant since #31; Balanced at its current
   threshold of 80 since #92, see [the calibration
   benchmark](../benchmarks/2026-11-29-balanced-calibration.md)). The selected card has a tint
-  ring and a light tint fill. Below the cards, Maximum size (#119): a popup with Off (the
-  default), 1280 px, 1920 px, 2560 px and 3840 px, and the caption "Resizes larger images so
-  their longest side fits, keeping their shape." An image Scrunch shrinks (a copy, a copied file,
-  a drop, Shrink with Scrunch, a watched folder) whose longest side, upright, is over it, is
-  resized so its longest side is the limit, then optimized at the preset. It gets no first
-  result: the clipboard never holds it over the limit. An image at or under the limit keeps its
-  size; an HDR, animated or multi-page image keeps its size too. The capsule's minus button, Crop
-  and Fit under start from the capped result. Below: "How Scrunch picks the size" in plain words,
-  the "Text in screenshots stays sharp" switch, and Open Advanced.
+  ring and a light tint fill. Below: "How Scrunch picks the size" in plain words, the "Text in
+  screenshots stays sharp" switch, and Open Advanced.
 - **Formats.** "When you shrink files" (#159): an output format popup per preset (Lossless,
   Balanced, Smallest): "Same as original" (the default), WebP, AVIF, JPEG or PNG. It applies to
   dropped files, Shrink with Scrunch and watched folders, never to the clipboard. History, Recent
@@ -525,12 +518,22 @@ General say when and where Scrunch works; every other behavior is a setting in A
     - A clipboard manager that reads the clipboard right after the copy gets the formats for the app that is in front at that time. macOS keeps those bytes, so later pastes get the same format.
     - Each image type that is not ready yet can make a reading app wait up to 300 ms. Scrunch starts the likely formats before it writes the clipboard, so most reads do not wait.
 - **Apps.** Per-app rules: Optimize, Skip, or another preset. Add and remove buttons. Note: "Password managers and content marked private are always skipped."
-- **Advanced.** Visual target (80), Maximum size (No limit), Remove location (on), Keep other
+- **Advanced.** Visual target (80), Maximum size (Off), Remove location (on), Keep other
   metadata (off), Shrink HDR images (on), Pure-Rust JPEG encoder (off), Pure-Rust PNG
   compression (off), Own PNG quantizer (off), Pure-Rust WebP encoder (off), Keep file dates and
   tags (on), Skip files Scrunch already shrank (on), Keep history, Maximum stored, Check for
   updates (off), Export Settings… and Import Settings…. Technical names, such as SSIMULACRA2,
   appear only here.
+  - Maximum size (#119), in its own Size section, first: a popup with Off (the default), 1280 px,
+    1920 px, 2560 px and 3840 px, and the caption "Resizes larger images so their longest side
+    fits, keeping their shape." An image Scrunch shrinks (a copy, a copied file, a drop, Shrink
+    with Scrunch, a watched folder) whose longest side, upright, is over it, is resized so its
+    longest side is the limit, then optimized at the preset. It gets no first result: the
+    clipboard never holds it over the limit. The capped image replaces the original even when it
+    is not smaller in bytes. An image at or under the limit keeps its size. The exceptions, which
+    the engine does not resize and which keep their size over the limit, are HDR, animated,
+    multi-page and CMYK JPEG images. The capsule's minus button, Crop and Fit under start from the
+    capped result.
   - The encoder test switches (#211): Pure-Rust JPEG encoder, Pure-Rust PNG compression and
     Pure-Rust WebP encoder show only in a Debug build, so benchmarks and tests reach them. Each
     stays hidden in Release until its encoder is at parity or better than the default on both

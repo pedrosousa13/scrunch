@@ -180,7 +180,7 @@ final class AppModel {
     var quality: QualityPreset {
         didSet { settings.quality = quality }
     }
-    /// Settings > Quality: Maximum size (#119), the longest side of every image Scrunch shrinks;
+    /// Settings > Advanced: Maximum size (#119), the longest side of every image Scrunch shrinks;
     /// nil is Off. Applies from the next copy or drop.
     var maximumSize: MaximumSize? {
         didSet { settings.maximumSize = maximumSize }

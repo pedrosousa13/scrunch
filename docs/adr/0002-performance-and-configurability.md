@@ -11,7 +11,7 @@ from their pasteboard, and General's switches are not in Advanced; amended (2026
 output folder the user chooses is kept as a bookmark; amended (2026-12-06): the watched folders are
 kept as bookmarks, the only paths watched folders store; amended (2026-12-09): a settings export
 the user starts may carry folder paths; amended (2026-12-09): History stores each result's quality
-score
+score; amended (2026-12-10): an image over Maximum size gets no first tier
 
 ## Context
 
@@ -87,6 +87,16 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   encode and the rebuild add at most 15% to the final search of the same base image as a plain
   JPEG (`engine/tests/benchmark.rs`), and the split and rebuild alone take under 5 ms on a
   12 MP file (`engine/src/hdr.rs`, `split_and_rebuild_take_under_5_ms_on_12_mp`).
+- Amendment (2026-12-10): the maintainer decided (#119) that an image over **Maximum size** gets
+  no first tier, only the capped final tier, for copied images, copied files and dropped files
+  alike. The final tier resizes it so its longest side is the limit and optimizes it at the
+  preset. The reason: no result on the clipboard may exceed the limit, and a fast result keeps the
+  original's pixel size, so for 150 ms or more the clipboard would hold an image over the
+  limit. The capped image replaces the original even when it is not smaller in bytes. An image
+  whose size cannot be read gets no first tier either while a limit is set. An image that the
+  engine does not resize (HDR, animated, multi-page or CMYK JPEG) gets the full search, with no
+  first tier, and keeps its size. This replaces "Copied files and dropped files use the same two
+  tiers" above for such images.
 
 ### Configurability
 

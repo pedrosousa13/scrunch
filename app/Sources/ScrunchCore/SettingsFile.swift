@@ -36,12 +36,12 @@ public struct SettingsFile: Codable, Equatable, Sendable {
     public var showInDock: Bool
     // Settings > Quality, Formats and Apps.
     public var quality: QualityPreset
-    /// Maximum size (#119); nil is Off. Version 1 files from before it lack it: Off.
-    public var maximumSize: MaximumSize?
     public var outputFormats: [QualityPreset: OutputFormat]
     public var pasteTargetFormats: Bool
     public var appRules: [AppRule]
     // Settings > Advanced.
+    /// Maximum size (#119); nil is Off. Version 1 files from before it lack it: Off.
+    public var maximumSize: MaximumSize?
     public var removeLocation: Bool
     public var keepOtherMetadata: Bool
     public var shrinkHDRImages: Bool

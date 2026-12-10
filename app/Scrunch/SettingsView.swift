@@ -36,7 +36,7 @@ struct SettingsView: View {
         } detail: {
             switch model.settingsPane ?? .general {
             case .general: GeneralPane(model: model)
-            case .quality: QualityPane(quality: $model.quality, maximumSize: $model.maximumSize)
+            case .quality: QualityPane(quality: $model.quality)
             case .formats: FormatsPane(pasteTargetFormats: $model.pasteTargetFormats, outputFormats: $model.outputFormats)
             case .apps: AppsPane(rules: $model.appRules)
             case .advanced: AdvancedPane(model: model)
@@ -333,10 +333,9 @@ struct HotkeyWarning: View {
     }
 }
 
-/// Settings > Quality: three preset cards, Maximum size (#119) and how Scrunch picks the size.
+/// Settings > Quality: three preset cards and how Scrunch picks the size.
 struct QualityPane: View {
     @Binding var quality: QualityPreset
-    @Binding var maximumSize: MaximumSize?
 
     var body: some View {
         Form {
@@ -345,16 +344,6 @@ struct QualityPane: View {
                     ForEach(QualityPreset.allCases, id: \.self) { preset in
                         PresetCard(preset: preset, isSelected: quality == preset) { quality = preset }
                     }
-                }
-            }
-            Section {
-                Picker(selection: $maximumSize) {
-                    Text("Off").tag(MaximumSize?.none)
-                    Divider()
-                    ForEach(MaximumSize.allCases, id: \.self) { Text($0.title).tag(MaximumSize?.some($0)) }
-                } label: {
-                    Text("Maximum size")
-                    Text("Resizes larger images so their longest side fits, keeping their shape.")
                 }
             }
             Section("How Scrunch picks the size") {
@@ -556,6 +545,18 @@ struct AdvancedPane: View {
 
     var body: some View {
         Form {
+            Section {
+                Picker(selection: $model.maximumSize) {
+                    Text("Off").tag(MaximumSize?.none)
+                    Divider()
+                    ForEach(MaximumSize.allCases, id: \.self) { Text($0.title).tag(MaximumSize?.some($0)) }
+                } label: {
+                    Text("Maximum size")
+                    Text("Resizes larger images so their longest side fits, keeping their shape.")
+                }
+            } header: {
+                Text("Size")
+            }
             Section {
                 Toggle("Remove location", isOn: $model.removeLocation)
                 Toggle("Keep other metadata", isOn: $model.keepOtherMetadata)

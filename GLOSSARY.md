@@ -101,13 +101,13 @@ file in the **Output folder**. Undo puts the original back.
 _Avoid_: Target size, size cap, compress to size
 
 **Maximum size**:
-The setting in Settings > Quality that caps the longest side of every image Scrunch shrinks
+The setting in Settings > Advanced that caps the longest side of every image Scrunch shrinks
 (#119): Off (the default), 1280, 1920, 2560 or 3840 pixels. An image whose longest side, as it
 shows upright, is over it is resized so that side is the limit, its aspect ratio kept, then
 optimized at the preset; it gets no first result, so the clipboard never holds it over the limit.
-An image at or under it is never upscaled. An HDR, animated or multi-page image, which Scrunch does
-not resize, keeps its size. A **Downscale**, a **Crop** and **Fit under** start from the capped
-result.
+The capped image replaces the original even when it is not smaller in bytes. An image at or under
+it is never upscaled. An HDR, animated, multi-page or CMYK image, which Scrunch does not resize,
+keeps its size. A **Downscale**, a **Crop** and **Fit under** start from the capped result.
 _Avoid_: Max dimension, resolution cap
 
 **Output folder**:

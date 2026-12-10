@@ -49,7 +49,7 @@ public struct Settings: @unchecked Sendable {
         nonmutating set { defaults.set(newValue.rawValue, forKey: Self.qualityKey) }
     }
 
-    /// Settings > Quality: Maximum size (#119), the longest side of every image Scrunch shrinks.
+    /// Settings > Advanced: Maximum size (#119), the longest side of every image Scrunch shrinks.
     /// Off (nil) unless the user chose one, and Off when the stored value is not one of the
     /// choices.
     public var maximumSize: MaximumSize? {
