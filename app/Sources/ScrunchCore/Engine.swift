@@ -176,3 +176,14 @@ public extension Engine {
         )
     }
 }
+
+extension Engine {
+    /// Whether `image` has a pixel that is not fully opaque, from the engine's decode: what
+    /// makes it refuse a JPEG (#159, #122).
+    func hasTransparency(_ image: Data) async -> Bool {
+        guard let decoded = try? await decode(image), decoded.isValid else { return false }
+        return decoded.rgba.withUnsafeBytes { bytes in
+            stride(from: 3, to: bytes.count, by: 4).contains { bytes[$0] != 255 }
+        }
+    }
+}
