@@ -68,6 +68,12 @@ public enum ResultCapsule: Equatable, Sendable {
     /// bytes, as the capsule shows sizes.
     public static let fitUnderLimits = [1, 8, 10, 25].map { $0 * 1_000_000 }
 
+    /// The formats Convert offers (#122) for a result in `format`: WebP, AVIF, JPEG and PNG, in
+    /// that order, without the result's own format.
+    public static func convertFormats(from format: ImageType) -> [ImageType] {
+        [.webp, .avif, .jpeg, .png].filter { $0 != format }
+    }
+
     /// What the HDR lost capsule shows and VoiceOver reads.
     public static let hdrLostText = "HDR image: metadata removed, HDR lost"
     /// What the Shrinking capsule shows and VoiceOver reads.
@@ -156,7 +162,8 @@ public enum ResultCapsule: Equatable, Sendable {
     public init(_ pressed: ResultDownscaler.Pressed) {
         self = .shrunk(
             before: FileSize.string(pressed.originalSize), after: FileSize.string(pressed.size),
-            change: FileSize.change(from: pressed.originalSize, to: pressed.size), dimensions: PixelSize(width: pressed.width, height: pressed.height)
+            change: FileSize.change(from: pressed.originalSize, to: pressed.size), formats: pressed.formats,
+            dimensions: PixelSize(width: pressed.width, height: pressed.height)
         )
     }
 

@@ -403,7 +403,7 @@ public final class DroppedFileShrinker: Sendable {
             // An HDR or animated HEIC (#161) or AVIF (#163), an animated WebP (#162), or an HDR or
             // multi-page TIFF (#164) stays as it is, never flattened or cut to one frame or page.
             if case let .unchanged(reason) = error { return (.unchanged(size: input.count, reason: reason), nil) }
-            if target == .jpeg, await hasTransparency(input) { return (.skipped(.hasTransparency), nil) }
+            if target == .jpeg, await engine.hasTransparency(input) { return (.skipped(.hasTransparency), nil) }
             return (.failed(reason: error.reason), nil)
         }
         if Task.isCancelled { return (.cancelled, nil) }
@@ -415,15 +415,6 @@ public final class DroppedFileShrinker: Sendable {
             converted, of: input, type, as: target, for: file, score: nil, hdr: nil, options: options, into: folder,
             run: runID
         )
-    }
-
-    /// Whether `image` has a pixel that is not fully opaque, from the engine's decode: what
-    /// makes it refuse a JPEG.
-    private func hasTransparency(_ image: Data) async -> Bool {
-        guard let decoded = try? await engine.decode(image), decoded.isValid else { return false }
-        return decoded.rgba.withUnsafeBytes { bytes in
-            stride(from: 3, to: bytes.count, by: 4).contains { bytes[$0] != 255 }
-        }
     }
 
     /// Writes `best`, the shrunk `input` in `target`, for `file` (`place`), unless Cancel came

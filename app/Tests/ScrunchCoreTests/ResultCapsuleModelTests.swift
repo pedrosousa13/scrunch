@@ -279,6 +279,17 @@ import Testing
         #expect(FitResult.notFitted.offersFitUnderAgain == nil)
     }
 
+    // MARK: - Convert (#122)
+
+    /// The menu lists WebP, AVIF, JPEG and PNG, in that order, never the result's own format.
+    @Test func convertListsTheOtherFormatsNeverTheResultsOwn() {
+        #expect(ResultCapsule.convertFormats(from: .png) == [.webp, .avif, .jpeg])
+        #expect(ResultCapsule.convertFormats(from: .jpeg) == [.webp, .avif, .png])
+        #expect(ResultCapsule.convertFormats(from: .webp) == [.avif, .jpeg, .png])
+        #expect(ResultCapsule.convertFormats(from: .avif) == [.webp, .jpeg, .png])
+        #expect(ResultCapsule.convertFormats(from: .heic) == [.webp, .avif, .jpeg, .png])
+    }
+
     // MARK: - Helpers
 
     private final class Changes {

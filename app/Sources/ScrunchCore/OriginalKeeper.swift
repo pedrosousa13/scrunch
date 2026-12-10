@@ -1,9 +1,10 @@
 import Foundation
 import Synchronization
 
-/// Makes the promised formats for a downscale (#116) of the run's image: its bytes are both the
-/// copy the formats convert from and the copied type's data.
-typealias DownscalePromise = @Sendable (Data) -> PromisedFormats?
+/// Makes the promised formats for a downscale (#116) of the run's image, in its type: its bytes
+/// are both the copy the formats convert from and that type's data. The type is the run's own,
+/// or the one Convert chose (#122).
+typealias DownscalePromise = @Sendable (Data, ImageType) -> PromisedFormats?
 
 /// Restore Original: keeps, in memory only, the original clipboard of the last run that shrank
 /// it (every item, with every type and its bytes), until the next copy. Never written to disk (History is #24).
@@ -81,12 +82,14 @@ public final class OriginalKeeper: Sendable {
 
     /// Writes `image`, a downscale of `downscaleSource`, over Scrunch's last write (#116), promised
     /// in the paste target formats as the run's result was, each made from `image`, and keeps the
-    /// original for Restore. False, and nothing written, after a new copy.
-    func replaceShrunk(with image: Data) async -> Bool {
+    /// original for Restore. `type` is the image's type when Convert (#122) changed it; nil for
+    /// the run's own. False, and nothing written, after a new copy.
+    func replaceShrunk(with image: Data, type: ImageType? = nil) async -> Bool {
         guard let own = await current(), let source = own.source else { return false }
-        let promise = own.promise?(image)
+        let type = type ?? source.type
+        let promise = own.promise?(image, type)
         promise?.prepare()
-        guard let written = await pasteboard.replaceImage(image, type: source.type, promising: promise, ifChangeCountIs: own.changeCount)
+        guard let written = await pasteboard.replaceImage(image, type: type, promising: promise, ifChangeCountIs: own.changeCount)
         else {
             promise?.finish()
             return false

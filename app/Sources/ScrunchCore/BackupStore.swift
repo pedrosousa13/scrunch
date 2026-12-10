@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import UniformTypeIdentifiers
 import Synchronization
 
 /// How `BackupStore` reaches a user file: makes and resolves the bookmark to it, and holds
@@ -359,8 +360,8 @@ public final class BackupStore: Sendable {
     }
 
     /// Writes `data` into the file Scrunch wrote for backup `id`, in place, while the file is as
-    /// Scrunch left it: the result capsule's minus button (#116). A user file written over, or a
-    /// new file in the output folder (#109); not a file in another format (#159). With
+    /// Scrunch left it: the result capsule's minus button (#116). A user file written over, a
+    /// new file in the output folder (#109), or a file in another format (#159, #122). With
     /// `keepFileAttributes` (#110), the file keeps its Finder **Tags** and dates. The file gets
     /// Scrunch's mark again (`ShrunkMark`, #115), and the backup records it as Scrunch now left it,
     /// so Restore still puts the original back or deletes the new file. False, and nothing
@@ -368,8 +369,7 @@ public final class BackupStore: Sendable {
     /// fails, which may leave the file part-written: Restore then finds it changed and puts the
     /// original on the clipboard as a new file.
     public func rewrite(_ id: ID, with data: Data, keepFileAttributes: Bool) -> Bool {
-        guard !FileManager.default.fileExists(atPath: convertedFile(id).path(percentEncoded: false)),
-              let bookmark = try? Data(contentsOf: bookmarkFile(id)), let file = access.resolve(bookmark) else { return false }
+        guard let file = written(id) else { return false }
         return access.withAccess(to: file) {
             guard FileManager.default.isWritableFile(atPath: file.path(percentEncoded: false)),
                   let written = try? Data(contentsOf: fingerprintFile(id)), Self.matches(file, fingerprint: written) else {
@@ -383,6 +383,85 @@ public final class BackupStore: Sendable {
             guard let fingerprint = Self.fingerprint(of: file) else { return false }
             return (try? fingerprint.write(to: fingerprintFile(id))) != nil
         }
+    }
+
+    /// Convert (#122): writes `data`, the result in `type`, in place of the file Scrunch wrote for
+    /// backup `id`, under its name with `type`'s extension, and removes that file, while it is as
+    /// Scrunch left it. In place, the new file goes beside it, as a file saved in another format
+    /// does (#159): the backup records it and the original's name, so Restore puts the original
+    /// back and removes the new file. In `type`'s own format the original's, it goes back under
+    /// the original's name, and the backup is as for a file written over. In the output folder
+    /// (#109), the new file gets the first free name there, and Restore deletes it. With
+    /// `keepFileAttributes` (#110), the new file gets the old one's Finder **Tags** and dates. It
+    /// gets Scrunch's mark (`ShrunkMark`, #115). False, and the file as it was, when it is gone,
+    /// out of reach or changed since, or the new file cannot be written.
+    public func rewrite(_ id: ID, with data: Data, as type: ImageType, keepFileAttributes: Bool) -> Bool {
+        guard let file = written(id) else { return false }
+        let isCopy = FileManager.default.fileExists(atPath: copyMarkerFile(id).path(percentEncoded: false))
+        let isConverted = FileManager.default.fileExists(atPath: convertedFile(id).path(percentEncoded: false))
+        // In place, the original's name: of a file saved in another format, the one the backup
+        // keeps; of a file written over, the file's own.
+        let originalName = isConverted
+            ? (try? Data(contentsOf: nameFile(id))).map { String(decoding: $0, as: UTF8.self) } : file.lastPathComponent
+        guard let originalName else { return false }
+        let isBackToOriginal = !isCopy && Self.name(originalName, isOf: type)
+        let stem = (file.lastPathComponent as NSString).deletingPathExtension
+        let name = isBackToOriginal ? originalName : "\(stem).\(type.fileExtension)"
+        func writeNew() throws -> URL {
+            let folder = file.deletingLastPathComponent()
+            if isCopy { return try DroppedFileShrinker.writeNew(data, named: name, in: folder) }
+            let new = folder.appending(path: name, directoryHint: .notDirectory)
+            // Fails when anything is at the name, a symbolic link included.
+            try access.withAccess(toSibling: new, of: file) { try data.write(to: new, options: .withoutOverwriting) }
+            return new
+        }
+        func replace() -> Bool {
+            access.withAccess(to: file) {
+                guard FileManager.default.isWritableFile(atPath: file.path(percentEncoded: false)),
+                      let fingerprint = try? Data(contentsOf: fingerprintFile(id)), Self.matches(file, fingerprint: fingerprint),
+                      let new = try? writeNew() else { return false }
+                do {
+                    if keepFileAttributes { FileAttributes.capture(file)?.apply(to: new) }
+                    // After the dates, since the mark records the modification date (#115).
+                    ShrunkMark.mark(new)
+                    let bookmark = try access.bookmark(for: new)
+                    guard let fingerprint = Self.fingerprint(of: new) else { throw Failure.couldNotWrite }
+                    if isCopy || isBackToOriginal {
+                        try bookmark.write(to: bookmarkFile(id), options: .atomic)
+                        try? FileManager.default.removeItem(at: convertedFile(id))
+                        try? FileManager.default.removeItem(at: nameFile(id))
+                    } else {
+                        try bookmark.write(to: convertedFile(id), options: .atomic)
+                        try Data(originalName.utf8).write(to: nameFile(id), options: .atomic)
+                    }
+                    try fingerprint.write(to: fingerprintFile(id), options: .atomic)
+                } catch {
+                    try? FileManager.default.removeItem(at: new)
+                    return false
+                }
+                try? FileManager.default.removeItem(at: file)
+                return true
+            }
+        }
+        // Writing a new file in the output folder needs access to the folder (#109).
+        guard isCopy, let folderBookmark = try? Data(contentsOf: folderBookmarkFile(id)),
+              let folder = access.resolveAllowingStale(folderBookmark)?.url else { return replace() }
+        return access.withAccess(to: folder, replace)
+    }
+
+    /// The file Scrunch wrote for backup `id`, as its bookmark finds it: the file in another
+    /// format (#159, #122), or the file written over, or the new file in the output folder.
+    private func written(_ id: ID) -> URL? {
+        let isConverted = FileManager.default.fileExists(atPath: convertedFile(id).path(percentEncoded: false))
+        guard let bookmark = try? Data(contentsOf: isConverted ? convertedFile(id) : bookmarkFile(id)) else { return nil }
+        return access.resolve(bookmark)
+    }
+
+    /// Whether the file name `name` is of a file in `type`, by its extension.
+    private static func name(_ name: String, isOf type: ImageType) -> Bool {
+        let fileExtension = (name as NSString).pathExtension
+        guard let fileType = UTType(filenameExtension: fileExtension) else { return false }
+        return fileType.conforms(to: UTType(type.rawValue) ?? .image)
     }
 
     /// Restore of a file saved in place in another format (#159): the original goes back beside
