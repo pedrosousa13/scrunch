@@ -22,6 +22,7 @@ public struct Settings: @unchecked Sendable {
     private static let showInDockKey = "showInDock"
     private static let historyRetentionKey = "historyRetention"
     private static let historyMaximumSizeKey = "historyMaximumSize"
+    private static let maximumSizeKey = "maximumSize"
     private static let shrinkCopiedFilesKey = "shrinkCopiedFiles"
     private static let shrinkWithScrunchServiceKey = "shrinkWithScrunchService"
     private static let destinationKey = "destination"
@@ -46,6 +47,20 @@ public struct Settings: @unchecked Sendable {
     public var quality: QualityPreset {
         get { defaults.string(forKey: Self.qualityKey).flatMap(QualityPreset.init) ?? .balanced }
         nonmutating set { defaults.set(newValue.rawValue, forKey: Self.qualityKey) }
+    }
+
+    /// Settings > Quality: Maximum size (#119), the longest side of every image Scrunch shrinks.
+    /// Off (nil) unless the user chose one, and Off when the stored value is not one of the
+    /// choices.
+    public var maximumSize: MaximumSize? {
+        get { (defaults.object(forKey: Self.maximumSizeKey) as? Int).flatMap(MaximumSize.init) }
+        nonmutating set {
+            if let newValue {
+                defaults.set(newValue.rawValue, forKey: Self.maximumSizeKey)
+            } else {
+                defaults.removeObject(forKey: Self.maximumSizeKey)
+            }
+        }
     }
 
     /// "Give each app the best format it accepts": promise every format, made for the app

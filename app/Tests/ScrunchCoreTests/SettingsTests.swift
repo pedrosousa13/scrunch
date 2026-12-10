@@ -370,6 +370,39 @@ import Testing
         }
     }
 
+    @Test func theMaximumSizeIsOffByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).maximumSize == nil)
+        }
+    }
+
+    @Test func theChosenMaximumSizeIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).maximumSize = .pixels2560
+
+            #expect(Settings(defaults: defaults).maximumSize == .pixels2560)
+            #expect(Settings(defaults: defaults).maximumSize?.longestSide == 2560)
+
+            Settings(defaults: defaults).maximumSize = nil
+
+            #expect(Settings(defaults: defaults).maximumSize == nil)
+        }
+    }
+
+    /// The choices Settings offers besides Off (#119).
+    @Test func theMaximumSizesAre1280To3840Pixels() {
+        #expect(MaximumSize.allCases.map(\.longestSide) == [1280, 1920, 2560, 3840])
+        #expect(MaximumSize.pixels1920.title == "1920 px")
+    }
+
+    @Test func anUnknownStoredMaximumSizeFallsBackToOff() {
+        withPrivateDefaults { defaults in
+            defaults.set(1000, forKey: "maximumSize")
+
+            #expect(Settings(defaults: defaults).maximumSize == nil)
+        }
+    }
+
     @Test func shrunkFilesAreSavedInPlaceByDefault() {
         withPrivateDefaults { defaults in
             #expect(Settings(defaults: defaults).destination == .inPlace)
