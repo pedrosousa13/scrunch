@@ -415,6 +415,7 @@ final class AppModel {
         downscale: { [weak self] in await self?.downscaleResult() },
         crop: { [weak self] in await self?.cropResult(to: $0) },
         fitUnder: { [weak self] in self?.fitUnder($0) },
+        convert: { [weak self] in self?.convertResult(to: $0) },
         compareEntry: { [history] in await ResultCapsule.compare($0, in: history) }
     )
     @ObservationIgnored private var watcher: ClipboardWatcher?
@@ -749,6 +750,19 @@ final class AppModel {
         }
     }
 
+    /// The capsule's Convert (#122): converts the last run's original to `format`, at the run's
+    /// preset, where the run put its result, as a run: Shrinking shows, and Cancel stops it, as
+    /// for Fit under. The capsule says what it did; Undo then puts the original back.
+    func convertResult(to format: ImageType) {
+        guard let downscaler else { return }
+        gate.start { [weak self] in
+            let result = await downscaler.convert(to: format)
+            guard let self else { return }
+            capsule.show(result)
+            if case .converted = result { refreshHistory() }
+        }
+    }
+
     /// Settings > General > "In a folder you choose…" (#109): a folder picker with read-write
     /// access; the folder is kept as an app-scoped bookmark. Cancel keeps the current choice.
     func chooseOutputFolder() {
@@ -1062,7 +1076,7 @@ final class AppModel {
         statistics.record(outcome)
         imagesOptimized = statistics.imagesOptimized
         bytesSaved = statistics.bytesSaved
-        capsule.show(outcome, canDownscale: downscaler != nil)
+        capsule.show(outcome, downscaling: downscaler?.resultType)
         refreshRestore()
         switch outcome {
         case .replaced, .filesReplaced: refreshHistory()
@@ -1075,15 +1089,16 @@ final class AppModel {
         pruneCopies()
     }
 
-    /// The minus button's, Crop's and Fit under's downscaler for a run's result (#116, #118,
-    /// #121): `ResultDownscaler.init(for:...)` says which results have one.
+    /// The minus button's, Crop's, Fit under's and Convert's downscaler for a run's result (#116,
+    /// #118, #121, #122): `ResultDownscaler.init(for:...)` says which results have one.
     private func makeDownscaler(
         for outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun], fileSource: DownscaleSource?
     ) -> ResultDownscaler? {
         let encoders = settings.encoderSwitches()
         let settings = ResultDownscaler.Settings(
             metadata: settings.metadata, pureRustPNG: encoders.pureRustPNG, ownPNGQuantizer: encoders.ownPNGQuantizer,
-            pureRustJPEG: encoders.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags
+            pureRustJPEG: encoders.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags,
+            pureRustWebP: encoders.pureRustWebP
         )
         return ResultDownscaler(
             for: outcome, userFileRuns: userFileRuns, fileSource: fileSource, clipboard: original, backups: backups,

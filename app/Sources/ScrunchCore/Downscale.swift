@@ -212,6 +212,10 @@ public actor ResultDownscaler {
         self.historyEntry = historyEntry
     }
 
+    /// The run's result's format, before any Convert (#122): what the capsule's Convert menu
+    /// leaves out first.
+    public nonisolated var resultType: ImageType { source.type }
+
     /// Downscales to the next step and writes the result. Nil, and the step stays, when there is
     /// no next step, another press is running, the engine fails, or the write finds the
     /// clipboard or the file changed since the run.
