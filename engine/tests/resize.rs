@@ -301,3 +301,23 @@ fn the_shown_size_of_an_image_stored_sideways_has_its_sides_swapped() {
         }
     );
 }
+
+/// The issue's example (#118), end to end: a 1920 × 1200 image cropped to 16:9 keeps
+/// 1920 × 1080, with 60 pixels gone from the top and from the bottom.
+#[test]
+fn a_1920_by_1200_png_cropped_to_16_by_9_comes_out_1920_by_1080() {
+    let rgba: Vec<u8> = [40, 120, 200, 255].repeat(1920 * 1200);
+    let input = common::encode_rgba(1920, 1200, &rgba);
+
+    let cropped = optimize_resized(
+        input,
+        crop(0, 60, 1920, 1080, 100),
+        options(Quality::Lossless),
+    )
+    .unwrap();
+
+    assert!(cropped.bytes.starts_with(b"\x89PNG"));
+    assert_eq!((cropped.width, cropped.height), (1920, 1080));
+    let decoded = common::decode_rgba(&cropped.bytes);
+    assert_eq!((decoded.width, decoded.height), (1920, 1080));
+}

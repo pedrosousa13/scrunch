@@ -110,6 +110,19 @@ import Testing
         #expect(await pasteboard.image == cropped)
     }
 
+    /// After a crop to another ratio, the original's own ratio, 4:3, takes the crop away: the
+    /// original, uncropped, at the press's share, 75% of 256 × 192.
+    @Test func pickingTheOriginalsRatioAfterACropGivesTheUncroppedOriginalAtTheSizeShare() async throws {
+        let (pasteboard, _, downscaler) = try await clipboardRun()
+
+        _ = try #require(await downscaler.press())
+        _ = try #require(await downscaler.crop(to: .wide))
+        let uncropped = try #require(await downscaler.crop(to: .standard))
+
+        #expect((uncropped.width, uncropped.height) == (192, 144))
+        #expect(try await shownSize(await pasteboard.image) == PixelSize(width: 192, height: 144))
+    }
+
     /// A dropped file's result is cropped in its file, and Undo puts the original back in it.
     @Test func aDroppedFileIsCroppedInItsFileAndUndoPutsTheOriginalBack() async throws {
         try await withTemporaryFolder { folder in

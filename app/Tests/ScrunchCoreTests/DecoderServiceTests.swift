@@ -253,6 +253,67 @@ import Testing
         #expect(HEICDecoderTests.near(shown, red, tolerance: 10), "\(shown) for \(red)")
     }
 
+    /// As the engine's test of a crop of an image stored sideways: a TIFF stored 40 × 20 with
+    /// orientation 8 (a quarter turn counterclockwise) shows 20 × 40, and each pixel's color says
+    /// where it is stored. The crop keeps the pixels the upright image shows in it, as ImageIO
+    /// turns the image upright, and the orientation stays.
+    @Test func downscaleCropsAnImageStoredSidewaysInTheUprightImage() async throws {
+        let (width, height) = (40, 20)
+        let context = try #require(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        let bytes = try #require(context.data).bindMemory(to: UInt8.self, capacity: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let i = (y * width + x) * 4
+                (bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]) = (UInt8(x * 6), UInt8(y * 12), 0, 255)
+            }
+        }
+        let output = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(output, ImageType.tiff.rawValue as CFString, 1, nil))
+        let properties = [kCGImagePropertyOrientation: 8] as CFDictionary
+        CGImageDestinationAddImage(destination, try #require(context.makeImage()), properties)
+        #expect(CGImageDestinationFinalize(destination))
+        let input = output as Data
+
+        // As it shows: 10 across, 20 down, from 5 across and 10 down.
+        let (data, croppedWidth, croppedHeight, error) = await Self.downscale(input, crop: (5, 10, 10, 20), percent: 100)
+
+        let image = try #require(data, "\(error ?? "no error")")
+        #expect((croppedWidth, croppedHeight) == (10, 20))
+        #expect(HEICDecoderTests.properties(image)[kCGImagePropertyOrientation] as? Int == 8)
+        let (before, after) = (try Self.upright(input), try Self.upright(image))
+        #expect((before.width, before.height) == (20, 40))
+        #expect((after.width, after.height) == (10, 20))
+        for y in 0..<20 {
+            for x in 0..<10 {
+                let shown = HEICDecoderTests.pixel(after.rgba, width: 10, x, y)
+                let expected = HEICDecoderTests.pixel(before.rgba, width: 20, x + 5, y + 10)
+                #expect(HEICDecoderTests.near(shown, expected), "pixel \(x), \(y): \(shown) for \(expected)")
+            }
+        }
+    }
+
+    /// `image` turned upright by its orientation, as ImageIO shows it, in sRGB RGBA.
+    private static func upright(_ image: Data) throws -> (rgba: [UInt8], width: Int, height: Int) {
+        let source = try #require(CGImageSourceCreateWithData(image as CFData, nil))
+        let (shownWidth, shownHeight) = WebPDecoderTests.shownSize(image)
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(shownWidth, shownHeight),
+        ] as CFDictionary
+        let turned = try #require(CGImageSourceCreateThumbnailAtIndex(source, 0, options))
+        let (width, height) = (turned.width, turned.height)
+        let context = try #require(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(turned, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let pixels = UnsafeBufferPointer(start: try #require(context.data).assumingMemoryBound(to: UInt8.self), count: width * height * 4)
+        return (Array(pixels), width, height)
+    }
+
     /// A crop that is not inside the image, as it shows, is refused.
     @Test func downscaleRefusesACropOutsideTheImage() async {
         let (data, _, _, error) = await Self.downscale(Fixture.photoHEIC, crop: (0, 0, 256, 192), percent: 100)
