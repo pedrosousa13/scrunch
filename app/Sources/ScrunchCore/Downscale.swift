@@ -30,6 +30,27 @@ public struct DownscaleSteps: Equatable, Sendable {
         percent = next
         return next
     }
+
+    /// Moves to `percent`, a share a number key picked (#117): the next press goes on from there.
+    mutating func jump(to percent: Int) {
+        self.percent = percent
+    }
+}
+
+/// Keys 1 to 9 on the result capsule (#117): each downscales the result to a share of its
+/// original's width and height, 1 to 10%, 9 to 90%, by the minus button's path. They act only
+/// while the pointer is over the capsule and the capsule offers Downscale.
+public enum DownscaleKey {
+    /// The share, in percent, a key's characters pick; nil for any other key.
+    public static func share(for characters: String?) -> Int? {
+        guard let characters, characters.count == 1, let digit = Int(characters), (1...9).contains(digit) else { return nil }
+        return digit * 10
+    }
+
+    /// Whether the keys act: the pointer is over the capsule and the capsule offers Downscale.
+    public static func acts(hovered: Bool, offered: Bool) -> Bool {
+        hovered && offered
+    }
 }
 
 /// What the minus button downscales: the original of a run's one result, in its format, and the
@@ -161,7 +182,16 @@ public actor ResultDownscaler {
     /// no next step, another press is running, the engine fails, or the write finds the
     /// clipboard or the file changed since the run.
     public func press() async -> Pressed? {
-        guard !isPressing, let percent = steps.next else { return nil }
+        guard let percent = steps.next else { return nil }
+        return await downscale(toPercent: percent)
+    }
+
+    /// A number key (#117): downscales to `percent` (10 to 90) of the original's width and height
+    /// and writes the result, as a press does. The next press goes on from `percent`. Nil, and no
+    /// change, when another step is running, the engine fails, or the write finds the clipboard
+    /// or the file changed since the run.
+    public func downscale(toPercent percent: Int) async -> Pressed? {
+        guard !isPressing else { return nil }
         isPressing = true
         defer { isPressing = false }
         guard let image = try? await engine.downscale(
@@ -169,7 +199,7 @@ public actor ResultDownscaler {
             pureRustPNG: settings.pureRustPNG, ownPNGQuantizer: settings.ownPNGQuantizer, pureRustJPEG: settings.pureRustJPEG
         ) else { return nil }
         guard await write(image.data) else { return nil }
-        steps.press()
+        steps.jump(to: percent)
         return Pressed(
             originalSize: source.original.count, size: image.data.count, width: image.width, height: image.height,
             canDownscale: steps.canPress

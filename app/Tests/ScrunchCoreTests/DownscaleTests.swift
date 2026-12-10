@@ -1,6 +1,9 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 @testable import ScrunchCore
 import Testing
+import UniformTypeIdentifiers
 
 /// The capsule's minus button (#116): each press downscales the result from its original, in
 /// steps, and Undo still puts the original back.
@@ -159,6 +162,68 @@ import Testing
             #expect(result.userFileRuns.count == 2)
             #expect(result.downscaleSource == nil)
         }
+    }
+
+    /// Keys 1 to 9 while the pointer is over the capsule (#117): 1 is 10% of the original's width
+    /// and height, 9 is 90%. Any other key picks nothing.
+    @Test func numberKeysPickTenToNinetyPercent() {
+        #expect((1...9).map { DownscaleKey.share(for: "\($0)") } == [10, 20, 30, 40, 50, 60, 70, 80, 90])
+        for other in ["0", "a", "-", " ", "", "12", "\u{F700}"] {
+            #expect(DownscaleKey.share(for: other) == nil, "\(other)")
+        }
+        #expect(DownscaleKey.share(for: nil) == nil)
+    }
+
+    /// The keys act only while the pointer is over the capsule and the capsule offers Downscale.
+    @Test func numberKeysActOnlyWhileTheCapsuleIsHoveredAndOffersDownscale() {
+        #expect(DownscaleKey.acts(hovered: true, offered: true))
+        #expect(!DownscaleKey.acts(hovered: false, offered: true))
+        #expect(!DownscaleKey.acts(hovered: true, offered: false))
+        #expect(!DownscaleKey.acts(hovered: false, offered: false))
+    }
+
+    /// Key 5 downscales a 2000 × 1000 result to 1000 × 500, by the minus button's path, and Undo
+    /// puts the original back.
+    @Test func key5DownscalesTo50PercentAndUndoPutsTheOriginalBack() async throws {
+        let png = Self.gradientPNG(width: 2000, height: 1000)
+        let pasteboard = FakePasteboard(png: png)
+        let original = OriginalKeeper(pasteboard: pasteboard)
+        _ = await ClipboardOptimizer(
+            pasteboard: pasteboard, engine: LocalEngine(), clock: TestClock(), original: original, metadata: MetadataPolicy()
+        ).run(quality: .balanced)
+        let source = try #require(original.downscaleSource)
+        let downscaler = ResultDownscaler(source: source, target: .clipboard(original), engine: LocalEngine(), settings: settings)
+
+        let share = try #require(DownscaleKey.share(for: "5"))
+        let pressed = try #require(await downscaler.downscale(toPercent: share))
+
+        #expect(pressed.width == 1000 && pressed.height == 500)
+        let image = try #require(await pasteboard.image)
+        #expect(pressed.size == image.count)
+        let decoded = try await LocalEngine().decode(image)
+        #expect(decoded.width == 1000 && decoded.height == 500)
+        // The minus button goes on from there: 40% next.
+        #expect(pressed.canDownscale)
+        #expect(await downscaler.press()?.width == 800)
+        #expect(await original.restore())
+        #expect(await pasteboard.image == png)
+    }
+
+    /// A horizontal gradient PNG, which shrinks at the Balanced preset.
+    private static func gradientPNG(width: Int, height: Int) -> Data {
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let colors = [CGColor(red: 0.1, green: 0.3, blue: 0.8, alpha: 1), CGColor(red: 0.9, green: 0.6, blue: 0.2, alpha: 1)]
+        let gradient = CGGradient(colorsSpace: space, colors: colors as CFArray, locations: [0, 1])!
+        context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: width, y: 0), options: [])
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        precondition(CGImageDestinationFinalize(destination))
+        return data as Data
     }
 
     private let settings = ResultDownscaler.Settings(
