@@ -59,10 +59,10 @@ final class ResultCapsulePresenter {
             guard let self, state.content != .shrinking else { return }
             hide()
         }
-        // While the Fit under (#121), Crop (#118) or Convert (#122) menu is open, the capsule stays. SwiftUI's
-        // Menu says nothing when it opens, so any menu of this app holds the capsule; another of
-        // its menus open while a capsule shows only keeps it a little longer. Other apps' menus
-        // post nothing here.
+        // While the Fit under (#121), Crop (#118) or Convert (#122) menu is open, the capsule
+        // stays. SwiftUI's Menu says nothing when it opens, so any menu of this app holds the
+        // capsule; another of its menus open while a capsule shows only keeps it a little longer.
+        // Other apps' menus post nothing here.
         for (name, isOpen) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.menu(isOpen) }
@@ -236,8 +236,8 @@ final class ResultCapsulePresenter {
         holdOrHideLater()
     }
 
-    /// The Fit under (#121), Crop (#118) or Convert (#122) menu opened or closed: held while it is open, and its
-    /// time starts again once it closes.
+    /// The Fit under (#121), Crop (#118) or Convert (#122) menu opened or closed: held while it
+    /// is open, and its time starts again once it closes.
     private func menu(_ isOpen: Bool) {
         guard shownID != nil || !isOpen else { return }
         timeout.hold(.menu, isOpen)

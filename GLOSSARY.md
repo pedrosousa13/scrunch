@@ -100,6 +100,17 @@ The result replaces the last one where it went: the clipboard, the **User file**
 file in the **Output folder**. Undo puts the original back.
 _Avoid_: Target size, size cap, compress to size
 
+**Convert**:
+What the result capsule's "Convert" menu does (#122). The user picks a format (WebP, AVIF, JPEG
+or PNG, not the result's own), and the original is converted to it at the run's preset, with
+the conversion a file saved in another format in Settings > Formats gets (#159), at the share
+of the size a **Downscale** reached and with the last **Crop**. The result replaces the last
+one where it went: the clipboard, in the new format; the **User file**, under the new extension
+beside its original, which goes to the **Backup**; or the new file in the **Output folder**,
+under the new extension. Undo puts the original back. A **Downscale**, a **Crop** and **Fit
+under** after it keep the new format.
+_Avoid_: Export, save as, transcode
+
 **Maximum size**:
 The setting in Settings > Advanced that caps the longest side of every image Scrunch shrinks
 (#119): Off (the default), 1280, 1920, 2560 or 3840 pixels. An image whose longest side, as it
