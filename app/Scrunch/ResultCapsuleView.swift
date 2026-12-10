@@ -93,27 +93,32 @@ final class ResultCapsulePresenter {
     /// Fit under for a PNG or a JPEG. A conversion that did not happen shows Skipped, with no
     /// controls. When nothing was converted, the capsule keeps its controls.
     func show(_ convert: ConvertResult) {
-        guard let offersFitUnder = convert.offersFitUnder else {
-            model.show(convert)
-            return
+        showCapsuleAction(offersFitUnder: convert.offersFitUnder, show: { model.show(convert) }) {
+            if convert.convertedFormat == nil { state.minus = nil }
+            state.convertFrom = convert.convertedFormat
         }
-        if convert.convertedFormat == nil { state.minus = nil }
-        state.convertFrom = convert.convertedFormat
-        model.show(convert)
-        state.offersFitUnder = offersFitUnder
     }
 
     /// A Fit under run ended (#121): shows what it did, if it did anything. A fitted result
     /// offers Fit under again, for another size. When nothing was fitted, the capsule keeps its
     /// minus button and Fit under.
     func show(_ fit: FitResult) {
-        guard let offersFitUnder = fit.offersFitUnderAgain else {
-            model.show(fit)
+        showCapsuleAction(offersFitUnder: fit.offersFitUnderAgain, show: { model.show(fit) }) {
+            state.minus = nil
+            state.convertFrom = nil
+        }
+    }
+
+    /// An action from the capsule ended, Fit under (#121) or Convert (#122), and `show` shows it.
+    /// Nil `offersFitUnder` when it did nothing: the capsule keeps its controls. Otherwise
+    /// `setControls` sets them first, and Fit under shows as `offersFitUnder` says.
+    private func showCapsuleAction(offersFitUnder: Bool?, show: () -> Void, setControls: () -> Void) {
+        guard let offersFitUnder else {
+            show()
             return
         }
-        state.minus = nil
-        state.convertFrom = nil
-        model.show(fit)
+        setControls()
+        show()
         state.offersFitUnder = offersFitUnder
     }
 
