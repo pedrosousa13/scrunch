@@ -97,7 +97,7 @@ public enum ConvertResult: Equatable, Sendable {
     case unchanged(UnchangedReason)
     /// The format cannot take it: a JPEG of an image with transparency, or a JPEG or AVIF at
     /// Lossless. The result stays as it was.
-    case skipped(SkipReason)
+    case refused(SkipReason)
     /// The engine failed; the result stays as it was.
     case failed
     /// Nothing was converted, and nothing changed: the result is in that format already, the
@@ -301,7 +301,7 @@ public actor ResultDownscaler {
     public func convert(to target: ImageType) async -> ConvertResult {
         guard !isPressing, target != format else { return .notConverted }
         // As for a file saved in another format (#159): no lossy output at Lossless.
-        if source.preset == .lossless, target.isLossyOutput { return .skipped(.lossyFormatAtLossless) }
+        if source.preset == .lossless, target.isLossyOutput { return .refused(.lossyFormatAtLossless) }
         isPressing = true
         defer { isPressing = false }
         let image: Made
@@ -310,7 +310,7 @@ public actor ResultDownscaler {
         } catch {
             if error == .cancelled || Task.isCancelled { return .notConverted }
             if case let .unchanged(reason) = error { return .unchanged(reason) }
-            if target == .jpeg, await engine.hasTransparency(source.start) { return .skipped(.hasTransparency) }
+            if target == .jpeg, await engine.hasTransparency(source.start) { return .refused(.hasTransparency) }
             return .failed
         }
         guard !Task.isCancelled, await write(image.data, as: target) else { return .notConverted }

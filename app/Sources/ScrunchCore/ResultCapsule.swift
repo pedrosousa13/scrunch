@@ -145,6 +145,28 @@ public enum ResultCapsule: Equatable, Sendable {
         }
     }
 
+    /// What a Convert run shows (#122): the new size against the original's, both formats, and
+    /// the pixel size after a press or a crop; Skipped when the format cannot take the image or
+    /// the engine failed. Nil when nothing was converted and nothing changed.
+    public init?(_ convert: ConvertResult) {
+        switch convert {
+        case let .converted(before, after, from, to, dimensions):
+            self = .shrunk(
+                before: FileSize.string(before), after: FileSize.string(after), change: FileSize.change(from: before, to: after),
+                formats: FormatChange(from: from, to: to), dimensions: dimensions
+            )
+        case .unchanged(.hdr): self = .skipped(reason: "HDR image")
+        case .unchanged(.animated): self = .skipped(reason: "animated image")
+        case .unchanged(.multiPage): self = .skipped(reason: "multi-page image")
+        case let .refused(reason): self = .skipped(reason: reason.capsuleLabel)
+        case .unchanged, .failed: self = .skipped(reason: Self.couldNotConvertReason)
+        case .notConverted: return nil
+        }
+    }
+
+    /// What the Skipped capsule says when the engine did not convert the result (#122).
+    public static let couldNotConvertReason = "could not convert"
+
     /// What the Fitted capsule shows after the sizes: "under 1 MB", with ", downscaled" when the
     /// image took a smaller size. Nil for any other capsule.
     public var fitNote: String? {
@@ -202,8 +224,12 @@ public enum ResultCapsule: Equatable, Sendable {
     public var accessibilityLabel: String {
         switch self {
         case let .shrunk(before, after, change, formats, dimensions):
-            let percent = change.trimmingCharacters(in: CharacterSet(charactersIn: "−%"))
-            var shrunk = "Shrunk from \(Self.spoken(before)) to \(Self.spoken(after)), \(percent) percent smaller"
+            let percent = change.trimmingCharacters(in: CharacterSet(charactersIn: "−+%"))
+            // A conversion (#122) or a capped image (#119) can be larger than its original.
+            let isLarger = change.hasPrefix("+")
+            var shrunk = isLarger
+                ? "Changed from \(Self.spoken(before)) to \(Self.spoken(after)), \(percent) percent larger"
+                : "Shrunk from \(Self.spoken(before)) to \(Self.spoken(after)), \(percent) percent smaller"
             if let formats { shrunk += ", \(formats.spokenLabel)" }
             if let dimensions { shrunk += ", \(dimensions.spokenLabel)" }
             return shrunk
@@ -299,6 +325,23 @@ public extension FitResult {
     }
 }
 
+public extension ConvertResult {
+    /// The result's format after this conversion, for Convert's menu (#122); nil when nothing was
+    /// converted.
+    var convertedFormat: ImageType? {
+        guard case let .converted(_, _, _, to, _) = self else { return nil }
+        return to
+    }
+
+    /// Whether the capsule offers Fit under after this conversion (#121, #122): for a PNG or a
+    /// JPEG, the formats the engine fits; not after a conversion that did not happen, whose
+    /// capsule has no controls. Nil when nothing was converted: the capsule keeps its controls.
+    var offersFitUnder: Bool? {
+        if self == .notConverted { return nil }
+        return convertedFormat.map(ImageType.fitsUnder.contains) ?? false
+    }
+}
+
 /// An image's size in pixels, as the result capsule shows it after a press of the minus button
 /// (#116): "1512 × 982".
 public struct PixelSize: Equatable, Sendable {
@@ -376,6 +419,18 @@ public final class ResultCapsuleModel {
             return
         }
         shown = Shown(id: isShrinking ? shown!.id : nextID(), content: content, outcome: outcome)
+    }
+
+    /// A Convert run ended (#122): its result takes the Shrinking capsule's place, or a new capsule
+    /// drops, as for Fit under. Nothing converted takes Shrinking away.
+    public func show(_ convert: ConvertResult) {
+        shrinkingTask?.cancel()
+        shrinkingTask = nil
+        guard let content = ResultCapsule(convert) else {
+            if isShrinking { shown = nil }
+            return
+        }
+        shown = Shown(id: isShrinking ? shown!.id : nextID(), content: content, outcome: nil)
     }
 
     /// A Fit under run ended (#121): its result takes the Shrinking capsule's place, or a new

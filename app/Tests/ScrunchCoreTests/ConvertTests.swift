@@ -87,7 +87,7 @@ import Testing
         let run = try await clipboardRun(engine, quality: .lossless)
         let requests = await engine.requests.count
 
-        #expect(await run.downscaler.convert(to: format) == .skipped(.lossyFormatAtLossless))
+        #expect(await run.downscaler.convert(to: format) == .refused(.lossyFormatAtLossless))
         #expect(await engine.requests.count == requests)
         #expect(await run.pasteboard.imageType == .png)
     }

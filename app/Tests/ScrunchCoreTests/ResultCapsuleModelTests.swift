@@ -290,6 +290,76 @@ import Testing
         #expect(ResultCapsule.convertFormats(from: .heic) == [.webp, .avif, .jpeg, .png])
     }
 
+    /// The converted result takes Shrinking's place, as Fit under's does, with the new size and
+    /// both formats.
+    @Test func aConvertedResultTakesShrinkingsPlaceWithItsSizesAndFormats() async throws {
+        let (model, changes) = makeModel()
+        await showShrinking(model)
+        let shrinking = try #require(model.shown)
+
+        model.show(ConvertResult.converted(before: 2_400_000, after: 600_000, from: .png, to: .webp, dimensions: nil))
+        model.runEnded()
+
+        let content = ResultCapsule.shrunk(before: "2.4 MB", after: "600 KB", change: "−75%", formats: FormatChange(from: .png, to: .webp))
+        #expect(model.shown?.content == content)
+        #expect(model.shown?.id == shrinking.id)
+        #expect(Set(changes.ids).count == 1)
+        #expect(content.accessibilityLabel == "Shrunk from 2.4 megabytes to 600 kilobytes, 75 percent smaller, PNG to WebP")
+    }
+
+    /// A PNG of a JPEG is often larger: the capsule says how much.
+    @Test func aConvertedResultLargerThanItsOriginalSaysHowMuchLarger() {
+        let content = ResultCapsule(ConvertResult.converted(before: 200_000, after: 300_000, from: .jpeg, to: .png, dimensions: nil))
+
+        #expect(content == .shrunk(before: "200 KB", after: "300 KB", change: "+50%", formats: FormatChange(from: .jpeg, to: .png)))
+        #expect(content?.accessibilityLabel == "Changed from 200 kilobytes to 300 kilobytes, 50 percent larger, JPEG to PNG")
+    }
+
+    /// Back in the original's format, no formats show; after a press, the pixel size does.
+    @Test func aResultConvertedBackToItsOriginalsFormatShowsNoFormats() {
+        let content = ResultCapsule(ConvertResult.converted(
+            before: 2_400_000, after: 600_000, from: .png, to: .png, dimensions: PixelSize(width: 1512, height: 982)
+        ))
+
+        #expect(content == .shrunk(
+            before: "2.4 MB", after: "600 KB", change: "−75%", dimensions: PixelSize(width: 1512, height: 982)
+        ))
+    }
+
+    /// A conversion the format cannot take, or that failed, says it skipped, quietly; nothing
+    /// converted takes Shrinking away and says nothing.
+    @Test func aConversionThatDidNotHappenSaysItSkipped() async {
+        #expect(ResultCapsule(ConvertResult.unchanged(.hdr)) == .skipped(reason: "HDR image"))
+        #expect(ResultCapsule(ConvertResult.unchanged(.animated)) == .skipped(reason: "animated image"))
+        #expect(ResultCapsule(ConvertResult.refused(.hasTransparency)) == .skipped(reason: "has transparency"))
+        #expect(ResultCapsule(ConvertResult.refused(.lossyFormatAtLossless)) == .skipped(reason: "lossy format at Lossless"))
+        #expect(ResultCapsule(ConvertResult.failed) == .skipped(reason: "could not convert"))
+        #expect(ResultCapsule(ConvertResult.notConverted) == nil)
+
+        let (model, _) = makeModel()
+        await showShrinking(model)
+        model.show(ConvertResult.notConverted)
+        #expect(model.shown == nil)
+    }
+
+    /// After a conversion the capsule offers Convert to the other formats, and Fit under only for
+    /// a PNG or a JPEG, the formats the engine fits. Nothing converted: nil, so the capsule keeps
+    /// its controls; any other result: no controls, as after Could not fit.
+    @Test func afterAConversionConvertListsTheOtherFormatsAndFitUnderOnlyForPNGAndJPEG() {
+        func converted(to format: ImageType) -> ConvertResult {
+            .converted(before: 2_400_000, after: 600_000, from: .png, to: format, dimensions: nil)
+        }
+
+        #expect(converted(to: .webp).convertedFormat == .webp)
+        #expect(converted(to: .webp).offersFitUnder == false)
+        #expect(converted(to: .avif).offersFitUnder == false)
+        #expect(converted(to: .jpeg).offersFitUnder == true)
+        #expect(converted(to: .png).offersFitUnder == true)
+        #expect(ConvertResult.failed.convertedFormat == nil)
+        #expect(ConvertResult.failed.offersFitUnder == false)
+        #expect(ConvertResult.notConverted.offersFitUnder == nil)
+    }
+
     // MARK: - Helpers
 
     private final class Changes {

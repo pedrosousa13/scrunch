@@ -6,11 +6,12 @@ public enum FileSize {
         ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 
-    /// The percent change of a shrink, with a true minus: "−84%". The clipboard only ever gets
-    /// smaller, so a saving that rounds to 0% shows as −1%.
+    /// The percent change of a shrink, with a true minus: "−84%". A saving that rounds to 0%
+    /// shows as −1%. A larger result, as Convert (#122) can make, shows with a plus: "+35%".
     public static func change(from before: Int, to after: Int) -> String {
-        let percent = max(1, Int((Double(before - after) / Double(before) * 100).rounded()))
-        return "−\(percent)%"
+        let percent = max(1, Int((Double(abs(before - after)) / Double(before) * 100).rounded()))
+        // Larger: a conversion (#122) or a capped image (#119) can be.
+        return after > before ? "+\(percent)%" : "−\(percent)%"
     }
 
     /// What VoiceOver reads for a size: "2.4 megabytes", not "2.4 MB".
@@ -18,10 +19,11 @@ public enum FileSize {
         spoken(formatted: string(bytes))
     }
 
-    /// What VoiceOver reads for a shrink: "84 percent smaller", with no minus sign.
+    /// What VoiceOver reads for a shrink: "84 percent smaller", with no minus sign; "35 percent
+    /// larger" for a larger result (#122).
     public static func spokenChange(from before: Int, to after: Int) -> String {
-        let percent = change(from: before, to: after).trimmingCharacters(in: CharacterSet(charactersIn: "−%"))
-        return "\(percent) percent smaller"
+        let percent = change(from: before, to: after).trimmingCharacters(in: CharacterSet(charactersIn: "−+%"))
+        return "\(percent) percent \(after > before ? "larger" : "smaller")"
     }
 
     /// "2.4 MB" as "2.4 megabytes".
