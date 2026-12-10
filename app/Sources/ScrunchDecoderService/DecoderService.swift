@@ -334,7 +334,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             // Maximum size (#119); 0 is no limit.
             var maxSide: UInt32?
             if longestSide != 0 {
-                guard let side = UInt32(exactly: longestSide), side > 0 else {
+                guard let side = UInt32(exactly: longestSide) else {
                     return reply(nil, 0, 0, false, "the maximum size must be at least 1 pixel")
                 }
                 maxSide = side
