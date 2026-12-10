@@ -401,6 +401,34 @@ import Testing
         }
     }
 
+    /// A GIF (#131) stays a GIF whatever the output format: another format would lose its frames
+    /// or its look, so Scrunch never converts one.
+    @Test(arguments: OutputFormat.allCases)
+    func aGIFKeepsItsFormat(_ format: OutputFormat) {
+        #expect(format.type(for: .gif) == .gif)
+    }
+
+    /// A dropped GIF (#131) shrinks in place and stays a GIF, whatever the output format. The
+    /// capsule offers no downscale, crop, conversion or Fit under for it: each would flatten it.
+    @Test(arguments: [OutputFormat.sameAsOriginal, .webp, .png])
+    func aDroppedGIFShrinksInPlaceAndStaysAGIF(_ format: OutputFormat) async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Anim.gif", Fixture.animatedGIF)
+
+            let result = await drop([file], on: setup.shrinker(), as: format)
+
+            #expect(setup.names == ["Anim.gif"])
+            let written = try Data(contentsOf: file)
+            #expect(ImageType(signatureOf: written) == .gif)
+            #expect(written.count < Fixture.animatedGIF.count)
+            #expect(result.outcome == .replaced(
+                before: Fixture.animatedGIF.count, after: written.count, historyEntry: result.outcome.historyEntry
+            ))
+            #expect(result.downscaleSource == nil)
+        }
+    }
+
     private func withSettings(_ body: (Settings) async throws -> Void) async throws {
         let name = "scrunch-test-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))

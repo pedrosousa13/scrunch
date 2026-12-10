@@ -55,6 +55,12 @@ enum Fixture {
     /// ../../../../engine/fuzz/corpus/untrusted_input`. Part of this repository.
     static let photoTIFF = load("photo", "tiff")
 
+    /// A 48x32 GIF of 4 frames, a red square moving over a gradient, looping twice (#131), as
+    /// ImageIO writes it: every frame whole. 2 KB. Made by `engine/tests/fixtures/make-gif.swift`,
+    /// run in `Fixtures`: `swift ../../../../engine/tests/fixtures/make-gif.swift animated.gif
+    /// ../../../../engine/fuzz/corpus/untrusted_input`. Part of this repository.
+    static let animatedGIF = load("animated", "gif")
+
     /// Two 16x12 pages from `photoHEIC` in one TIFF (#164), made with `photoTIFF`.
     static let multipageTIFF = load("multipage", "tiff")
 

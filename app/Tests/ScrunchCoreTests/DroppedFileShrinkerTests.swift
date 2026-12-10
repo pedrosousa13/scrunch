@@ -304,7 +304,7 @@ import Testing
     @Test(arguments: [
         ("folder", SkipReason.folder),
         ("text", SkipReason.notImageFile),
-        ("gif", SkipReason.unsupportedImage),
+        ("bmp", SkipReason.unsupportedImage),
         ("unreadable", SkipReason.fileNotAvailable),
     ])
     func anUnsupportedItemIsSkippedWithItsReason(_ kind: String, _ reason: SkipReason) async throws {
@@ -317,7 +317,7 @@ import Testing
                 try FileManager.default.createDirectory(at: item, withIntermediateDirectories: false)
                 try Fixture.compressible.write(to: item.appending(path: "Inside.png"))
             case "text": item = try setup.file("Notes.txt", Data("hello".utf8))
-            case "gif": item = try setup.file("Anim.gif", Data("GIF89a".utf8))
+            case "bmp": item = try setup.file("Scan.bmp", Data("BM".utf8))
             default:
                 item = try setup.file("Locked.png", Fixture.compressible)
                 try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: item.path(percentEncoded: false))

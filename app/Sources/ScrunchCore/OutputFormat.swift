@@ -11,8 +11,10 @@ public enum OutputFormat: String, CaseIterable, Sendable {
     case jpeg
     case png
 
-    /// The type a shrunk file of type `original` is saved as.
+    /// The type a shrunk file of type `original` is saved as. A GIF (#131) stays a GIF whatever
+    /// the choice: another format would lose its frames or its look.
     public func type(for original: ImageType) -> ImageType {
+        if original == .gif { return .gif }
         switch self {
         case .sameAsOriginal: return original
         case .webp: return .webp

@@ -31,12 +31,18 @@ import Testing
     }
 
     @Test func anImageScrunchCannotShrinkIsNotEligible() {
-        #expect(!DropZone.isEligible(fileURLs: [URL(fileURLWithPath: "/tmp/scan.gif")]))
+        #expect(!DropZone.isEligible(fileURLs: [URL(fileURLWithPath: "/tmp/scan.bmp")]))
     }
 
     /// A TIFF is eligible (#164), by either extension.
     @Test(arguments: ["/tmp/scan.tiff", "/tmp/scan.TIF"])
     func aTIFFIsEligible(_ path: String) {
+        #expect(DropZone.isEligible(fileURLs: [URL(fileURLWithPath: path)]))
+    }
+
+    /// A GIF is eligible (#131).
+    @Test(arguments: ["/tmp/anim.gif", "/tmp/anim.GIF"])
+    func aGIFIsEligible(_ path: String) {
         #expect(DropZone.isEligible(fileURLs: [URL(fileURLWithPath: path)]))
     }
 
