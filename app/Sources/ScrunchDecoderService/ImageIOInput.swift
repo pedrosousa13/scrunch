@@ -83,7 +83,8 @@ enum ImageIOInput {
         case .webp: .webp
         case .avif: .avif
         case .tiff: .tiff
-        case .png, .jpeg, nil: nil
+        // A video (#125) never comes as bytes: the engine refuses it.
+        case .png, .jpeg, .mp4, .mov, nil: nil
         }
     }
 

@@ -84,6 +84,8 @@ extension ImageType {
         case .avif: return "AVIF"
         case .heic: return "HEIC"
         case .tiff: return "TIFF"
+        case .mp4: return "MP4"
+        case .mov: return "MOV"
         }
     }
 
@@ -96,6 +98,8 @@ extension ImageType {
         case .avif: return "avif"
         case .heic: return "heic"
         case .tiff: return "tiff"
+        case .mp4: return "mp4"
+        case .mov: return "mov"
         }
     }
 }

@@ -167,6 +167,7 @@ public enum DecoderHelper {
 /// PNG, JPEG, HEIC (#161), WebP (#162), AVIF (#163) and TIFF (#164) are read; WebP and AVIF are
 /// also what a shrunk file becomes with an output format chosen in Settings > Formats (#159).
 /// HEIC, WebP, AVIF and TIFF are read from files only, never from a clipboard image (#114).
+/// MP4 and MOV videos (#125) are read from files only too, and shrink in their own container.
 public enum ImageType: String, CaseIterable, Codable, Sendable {
     case png = "public.png"
     case jpeg = "public.jpeg"
@@ -174,12 +175,17 @@ public enum ImageType: String, CaseIterable, Codable, Sendable {
     case avif = "public.avif"
     case heic = "public.heic"
     case tiff = "public.tiff"
+    case mp4 = "public.mpeg-4"
+    case mov = "com.apple.quicktime-movie"
+
+    /// An MP4 or MOV video (#125): the helper shrinks it from a file handle, never from bytes.
+    public var isVideo: Bool { self == .mp4 || self == .mov }
 }
 
 extension ImageType {
     /// The format Scrunch reads that `data` is in, from its first bytes: PNG, JPEG, HEIC, WebP,
-    /// AVIF or TIFF. Nil for anything else. It reads only the signature, never the image: the
-    /// helper decodes it.
+    /// AVIF, TIFF, MP4 or MOV. Nil for anything else. It reads only the signature, never the
+    /// image or the video: the helper decodes it.
     public init?(signatureOf data: Data) {
         let bytes = [UInt8](data.prefix(Self.signatureBytes))
         if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
@@ -195,9 +201,32 @@ extension ImageType {
             self = .avif
         } else if Self.tiffHeaders.contains(where: bytes.starts(with:)) {
             self = .tiff
+        } else if let video = Self.videoType(bytes) {
+            self = video
         } else {
             return nil
         }
+    }
+
+    /// The major brands of an MPEG-4 video's file type box: the ISO base media brands and the
+    /// MP4 ones (ISO/IEC 14496-12 and 14496-14). "M4A " (sound) and the HEIF brands are not.
+    private static let mp4Brands: Set<String> = ["isom", "iso2", "iso3", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1"]
+
+    /// The first atom of a QuickTime movie written before file type boxes: the movie, its media
+    /// data, or the padding atom QuickTime puts before the media data.
+    private static let quickTimeAtoms: Set<String> = ["moov", "mdat", "wide"]
+
+    /// MOV for a file type box whose major brand is QuickTime's ("qt  ") or a QuickTime movie with
+    /// no file type box; MP4 for one whose major brand is an MPEG-4 brand. The boxes behind it
+    /// are the helper's to check (#125).
+    private static func videoType(_ bytes: [UInt8]) -> ImageType? {
+        guard bytes.count >= 8 else { return nil }
+        let type = String(decoding: bytes[4..<8], as: UTF8.self)
+        guard type == "ftyp" else { return quickTimeAtoms.contains(type) ? .mov : nil }
+        guard bytes.count >= 12 else { return nil }
+        let major = String(decoding: bytes[8..<12], as: UTF8.self)
+        if major == "qt  " { return .mov }
+        return mp4Brands.contains(major) ? .mp4 : nil
     }
 
     /// How many bytes the signature check reads at most: a file type box with a few brands.

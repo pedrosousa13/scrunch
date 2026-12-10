@@ -55,11 +55,12 @@ public struct FormatChange: Equatable, Sendable {
 
 extension ImageType {
     /// Whether the decoder helper decodes this format, as Compare needs: PNG, JPEG, HEIC (#161)
-    /// and TIFF (#164). WebP and AVIF are output only (#159).
+    /// and TIFF (#164). WebP and AVIF are output only (#159), and MP4 and MOV (#125) are not
+    /// images.
     public var isDecodable: Bool {
         switch self {
         case .png, .jpeg, .heic, .tiff: true
-        case .webp, .avif: false
+        case .webp, .avif, .mp4, .mov: false
         }
     }
 
