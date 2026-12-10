@@ -2,9 +2,9 @@
 
 The decoder helper encodes a video again with VideoToolbox at a constant quality
 (`AVVideoQualityKey`, 0 to 1) for each lossy preset. This benchmark finds those values. It is
-not tuned by hand: `VideoQuality.calibrated` in `app/Sources/ScrunchDecoderService/VideoQuality.swift`
-must be the table below, and `VideoQualityCalibrationTests.theTableIsTheBenchmarksOutput` fails
-when they differ.
+not tuned by hand: `VideoQuality.calibrated` in
+`app/Sources/ScrunchDecoderService/VideoQuality.swift` must be the table below, and
+`VideoQualityCalibrationTests.theTableIsTheBenchmarksOutput` fails when they differ.
 
 ## Method
 
