@@ -155,8 +155,8 @@ import Testing
         #expect(await engine.requests.last == .convert(CappingEngine.capped, to: .webp))
     }
 
-    /// A drop of `Photo.jpg`, in place or into the output folder (#109), and the capsule's
-    /// downscaler for it, as the app makes them.
+    /// A drop of `Photo.jpg`, or of `original`, in place or into the output folder (#109), saved
+    /// in `outputFormat` (#159), and the capsule's downscaler for it, as the app makes them.
     private struct Drop {
         let file: URL
         /// Where the run wrote its result: the file itself, or the new file in the output folder.
@@ -167,26 +167,29 @@ import Testing
         let downscaler: ResultDownscaler
     }
 
-    private func drop(in folder: URL, engine: CappingEngine, intoOutputFolder: Bool = false) async throws -> Drop {
+    private func drop(
+        in folder: URL, engine: CappingEngine, intoOutputFolder: Bool = false,
+        original: (name: String, data: Data) = ("Photo.jpg", Self.jpeg), outputFormat: OutputFormat = .sameAsOriginal
+    ) async throws -> Drop {
         let backups = BackupStore(directory: folder.appending(path: "Store/Backups"))
         let history = HistoryStore(
             directory: folder.appending(path: "Store/History"),
             limits: HistoryLimits(retention: .sevenDays, maximumSize: 500_000_000), backups: backups,
             copies: ShrunkCopyStore(directory: folder.appending(path: "Store/Copies"))
         )
-        let file = folder.appending(path: "Photo.jpg")
-        try Self.jpeg.write(to: file)
+        let file = folder.appending(path: original.name)
+        try original.data.write(to: file)
         var destination = ShrunkFileDestination.inPlace
         var written = file
         if intoOutputFolder {
             let output = folder.appending(path: "Out", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
             destination = .folder(bookmark: try SecurityScopedFileAccess().bookmark(for: output))
-            written = output.appending(path: "Photo.jpg")
+            written = output.appending(path: original.name)
         }
         let result = await DroppedFileShrinker(engine: engine, backups: backups, history: history).enqueue([file], options: .init(
             quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
-            pureRustJPEG: false, destination: destination
+            pureRustJPEG: false, keepFileAttributes: true, destination: destination, outputFormat: outputFormat
         )).value
         let downscaler = try #require(ResultDownscaler(
             for: result.outcome, userFileRuns: result.userFileRuns, fileSource: result.downscaleSource,
@@ -278,5 +281,80 @@ import Testing
             #expect(try Data(contentsOf: drop.file) == Self.jpeg)
             #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("Photo") } == ["Photo.jpg"])
         }
+    }
+
+    /// A file the preset's output format saved in another format (#159) converts too: from the
+    /// run's original, with the menu leaving out the result's format, first the one the run
+    /// saved it in, then the one Convert chose. The new file takes the place of the run's, and
+    /// Restore puts the original back.
+    @Test func aFileSavedInAnotherFormatConvertsFromTheOriginal() async throws {
+        try await withTemporaryFolder { folder in
+            let engine = CappingEngine(size: Self.size)
+            let drop = try await drop(in: folder, engine: engine, original: ("Photo.png", Self.png), outputFormat: .webp)
+            let webp = folder.appending(path: "Photo.webp")
+            let jpeg = folder.appending(path: "Photo.jpg")
+            #expect(try Data(contentsOf: webp) == CappingEngine.converted)
+            #expect(ResultCapsule.convertFormats(from: drop.downscaler.runResultFormat) == [.avif, .jpeg, .png])
+
+            let result = await drop.downscaler.convert(to: .jpeg)
+
+            #expect(result == .converted(before: Self.png.count, after: CappingEngine.converted.count, from: .png, to: .jpeg, dimensions: nil))
+            #expect(await engine.requests.last == .convert(Self.png, to: .jpeg))
+            #expect(try Data(contentsOf: jpeg) == CappingEngine.converted)
+            #expect(!FileManager.default.fileExists(atPath: webp.path))
+            #expect(ResultCapsule.convertFormats(from: try #require(result.convertedFormat)) == [.webp, .avif, .png])
+
+            let restore = drop.backups.restore(try #require(drop.result.userFileRuns.first).backup, keepFileAttributes: false)
+
+            #expect(restore == .restored)
+            #expect(try Data(contentsOf: drop.file) == Self.png)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("Photo") } == ["Photo.png"])
+        }
+    }
+
+    /// On a file saved in another format (#159), the minus button writes the new file in its
+    /// format, as after Convert, and Restore still puts the original back. Fit under shows for
+    /// a JPEG or a PNG, the formats the engine fits, and fits in that format; not for a WebP.
+    @Test func theMinusButtonAndFitUnderOnAFileSavedInAnotherFormatKeepItsFormat() async throws {
+        try await withTemporaryFolder { folder in
+            let engine = CappingEngine(size: Self.size)
+            let drop = try await drop(in: folder, engine: engine, original: ("Photo.png", Self.png), outputFormat: .webp)
+            let webp = folder.appending(path: "Photo.webp")
+            #expect(!drop.downscaler.offersFitUnder)
+
+            let pressed = try #require(await drop.downscaler.press())
+
+            #expect(pressed.formats == FormatChange(from: .png, to: .webp))
+            #expect(await engine.requests.suffix(2) == [
+                .downscale(Self.png, crop: nil, percent: 75, longestSide: nil, quality: .lossless),
+                .convert(CappingEngine.capped, to: .webp),
+            ])
+            #expect(try Data(contentsOf: webp) == CappingEngine.converted)
+            #expect(await drop.downscaler.fit(under: 25) == .notFitted)
+
+            let restore = drop.backups.restore(try #require(drop.result.userFileRuns.first).backup, keepFileAttributes: false)
+
+            #expect(restore == .restored)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("Photo") } == ["Photo.png"])
+        }
+        try await withTemporaryFolder { folder in
+            let engine = CappingEngine(size: Self.size)
+            let drop = try await drop(in: folder, engine: engine, original: ("Photo.png", Self.png), outputFormat: .jpeg)
+            #expect(drop.downscaler.offersFitUnder)
+
+            let fitted = await drop.downscaler.fit(under: 25)
+
+            #expect(fitted == .fitted(before: Self.png.count, after: CappingEngine.fitted.count, limit: 25, downscaled: false))
+            #expect(await engine.requests.suffix(2) == [.convert(Self.png, to: .jpeg), .fit(CappingEngine.converted)])
+            #expect(try Data(contentsOf: folder.appending(path: "Photo.jpg")) == CappingEngine.fitted)
+        }
+    }
+
+    /// A result in its original's format offers Fit under, as before Convert (#121).
+    @Test func aResultInItsOwnFormatOffersFitUnder() async throws {
+        let run = try await clipboardRun(CappingEngine(size: Self.size))
+
+        #expect(run.downscaler.offersFitUnder)
+        #expect(run.downscaler.runResultFormat == .png)
     }
 }

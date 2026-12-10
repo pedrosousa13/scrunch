@@ -198,13 +198,16 @@ public actor ResultDownscaler {
     /// - Parameters:
     ///   - historyEntry: the run's History entry, which each step updates.
     ///   - resultSize: the size of the run's own result, for Fit under.
+    ///   - resultFormat: the format the run saved its result in, when not the original's: a file
+    ///     saved in another format (#159).
     public init(
         source: DownscaleSource, target: Target, engine: any Engine, settings: Settings, history: HistoryStore? = nil,
-        historyEntry: HistoryEntry.ID? = nil, resultSize: Int? = nil
+        historyEntry: HistoryEntry.ID? = nil, resultSize: Int? = nil, resultFormat: ImageType? = nil
     ) {
         self.resultSize = resultSize
         self.source = source
-        format = source.type
+        runResultFormat = resultFormat ?? source.type
+        format = runResultFormat
         self.target = target
         self.engine = engine
         self.settings = settings
@@ -212,9 +215,19 @@ public actor ResultDownscaler {
         self.historyEntry = historyEntry
     }
 
-    /// The run's result's format, before any Convert (#122): what the capsule's Convert menu
-    /// leaves out first.
-    public nonisolated var resultType: ImageType { source.type }
+    /// The format the run saved its result in, before any Convert (#122): the original's, or the
+    /// one the preset's output format chose (#159). What the capsule's Convert menu leaves out
+    /// first.
+    public nonisolated let runResultFormat: ImageType
+
+    /// Whether the capsule offers Fit under (#121) for the run's result: in its original's
+    /// format, or in a format the engine fits.
+    public nonisolated var offersFitUnder: Bool { Self.fitsUnder(runResultFormat, original: source.type) }
+
+    /// Whether Fit under works on a result in `format` of an original in `original`'s.
+    private static func fitsUnder(_ format: ImageType, original: ImageType) -> Bool {
+        format == original || ImageType.fitsUnder.contains(format)
+    }
 
     /// Downscales to the next step and writes the result. Nil, and the step stays, when there is
     /// no next step, another press is running, the engine fails, or the write finds the
@@ -334,7 +347,7 @@ public actor ResultDownscaler {
     /// After Convert (#122), the original is converted to the result's format at the highest
     /// quality first, then fitted in it: only to a PNG or a JPEG, the formats the engine fits.
     public func fit(under limit: Int) async -> FitResult {
-        guard !isPressing, format == source.type || ImageType.fitsUnder.contains(format) else { return .notFitted }
+        guard !isPressing, Self.fitsUnder(format, original: source.type) else { return .notFitted }
         if !isChanged, let resultSize, resultSize <= limit { return .alreadyUnder(limit: limit) }
         isPressing = true
         defer { isPressing = false }
@@ -385,27 +398,28 @@ public extension ResultDownscaler {
     /// The capsule's minus button, Crop and Fit under for a run's result (#116, #118, #121): one
     /// smaller image, in its own format and not HDR, on the clipboard
     /// (`OriginalKeeper.downscaleSource`) or in the one user file a drop wrote (`fileSource`,
-    /// with its backup in `backups`). Nil for anything else: copied files, several files, a file
-    /// saved in another format.
+    /// with its backup in `backups`), the file in another format when the run saved it in one
+    /// (#159). Nil for anything else: copied files, several files.
     init?(
         for outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun], fileSource: DownscaleSource?,
         clipboard: OriginalKeeper, backups: BackupStore, engine: any Engine, settings: Settings, history: HistoryStore? = nil
     ) {
-        guard case let .replaced(before, after, entry, nil, nil) = outcome, after < before else { return nil }
+        guard case let .replaced(before, after, entry, nil, formats) = outcome, after < before else { return nil }
         let target: Target
         let source: DownscaleSource
         switch (userFileRuns.count, fileSource, clipboard.downscaleSource) {
         case let (1, file?, _):
             (target, source) = (.file(backups, userFileRuns[0].backup), file)
-        // The kept original is this run's: the same size as the run's original.
-        case let (0, nil, kept?) where kept.original.count == before:
+        // The kept original is this run's: the same size as the run's original. A clipboard
+        // image keeps its format.
+        case let (0, nil, kept?) where kept.original.count == before && formats == nil:
             (target, source) = (.clipboard(clipboard), kept)
         default:
             return nil
         }
         self.init(
             source: source, target: target, engine: engine, settings: settings, history: history, historyEntry: entry,
-            resultSize: after
+            resultSize: after, resultFormat: formats?.to
         )
     }
 }

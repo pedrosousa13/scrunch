@@ -1076,7 +1076,7 @@ final class AppModel {
         statistics.record(outcome)
         imagesOptimized = statistics.imagesOptimized
         bytesSaved = statistics.bytesSaved
-        capsule.show(outcome, downscaling: downscaler?.resultType)
+        capsule.show(outcome, downscaling: downscaler?.runResultFormat, offersFitUnder: downscaler?.offersFitUnder ?? false)
         refreshRestore()
         switch outcome {
         case .replaced, .filesReplaced: refreshHistory()
