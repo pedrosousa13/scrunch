@@ -1,7 +1,6 @@
 import Foundation
-import Synchronization
 
-/// Settings > Quality > Maximum size (#119): the longest side, in pixels, of every image Scrunch
+/// Settings > Advanced > Maximum size (#119): the longest side, in pixels, of every image Scrunch
 /// shrinks. An image larger than it is resized so its longest side is this, its aspect ratio
 /// kept; one at or under it keeps its size. Off (no `MaximumSize`) unless the user chose one.
 public enum MaximumSize: Int, CaseIterable, Sendable {
@@ -21,46 +20,38 @@ public enum MaximumSize: Int, CaseIterable, Sendable {
 /// is `longestSide`, optimized at the preset in its format (`Engine.downscale`), in place of the
 /// full search. It gets no first tier, whose result would be over the limit. When the engine does
 /// not resize it (an HDR, animated, multi-page or CMYK image), the full search runs as with no
-/// limit, and the image keeps its size.
-final class SizeCap: Sendable {
+/// limit, and the image keeps its size, over the limit.
+struct MaximumSizeLimit: Sendable {
     let longestSide: Int
-    private let didCap = Mutex(false)
 
-    private init(longestSide: Int) {
-        self.longestSide = longestSide
+    /// The limit for `image`: nil with no Maximum size, or when the image shows at or under it.
+    /// An image whose size the engine cannot read gets the limit too, so it gets no first tier
+    /// that could be over it; the final tier still tries to cap it.
+    static func of(_ image: Data, maximumSize: MaximumSize?, engine: any Engine) async -> MaximumSizeLimit? {
+        guard let maximumSize else { return nil }
+        if let size = try? await engine.shownSize(of: image), max(size.width, size.height) <= maximumSize.longestSide {
+            return nil
+        }
+        return MaximumSizeLimit(longestSide: maximumSize.longestSide)
     }
 
-    /// The cap of `image`: nil with no limit, or when the image shows at or under it. An image
-    /// whose size the engine cannot read counts as under it, and shrinks as with no limit.
-    static func of(_ image: Data, maximumSize: MaximumSize?, engine: any Engine) async -> SizeCap? {
-        guard let maximumSize, let size = try? await engine.shownSize(of: image),
-              max(size.width, size.height) > maximumSize.longestSide
-        else { return nil }
-        return SizeCap(longestSide: maximumSize.longestSide)
-    }
-
-    /// Whether the final tier's result is the capped image, once `finalTier` returned.
-    var capped: Bool { didCap.withLock { $0 } }
-
-    /// The final tier's request: `image` capped at `quality`, as a changed image with no score;
-    /// or, when the engine does not resize it, `fullSearch`.
+    /// The final tier: `image` capped at `quality`, as a changed image with no score; or, when
+    /// the engine does not resize it, `fullSearch`. `capped` says which.
     func finalTier(
         _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool,
         pureRustJPEG: Bool, engine: any Engine,
         otherwise fullSearch: () async throws(EngineFailure) -> OptimizeOutcome
-    ) async throws(EngineFailure) -> OptimizeOutcome {
-        let capped: DownscaledImage
-        do throws(EngineFailure) {
-            capped = try await engine.downscale(
-                image, cropTo: nil, toPercent: 100, longestSide: longestSide, quality: quality, metadata: metadata,
-                pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG
-            )
-        } catch {
-            guard case .rejected = error else { throw error }
-            return try await fullSearch()
+    ) async -> (outcome: RequestOutcome, capped: Bool) {
+        var capped = false
+        let outcome = await ShrinkTiers.outcome { () async throws(EngineFailure) in
+            guard let resized = try await downscale(
+                image, quality: quality, metadata: metadata, pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer,
+                pureRustJPEG: pureRustJPEG, engine: engine
+            ) else { return try await fullSearch() }
+            capped = true
+            return .changed(resized.data, transparent: resized.transparent)
         }
-        didCap.withLock { $0 = true }
-        return .changed(capped.data, transparent: capped.transparent)
+        return (outcome, capped)
     }
 
     /// `image` capped without loss, for a conversion to another format (#159) at the preset: a
@@ -70,11 +61,23 @@ final class SizeCap: Sendable {
         _ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
         engine: any Engine
     ) async throws(EngineFailure) -> Data? {
+        try await downscale(
+            image, quality: .lossless, metadata: metadata, pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer,
+            pureRustJPEG: pureRustJPEG, engine: engine
+        )?.data
+    }
+
+    /// `image` with its longest side at the limit, optimized at `quality`; nil when the engine
+    /// refuses to resize it.
+    private func downscale(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool,
+        pureRustJPEG: Bool, engine: any Engine
+    ) async throws(EngineFailure) -> DownscaledImage? {
         do throws(EngineFailure) {
             return try await engine.downscale(
-                image, cropTo: nil, toPercent: 100, longestSide: longestSide, quality: .lossless, metadata: metadata,
+                image, cropTo: nil, toPercent: 100, longestSide: longestSide, quality: quality, metadata: metadata,
                 pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG
-            ).data
+            )
         } catch {
             guard case .rejected = error else { throw error }
             return nil

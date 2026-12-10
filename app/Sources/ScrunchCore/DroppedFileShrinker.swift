@@ -50,8 +50,8 @@ public final class DroppedFileShrinker: Sendable {
         public var outputFormat: OutputFormat
         /// "Pure-Rust WebP encoder" (#185), for a file saved as WebP (#159).
         public var pureRustWebP: Bool
-        /// Maximum size (#119): a file over it is capped (`SizeCap`). Nil, Off: every request is
-        /// as before.
+        /// Maximum size (#119): a file over it is capped (`MaximumSizeLimit`). Nil, Off: every
+        /// request is as before.
         public var maximumSize: MaximumSize?
 
         public init(
@@ -305,23 +305,23 @@ public final class DroppedFileShrinker: Sendable {
     /// smaller than the original is written, once. An HDR image whose only change is blanked
     /// metadata is not written, as over several copied files (#73); one that gets smaller and
     /// stays HDR is (#171). A file over Maximum size (#119) is capped in the final tier, with no
-    /// first tier (`SizeCap`); `capped` is the written result when it is the capped image.
+    /// first tier (`MaximumSizeLimit`); `capped` is the written result when it is the capped image.
     private func shrink(
         _ file: URL, _ input: Data, _ type: ImageType, options: Options, into folder: OutputTarget?,
         run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?, capped: Data?) {
-        let cap = await SizeCap.of(input, maximumSize: options.maximumSize, engine: engine)
+        let limit = await MaximumSizeLimit.of(input, maximumSize: options.maximumSize, engine: engine)
         let target = options.outputFormat.type(for: type)
         if target != type {
             let (outcome, run) = await convert(
-                file, input, from: type, to: target, cap: cap, options: options, into: folder, run: runID
+                file, input, from: type, to: target, limit: limit, options: options, into: folder, run: runID
             )
             return (outcome, run, nil)
         }
         let (quality, metadata) = (options.quality, options.metadata)
         // The smallest result so far, and the engine's score of it for Compare (#153).
         var best: (data: Data, score: Double?)?
-        if cap == nil, ShrinkTiers.runsFast(type, metadata: metadata),
+        if limit == nil, ShrinkTiers.runsFast(type, metadata: metadata),
             case let .changed(fast, _, score) = await ShrinkTiers.outcome(of: { () async throws(EngineFailure) in
                 try await engine.optimizeFast(input, metadata: metadata, pureRustPNG: options.pureRustPNG)
             }),
@@ -335,17 +335,19 @@ public final class DroppedFileShrinker: Sendable {
                 pureRustJPEG: options.pureRustJPEG
             )
         }
-        let final = await ShrinkTiers.outcome { () async throws(EngineFailure) in
-            guard let cap else { return try await fullSearch() }
-            return try await cap.finalTier(
+        let (final, capped) = if let limit {
+            await limit.finalTier(
                 input, quality: quality, metadata: metadata, pureRustPNG: options.pureRustPNG,
                 ownPNGQuantizer: options.ownPNGQuantizer, pureRustJPEG: options.pureRustJPEG, engine: engine,
                 otherwise: fullSearch
             )
+        } else {
+            (await ShrinkTiers.outcome(of: fullSearch), false)
         }
         var hdr: HistoryEntry.HDR?
         switch final {
-        case let .changed(optimized, _, score) where optimized.count < (best?.data.count ?? input.count):
+        // The capped image is written even when it is not smaller: the limit comes first.
+        case let .changed(optimized, _, score) where capped || optimized.count < (best?.data.count ?? input.count):
             best = (optimized, score)
         case let .hdrShrunk(optimized, score) where optimized.count < (best?.data.count ?? input.count):
             best = (optimized, score)
@@ -367,7 +369,7 @@ public final class DroppedFileShrinker: Sendable {
             best.data, of: input, type, as: type, for: file, score: best.score, hdr: hdr, options: options, into: folder,
             run: runID
         )
-        return (outcome, run, cap?.capped == true ? best.data : nil)
+        return (outcome, run, capped ? best.data : nil)
     }
 
     /// Shrinks one file into `target`, another format (#159), with the engine's conversion at the
@@ -375,21 +377,24 @@ public final class DroppedFileShrinker: Sendable {
     /// The result is written only when smaller. A JPEG of an image with transparency is never
     /// made: the file is skipped, not flattened. At Lossless, nor is a JPEG or AVIF, which the
     /// engine encodes lossy even then: the file is skipped, not written lossy. A file over Maximum
-    /// size (#119) is capped without loss first (`SizeCap.lossless`), then converted.
+    /// size (#119) is capped without loss first (`MaximumSizeLimit.lossless`), then converted, and
+    /// written even when it is not smaller.
     private func convert(
-        _ file: URL, _ input: Data, from type: ImageType, to target: ImageType, cap: SizeCap?, options: Options,
+        _ file: URL, _ input: Data, from type: ImageType, to target: ImageType, limit: MaximumSizeLimit?, options: Options,
         into folder: OutputTarget?, run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
         if options.quality == .lossless, target.isLossyOutput { return (.skipped(.lossyFormatAtLossless), nil) }
         let converted: Data
+        var capped: Data?
         do throws(EngineFailure) {
-            // Over Maximum size (#119), the image capped without loss is what is converted.
-            let image = try await cap?.lossless(
+            // Over Maximum size (#119), the image capped without loss is what is converted, so the
+            // file goes through one lossy encode only: the conversion's.
+            capped = try await limit?.lossless(
                 input, metadata: options.metadata, pureRustPNG: options.pureRustPNG,
                 ownPNGQuantizer: options.ownPNGQuantizer, pureRustJPEG: options.pureRustJPEG, engine: engine
-            ) ?? input
+            )
             converted = try await engine.convert(
-                image, to: target, quality: options.quality, metadata: options.metadata, budget: nil,
+                capped ?? input, to: target, quality: options.quality, metadata: options.metadata, budget: nil,
                 pureRustPNG: options.pureRustPNG, ownPNGQuantizer: options.ownPNGQuantizer, pureRustWebP: options.pureRustWebP,
                 pureRustJPEG: options.pureRustJPEG
             )
@@ -402,7 +407,10 @@ public final class DroppedFileShrinker: Sendable {
             return (.failed(reason: error.reason), nil)
         }
         if Task.isCancelled { return (.cancelled, nil) }
-        guard converted.count < input.count else { return (.unchanged(size: input.count, reason: .alreadyOptimal), nil) }
+        // The capped image is written even when it is not smaller: the limit comes first.
+        guard capped != nil || converted.count < input.count else {
+            return (.unchanged(size: input.count, reason: .alreadyOptimal), nil)
+        }
         return save(
             converted, of: input, type, as: target, for: file, score: nil, hdr: nil, options: options, into: folder,
             run: runID

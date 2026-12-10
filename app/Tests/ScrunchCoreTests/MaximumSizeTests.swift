@@ -5,6 +5,9 @@ import Testing
 /// An engine for Maximum size (#119): every image shows at `size`. The fast tier, the full search,
 /// a downscale, a conversion and Fit under each answer with their own bytes, and every request is
 /// recorded in order. With `refusesDownscale`, a downscale fails as for an HDR or animated image.
+/// With `largerResults`, the capped and the converted image are larger in bytes than the original,
+/// as a resized screenshot can be. With `knowsNoSize`, the engine cannot read the size an image
+/// shows at.
 actor CappingEngine: Engine {
     enum Request: Equatable {
         case fast(Data)
@@ -20,14 +23,20 @@ actor CappingEngine: Engine {
     static let capped = Data(repeating: 4, count: 40)
     static let converted = Data(repeating: 5, count: 30)
     static let fitted = Data(repeating: 6, count: 20)
+    static let largerCapped = Data(repeating: 7, count: 150)
+    static let largerConverted = Data(repeating: 8, count: 160)
 
     private let size: PixelSize
     private let refusesDownscale: Bool
+    private let largerResults: Bool
+    private let knowsNoSize: Bool
     private(set) var requests: [Request] = []
 
-    init(size: PixelSize, refusesDownscale: Bool = false) {
+    init(size: PixelSize, refusesDownscale: Bool = false, largerResults: Bool = false, knowsNoSize: Bool = false) {
         self.size = size
         self.refusesDownscale = refusesDownscale
+        self.largerResults = largerResults
+        self.knowsNoSize = knowsNoSize
     }
 
     func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
@@ -48,7 +57,7 @@ actor CappingEngine: Engine {
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> Data {
         requests.append(.convert(image, to: format))
-        return Self.converted
+        return largerResults ? Self.largerConverted : Self.converted
     }
 
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
@@ -65,6 +74,7 @@ actor CappingEngine: Engine {
 
     func shownSize(of image: Data) async throws(EngineFailure) -> PixelSize {
         requests.append(.shownSize(image))
+        if knowsNoSize { throw .rejected("cannot read the image size") }
         return size
     }
 
@@ -74,7 +84,9 @@ actor CappingEngine: Engine {
     ) async throws(EngineFailure) -> DownscaledImage {
         requests.append(.downscale(image, crop: crop, percent: percent, longestSide: longestSide, quality: quality))
         if refusesDownscale { throw .rejected("cannot resize the image: it is an HDR image") }
-        return DownscaledImage(data: Self.capped, width: 2560, height: 1600, transparent: false)
+        return DownscaledImage(
+            data: largerResults ? Self.largerCapped : Self.capped, width: 2560, height: 1600, transparent: false
+        )
     }
 }
 
@@ -260,5 +272,79 @@ actor CappingEngine: Engine {
                 #expect(result.downscaleSource?.capped == CappingEngine.capped)
             }
         }
+    }
+    /// The limit comes first: a capped image larger in bytes than the original still replaces it.
+    @Test func aDroppedFileOverTheMaximumSizeIsCappedEvenWhenItGetsLarger() async throws {
+        try await withPrivateSettings { settings in
+            try await withTemporaryFolder { folder in
+                settings.maximumSize = .pixels2560
+                let file = folder.appending(path: "Shot.png")
+                try Self.original.write(to: file)
+                let engine = CappingEngine(size: Self.screenshot, largerResults: true)
+                let shrinker = DroppedFileShrinker(engine: engine, backups: BackupStore(directory: folder.appending(path: "Backups")))
+
+                let result = await shrinker.enqueue([file], settings: settings).value
+
+                #expect(result.outcome == .replaced(
+                    before: Self.original.count, after: CappingEngine.largerCapped.count, historyEntry: nil
+                ))
+                #expect(try Data(contentsOf: file) == CappingEngine.largerCapped)
+            }
+        }
+    }
+
+    @Test func aDroppedFileSavedInAnotherFormatIsCappedEvenWhenItGetsLarger() async throws {
+        try await withPrivateSettings { settings in
+            try await withTemporaryFolder { folder in
+                settings.maximumSize = .pixels2560
+                settings.setOutputFormat(.webp, for: settings.quality)
+                let file = folder.appending(path: "Shot.png")
+                try Self.original.write(to: file)
+                let engine = CappingEngine(size: Self.screenshot, largerResults: true)
+                let shrinker = DroppedFileShrinker(engine: engine, backups: BackupStore(directory: folder.appending(path: "Backups")))
+
+                _ = await shrinker.enqueue([file], settings: settings).value
+
+                #expect(try Data(contentsOf: folder.appending(path: "Shot.webp")) == CappingEngine.largerConverted)
+            }
+        }
+    }
+
+    /// Over several copied files, a file that does not get smaller keeps its original, unless it
+    /// is over the limit.
+    @Test func oneOfSeveralCopiedFilesOverTheMaximumSizeIsCappedEvenWhenItGetsLarger() async throws {
+        try await withTemporaryFolder { folder in
+            let files = [folder.appending(path: "Shot.png"), folder.appending(path: "Other.png")]
+            for file in files { try Self.original.write(to: file) }
+            let pasteboard = FakePasteboard(files: files)
+            let copies = ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            let engine = CappingEngine(size: Self.screenshot, largerResults: true)
+
+            let outcome = await optimizer(pasteboard, engine, maximumSize: .pixels2560, copies: copies)
+                .run(quality: .balanced)
+
+            // Each write puts every copy so far on the clipboard: the first, then both.
+            #expect(await pasteboard.writes == Array(repeating: CappingEngine.largerCapped, count: 3))
+            #expect(try await pasteboard.files.map { try Data(contentsOf: $0) } == [
+                CappingEngine.largerCapped, CappingEngine.largerCapped,
+            ])
+            #expect(outcome != .unchanged(size: 2 * Self.original.count, reason: .alreadyOptimal))
+        }
+    }
+
+    /// With a limit set, an image whose size the engine cannot read gets no first result, which
+    /// could be over the limit; the final tier still caps it.
+    @Test func anImageOfUnknownSizeGetsNoFirstResultWhenALimitIsSet() async {
+        let pasteboard = FakePasteboard(png: Self.original)
+        let engine = CappingEngine(size: Self.screenshot, knowsNoSize: true)
+
+        let outcome = await optimizer(pasteboard, engine, maximumSize: .pixels2560).run(quality: .balanced)
+
+        #expect(outcome == .replaced(before: Self.original.count, after: CappingEngine.capped.count))
+        #expect(await pasteboard.writes == [CappingEngine.capped])
+        #expect(await engine.requests == [
+            .shownSize(Self.original),
+            .downscale(Self.original, crop: nil, percent: 100, longestSide: 2560, quality: .balanced),
+        ])
     }
 }
