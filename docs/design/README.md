@@ -503,8 +503,15 @@ General say when and where Scrunch works; every other behavior is a setting in A
   Balanced 71 KB, Smallest 66 KB (#29, with libimagequant since #31; Balanced at its current
   threshold of 80 since #92, see [the calibration
   benchmark](../benchmarks/2026-11-29-balanced-calibration.md)). The selected card has a tint
-  ring and a light tint fill. Below: "How Scrunch picks the size" in plain words, the "Text in
-  screenshots stays sharp" switch, and Open Advanced.
+  ring and a light tint fill. Below the cards, Maximum size (#119): a popup with Off (the
+  default), 1280 px, 1920 px, 2560 px and 3840 px, and the caption "Resizes larger images so
+  their longest side fits, keeping their shape." An image Scrunch shrinks (a copy, a copied file,
+  a drop, Shrink with Scrunch, a watched folder) whose longest side, upright, is over it, is
+  resized so its longest side is the limit, then optimized at the preset. It gets no first
+  result: the clipboard never holds it over the limit. An image at or under the limit keeps its
+  size; an HDR, animated or multi-page image keeps its size too. The capsule's minus button, Crop
+  and Fit under start from the capped result. Below: "How Scrunch picks the size" in plain words,
+  the "Text in screenshots stays sharp" switch, and Open Advanced.
 - **Formats.** "When you shrink files" (#159): an output format popup per preset (Lossless,
   Balanced, Smallest): "Same as original" (the default), WebP, AVIF, JPEG or PNG. It applies to
   dropped files, Shrink with Scrunch and watched folders, never to the clipboard. History, Recent
