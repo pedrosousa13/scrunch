@@ -381,6 +381,27 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         }
     }
 
+    public func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) {
+        watched(for: DecoderHelper.videoWatchdogTimeout) {
+            // AVFoundation's reads and writes are async; this request's thread waits for them,
+            // so the watchdog and the count of requests in flight cover the whole shrink.
+            let done = DispatchSemaphore(value: 0)
+            Task {
+                do {
+                    let outcome = try await Video.shrink(
+                        input: request.input, output: request.output, type: request.type, quality: request.quality,
+                        metadata: request.metadata
+                    )
+                    reply(VideoReply(outcome), nil)
+                } catch {
+                    reply(nil, Self.message(error))
+                }
+                done.signal()
+            }
+            done.wait()
+        }
+    }
+
     #if DEBUG
     public func crashForTesting(reply: @escaping @Sendable () -> Void) {
         fatalError("crash requested for testing")
@@ -433,6 +454,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         case let EngineError.CannotConvert(reason): return "cannot convert: \(reason)"
         case let EngineError.CannotResize(reason): return "cannot downscale: \(reason)"
         case let failure as ImageIOInput.Failure: return failure.message
+        case let failure as Video.Failure: return failure.message
         default: return "engine error: \(error.localizedDescription)"
         }
     }

@@ -7,6 +7,10 @@ public typealias QualityPreset = ScrunchDecoderProtocol.QualityPreset
 public typealias UnchangedReason = ScrunchDecoderProtocol.UnchangedReason
 /// What images keep of their metadata; see `ScrunchDecoderProtocol.MetadataPolicy`.
 public typealias MetadataPolicy = ScrunchDecoderProtocol.MetadataPolicy
+/// What shrinking a video gave (#125); see `ScrunchDecoderProtocol.VideoOutcome`.
+public typealias VideoOutcome = ScrunchDecoderProtocol.VideoOutcome
+/// A shrunk video (#125); see `ScrunchDecoderProtocol.VideoResult`.
+public typealias VideoResult = ScrunchDecoderProtocol.VideoResult
 
 /// What optimizing one image gave.
 public enum OptimizeOutcome: Equatable, Sendable {
@@ -150,6 +154,13 @@ public protocol Engine: Sendable {
     ) async throws(EngineFailure) -> DownscaledImage
     /// The size an image shows at, by its orientation (#118): a crop is in this size.
     func shownSize(of image: Data) async throws(EngineFailure) -> PixelSize
+    /// Shrinks the MP4 or MOV (`type`) that `input` reads into `output`, an empty file open for
+    /// writing, at `quality` and with the metadata `metadata` keeps (#125). The helper reads and
+    /// writes through the handles: no video bytes cross XPC. `output` is written only when the
+    /// outcome is `.shrunk`. No time limit but a hang guard.
+    func shrinkVideo(
+        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> VideoOutcome
 }
 
 public extension Engine {
@@ -159,6 +170,13 @@ public extension Engine {
         metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> DownscaledImage {
         throw .rejected("this engine does not downscale")
+    }
+
+    /// By default, no video: for engines that only shrink images.
+    func shrinkVideo(
+        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> VideoOutcome {
+        throw .rejected("this engine does not shrink videos")
     }
 
     /// By default, no size: for engines that only shrink.

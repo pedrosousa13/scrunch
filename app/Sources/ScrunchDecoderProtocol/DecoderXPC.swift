@@ -92,6 +92,11 @@ import Foundation
     /// Replies with the width and height the image shows at, by its orientation (#118), read
     /// from its headers; or with an error alone.
     func shownSize(_ image: Data, reply: @escaping @Sendable (Int, Int, String?) -> Void)
+    /// Shrinks an MP4 or MOV (#125) from `request`'s input file handle into its output file
+    /// handle, at its preset and with what its metadata policy keeps. No video bytes cross XPC:
+    /// the helper reads and writes through the handles. Replies with the outcome, or with an
+    /// error alone. It has no time limit but `DecoderHelper.videoWatchdogTimeout`.
+    func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void)
     #if DEBUG
     // Test hooks, never compiled into release builds.
     /// Makes the helper crash, to test that the app recovers.
@@ -157,6 +162,12 @@ public enum DecoderHelper {
     /// The helper's watchdog for an `optimize` request with no budget: as `watchdogTimeout`,
     /// past `searchTimeout`, so the app reports the timeout first.
     public static let searchWatchdogTimeout: Duration = searchTimeout + .seconds(1)
+    /// How long the app waits for the reply to a video shrink (#125) before it fails the request.
+    /// Not a time limit: a hang guard. A video takes about as long to encode again as to play,
+    /// or less; one hour covers a feature-length video, encoded twice.
+    public static let videoTimeout: Duration = .seconds(60 * 60)
+    /// The helper's watchdog for a video shrink: as `watchdogTimeout`, past `videoTimeout`.
+    public static let videoWatchdogTimeout: Duration = videoTimeout + .seconds(1)
     /// How long the app sends no request before it asks the helper to exit, to free the memory
     /// the helper keeps after a run (#75). The first copy after that pays the helper's launch:
     /// see ADR-0002's amendment of 2026-12-04.

@@ -1,0 +1,147 @@
+import AVFoundation
+import Foundation
+import ScrunchDecoderProtocol
+import ScrunchDecoderService
+import Testing
+
+/// The helper's video shrink (#125): AVFoundation reads the video from one file handle and
+/// writes the result to another; HEVC first, H.264 when HEVC is not smaller, and the original
+/// stays when neither is. At Lossless the samples are copied as they are.
+@Suite struct VideoShrinkTests {
+    /// A folder for one test's files, deleted after it.
+    private func withFolder(_ body: (URL) async throws -> Void) async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "VideoShrinkTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try await body(folder)
+    }
+
+    /// Shrinks `input` into a new file `out.<ext>` beside it, through file handles.
+    private func shrink(
+        _ input: URL, as type: ImageType, quality: QualityPreset, metadata: MetadataPolicy = MetadataPolicy(),
+        table: VideoQuality = .calibrated
+    ) async throws -> (VideoOutcome, URL) {
+        let output = input.deletingLastPathComponent().appending(path: "out.\(input.pathExtension)")
+        FileManager.default.createFile(atPath: output.path, contents: nil)
+        let reading = try FileHandle(forReadingFrom: input)
+        let writing = try FileHandle(forWritingTo: output)
+        defer {
+            try? reading.close()
+            try? writing.close()
+        }
+        let outcome = try await Video.shrink(
+            input: reading, output: writing, type: type, quality: quality, metadata: metadata, table: table
+        )
+        return (outcome, output)
+    }
+
+    private func size(_ url: URL) throws -> Int {
+        try #require(try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int)
+    }
+
+    /// A 1080p H.264 MOV at Balanced comes out as a smaller HEVC MOV with the same duration
+    /// (within one frame), the same size in pixels and its audio, and its sampled frames meet
+    /// Balanced's SSIMULACRA2 target of 90. The clip is clean and at 100 Mb/s, as a screen or
+    /// camera recording at a high bit rate: from a grainy or lower-rate H.264, an HEVC that meets
+    /// 90 is larger (docs/benchmarks/2026-12-10-video-quality.md).
+    @Test func aBalancedH264MOVComesOutSmallerAsHEVC() async throws {
+        try await withFolder { folder in
+            let input = folder.appending(path: "clip.mov")
+            var options = VideoFixture.Options(bitRate: 100_000_000)
+            options.grain = 0
+            try await VideoFixture.write(to: input, options)
+
+            let (outcome, output) = try await shrink(input, as: .mov, quality: .balanced)
+
+            guard case let .shrunk(result) = outcome else {
+                Issue.record("expected a smaller video, got \(outcome)")
+                return
+            }
+            #expect(result.codec == "hvc1")
+            #expect(result.size == (try size(output)))
+            #expect(result.size < (try size(input)))
+            #expect(ImageType(signatureOf: try Data(contentsOf: output).prefix(64)) == .mov)
+            let original = try await AVURLAsset(url: input).load(.duration).seconds
+            #expect(abs(result.duration - original) <= 1.0 / 30)
+            #expect(abs(try await AVURLAsset(url: output).load(.duration).seconds - original) <= 1.0 / 30)
+            #expect(result.width == 1920)
+            #expect(result.height == 1080)
+            #expect(result.hasAudio)
+            #expect((1...3).contains(result.scores.count))
+            #expect(result.scores.allSatisfy { $0 >= 90 }, "scores \(result.scores)")
+            let track = try #require(try await AVURLAsset(url: output).loadTracks(withMediaType: .video).first)
+            let format = try #require(try await track.load(.formatDescriptions).first)
+            #expect(CMFormatDescriptionGetMediaSubType(format) == kCMVideoCodecType_HEVC)
+        }
+    }
+
+    /// When the HEVC and the H.264 results are both larger than the original, nothing is written
+    /// and the original stays as it is.
+    @Test func whenNeitherCodecIsSmallerTheOriginalStays() async throws {
+        try await withFolder { folder in
+            let input = folder.appending(path: "small.mov")
+            try await VideoFixture.write(to: input, VideoFixture.Options(width: 640, height: 360, frames: 15, bitRate: 100_000))
+            let original = try Data(contentsOf: input)
+            // The highest quality each encoder has: far larger than a 100 kb/s original.
+            let highest = VideoQuality(hevc: [.balanced: 1], h264: [.balanced: 1])
+
+            let (outcome, output) = try await shrink(input, as: .mov, quality: .balanced, table: highest)
+
+            #expect(outcome == .unchanged(.alreadyOptimal))
+            #expect(try size(output) == 0)
+            #expect(try Data(contentsOf: input) == original)
+        }
+    }
+
+    /// At Lossless the video is only written again in its container: the same video and audio
+    /// samples, byte for byte, with the metadata the policy removes gone.
+    @Test func losslessCopiesTheVideoAndAudioSamples() async throws {
+        try await withFolder { folder in
+            let input = folder.appending(path: "clip.mov")
+            var options = VideoFixture.Options(width: 640, height: 360, frames: 15)
+            options.metadata = VideoFixture.locationAndTitle()
+            try await VideoFixture.write(to: input, options)
+
+            let (outcome, output) = try await shrink(input, as: .mov, quality: .lossless)
+
+            guard case let .shrunk(result) = outcome else {
+                Issue.record("expected a smaller video, got \(outcome)")
+                return
+            }
+            #expect(result.codec == "avc1")
+            #expect(result.scores.isEmpty)
+            #expect(result.hasAudio)
+            #expect(try await VideoFixture.sampleData(of: output, .video) == VideoFixture.sampleData(of: input, .video))
+            #expect(try await VideoFixture.sampleData(of: output, .audio) == VideoFixture.sampleData(of: input, .audio))
+        }
+    }
+
+    /// With Remove location on, the QuickTime location atoms go, in the metadata and in the user
+    /// data; with Keep other metadata on, the title stays.
+    @Test(arguments: [QualityPreset.lossless, .smallest])
+    func removeLocationRemovesTheQuickTimeLocation(_ quality: QualityPreset) async throws {
+        try await withFolder { folder in
+            let input = folder.appending(path: "located.mov")
+            var options = VideoFixture.Options(width: 640, height: 360, frames: 15, bitRate: 8_000_000)
+            options.metadata = VideoFixture.locationAndTitle()
+            try await VideoFixture.write(to: input, options)
+            #expect(try Data(contentsOf: input).contains(Data(VideoFixture.location.utf8)))
+
+            let (outcome, output) = try await shrink(
+                input, as: .mov, quality: quality, metadata: MetadataPolicy(removeLocation: true, keepOther: true)
+            )
+
+            guard case .shrunk = outcome else {
+                Issue.record("expected a smaller video, got \(outcome)")
+                return
+            }
+            let bytes = try Data(contentsOf: output)
+            #expect(!bytes.contains(Data(VideoFixture.location.utf8)))
+            #expect(!bytes.contains(Data("ISO6709".utf8)))
+            #expect(!bytes.contains(Data([0xA9]) + Data("xyz".utf8)))
+            #expect(bytes.contains(Data("Scrunch fixture title".utf8)))
+            let metadata = try await AVURLAsset(url: output).load(.metadata)
+            #expect(!metadata.contains { $0.identifier?.rawValue.lowercased().contains("location") == true })
+        }
+    }
+}
