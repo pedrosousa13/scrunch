@@ -41,8 +41,8 @@ gave zenjpeg's output 4.4% larger on `photo-12mp.jpg` and about 5% larger on the
 - **Quality range: 30 to 95, as for jpegli.** On the screenshots at Smallest, zenjpeg's output
   scores about 2 above the target, a sign that the search stops at the bottom of the range. A
   lower bottom makes the totals larger, not smaller (see [Quality range](#quality-range)).
-- **zenjpeg's SIMD color conversion is on** (its `yuv` feature). The decoder feature is off: the
-  engine only encodes with zenjpeg.
+- **zenjpeg's SIMD color conversion is on** (its `yuv` feature). The decoder feature is on, for
+  the lossless rewrite only (#200): the engine still decodes pixels with zune-jpeg.
 - **Cancellation:** zenjpeg has a stop hook (`enough::Stop`, checked per row as the pixels go
   in). A cancel stops a zenjpeg encode at its next check, and no other encoder starts in its
   place. A budget that runs out does not stop the encode; the quality search stops between
