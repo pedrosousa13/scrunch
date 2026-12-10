@@ -233,8 +233,9 @@ capsule"). That setting does not cover Restored (#87).
   same capsule shows the new size and the pixel size, "2.4 MB → **152 KB** −94% 1512 × 982", with
   no second drop, and its 2 seconds start again, so the user can press again. The button is off
   while a press runs. Undo puts the original back, after any number of presses; Recent, History
-  and Compare show the new result. The button shows only for one result in its own format: not
-  for copied files, several files, a file saved in another format, or an HDR image.
+  and Compare show the new result. The button shows only for one result: not for copied files,
+  several files, or an HDR image. A file saved in another format (#159) keeps that format, as
+  after Convert.
 - **Fit under (#121).** Fit under shows where the minus button shows, after Undo and Compare:
   "Fit under", a capsule button that opens a menu of 1 MB, 8 MB, 10 MB and 25 MB, in the units
   the capsule shows sizes in (1 MB is 1,000,000 bytes). While the menu is open, the capsule
@@ -280,11 +281,13 @@ capsule"). That setting does not cover Restored (#87).
   shows the new size, with the formats, "2.4 MB → **610 KB** −75% PNG → WebP", or "+35%" when
   the result is larger, then the minus button, Undo, Fit under, Crop and Convert for another
   format; no Compare. After a conversion, the minus button, Crop and Fit under keep the new
-  format: the original is downscaled or converted at the highest quality first. The engine fits
-  only PNG and JPEG, so a WebP or AVIF result has no Fit under. Back in the original's format,
-  the file goes back under the original's name. When the format cannot take the image, the
-  result stays as it is, and a Skipped capsule says why: "Skipped: HDR image" (an HDR image the
-  format would flatten), "Skipped: animated image", "Skipped: has transparency" (JPEG),
+  format: the original is downscaled or converted at the highest quality first, a JPEG as a PNG
+  without loss. The engine fits only PNG and JPEG, so a WebP or AVIF result has no Fit under. A
+  file saved in another format (#159) has Convert too, from its original, and the menu leaves
+  out the format it was saved in. Back in the original's format, the file goes back under the
+  original's name. When the format cannot take the image, the result stays as it is, and a
+  Skipped capsule says why: "Skipped: HDR image" (an HDR image the format would flatten),
+  "Skipped: animated image", "Skipped: multi-page image", "Skipped: has transparency" (JPEG),
   "Skipped: lossy format at Lossless" (JPEG or AVIF at Lossless), or "Skipped: could not
   convert" when the engine fails. When nothing was converted for another reason (the clipboard
   or the file changed), the capsule stays as it was. The Fitted capsule has no Convert.
