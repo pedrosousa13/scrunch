@@ -40,6 +40,8 @@ public struct SettingsFile: Codable, Equatable, Sendable {
     public var pasteTargetFormats: Bool
     public var appRules: [AppRule]
     // Settings > Advanced.
+    /// Maximum size (#119); nil is Off. Version 1 files from before it lack it: Off.
+    public var maximumSize: MaximumSize?
     public var removeLocation: Bool
     public var keepOtherMetadata: Bool
     public var shrinkHDRImages: Bool
@@ -71,6 +73,7 @@ public struct SettingsFile: Codable, Equatable, Sendable {
         showInMenuBar = settings.showInMenuBar
         showInDock = settings.showInDock
         quality = settings.quality
+        maximumSize = settings.maximumSize
         outputFormats = settings.outputFormats
         pasteTargetFormats = settings.pasteTargetFormats
         appRules = settings.appRules
@@ -138,6 +141,7 @@ public struct SettingsFile: Codable, Equatable, Sendable {
         settings.showInMenuBar = showInMenuBar
         settings.showInDock = showInDock
         settings.quality = quality
+        settings.maximumSize = maximumSize
         for preset in QualityPreset.allCases {
             settings.setOutputFormat(outputFormats[preset] ?? .sameAsOriginal, for: preset)
         }
@@ -177,6 +181,7 @@ public struct SettingsFile: Codable, Equatable, Sendable {
         name(\.showInMenuBar, "Show in menu bar")
         name(\.showInDock, "Show in Dock")
         name(\.quality, "Quality preset")
+        name(\.maximumSize, "Maximum size")
         name(\.outputFormats, "Output formats")
         name(\.pasteTargetFormats, "Give each app the best format it accepts")
         name(\.appRules, "App rules")
@@ -262,4 +267,5 @@ public enum SettingsFileError: Error, Equatable {
 extension OutputFormat: Codable {}
 extension HistoryRetention: Codable {}
 extension HistoryMaximumSize: Codable {}
+extension MaximumSize: Codable {}
 extension QualityPreset: CodingKeyRepresentable {}

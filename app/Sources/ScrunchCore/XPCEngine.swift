@@ -223,19 +223,19 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     }
 
     public func downscale(
-        _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, quality: QualityPreset, metadata: MetadataPolicy,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, longestSide: Int?, quality: QualityPreset,
+        metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> DownscaledImage {
         // No time limit, as a full search (#172): only the search's hang guard ends it.
         try await call(limits: searchLimits) { helper, finish in
             helper.downscale(
                 image, cropX: crop?.x ?? 0, cropY: crop?.y ?? 0, cropWidth: crop?.width ?? 0, cropHeight: crop?.height ?? 0,
-                percent: percent, quality: quality.rawValue, removeLocation: metadata.removeLocation,
-                keepOtherMetadata: metadata.keepOther, pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer,
-                pureRustJPEG: pureRustJPEG
-            ) { data, width, height, error in
+                percent: percent, longestSide: longestSide ?? 0, quality: quality.rawValue,
+                removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther, pureRustPNG: pureRustPNG,
+                ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG
+            ) { data, width, height, transparent, error in
                 if let data, error == nil {
-                    finish(.success(DownscaledImage(data: data, width: width, height: height)))
+                    finish(.success(DownscaledImage(data: data, width: width, height: height, transparent: transparent)))
                 } else {
                     finish(.failure(.rejected(error ?? "the decoder sent no image")))
                 }

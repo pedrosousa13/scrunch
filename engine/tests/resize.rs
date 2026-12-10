@@ -27,6 +27,16 @@ fn scale(percent: u8) -> Resize {
     Resize {
         crop: None,
         percent,
+        max_side: None,
+    }
+}
+
+/// Uncropped and at full scale, with the longest side at most `max_side` (#119).
+fn capped(max_side: u32) -> Resize {
+    Resize {
+        crop: None,
+        percent: 100,
+        max_side: Some(max_side),
     }
 }
 
@@ -39,6 +49,7 @@ fn crop(x: u32, y: u32, width: u32, height: u32, percent: u8) -> Resize {
             height,
         }),
         percent,
+        max_side: None,
     }
 }
 
@@ -320,4 +331,71 @@ fn a_1920_by_1200_png_cropped_to_16_by_9_comes_out_1920_by_1080() {
     assert_eq!((cropped.width, cropped.height), (1920, 1080));
     let decoded = common::decode_rgba(&cropped.bytes);
     assert_eq!((decoded.width, decoded.height), (1920, 1080));
+}
+
+/// Maximum size (#119): the 2880 × 1800 screenshot fixture capped at 2560 keeps its aspect ratio.
+#[test]
+fn the_2880_by_1800_screenshot_capped_at_2560_comes_out_2560_by_1600() {
+    let input = common::fixture("screenshot.png");
+
+    let resized = optimize_resized(input, capped(2560), options(Quality::Lossless)).unwrap();
+
+    assert_eq!((resized.width, resized.height), (2560, 1600));
+    let decoded = common::decode_rgba(&resized.bytes);
+    assert_eq!((decoded.width, decoded.height), (2560, 1600));
+}
+
+/// An image at or under the maximum size is never upscaled.
+#[test]
+fn an_image_under_the_maximum_size_keeps_its_size() {
+    let rgba: Vec<u8> = [40, 120, 200, 255].repeat(1000 * 800);
+    let input = common::encode_rgba(1000, 800, &rgba);
+
+    let resized = optimize_resized(input, capped(2560), options(Quality::Lossless)).unwrap();
+
+    assert_eq!((resized.width, resized.height), (1000, 800));
+    let decoded = common::decode_rgba(&resized.bytes);
+    assert_eq!((decoded.width, decoded.height), (1000, 800));
+    assert!(!resized.transparent);
+}
+
+/// The app promises a capped image as a JPEG only when it is opaque (#119).
+#[test]
+fn a_resized_png_with_a_transparent_pixel_says_so() {
+    let mut rgba: Vec<u8> = [40, 120, 200, 255].repeat(64 * 64);
+    rgba[3] = 0;
+    let input = common::encode_rgba(64, 64, &rgba);
+
+    let resized = optimize_resized(input, capped(32), options(Quality::Lossless)).unwrap();
+
+    assert_eq!((resized.width, resized.height), (32, 32));
+    assert!(resized.transparent);
+}
+
+/// A portrait photo stored sideways (orientation 6) is capped on its longest side as it shows,
+/// its height, and keeps its orientation.
+#[test]
+fn a_jpeg_stored_sideways_is_capped_on_its_upright_longest_side() {
+    let exif = common::png_chunk(b"eXIf", &common::camera_exif(Some(6)));
+    let input = convert(
+        photo_png(&[exif]),
+        ImageFormat::Jpeg,
+        options(Quality::Lossless),
+    )
+    .unwrap();
+    assert_eq!(
+        shown_size(input.clone()).unwrap(),
+        ShownSize {
+            width: 192,
+            height: 256
+        }
+    );
+
+    let resized = optimize_resized(input, capped(128), options(Quality::Balanced)).unwrap();
+
+    assert_eq!((resized.width, resized.height), (96, 128));
+    let decoded = common::decode_rgb(&resized.bytes);
+    assert_eq!((decoded.width, decoded.height), (128, 96));
+    assert_eq!(common::exif_orientation(&resized.bytes), Some(6));
+    assert!(!resized.transparent);
 }

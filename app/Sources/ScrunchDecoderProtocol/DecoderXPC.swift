@@ -73,17 +73,21 @@ import Foundation
     /// Replies with RGBA8 pixels and the image width and height.
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void)
     /// Replies with an image cropped (#118) and downscaled to `percent` (1 to 100) of the crop's
-    /// width and height and optimized at `quality` in its format, and its width and height as it
-    /// shows; or with an error alone (#116). The crop is the rectangle at `cropX`, `cropY` of
-    /// `cropWidth` × `cropHeight` pixels, in the image as it shows (`shownSize`); a `cropWidth`
-    /// of 0 is no crop. The color profile, the orientation and the metadata the policy keeps
-    /// stay. No time limit, under the search's hang guard. An HDR, animated, multi-page or CMYK
-    /// image is refused, and so is a crop that is not inside the image. The other arguments are
-    /// `optimize`'s.
+    /// width and height, its longest side at most `longestSide` pixels (Maximum size, #119; 0 for
+    /// no limit), and optimized at `quality` in its format; its width and height as it shows; and
+    /// a transparency flag. For a PNG, which the engine resizes, the flag is whether the result
+    /// has a pixel that is not fully opaque; for a JPEG it is false. For a HEIC, TIFF, WebP or
+    /// AVIF, which ImageIO resizes, it is whether the image has an alpha channel, even when every
+    /// pixel is opaque, as `optimize` says of those formats. Or with an error alone (#116). The
+    /// crop is the rectangle at `cropX`, `cropY` of `cropWidth` × `cropHeight` pixels, in the
+    /// image as it shows (`shownSize`); a `cropWidth` of 0 is no crop. The color profile, the
+    /// orientation and the metadata the policy keeps stay. No time limit, under the search's hang
+    /// guard. An HDR, animated, multi-page or CMYK image is refused, and so is a
+    /// crop that is not inside the image. The other arguments are `optimize`'s.
     func downscale(
-        _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, quality: String,
-        removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
+        _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, longestSide: Int,
+        quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
+        pureRustJPEG: Bool, reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
     )
     /// Replies with the width and height the image shows at, by its orientation (#118), read
     /// from its headers; or with an error alone.

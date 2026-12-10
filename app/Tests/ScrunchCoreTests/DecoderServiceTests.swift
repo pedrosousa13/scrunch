@@ -57,17 +57,18 @@ import Testing
     }
 
     /// Runs `downscale` on a new service at the Balanced preset, cropped to `crop` (x, y, width,
-    /// height) when given. Returns its reply.
+    /// height) when given, with its longest side at most `longestSide` (#119) when not 0. Returns
+    /// its reply, without the transparency.
     static func downscale(
-        _ image: Data, crop: (Int, Int, Int, Int) = (0, 0, 0, 0), percent: Int
+        _ image: Data, crop: (Int, Int, Int, Int) = (0, 0, 0, 0), percent: Int, longestSide: Int = 0
     ) async -> (Data?, Int, Int, String?) {
         await withCheckedContinuation { done in
             DispatchQueue.global().async {
                 DecoderService().downscale(
                     image, cropX: crop.0, cropY: crop.1, cropWidth: crop.2, cropHeight: crop.3, percent: percent,
-                    quality: QualityPreset.balanced.rawValue, removeLocation: true, keepOtherMetadata: false,
-                    pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false
-                ) { done.resume(returning: ($0, $1, $2, $3)) }
+                    longestSide: longestSide, quality: QualityPreset.balanced.rawValue, removeLocation: true,
+                    keepOtherMetadata: false, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false
+                ) { data, width, height, _, error in done.resume(returning: (data, width, height, error)) }
             }
         }
     }
@@ -202,6 +203,25 @@ import Testing
         let shown = WebPDecoderTests.shownInSRGB(image, redShown.0, redShown.1)
         #expect(HEICDecoderTests.near(shown, red, tolerance: 10), "\(shown) for \(red)")
         #expect(!Fixture.hasLocation(image))
+    }
+
+    /// Maximum size (#119) goes through the helper, for the engine's formats and ImageIO's: the
+    /// fixtures show at 64 × 64 (the PNG) and 192 × 256 (the HEIC and the TIFF, stored sideways),
+    /// and each comes back with its longest side at 48, the other in proportion.
+    @Test(arguments: [ImageType.png, .heic, .tiff])
+    func downscaleCapsTheLongestSide(_ type: ImageType) async throws {
+        let (input, shown): (Data, (Int, Int)) = switch type {
+        case .png: (Fixture.compressible, (48, 48))
+        case .heic: (Fixture.photoHEIC, (36, 48))
+        default: (Fixture.photoTIFF, (36, 48))
+        }
+
+        let (data, width, height, error) = await Self.downscale(input, percent: 100, longestSide: 48)
+
+        let image = try #require(data, "\(error ?? "no error")")
+        #expect(HEICDecoderTests.type(image) == type.rawValue)
+        #expect((width, height) == shown)
+        #expect(WebPDecoderTests.shownSize(image) == shown)
     }
 
     /// A gray HEIC stays gray, in its own profile; a 16-bit TIFF comes out 8-bit, as a 16-bit

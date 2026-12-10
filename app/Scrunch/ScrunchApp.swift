@@ -180,6 +180,11 @@ final class AppModel {
     var quality: QualityPreset {
         didSet { settings.quality = quality }
     }
+    /// Settings > Advanced: Maximum size (#119), the longest side of every image Scrunch shrinks;
+    /// nil is Off. Applies from the next copy or drop.
+    var maximumSize: MaximumSize? {
+        didSet { settings.maximumSize = maximumSize }
+    }
     /// Settings > Formats: give each app the best format it accepts. Applies from the next copy.
     var pasteTargetFormats: Bool {
         didSet { settings.pasteTargetFormats = pasteTargetFormats }
@@ -437,6 +442,7 @@ final class AppModel {
     init() {
         automaticMode = settings.automaticMode
         quality = settings.quality
+        maximumSize = settings.maximumSize
         pasteTargetFormats = settings.pasteTargetFormats
         outputFormats = settings.outputFormats
         appRules = settings.appRules
@@ -707,7 +713,7 @@ final class AppModel {
             metadata: settings.metadata, history: history, copies: settings.shrinkCopiedFiles ? copies : nil,
             shrinkHDR: settings.shrinkHDRImages, pureRustPNG: encoders.pureRustPNG,
             ownPNGQuantizer: encoders.ownPNGQuantizer, pureRustJPEG: encoders.pureRustJPEG,
-            skipShrunkFiles: settings.skipShrunkFiles
+            skipShrunkFiles: settings.skipShrunkFiles, maximumSize: settings.maximumSize
         )
     }
 
@@ -954,6 +960,7 @@ final class AppModel {
         if importedPresence != presenceBefore { icons.request(importedPresence) }
         automaticMode = settings.automaticMode
         quality = settings.quality
+        maximumSize = settings.maximumSize
         pasteTargetFormats = settings.pasteTargetFormats
         outputFormats = settings.outputFormats
         appRules = settings.appRules

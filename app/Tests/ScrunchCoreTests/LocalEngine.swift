@@ -98,7 +98,7 @@ struct LocalEngine: Engine {
     }
 
     func downscale(
-        _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, quality: QualityPreset,
+        _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, longestSide: Int?, quality: QualityPreset,
         metadata: ScrunchCore.MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> DownscaledImage {
         do {
@@ -110,9 +110,12 @@ struct LocalEngine: Engine {
                 ScrunchEngine.CropRect(x: UInt32($0.x), y: UInt32($0.y), width: UInt32($0.width), height: UInt32($0.height))
             }
             let resized = try ScrunchEngine.optimizeResized(
-                input: image, resize: Resize(crop: rect, percent: UInt8(percent)), options: options
+                input: image, resize: Resize(crop: rect, percent: UInt8(percent), maxSide: longestSide.map(UInt32.init)),
+                options: options
             )
-            return DownscaledImage(data: resized.bytes, width: Int(resized.width), height: Int(resized.height))
+            return DownscaledImage(
+                data: resized.bytes, width: Int(resized.width), height: Int(resized.height), transparent: resized.transparent
+            )
         } catch {
             throw .rejected("\(error)")
         }

@@ -60,6 +60,7 @@ import Testing
         settings.showInDock = true
         settings.historyRetention = .thirtyDays
         settings.historyMaximumSize = .gigabytes5
+        settings.maximumSize = .pixels1920
     }
 
     private func exportFile(_ settings: Settings) -> Data {
@@ -110,6 +111,7 @@ import Testing
                 #expect(imported.showInDock == true)
                 #expect(imported.historyRetention == .thirtyDays)
                 #expect(imported.historyMaximumSize == .gigabytes5)
+                #expect(imported.maximumSize == .pixels1920)
             }
         }
     }
@@ -290,7 +292,7 @@ import Testing
                 "outputFormats", "pasteTargetFormats", "appRules", "removeLocation", "keepOtherMetadata",
                 "shrinkHDRImages", "pureRustJPEG", "pureRustPNGCompression", "ownPNGQuantizer",
                 "pureRustWebP", "keepFileDatesAndTags", "skipShrunkFiles", "historyRetention",
-                "historyMaximumSize",
+                "historyMaximumSize", "maximumSize",
             ])
         }
     }

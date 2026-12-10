@@ -33,17 +33,24 @@ public struct DownscaleSteps: Equatable, Sendable {
 }
 
 /// What the minus button downscales: the original of a run's one result, in its format, and the
-/// preset the run used. Every press starts again from this original.
+/// preset the run used. Every press starts again from this original, or from `capped`.
 public struct DownscaleSource: Equatable, Sendable {
     public let original: Data
     public let type: ImageType
     public let preset: QualityPreset
+    /// The run's result when Maximum size capped it (#119): every press, crop and Fit under
+    /// starts from it, not from the original over the limit. Nil when the run did not cap it.
+    public let capped: Data?
 
-    public init(original: Data, type: ImageType, preset: QualityPreset) {
+    public init(original: Data, type: ImageType, preset: QualityPreset, capped: Data? = nil) {
         self.original = original
         self.type = type
         self.preset = preset
+        self.capped = capped
     }
+
+    /// The image each press, crop and Fit under starts from.
+    var start: Data { capped ?? original }
 }
 
 /// A downscaled image and its size as it shows, upright.
@@ -51,11 +58,15 @@ public struct DownscaledImage: Equatable, Sendable {
     public let data: Data
     public let width: Int
     public let height: Int
+    /// The image may have a pixel that is not fully opaque, so it is not promised as a JPEG
+    /// (#119); always false for a JPEG.
+    public let transparent: Bool
 
-    public init(data: Data, width: Int, height: Int) {
+    public init(data: Data, width: Int, height: Int, transparent: Bool = false) {
         self.data = data
         self.width = width
         self.height = height
+        self.transparent = transparent
     }
 }
 
@@ -81,7 +92,9 @@ public enum FitResult: Equatable, Sendable {
 /// keeps the crop, and a crop after a step keeps the step's share of the size. Fit under shrinks
 /// the original again, under a size. Each puts the new result where the run put its result: on
 /// the clipboard, or in the user file the run wrote. Undo still puts the original back, as after
-/// any run; History's entry shows the new result. A step while another runs does nothing.
+/// any run; History's entry shows the new result. A step while another runs does nothing. When
+/// Maximum size capped the run's result (#119), each starts from that result in place of the
+/// original (`DownscaleSource.capped`).
 public actor ResultDownscaler {
     /// Where the run put its result.
     public enum Target: Sendable {
@@ -185,7 +198,7 @@ public actor ResultDownscaler {
         guard !isPressing else { return nil }
         isPressing = true
         defer { isPressing = false }
-        if shownSize == nil { shownSize = try? await engine.shownSize(of: source.original) }
+        if shownSize == nil { shownSize = try? await engine.shownSize(of: source.start) }
         guard let shownSize else { return nil }
         let rect = ratio.rect(in: shownSize)
         guard rect != crop, let image = await downscaled(crop: rect, percent: steps.percent) else { return nil }
@@ -198,8 +211,9 @@ public actor ResultDownscaler {
     /// or the file changed since the run.
     private func downscaled(crop: PixelRect?, percent: Int) async -> DownscaledImage? {
         guard let image = try? await engine.downscale(
-            source.original, cropTo: crop, toPercent: percent, quality: source.preset, metadata: settings.metadata,
-            pureRustPNG: settings.pureRustPNG, ownPNGQuantizer: settings.ownPNGQuantizer, pureRustJPEG: settings.pureRustJPEG
+            source.start, cropTo: crop, toPercent: percent, longestSide: nil, quality: source.preset,
+            metadata: settings.metadata, pureRustPNG: settings.pureRustPNG, ownPNGQuantizer: settings.ownPNGQuantizer,
+            pureRustJPEG: settings.pureRustJPEG
         ) else { return nil }
         guard await write(image.data) else { return nil }
         return image
@@ -227,7 +241,7 @@ public actor ResultDownscaler {
         let fitted: FitOutcome
         do throws(EngineFailure) {
             fitted = try await engine.fit(
-                source.original, under: limit, quality: source.preset, metadata: settings.metadata,
+                source.start, under: limit, quality: source.preset, metadata: settings.metadata,
                 pureRustPNG: settings.pureRustPNG, ownPNGQuantizer: settings.ownPNGQuantizer, pureRustJPEG: settings.pureRustJPEG
             )
         } catch {
@@ -239,7 +253,7 @@ public actor ResultDownscaler {
         case .doesNotFit: return .doesNotFit(limit: limit)
         // The original fits and the preset finds nothing smaller: it is the best there is. Any
         // other original under the limit comes back `.fitted`, as the preset's own result.
-        case .underLimit: (data, downscaled) = (source.original, false)
+        case .underLimit: (data, downscaled) = (source.start, false)
         case let .fitted(image, wasDownscaled): (data, downscaled) = (image, wasDownscaled)
         }
         guard await write(data) else { return .notFitted }

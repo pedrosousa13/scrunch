@@ -80,6 +80,7 @@ public struct ClipboardOptimizer: Sendable {
     private let history: HistoryStore?
     private let copies: ShrunkCopyStore?
     private let skipShrunkFiles: Bool
+    private let maximumSize: MaximumSize?
 
     /// How often the final search checks for a new copy, which cancels it.
     public static let copyCheckInterval: Duration = .milliseconds(100)
@@ -109,11 +110,15 @@ public struct ClipboardOptimizer: Sendable {
     ///     formats' conversions: the requests that can encode a JPEG.
     ///   - skipShrunkFiles: "Skip files Scrunch already shrank" (#115): a copied file with
     ///     Scrunch's mark that still matches (`ShrunkMark`) is skipped.
+    ///   - maximumSize: Maximum size (#119): a copied image or file over it is capped in the
+    ///     final tier, and gets no first tier (`MaximumSizeLimit`). Nil, Off: every request is
+    ///     as before.
     public init(
         pasteboard: any Pasteboard, engine: any Engine, pasteContext: PasteContext? = nil,
         clock: some Clock<Duration> = ContinuousClock(), original: OriginalKeeper? = nil,
         metadata: MetadataPolicy, history: HistoryStore? = nil, copies: ShrunkCopyStore? = nil, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool, skipShrunkFiles: Bool = true
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool, skipShrunkFiles: Bool = true,
+        maximumSize: MaximumSize? = nil
     ) {
         self.pasteboard = pasteboard
         self.engine = engine
@@ -128,6 +133,7 @@ public struct ClipboardOptimizer: Sendable {
         self.ownPNGQuantizer = ownPNGQuantizer
         self.pureRustJPEG = pureRustJPEG
         self.skipShrunkFiles = skipShrunkFiles
+        self.maximumSize = maximumSize
     }
 
     /// Automatic mode: optimizes only when `ClipboardPolicy` allows it, with the source app's
@@ -237,8 +243,11 @@ public struct ClipboardOptimizer: Sendable {
 
     private func optimize(_ image: ClipboardImage, into target: Target, quality: QualityPreset) async -> ClipboardOutcome {
         let input = image.data
+        // Maximum size (#119): an image over it is capped in the final tier, with no first tier.
+        let limit = await MaximumSizeLimit.of(input, maximumSize: maximumSize, engine: engine)
         // Over several copied files, a file that does not get smaller is not shrunk: it keeps
-        // its original item, so an HDR result or a same-size result is not written (#73).
+        // its original item, so an HDR result or a same-size result is not written (#73). A file
+        // over Maximum size (#119) is written capped even so: the limit comes first.
         let onlySmaller = if case let .copy(_, run) = target { run.files.count > 1 } else { false }
         // A copy goes on the clipboard as it is, with no promised formats.
         let pasteContext = if case .clipboardImage = target { self.pasteContext } else { PasteContext?.none }
@@ -306,12 +315,15 @@ public struct ClipboardOptimizer: Sendable {
 
         /// Writes `data` over what the clipboard holds now; returns the new change count, or nil
         /// when the clipboard changed. `transparent` is from the engine's result; HDR results are
-        /// JPEGs, so never transparent.
-        func write(_ data: Data, transparent: Bool = false, over changeCount: Int) async -> Int? {
+        /// JPEGs, so never transparent. `capped`: `data` is the image capped at Maximum size
+        /// (#119).
+        func write(_ data: Data, transparent: Bool = false, capped: Bool = false, over changeCount: Int) async -> Int? {
             if case let .copy(index, run) = target {
                 return await writeCopy(data, at: index, of: run, over: changeCount)
             }
-            let promise = promise(data, transparent: transparent)
+            // A capped image (#119) is promised in formats made from it, as a downscale is: the
+            // original is over the limit.
+            let promise = capped ? downscalePromise(transparent: transparent)?(data) : promise(data, transparent: transparent)
             // Warming starts before the write, so a clipboard manager that reads every type right
             // after it finds more of them ready.
             promise?.prepare()
@@ -321,7 +333,7 @@ public struct ClipboardOptimizer: Sendable {
                 return nil
             }
             if let kept {
-                let source = DownscaleSource(original: input, type: image.type, preset: quality)
+                let source = DownscaleSource(original: input, type: image.type, preset: quality, capped: capped ? data : nil)
                 original?.keep(kept, wroteAt: written, source: source, promise: downscalePromise(transparent: transparent))
             }
             return written
@@ -361,12 +373,13 @@ public struct ClipboardOptimizer: Sendable {
         // Tier 1: what the clipboard holds after it, and the change count to write over. A JPEG
         // has no fast lossless step, but when the policy removes metadata the fast step removes
         // it, so the copy does not keep it if the final search fails or is cancelled. A failed
-        // fast step leaves the final search to try.
+        // fast step leaves the final search to try. An image over Maximum size (#119) has no tier
+        // 1: its result would be over the limit.
         var current = (size: input.count, changeCount: image.changeCount)
         // What the run ends with when tier 1's write is the last; evaluated only then, so History
         // records the run once.
         var firstWrite: (() -> ClipboardOutcome)?
-        if ShrinkTiers.runsFast(image.type, metadata: metadata) {
+        if limit == nil, ShrinkTiers.runsFast(image.type, metadata: metadata) {
             switch await ShrinkTiers.outcome(of: { () async throws(EngineFailure) in try await engine.optimizeFast(input, metadata: metadata, pureRustPNG: pureRustPNG) }) {
             case .cancelled: return .cancelled
             // `optimizeFast` only blanks an HDR image's metadata: it never shrinks one.
@@ -390,20 +403,31 @@ public struct ClipboardOptimizer: Sendable {
             }
         }
 
-        // Tier 2: the full search, on the original, to its end (#172). Its result replaces tier
-        // 1's only when it is smaller; when tier 1 wrote nothing, any changed image goes on the
-        // clipboard, even at the same size (metadata blanked where it is). A new copy or a
-        // cancelled run cancels the search; what tier 1 wrote stays.
-        let final = await cancellingOnNewCopy(since: current.changeCount) { () async throws(EngineFailure) in
+        // Tier 2: the full search, on the original, to its end (#172); over Maximum size, the
+        // capped image (#119). Its result replaces tier 1's only when it is smaller; when tier 1
+        // wrote nothing, any changed image goes on the clipboard, even at the same size (metadata
+        // blanked where it is). A new copy or a cancelled run cancels the search; what tier 1
+        // wrote stays.
+        let fullSearch: @Sendable () async throws(EngineFailure) -> OptimizeOutcome = {
             try await engine.optimize(
                 input, quality: quality, metadata: metadata, budget: nil, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG,
                 ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG
             )
         }
+        let finalTier: (outcome: RequestOutcome, capped: Bool)? = await cancellingOnNewCopy(
+            since: current.changeCount, cancelled: (.cancelled, false)
+        ) {
+            guard let limit else { return (await ShrinkTiers.outcome(of: fullSearch), false) }
+            return await limit.finalTier(
+                input, quality: quality, metadata: metadata, pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer,
+                pureRustJPEG: pureRustJPEG, engine: engine, otherwise: fullSearch
+            )
+        }
+        let (final, capped) = (finalTier?.outcome, finalTier?.capped == true)
         switch final {
         case let .changed(optimized, transparent, score)? where (firstWrite == nil || optimized.count < current.size)
-            && !(onlySmaller && optimized.count >= input.count):
-            guard await write(optimized, transparent: transparent, over: current.changeCount) != nil else {
+            && !(onlySmaller && !capped && optimized.count >= input.count):
+            guard await write(optimized, transparent: transparent, capped: capped, over: current.changeCount) != nil else {
                 return firstWrite?() ?? notWritten()
             }
             return replaced(by: optimized, score: score)
@@ -436,20 +460,20 @@ public struct ClipboardOptimizer: Sendable {
     }
 
     /// Runs `request` while checking the pasteboard every `copyCheckInterval`. When its change
-    /// count moves past `changeCount`, cancels the request and returns nil.
-    private func cancellingOnNewCopy(
-        since changeCount: Int,
-        _ request: @escaping @Sendable () async throws(EngineFailure) -> OptimizeOutcome
-    ) async -> RequestOutcome? {
-        await withTaskGroup(of: RequestOutcome?.self) { group in
-            group.addTask { await ShrinkTiers.outcome(of: request) }
+    /// count moves past `changeCount`, cancels the request and returns nil; when the run is
+    /// cancelled first, `cancelled`.
+    private func cancellingOnNewCopy<Outcome: Sendable>(
+        since changeCount: Int, cancelled: Outcome, _ request: @escaping @Sendable () async -> Outcome
+    ) async -> Outcome? {
+        await withTaskGroup(of: Outcome?.self) { group in
+            group.addTask { await request() }
             group.addTask {
                 while (try? await clock.sleep(Self.copyCheckInterval)) != nil {
                     if await pasteboard.changeCount != changeCount { return nil }
                 }
-                return .cancelled
+                return cancelled
             }
-            let first = await group.next() ?? .cancelled
+            let first = await group.next() ?? cancelled
             group.cancelAll()
             return first
         }
