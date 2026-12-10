@@ -10,8 +10,8 @@ use crate::budget::Deadline;
 use crate::jpeg::{self, QUALITY_MAX};
 use crate::jpeg_encode::{EncodeSpeed, Image, JpegEncoder, encode_at};
 use crate::{
-    DecodedImage, EngineError, ImageFormat, OptimizeOptions, decode_png, input_format, metadata,
-    png_search, rgb_to_rgba,
+    DecodedImage, EngineError, ImageFormat, OptimizeOptions, decode_png, has_transparency,
+    input_format, metadata, png_search, rgb_to_rgba,
 };
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 
@@ -55,6 +55,9 @@ pub struct ResizedImage {
     /// turn, the stored width and height swapped.
     pub width: u32,
     pub height: u32,
+    /// The output has a pixel that is not fully opaque, so it cannot become a JPEG, as
+    /// [`crate::OptimizeResult::transparent`] says (#119). Always false for a JPEG.
+    pub transparent: bool,
 }
 
 /// The number of lobes of the Lanczos window: Lanczos3, the usual choice for photos and
@@ -102,7 +105,7 @@ pub(crate) fn optimize_resized(
             max_side,
         )
     };
-    let (bytes, stored) = match format {
+    let (bytes, stored, transparent) = match format {
         ImageFormat::Png => {
             let (image, facts) = decode_png(source)?;
             if facts.animated {
@@ -111,6 +114,7 @@ pub(crate) fn optimize_resized(
             let image = cropped(image)?;
             let (width, height) = size(image.width, image.height);
             let resized = resize_to(image, width, height);
+            let transparent = has_transparency(&resized.rgba);
             let plain = plain_png(source, resized)?;
             let best = png_search::optimize(
                 &plain,
@@ -127,7 +131,7 @@ pub(crate) fn optimize_resized(
                 Some(best) if best.len() < plain.len() => best,
                 _ => plain,
             };
-            (bytes, (width, height))
+            (bytes, (width, height), transparent)
         }
         _ => {
             let decoded = jpeg::decode_jpeg(source)?;
@@ -153,7 +157,7 @@ pub(crate) fn optimize_resized(
             let bytes = jpeg_of(
                 &rgb, width, height, gray, &segments, target, encoder, &deadline,
             )?;
-            (bytes, (width, height))
+            (bytes, (width, height), false)
         }
     };
     let (width, height) = if quarter_turn(orientation(format, &bytes)) {
@@ -165,6 +169,7 @@ pub(crate) fn optimize_resized(
         bytes,
         width,
         height,
+        transparent,
     })
 }
 

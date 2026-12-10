@@ -356,6 +356,20 @@ fn an_image_under_the_maximum_size_keeps_its_size() {
     assert_eq!((resized.width, resized.height), (1000, 800));
     let decoded = common::decode_rgba(&resized.bytes);
     assert_eq!((decoded.width, decoded.height), (1000, 800));
+    assert!(!resized.transparent);
+}
+
+/// The app promises a capped image as a JPEG only when it is opaque (#119).
+#[test]
+fn a_resized_png_with_a_transparent_pixel_says_so() {
+    let mut rgba: Vec<u8> = [40, 120, 200, 255].repeat(64 * 64);
+    rgba[3] = 0;
+    let input = common::encode_rgba(64, 64, &rgba);
+
+    let resized = optimize_resized(input, capped(32), options(Quality::Lossless)).unwrap();
+
+    assert_eq!((resized.width, resized.height), (32, 32));
+    assert!(resized.transparent);
 }
 
 /// A portrait photo stored sideways (orientation 6) is capped on its longest side as it shows,
@@ -383,4 +397,5 @@ fn a_jpeg_stored_sideways_is_capped_on_its_upright_longest_side() {
     let decoded = common::decode_rgb(&resized.bytes);
     assert_eq!((decoded.width, decoded.height), (128, 96));
     assert_eq!(common::exif_orientation(&resized.bytes), Some(6));
+    assert!(!resized.transparent);
 }
