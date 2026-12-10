@@ -92,6 +92,69 @@ import Testing
         #expect(await run.pasteboard.imageType == .png)
     }
 
+    /// After a conversion, the minus button and Fit under keep the new format: the original is
+    /// downscaled at the highest quality, then converted at the preset; or converted at the
+    /// highest quality, then fitted. A conversion after a press keeps the press's size.
+    @Test func downscaleAndFitUnderAfterAConversionKeepTheNewFormat() async throws {
+        let engine = CappingEngine(size: Self.size)
+        let run = try await clipboardRun(engine)
+        _ = await run.downscaler.convert(to: .jpeg)
+
+        let pressed = try #require(await run.downscaler.press())
+
+        #expect(pressed.formats == FormatChange(from: .png, to: .jpeg))
+        #expect(pressed.size == CappingEngine.converted.count)
+        #expect(await run.pasteboard.imageType == .jpeg)
+        #expect(await engine.requests.suffix(2) == [
+            .downscale(Self.png, crop: nil, percent: 75, longestSide: nil, quality: .lossless),
+            .convert(CappingEngine.capped, to: .jpeg),
+        ])
+
+        let fitted = await run.downscaler.fit(under: 25)
+
+        #expect(fitted == .fitted(before: Self.png.count, after: CappingEngine.fitted.count, limit: 25, downscaled: false))
+        #expect(await run.pasteboard.image == CappingEngine.fitted)
+        #expect(await run.pasteboard.imageType == .jpeg)
+        #expect(await engine.requests.suffix(2) == [.convert(Self.png, to: .jpeg), .fit(CappingEngine.converted)])
+
+        let webp = await run.downscaler.convert(to: .webp)
+
+        #expect(webp == .converted(
+            before: Self.png.count, after: CappingEngine.converted.count, from: .png, to: .webp,
+            dimensions: PixelSize(width: 2560, height: 1600)
+        ))
+        #expect(await engine.requests.suffix(2) == [
+            .downscale(Self.png, crop: nil, percent: 75, longestSide: nil, quality: .lossless),
+            .convert(CappingEngine.capped, to: .webp),
+        ])
+        // The engine fits only PNG and JPEG: no Fit under for a WebP.
+        let requests = await engine.requests.count
+        #expect(await run.downscaler.fit(under: 25) == .notFitted)
+        #expect(await engine.requests.count == requests)
+    }
+
+    /// Over Maximum size (#119), the conversion starts from the capped result, as the minus
+    /// button and Fit under do.
+    @Test func aConversionOfACappedCopyStartsFromTheCappedResult() async throws {
+        let pasteboard = FakePasteboard(png: Self.png)
+        let engine = CappingEngine(size: PixelSize(width: 2880, height: 1800))
+        let original = OriginalKeeper(pasteboard: pasteboard)
+        let outcome = await ClipboardOptimizer(
+            pasteboard: pasteboard, engine: engine, original: original, metadata: MetadataPolicy(), shrinkHDR: true,
+            pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false, maximumSize: .pixels2560
+        ).run(quality: .balanced)
+        let downscaler = try #require(ResultDownscaler(
+            for: outcome, userFileRuns: [], fileSource: nil, clipboard: original,
+            backups: BackupStore(directory: URL(filePath: NSTemporaryDirectory()).appending(path: UUID().uuidString)),
+            engine: engine, settings: settings
+        ))
+
+        let result = await downscaler.convert(to: .webp)
+
+        #expect(result == .converted(before: Self.png.count, after: CappingEngine.converted.count, from: .png, to: .webp, dimensions: nil))
+        #expect(await engine.requests.last == .convert(CappingEngine.capped, to: .webp))
+    }
+
     /// A drop of `Photo.jpg`, in place or into the output folder (#109), and the capsule's
     /// downscaler for it, as the app makes them.
     private struct Drop {
@@ -151,6 +214,11 @@ import Testing
             let entry = try #require(await drop.history.pruneAndList().first)
             #expect(entry.optimizedType == .png)
             #expect(entry.optimizedSize == CappingEngine.converted.count)
+            // The minus button writes the new file, in its format.
+            let pressed = try #require(await drop.downscaler.press())
+            #expect(pressed.formats == FormatChange(from: .jpeg, to: .png))
+            #expect(try Data(contentsOf: png) == CappingEngine.converted)
+            #expect(!FileManager.default.fileExists(atPath: drop.file.path))
 
             let restore = drop.backups.restore(try #require(drop.result.userFileRuns.first).backup, keepFileAttributes: false)
 
