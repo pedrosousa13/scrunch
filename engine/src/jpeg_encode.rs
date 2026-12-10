@@ -1169,7 +1169,7 @@ mod tests {
         assert!(matches!(output, Err(EncodeFailed)));
         assert_eq!(
             hooks::checks(),
-            2 * checks - checks / 2,
+            checks + checks / 2,
             "stopped at the cancel"
         );
     }
