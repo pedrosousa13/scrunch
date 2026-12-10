@@ -156,11 +156,14 @@ pub(crate) fn encode_at(
 const ZENJPEG_SUBSAMPLING: zenjpeg::encoder::ChromaSubsampling =
     zenjpeg::encoder::ChromaSubsampling::Quarter;
 
-/// Stops a zenjpeg encode once the search is cancelled, but not when the budget runs out.
+/// Stops a zenjpeg encode or lossless rewrite once the search is cancelled, but not when the
+/// budget runs out.
 struct UntilCancelled<'a>(&'a Deadline);
 
 impl enough::Stop for UntilCancelled<'_> {
     fn check(&self) -> Result<(), enough::StopReason> {
+        #[cfg(test)]
+        hooks::count_check();
         if self.0.cancelled() {
             Err(enough::StopReason::Cancelled)
         } else {
@@ -343,17 +346,18 @@ fn zenjpeg_transcode(
     };
     let output = restructure(input, &config, &stop).map_err(|_| EncodeFailed)?;
     let ids: Vec<u8> = coefficients.components.iter().map(|c| c.id).collect();
-    with_own_segments(&output, &ids, markers).map(Some)
+    with_own_segments(&output, &ids, markers)
 }
 
 /// `jpeg`, from restructure, with the APPn and COM segments it copied from the input right after
 /// its SOI replaced: by the JFIF or Adobe segment that mozjpeg writes ([`libjpeg_header`]), then
-/// `markers`. `ids` are the input's component ids.
+/// `markers`. `ids` are the input's component ids. None when libjpeg would warn about the
+/// input's Adobe transform, so mozjpeg would refuse it.
 fn with_own_segments(
     jpeg: &[u8],
     ids: &[u8],
     markers: &[(u8, Vec<u8>)],
-) -> Result<Vec<u8>, EncodeFailed> {
+) -> Result<Option<Vec<u8>>, EncodeFailed> {
     let mut copied = Vec::new();
     let mut at = 2;
     while let Some(&[0xFF, marker, high, low]) = jpeg.get(at..at + 4) {
@@ -365,39 +369,47 @@ fn with_own_segments(
         at = end;
     }
     let rest = jpeg.get(at..).ok_or(EncodeFailed)?;
-    let segments: Vec<_> = libjpeg_header(&copied, ids)
-        .into_iter()
-        .chain(markers.iter().cloned())
-        .collect();
-    with_segments(&[[0xFF, 0xD8].as_slice(), rest].concat(), &segments)
+    let Some(header) = libjpeg_header(&copied, ids) else {
+        return Ok(None);
+    };
+    let segments: Vec<_> = header.into_iter().chain(markers.iter().cloned()).collect();
+    with_segments(&[[0xFF, 0xD8].as_slice(), rest].concat(), &segments).map(Some)
 }
+
+/// The JFIF segment's marker.
+const APP0: u8 = 0xE0;
+/// The Adobe segment's marker.
+const APP14: u8 = 0xEE;
 
 /// The JFIF (APP0) or Adobe (APP14) segment that mozjpeg's rewrite writes for an input with
 /// these `segments` and component `ids`: the color space as libjpeg's `jpeg_read_header` reads
 /// it, from the input's JFIF and Adobe segments and its ids, and the JFIF version and density as
 /// `jpeg_copy_critical_parameters` copies them. JFIF for gray and YCbCr; Adobe for RGB and CMYK
-/// (transform 0) and YCCK (transform 2); none for another number of components.
-fn libjpeg_header(segments: &[(u8, &[u8])], ids: &[u8]) -> Option<(u8, Vec<u8>)> {
+/// (transform 0) and YCCK (transform 2); none for another number of components. None when the
+/// Adobe transform is not one libjpeg knows for the number of components (3 without JFIF: 0 or
+/// 1; 4: 0 or 2): libjpeg warns, and mozjpeg refuses the rewrite.
+fn libjpeg_header(segments: &[(u8, &[u8])], ids: &[u8]) -> Option<Option<(u8, Vec<u8>)>> {
     let jfif = segments
         .iter()
-        .find(|(marker, data)| *marker == 0xE0 && data.len() >= 14 && data.starts_with(b"JFIF\0"))
+        .find(|(marker, data)| *marker == APP0 && data.len() >= 14 && data.starts_with(b"JFIF\0"))
         .map(|(_, data)| *data);
     let transform = segments
         .iter()
-        .find(|(marker, data)| *marker == 0xEE && data.len() >= 12 && data.starts_with(b"Adobe"))
+        .find(|(marker, data)| *marker == APP14 && data.len() >= 12 && data.starts_with(b"Adobe"))
         .map(|(_, data)| data[11]);
     let adobe = match (ids.len(), jfif, transform) {
-        (1, ..) | (3, Some(_), _) | (3, None, Some(1..)) => None,
+        (1, ..) | (3, Some(_), _) | (3, None, Some(1)) => None,
         (3, None, Some(0)) => Some(0),
         (3, None, None) => (ids == b"RGB").then_some(0),
         (4, _, Some(0) | None) => Some(0),
-        (4, _, Some(_)) => Some(2),
-        _ => return None,
+        (4, _, Some(2)) => Some(2),
+        (3 | 4, _, Some(_)) => return None,
+        _ => return Some(None),
     };
     if let Some(transform) = adobe {
         let mut data = b"Adobe\0\x64\0\0\0\0".to_vec();
         data.push(transform);
-        return Some((0xEE, data));
+        return Some(Some((APP14, data)));
     }
     let mut data = b"JFIF\0".to_vec();
     match jfif {
@@ -413,7 +425,7 @@ fn libjpeg_header(segments: &[(u8, &[u8])], ids: &[u8]) -> Option<(u8, Vec<u8>)>
         None => data.extend_from_slice(&[1, 1, 0, 0, 1, 0, 1]),
     }
     data.extend_from_slice(&[0, 0]);
-    Some((0xE0, data))
+    Some(Some((APP0, data)))
 }
 
 /// Whether each component stores only the blocks that its size covers. zenjpeg 0.8.4 writes every
@@ -484,8 +496,9 @@ fn take_output(status: c_int, out: *mut u8, len: usize) -> Result<Vec<u8>, Encod
 #[cfg(test)]
 pub(crate) mod hooks {
     use super::EncoderLibrary;
-    use std::sync::Mutex;
+    use crate::Cancellation;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
 
     static FAIL_JPEGLI: AtomicBool = AtomicBool::new(false);
     static FAIL_MOZJPEG: AtomicBool = AtomicBool::new(false);
@@ -494,6 +507,9 @@ pub(crate) mod hooks {
     static JPEGLI_ENCODES: AtomicUsize = AtomicUsize::new(0);
     static MOZJPEG_ENCODES: AtomicUsize = AtomicUsize::new(0);
     static ZENJPEG_ENCODES: AtomicUsize = AtomicUsize::new(0);
+    static CHECKS: AtomicUsize = AtomicUsize::new(0);
+    /// The cancellation to cancel at the check that makes [`CHECKS`] this many.
+    static CANCEL_AT: Mutex<Option<(usize, Arc<Cancellation>)>> = Mutex::new(None);
     /// Tests that touch the hooks hold this, so they do not see each other's settings.
     pub static LOCK: Mutex<()> = Mutex::new(());
 
@@ -507,6 +523,29 @@ pub(crate) mod hooks {
         JPEGLI_ENCODES.store(0, Ordering::SeqCst);
         MOZJPEG_ENCODES.store(0, Ordering::SeqCst);
         ZENJPEG_ENCODES.store(0, Ordering::SeqCst);
+        CHECKS.store(0, Ordering::SeqCst);
+        *CANCEL_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    /// The stop hook's checks since the last [`set_failing`].
+    pub fn checks() -> usize {
+        CHECKS.load(Ordering::SeqCst)
+    }
+
+    /// Cancels `cancellation` from inside the stop hook's `count`th check from now, so the
+    /// check sees the cancel while the work is under way.
+    pub fn cancel_at_check(count: usize, cancellation: Arc<Cancellation>) {
+        let at = CHECKS.load(Ordering::SeqCst) + count;
+        *CANCEL_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some((at, cancellation));
+    }
+
+    pub(super) fn count_check() {
+        let checks = CHECKS.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Some((at, cancellation)) = &*CANCEL_AT.lock().unwrap_or_else(|e| e.into_inner())
+            && *at == checks
+        {
+            cancellation.cancel();
+        }
     }
 
     /// Makes the lossless rewrite fail, until set back or reset by [`set_failing`].
@@ -778,32 +817,51 @@ mod tests {
         .unwrap()
     }
 
+    /// The paths, under tests/fixtures, of every .jpg in it and its folders, sorted.
+    fn jpeg_fixtures() -> Vec<String> {
+        fn walk(root: &std::path::Path, dir: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(root, &path, found);
+                } else if path.extension().is_some_and(|e| e == "jpg") {
+                    let name = path.strip_prefix(root).unwrap().to_str().unwrap();
+                    found.push(name.replace('\\', "/"));
+                }
+            }
+        }
+        let root = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"));
+        let mut found = Vec::new();
+        walk(&root, &root, &mut found);
+        found.sort();
+        found
+    }
+
     /// Every JPEG fixture, a gray JPEG, and a progressive one (`sky.jpg` rewritten by mozjpeg).
-    fn rewrite_inputs() -> Vec<(&'static str, Vec<u8>)> {
+    fn rewrite_inputs() -> Vec<(String, Vec<u8>)> {
         let deadline = Deadline::new(None);
         let sky = fixture("photos/sky.jpg");
         let progressive = transcode(&sky, &[], JpegEncoder::Jpegli, &deadline).unwrap();
         assert_eq!(frame_marker(&progressive), Some(0xC2));
-        let mut inputs: Vec<_> = [
-            "photo-12mp.jpg",
-            "photos/sky.jpg",
-            "photos/beach.jpg",
-            "mixed/photo-caption.jpg",
-            "cmyk.jpg",
-        ]
-        .into_iter()
-        .map(|name| (name, fixture(name)))
-        .collect();
-        inputs.push(("gray", gray_jpeg()));
-        inputs.push(("progressive", progressive));
+        let mut inputs: Vec<_> = jpeg_fixtures()
+            .into_iter()
+            .map(|name| {
+                let bytes = fixture(&name);
+                (name, bytes)
+            })
+            .collect();
+        inputs.push(("gray".into(), gray_jpeg()));
+        inputs.push(("progressive".into(), progressive));
         inputs
     }
 
     /// With the "Pure-Rust JPEG encoder" setting, zenjpeg rewrites the JPEG (#200): the same
-    /// coefficients, so the same pixels, as progressive scans.
+    /// coefficients, so the same pixels, as progressive scans. photo-caption.jpg falls back to
+    /// mozjpeg, so the inputs zenjpeg itself rewrites are checked to be among them.
     #[test]
     fn zenjpeg_rewrites_every_jpeg_fixture_to_the_same_pixels() {
         let _hooks = no_hooks();
+        let mut rewritten = Vec::new();
         for (name, input) in rewrite_inputs() {
             let deadline = Deadline::new(None);
 
@@ -819,6 +877,22 @@ mod tests {
                 Err(error) => panic!("{name}: {error}"),
             };
             assert!(decode(&output) == decode(&input), "{name}");
+            if zenjpeg {
+                rewritten.push(name);
+            }
+        }
+        for name in [
+            "cmyk.jpg",
+            "photo-12mp.jpg",
+            "photos/beach.jpg",
+            "photos/sky.jpg",
+            "gray",
+            "progressive",
+        ] {
+            assert!(
+                rewritten.iter().any(|n| n == name),
+                "{name} not rewritten by zenjpeg"
+            );
         }
     }
 
@@ -975,6 +1049,73 @@ mod tests {
         }
     }
 
+    /// `jpeg` with its JFIF and Adobe segments replaced by one Adobe segment with `transform`.
+    fn with_adobe_transform(jpeg: &[u8], transform: u8) -> Vec<u8> {
+        let mut at = 2;
+        let mut out = vec![0xFF, 0xD8, 0xFF, 0xEE, 0, 14];
+        out.extend_from_slice(b"Adobe\0\x64\0\0\0\0");
+        out.push(transform);
+        while let [0xFF, marker, high, low, ..] = jpeg[at..] {
+            let end = at + 2 + usize::from(u16::from_be_bytes([high, low]));
+            if marker == 0xDA {
+                break;
+            }
+            if !matches!(marker, 0xE0 | 0xEE) {
+                out.extend_from_slice(&jpeg[at..end]);
+            }
+            at = end;
+        }
+        out.extend_from_slice(&jpeg[at..]);
+        out
+    }
+
+    /// An Adobe transform that libjpeg does not know for the number of components (3 without
+    /// JFIF: 0 or 1; 4: 0 or 2) makes it warn, so mozjpeg refuses the rewrite; zenjpeg refuses
+    /// it too, so the setting does not change which files are rewritten (#200).
+    #[test]
+    fn a_rewrite_refuses_an_adobe_transform_libjpeg_does_not_know() {
+        let _hooks = no_hooks();
+        for (name, transform) in [
+            ("photos/sky.jpg", 2),
+            ("photos/sky.jpg", 255),
+            ("cmyk.jpg", 1),
+            ("cmyk.jpg", 3),
+        ] {
+            let input = with_adobe_transform(&fixture(name), transform);
+            for encoder in [JpegEncoder::Jpegli, JpegEncoder::Zenjpeg] {
+                let deadline = Deadline::new(None);
+
+                let result = transcode(&input, &[], encoder, &deadline);
+
+                assert!(
+                    matches!(result, Err(EncodeFailed)),
+                    "{name} {transform} {encoder:?}"
+                );
+            }
+        }
+    }
+
+    /// The transforms libjpeg knows still rewrite, with either library.
+    #[test]
+    fn a_rewrite_keeps_an_adobe_transform_libjpeg_knows() {
+        let _hooks = no_hooks();
+        for (name, transform) in [
+            ("photos/sky.jpg", 0),
+            ("photos/sky.jpg", 1),
+            ("cmyk.jpg", 0),
+            ("cmyk.jpg", 2),
+        ] {
+            let input = with_adobe_transform(&fixture(name), transform);
+            for encoder in [JpegEncoder::Jpegli, JpegEncoder::Zenjpeg] {
+                let deadline = Deadline::new(None);
+
+                let result = transcode(&input, &[], encoder, &deadline);
+
+                assert!(result.is_ok(), "{name} {transform} {encoder:?}");
+            }
+        }
+    }
+
     /// 512 × 512 of smooth color: enough rows for zenjpeg to check its stop hook.
     fn gradient() -> Vec<u8> {
         (0..512u32 * 512)
@@ -1010,18 +1151,27 @@ mod tests {
         }
     }
 
-    /// A cancel stops a zenjpeg rewrite at its next check (#200), and mozjpeg does not rewrite it
-    /// in its place.
+    /// A cancel stops a zenjpeg rewrite already under way at its next check (#200), and mozjpeg
+    /// does not rewrite it in its place.
     #[test]
     fn a_cancel_stops_a_zenjpeg_rewrite() {
         let _hooks = no_hooks();
+        let input = photo();
+        transcode(&input, &[], JpegEncoder::Zenjpeg, &Deadline::new(None)).unwrap();
+        let checks = hooks::checks();
+        assert!(checks >= 4, "{checks} checks");
         let cancellation = crate::Cancellation::new();
         let deadline = Deadline::cancellable(None, cancellation.clone());
-        cancellation.cancel();
+        hooks::cancel_at_check(checks / 2, cancellation);
 
-        let output = transcode(&photo(), &[], JpegEncoder::Zenjpeg, &deadline);
+        let output = transcode(&input, &[], JpegEncoder::Zenjpeg, &deadline);
 
         assert!(matches!(output, Err(EncodeFailed)));
+        assert_eq!(
+            hooks::checks(),
+            2 * checks - checks / 2,
+            "stopped at the cancel"
+        );
     }
 
     /// A budget that runs out does not stop the encode: the quality search stops between
