@@ -73,6 +73,8 @@
 				<string>org.webmproject.webp</string>
 				<string>public.avif</string>
 				<string>public.tiff</string>
+				<string>public.mpeg-4</string>
+				<string>com.apple.quicktime-movie</string>
 			</array>
 		</dict>
 	</array>

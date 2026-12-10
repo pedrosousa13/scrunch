@@ -227,3 +227,18 @@ This note changes the decision above. The text above stays as it was written.
   (`engine/fuzz/fuzz_targets/untrusted_input.rs`) runs `optimize` with the setting on, so
   zenjpeg's parse and rewrite of the input are fuzzed. Random input reaches the gain-map
   rewrite only when it forms an Ultra HDR file.
+- **Video input (#125).** MP4 and MOV files are read and encoded again with AVFoundation and
+  VideoToolbox, in the decoder helper only (`app/Sources/ScrunchDecoderService/Video.swift`), by
+  the maintainer's decision of 2026-12-10. The app process never decodes a video: it tells one
+  from the first 64 bytes (a file type box with a QuickTime or MPEG-4 major brand, or a QuickTime
+  movie's first atom; `ImageType(signatureOf:)`), opens the file for reading and an empty file for
+  writing, and passes both to the helper as file handles over XPC (`VideoRequest`). No video bytes
+  cross XPC, and no entitlement is added: the helper copies the video from its handle into its own
+  temporary folder, which the App Sandbox gives it, and the result back to the other handle.
+  `scripts/check-decode-sources.sh` and `scripts/check-engine-isolation.sh` still pass. HEVC is
+  tried first, then H.264; each lossy preset has a VideoToolbox constant quality from a checked-in
+  benchmark (`docs/benchmarks/2026-12-10-video-quality.md`), and three sampled frames must meet
+  the preset's SSIMULACRA2 target with the engine's metric. A result that is not smaller is not
+  kept. At Lossless the samples are copied into a new file of the same container. The Metadata
+  policy applies to the movie's metadata; Remove location removes every QuickTime location item.
+  An HDR video (PQ or HLG) is left as it is at Balanced and Smallest.

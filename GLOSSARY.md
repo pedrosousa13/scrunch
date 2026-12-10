@@ -58,8 +58,8 @@ to the clipboard is not a user file: Scrunch never writes over it.
 _Avoid_: Source file, input file
 
 **Shrink with Scrunch**:
-The Finder Service that shrinks the selected PNG, JPEG, HEIC, WebP, AVIF and TIFF files, as a drop
-on the menu bar icon does, in place or into the output folder, from Finder's right-click menu, the
+The Finder Service that shrinks the selected PNG, JPEG, HEIC, WebP, AVIF and TIFF files, and MP4
+and MOV videos (#125), as a drop on the menu bar icon does, in place or into the output folder, from Finder's right-click menu, the
 Services menu or ⌘⇧J. Settings > General can turn it off; macOS still lists it then, and it shrinks
 nothing. "Shrink with Scrunch Debug" in the Debug build.
 _Avoid_: Quick Action, Finder extension

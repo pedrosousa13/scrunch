@@ -18,7 +18,8 @@ public struct ClipboardImage: Equatable, Sendable {
 }
 
 /// A shrunk copy of a copied file, as it goes on the clipboard (#65): the file URL to the copy
-/// and the copy's image.
+/// and the copy's image. A video's copy (#125) goes on the clipboard as its file URL only, and
+/// `image` is empty.
 public struct ShrunkFile: Equatable, Sendable {
     public let url: URL
     public let image: Data

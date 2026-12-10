@@ -76,8 +76,9 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
         )
     }
 
-    /// The image data this entry keeps on disk, for Maximum stored.
-    public var storedSize: Int { originalSize + optimizedSize }
+    /// The image data this entry keeps on disk, for Maximum stored. A video's entry keeps none
+    /// (#125): its backup counts on its own.
+    public var storedSize: Int { originalType.isVideo ? 0 : originalSize + optimizedSize }
 
     /// The run wrote a file, a user file in place or a new file in the output folder, and kept a
     /// record so Restore can undo the write on disk. Recent shows its Restore button for these
@@ -169,6 +170,31 @@ public actor HistoryStore {
         return off ? nil : id
     }
 
+    /// As `recordLater`, for a shrunk MP4 or MOV (#125): written over a user file or into the
+    /// output folder with `backup`, or a copied file's shrunk copy (`originalFile`). History
+    /// keeps its sizes, not copies of the videos, so it has no Compare or thumbnail; Restore puts
+    /// the original back from the backup, or the copied file's URL while it is there.
+    @discardableResult
+    public nonisolated func recordVideoLater(
+        originalSize: Int, type: ImageType, optimizedSize: Int, preset: QualityPreset, originalFile: URL? = nil,
+        backup: BackupStore.ID? = nil, run: RunID? = nil
+    ) -> HistoryEntry.ID? {
+        let off = isOff.withLock { $0 }
+        guard !off || backups != nil else { return nil }
+        let id = UUID()
+        writes.withLock { last in
+            let previous = last
+            last = Task {
+                await previous?.value
+                await self.record(
+                    sizes: (originalSize, optimizedSize), images: nil, originalType: type, optimizedType: type,
+                    preset: preset, score: nil, hdr: nil, originalFile: originalFile, backup: backup, run: run, id: id
+                )
+            }
+        }
+        return off ? nil : id
+    }
+
     /// A run of several records, a drop (#103): each of its records names it, and `endRunLater`
     /// ends it once its last file is done.
     public struct RunID: Hashable, Sendable {
@@ -225,8 +251,22 @@ public actor HistoryStore {
         score: Double? = nil, hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil,
         run: RunID? = nil, id: HistoryEntry.ID = UUID()
     ) -> HistoryEntry? {
+        record(
+            sizes: (original.count, optimized.count), images: (original, optimized), originalType: originalType,
+            optimizedType: optimizedType, preset: preset, score: score, hdr: hdr, originalFile: originalFile, backup: backup,
+            run: run, id: id
+        )
+    }
+
+    /// `record`, with the images to keep, or none for a video (#125), which keeps only `sizes`.
+    @discardableResult
+    private func record(
+        sizes: (original: Int, optimized: Int), images: (original: Data, optimized: Data)?, originalType: ImageType,
+        optimizedType: ImageType, preset: QualityPreset, score: Double?, hdr: HistoryEntry.HDR?, originalFile: URL?,
+        backup: BackupStore.ID?, run: RunID?, id: HistoryEntry.ID
+    ) -> HistoryEntry? {
         let entry = insert(
-            original: original, originalType: originalType, optimized: optimized, optimizedType: optimizedType, preset: preset,
+            sizes: sizes, images: images, originalType: originalType, optimizedType: optimizedType, preset: preset,
             score: score, hdr: hdr, originalFile: originalFile, backup: backup, id: id
         )
         if let backup { backups?.claim(backup) }
@@ -238,20 +278,23 @@ public actor HistoryStore {
     }
 
     private func insert(
-        original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
-        score: Double?, hdr: HistoryEntry.HDR?, originalFile: URL?, backup: BackupStore.ID?, id: HistoryEntry.ID
+        sizes: (original: Int, optimized: Int), images: (original: Data, optimized: Data)?, originalType: ImageType,
+        optimizedType: ImageType, preset: QualityPreset, score: Double?, hdr: HistoryEntry.HDR?, originalFile: URL?,
+        backup: BackupStore.ID?, id: HistoryEntry.ID
     ) -> HistoryEntry? {
         var entries = load()
         guard limits.retention != .off else { return nil }
         let entry = HistoryEntry(
-            id: id, date: now(), preset: preset, originalType: originalType, originalSize: original.count,
-            optimizedType: optimizedType, optimizedSize: optimized.count, score: score, hdr: hdr, backup: backup,
+            id: id, date: now(), preset: preset, originalType: originalType, originalSize: sizes.original,
+            optimizedType: optimizedType, optimizedSize: sizes.optimized, score: score, hdr: hdr, backup: backup,
             isFromCopiedFile: originalFile != nil
         )
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try original.write(to: file(entry.id, .original), options: .atomic)
-            try optimized.write(to: file(entry.id, .optimized), options: .atomic)
+            if let images {
+                try images.original.write(to: file(entry.id, .original), options: .atomic)
+                try images.optimized.write(to: file(entry.id, .optimized), options: .atomic)
+            }
         } catch {
             remove(entry.id)
             return nil

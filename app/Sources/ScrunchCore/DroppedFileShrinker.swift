@@ -259,6 +259,10 @@ public final class DroppedFileShrinker: Sendable {
                 }
             }
             return outcome
+        } video: { index, type in
+            let (outcome, run) = await self.shrinkVideo(urls[index], type, options: options, into: folder, run: runID)
+            if let run { runs.append(run) }
+            return outcome
         }
         // A cancelled run of files left the files as they were, not the clipboard (#175).
         return Result(
@@ -286,10 +290,49 @@ public final class DroppedFileShrinker: Sendable {
             if let name { return try backups.backUp(file, replacingWith: best, named: name, keepFileAttributes: keepFileAttributes) }
             return try backups.backUp(file, keepFileAttributes: keepFileAttributes) { try write(best, $0) }
         }
+        return try placeNew(for: file, named: name, in: folder, keepFileAttributes: keepFileAttributes) {
+            try Self.writeNew(best, named: $0, in: $1)
+        }
+    }
+
+    /// Writes a shrunk video (#125), the file at `result`, for `file` as `place` writes an
+    /// image's bytes: over it after a backup, or as a new file in `folder`. The bytes are copied
+    /// from file to file, never all in memory.
+    private func placeVideo(
+        _ result: URL, for file: URL, into folder: OutputTarget?, keepFileAttributes: Bool
+    ) throws -> BackupStore.ID {
+        guard let folder else {
+            return try backups.backUp(file, keepFileAttributes: keepFileAttributes) { target in
+                let handle = try FileHandle(forWritingTo: target)
+                defer { try? handle.close() }
+                try handle.truncate(atOffset: 0)
+                try Self.copy(result, into: handle)
+            }
+        }
+        return try placeNew(for: file, named: nil, in: folder, keepFileAttributes: keepFileAttributes) {
+            try Self.writeNew(Data(), named: $0, in: $1) { handle, _ in try Self.copy(result, into: handle) }
+        }
+    }
+
+    /// Appends the bytes of the file at `source` to `handle`.
+    private static func copy(_ source: URL, into handle: FileHandle) throws {
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        while let chunk = try input.read(upToCount: 4 << 20), !chunk.isEmpty {
+            try handle.write(contentsOf: chunk)
+        }
+    }
+
+    /// `place` into the output folder: `writeNew` writes the new file under the name it gets,
+    /// in the folder it gets, and returns it; it is recorded so Restore deletes it.
+    private func placeNew(
+        for file: URL, named name: String?, in folder: OutputTarget, keepFileAttributes: Bool,
+        writeNew: (String, URL) throws -> URL
+    ) throws -> BackupStore.ID {
         var attributes = keepFileAttributes ? FileAttributes.capture(file) : nil
         attributes?.dateAdded = nil
         return try access.withAccess(to: folder.url) {
-            let copy = try Self.writeNew(best, named: name ?? file.lastPathComponent, in: folder.url)
+            let copy = try writeNew(name ?? file.lastPathComponent, folder.url)
             // Before the record, so its fingerprint is of the file as Scrunch left it.
             attributes?.apply(to: copy)
             do {
@@ -367,6 +410,72 @@ public final class DroppedFileShrinker: Sendable {
             run: runID
         )
         return (outcome, run, capped ? best.data : nil)
+    }
+
+    /// Shrinks one MP4 or MOV (#125): the helper reads it through a file handle and writes the
+    /// result into a temporary file through another, so no video bytes go to the helper and none
+    /// are held in memory. The result is written for `file` (`placeVideo`) only when it is
+    /// smaller, in the same container: the output format (#159) and Maximum size (#119) are for
+    /// images. History records its sizes.
+    private func shrinkVideo(
+        _ file: URL, _ type: ImageType, options: Options, into folder: OutputTarget?, run runID: HistoryStore.RunID
+    ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
+        let temporary = FileManager.default.temporaryDirectory
+            .appending(path: "scrunch-video-\(UUID().uuidString).\(type.fileExtension)", directoryHint: .notDirectory)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let input: FileHandle
+        let output: FileHandle
+        do {
+            input = try FileHandle(forReadingFrom: file)
+            guard FileManager.default.createFile(atPath: temporary.path(percentEncoded: false), contents: nil) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            output = try FileHandle(forWritingTo: temporary)
+        } catch {
+            return (.skipped(.fileNotAvailable), nil)
+        }
+        var info = stat()
+        let originalSize = fstat(input.fileDescriptor, &info) == 0 ? Int(info.st_size) : 0
+        let outcome: VideoOutcome
+        do throws(EngineFailure) {
+            defer {
+                try? input.close()
+                try? output.close()
+            }
+            outcome = try await engine.shrinkVideo(
+                input: input, output: output, type: type, quality: options.quality, metadata: options.metadata
+            )
+        } catch {
+            return (error == .cancelled || Task.isCancelled ? .cancelled : .failed(reason: error.reason), nil)
+        }
+        if Task.isCancelled { return (.cancelled, nil) }
+        let result: VideoResult
+        switch outcome {
+        case let .shrunk(shrunk): result = shrunk
+        case let .unchanged(reason): return (.unchanged(size: originalSize, reason: reason), nil)
+        }
+        // Never a larger file, whatever the helper says: the size on disk decides.
+        let size = (try? temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? nil
+        guard let size, size == result.size, size < originalSize else {
+            return (.unchanged(size: originalSize, reason: .alreadyOptimal), nil)
+        }
+        let written = writing.withLock { _ -> Swift.Result<BackupStore.ID, any Error>? in
+            guard !Task.isCancelled else { return nil }
+            return Swift.Result {
+                try placeVideo(temporary, for: file, into: folder, keepFileAttributes: options.keepFileAttributes)
+            }
+        }
+        let backup: BackupStore.ID
+        switch written {
+        case nil: return (.cancelled, nil)
+        case let .success(id)?: backup = id
+        case .failure?: return (.failed(reason: "could not write the file"), nil)
+        }
+        history?.recordVideoLater(
+            originalSize: originalSize, type: type, optimizedSize: size, preset: options.quality, backup: backup, run: runID
+        )
+        // No History entry in the outcome: the capsule offers no Compare for a video.
+        return (.replaced(before: originalSize, after: size), HistoryStore.UserFileRun(backup: backup, originalType: type))
     }
 
     /// Shrinks one file into `target`, another format (#159), with the engine's conversion at the

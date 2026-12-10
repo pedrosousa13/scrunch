@@ -70,7 +70,7 @@ targets:
               default: Shrink with $(SCRUNCH_DISPLAY_NAME)
             NSMessage: shrinkWithScrunch
             NSPortName: $(PRODUCT_BUNDLE_IDENTIFIER)
-            NSSendFileTypes: [public.png, public.jpeg, public.heic, public.heif, org.webmproject.webp, public.avif, public.tiff]
+            NSSendFileTypes: [public.png, public.jpeg, public.heic, public.heif, org.webmproject.webp, public.avif, public.tiff, public.mpeg-4, com.apple.quicktime-movie]
             NSKeyEquivalent:
               default: J
             NSRequiredContext: {}
