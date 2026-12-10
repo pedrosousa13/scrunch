@@ -178,8 +178,9 @@ import Testing
         #expect(Set(watch.check(at: clock.now).run) == [file("Photo.JPEG"), file("Photo 2.jpg")])
     }
 
-    /// HEIC (#161), WebP (#162), AVIF (#163) and TIFF (#164) files run too, by their names.
-    @Test(arguments: ["Photo.heic", "Photo.HEIF", "Photo.webp", "Photo.avif", "Photo.AVIF", "Scan.tiff", "Scan.TIF"])
+    /// HEIC (#161), WebP (#162), AVIF (#163), TIFF (#164) and GIF (#131) files run too, by their
+    /// names.
+    @Test(arguments: ["Photo.heic", "Photo.HEIF", "Photo.webp", "Photo.avif", "Photo.AVIF", "Scan.tiff", "Scan.TIF", "Anim.gif", "Anim.GIF"])
     func theOtherImageFormatsRun(_ name: String) {
         let watch = makeWatch()
         watch.watch(folder)
