@@ -254,7 +254,7 @@ public final class DroppedFileShrinker: Sendable {
             if let run {
                 runs.append(run)
                 // Only the first file's original is kept: several files have nothing to downscale.
-                if runs.count == 1, case .replaced(_, _, _, nil, nil) = outcome {
+                if runs.count == 1, case .replaced(_, _, _, nil, _) = outcome {
                     source = DownscaleSource(original: data, type: type, preset: options.quality, capped: capped)
                 }
             }
@@ -313,10 +313,7 @@ public final class DroppedFileShrinker: Sendable {
         let limit = await MaximumSizeLimit.of(input, maximumSize: options.maximumSize, engine: engine)
         let target = options.outputFormat.type(for: type)
         if target != type {
-            let (outcome, run) = await convert(
-                file, input, from: type, to: target, limit: limit, options: options, into: folder, run: runID
-            )
-            return (outcome, run, nil)
+            return await convert(file, input, from: type, to: target, limit: limit, options: options, into: folder, run: runID)
         }
         let (quality, metadata) = (options.quality, options.metadata)
         // The smallest result so far, and the engine's score of it for Compare (#153).
@@ -378,12 +375,13 @@ public final class DroppedFileShrinker: Sendable {
     /// made: the file is skipped, not flattened. At Lossless, nor is a JPEG or AVIF, which the
     /// engine encodes lossy even then: the file is skipped, not written lossy. A file over Maximum
     /// size (#119) is capped at the highest quality first (`MaximumSizeLimit.atHighestQuality`),
-    /// then converted, and written even when it is not smaller.
+    /// then converted, and written even when it is not smaller; that capped image comes back with
+    /// the outcome, for the capsule's controls to start from (#122).
     private func convert(
         _ file: URL, _ input: Data, from type: ImageType, to target: ImageType, limit: MaximumSizeLimit?, options: Options,
         into folder: OutputTarget?, run runID: HistoryStore.RunID
-    ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
-        if options.quality == .lossless, target.isLossyOutput { return (.skipped(.lossyFormatAtLossless), nil) }
+    ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?, capped: Data?) {
+        if let refusal = target.conversionRefusal(at: options.quality) { return (.skipped(refusal), nil, nil) }
         let converted: Data
         var capped: Data?
         do throws(EngineFailure) {
@@ -399,31 +397,23 @@ public final class DroppedFileShrinker: Sendable {
                 pureRustJPEG: options.pureRustJPEG
             )
         } catch {
-            if error == .cancelled || Task.isCancelled { return (.cancelled, nil) }
-            // An HDR or animated HEIC (#161) or AVIF (#163), an animated WebP (#162), or an HDR or
-            // multi-page TIFF (#164) stays as it is, never flattened or cut to one frame or page.
-            if case let .unchanged(reason) = error { return (.unchanged(size: input.count, reason: reason), nil) }
-            if target == .jpeg, await hasTransparency(input) { return (.skipped(.hasTransparency), nil) }
-            return (.failed(reason: error.reason), nil)
+            switch await ConversionFailure.of(error, converting: input, to: target, engine: engine) {
+            case .cancelled: return (.cancelled, nil, nil)
+            case let .unchanged(reason): return (.unchanged(size: input.count, reason: reason), nil, nil)
+            case let .refused(reason): return (.skipped(reason), nil, nil)
+            case let .failed(error): return (.failed(reason: error.reason), nil, nil)
+            }
         }
-        if Task.isCancelled { return (.cancelled, nil) }
+        if Task.isCancelled { return (.cancelled, nil, nil) }
         // The capped image is written even when it is not smaller: the limit comes first.
         guard capped != nil || converted.count < input.count else {
-            return (.unchanged(size: input.count, reason: .alreadyOptimal), nil)
+            return (.unchanged(size: input.count, reason: .alreadyOptimal), nil, nil)
         }
-        return save(
+        let (outcome, run) = save(
             converted, of: input, type, as: target, for: file, score: nil, hdr: nil, options: options, into: folder,
             run: runID
         )
-    }
-
-    /// Whether `image` has a pixel that is not fully opaque, from the engine's decode: what
-    /// makes it refuse a JPEG.
-    private func hasTransparency(_ image: Data) async -> Bool {
-        guard let decoded = try? await engine.decode(image), decoded.isValid else { return false }
-        return decoded.rgba.withUnsafeBytes { bytes in
-            stride(from: 3, to: bytes.count, by: 4).contains { bytes[$0] != 255 }
-        }
+        return (outcome, run, capped)
     }
 
     /// Writes `best`, the shrunk `input` in `target`, for `file` (`place`), unless Cancel came

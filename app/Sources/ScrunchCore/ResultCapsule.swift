@@ -68,6 +68,12 @@ public enum ResultCapsule: Equatable, Sendable {
     /// bytes, as the capsule shows sizes.
     public static let fitUnderLimits = [1, 8, 10, 25].map { $0 * 1_000_000 }
 
+    /// The formats Convert offers (#122) for a result in `format`: WebP, AVIF, JPEG and PNG, in
+    /// that order, without the result's own format.
+    public static func convertFormats(from format: ImageType) -> [ImageType] {
+        [.webp, .avif, .jpeg, .png].filter { $0 != format }
+    }
+
     /// What the HDR lost capsule shows and VoiceOver reads.
     public static let hdrLostText = "HDR image: metadata removed, HDR lost"
     /// What the Shrinking capsule shows and VoiceOver reads.
@@ -139,6 +145,26 @@ public enum ResultCapsule: Equatable, Sendable {
         }
     }
 
+    /// What a Convert run shows (#122): the new size against the original's, both formats, and
+    /// the pixel size after a press or a crop; Skipped when the format cannot take the image or
+    /// the engine failed. Nil when nothing was converted and nothing changed.
+    public init?(_ convert: ConvertResult) {
+        switch convert {
+        case let .converted(before, after, from, to, dimensions):
+            self = .shrunk(
+                before: FileSize.string(before), after: FileSize.string(after), change: FileSize.change(from: before, to: after),
+                formats: FormatChange(from: from, to: to), dimensions: dimensions
+            )
+        case let .unchanged(reason): self = .skipped(reason: reason.capsuleLabel ?? Self.couldNotConvertReason)
+        case let .refused(reason): self = .skipped(reason: reason.capsuleLabel)
+        case .failed: self = .skipped(reason: Self.couldNotConvertReason)
+        case .notConverted: return nil
+        }
+    }
+
+    /// What the Skipped capsule says when the engine did not convert the result (#122).
+    public static let couldNotConvertReason = "could not convert"
+
     /// What the Fitted capsule shows after the sizes: "under 1 MB", with ", downscaled" when the
     /// image took a smaller size. Nil for any other capsule.
     public var fitNote: String? {
@@ -156,7 +182,8 @@ public enum ResultCapsule: Equatable, Sendable {
     public init(_ pressed: ResultDownscaler.Pressed) {
         self = .shrunk(
             before: FileSize.string(pressed.originalSize), after: FileSize.string(pressed.size),
-            change: FileSize.change(from: pressed.originalSize, to: pressed.size), dimensions: PixelSize(width: pressed.width, height: pressed.height)
+            change: FileSize.change(from: pressed.originalSize, to: pressed.size), formats: pressed.formats,
+            dimensions: PixelSize(width: pressed.width, height: pressed.height)
         )
     }
 
@@ -175,18 +202,15 @@ public enum ResultCapsule: Equatable, Sendable {
             self = .shrunkFiles(shrunk: shrunk, of: files, saved: FileSize.string(before - after))
         case let .unchanged(size, .alreadyOptimal):
             self = .alreadyOptimal(size: FileSize.string(size))
-        case .unchanged(_, .hdr):
-            self = .skipped(reason: "HDR image")
-        case .unchanged(_, .animated):
-            self = .skipped(reason: "animated image")
-        case .unchanged(_, .multiPage):
-            self = .skipped(reason: "multi-page image")
+        case let .unchanged(_, reason):
+            guard let label = reason.capsuleLabel else { return nil }
+            self = .skipped(reason: label)
         case let .skipped(reason):
             if reason.isQuiet { return nil }
             self = .skipped(reason: reason.capsuleLabel)
         case .hdrFlattened:
             self = .hdrLost
-        case .unchanged, .hdrMetadataRemoved, .noImage, .cancelled, .filesCancelled, .clipboardChanged, .failed, .accessDenied:
+        case .hdrMetadataRemoved, .noImage, .cancelled, .filesCancelled, .clipboardChanged, .failed, .accessDenied:
             return nil
         }
     }
@@ -195,8 +219,12 @@ public enum ResultCapsule: Equatable, Sendable {
     public var accessibilityLabel: String {
         switch self {
         case let .shrunk(before, after, change, formats, dimensions):
-            let percent = change.trimmingCharacters(in: CharacterSet(charactersIn: "−%"))
-            var shrunk = "Shrunk from \(Self.spoken(before)) to \(Self.spoken(after)), \(percent) percent smaller"
+            let percent = change.trimmingCharacters(in: CharacterSet(charactersIn: "−+%"))
+            // A conversion (#122) or a capped image (#119) can be larger than its original.
+            let isLarger = change.hasPrefix("+")
+            var shrunk = isLarger
+                ? "Changed from \(Self.spoken(before)) to \(Self.spoken(after)), \(percent) percent larger"
+                : "Shrunk from \(Self.spoken(before)) to \(Self.spoken(after)), \(percent) percent smaller"
             if let formats { shrunk += ", \(formats.spokenLabel)" }
             if let dimensions { shrunk += ", \(dimensions.spokenLabel)" }
             return shrunk
@@ -292,6 +320,23 @@ public extension FitResult {
     }
 }
 
+public extension ConvertResult {
+    /// The result's format after this conversion, for Convert's menu (#122); nil when nothing was
+    /// converted.
+    var convertedFormat: ImageType? {
+        guard case let .converted(_, _, _, to, _) = self else { return nil }
+        return to
+    }
+
+    /// Whether the capsule offers Fit under after this conversion (#121, #122): for a PNG or a
+    /// JPEG, the formats the engine fits; not after a conversion that did not happen, whose
+    /// capsule has no controls. Nil when nothing was converted: the capsule keeps its controls.
+    var offersFitUnder: Bool? {
+        if self == .notConverted { return nil }
+        return convertedFormat.map(ImageType.fitsUnder.contains) ?? false
+    }
+}
+
 /// An image's size in pixels, as the result capsule shows it after a press of the minus button
 /// (#116): "1512 × 982".
 public struct PixelSize: Equatable, Sendable {
@@ -371,13 +416,26 @@ public final class ResultCapsuleModel {
         shown = Shown(id: isShrinking ? shown!.id : nextID(), content: content, outcome: outcome)
     }
 
+    /// A Convert run ended (#122): its result takes the Shrinking capsule's place, or a new capsule
+    /// drops, as for Fit under. Nothing converted takes Shrinking away.
+    public func show(_ convert: ConvertResult) {
+        showCapsuleAction(ResultCapsule(convert))
+    }
+
     /// A Fit under run ended (#121): its result takes the Shrinking capsule's place, or a new
     /// capsule drops, as for a run's result. Nothing fitted takes Shrinking away. Fit under is the
     /// user's own action from a capsule, so it shows as a restore does.
     public func show(_ fit: FitResult) {
+        showCapsuleAction(ResultCapsule(fit))
+    }
+
+    /// An action from the capsule ended, Fit under (#121) or Convert (#122): `content` takes the
+    /// Shrinking capsule's place, or a new capsule drops, with no outcome. Nil takes Shrinking
+    /// away.
+    private func showCapsuleAction(_ content: ResultCapsule?) {
         shrinkingTask?.cancel()
         shrinkingTask = nil
-        guard let content = ResultCapsule(fit) else {
+        guard let content else {
             if isShrinking { shown = nil }
             return
         }
@@ -417,6 +475,19 @@ public final class ResultCapsuleModel {
     private func nextID() -> Int {
         lastID += 1
         return lastID
+    }
+}
+
+extension UnchangedReason {
+    /// The short reason the Skipped capsule shows for an image the engine left as it is, never
+    /// flattened or cut to one frame or page: "Skipped: HDR image". Nil for any other reason.
+    var capsuleLabel: String? {
+        switch self {
+        case .hdr: "HDR image"
+        case .animated: "animated image"
+        case .multiPage: "multi-page image"
+        case .alreadyOptimal, .outOfTime, .encodeFailed, .hdrShrunk, .hdrFlattened: nil
+        }
     }
 }
 

@@ -81,8 +81,29 @@ public enum FitResult: Equatable, Sendable {
     /// Nothing fits under `limit`, or the engine failed; the result stays as it was.
     case doesNotFit(limit: Int)
     /// Nothing was fitted, and nothing changed: the clipboard or the file changed since the run,
-    /// another step was running, or Cancel stopped it.
+    /// another step was running, or Cancel stopped it. Also for a result in a format the engine
+    /// does not fit: WebP or AVIF, after Convert (#122).
     case notFitted
+}
+
+/// What Convert (#122) did: `ResultDownscaler.convert(to:)`.
+public enum ConvertResult: Equatable, Sendable {
+    /// The result's place holds the original, of `before` bytes, converted from `from` to `to`,
+    /// of `after` bytes. `dimensions` when a press of the minus button or a crop made it smaller
+    /// in pixels: its size then.
+    case converted(before: Int, after: Int, from: ImageType, to: ImageType, dimensions: PixelSize?)
+    /// The engine did not convert it: an HDR, animated or multi-page image, which the format
+    /// would flatten or cut to one frame or page. The result stays as it was.
+    case unchanged(UnchangedReason)
+    /// The format cannot take it: a JPEG of an image with transparency, or a JPEG or AVIF at
+    /// Lossless. The result stays as it was.
+    case refused(SkipReason)
+    /// The engine failed; the result stays as it was.
+    case failed
+    /// Nothing was converted, and nothing changed: the result is in that format already, the
+    /// clipboard or the file changed since the run, another step was running, or Cancel stopped
+    /// it.
+    case notConverted
 }
 
 /// The result capsule's minus button (#116), Crop menu (#118) and Fit under (#121) for the last
@@ -94,7 +115,9 @@ public enum FitResult: Equatable, Sendable {
 /// the clipboard, or in the user file the run wrote. Undo still puts the original back, as after
 /// any run; History's entry shows the new result. A step while another runs does nothing. When
 /// Maximum size capped the run's result (#119), each starts from that result in place of the
-/// original (`DownscaleSource.capped`).
+/// original (`DownscaleSource.capped`). Convert (#122) converts the original to another format,
+/// at the run's preset, with the conversion a file saved in another format gets (#159); then the
+/// minus button, Crop and Fit under keep that format.
 public actor ResultDownscaler {
     /// Where the run put its result.
     public enum Target: Sendable {
@@ -113,13 +136,19 @@ public actor ResultDownscaler {
         public var pureRustJPEG: Bool
         /// "Keep file dates and tags" (#110), for a file written again.
         public var keepFileAttributes: Bool
+        /// "Pure-Rust WebP encoder" (#185), for Convert to WebP (#122).
+        public var pureRustWebP: Bool
 
-        public init(metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool, keepFileAttributes: Bool) {
+        public init(
+            metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool, keepFileAttributes: Bool,
+            pureRustWebP: Bool = false
+        ) {
             self.metadata = metadata
             self.pureRustPNG = pureRustPNG
             self.ownPNGQuantizer = ownPNGQuantizer
             self.pureRustJPEG = pureRustJPEG
             self.keepFileAttributes = keepFileAttributes
+            self.pureRustWebP = pureRustWebP
         }
     }
 
@@ -132,13 +161,16 @@ public actor ResultDownscaler {
         public let height: Int
         /// Whether another press can make it smaller still.
         public let canDownscale: Bool
+        /// The original's format and the result's, after Convert (#122); nil in the original's.
+        public let formats: FormatChange?
 
-        public init(originalSize: Int, size: Int, width: Int, height: Int, canDownscale: Bool) {
+        public init(originalSize: Int, size: Int, width: Int, height: Int, canDownscale: Bool, formats: FormatChange? = nil) {
             self.originalSize = originalSize
             self.size = size
             self.width = width
             self.height = height
             self.canDownscale = canDownscale
+            self.formats = formats
         }
     }
 
@@ -160,21 +192,41 @@ public actor ResultDownscaler {
     private var isPressing = false
     /// A step wrote over the run's own result.
     private var isChanged = false
+    /// The result's format: the original's, until Convert (#122) changes it.
+    private var format: ImageType
 
     /// - Parameters:
     ///   - historyEntry: the run's History entry, which each step updates.
     ///   - resultSize: the size of the run's own result, for Fit under.
+    ///   - resultFormat: the format the run saved its result in, when not the original's: a file
+    ///     saved in another format (#159).
     public init(
         source: DownscaleSource, target: Target, engine: any Engine, settings: Settings, history: HistoryStore? = nil,
-        historyEntry: HistoryEntry.ID? = nil, resultSize: Int? = nil
+        historyEntry: HistoryEntry.ID? = nil, resultSize: Int? = nil, resultFormat: ImageType? = nil
     ) {
         self.resultSize = resultSize
         self.source = source
+        runResultFormat = resultFormat ?? source.type
+        format = runResultFormat
         self.target = target
         self.engine = engine
         self.settings = settings
         self.history = history
         self.historyEntry = historyEntry
+    }
+
+    /// The format the run saved its result in, before any Convert (#122): the original's, or the
+    /// one the preset's output format chose (#159). What the capsule's Convert menu leaves out
+    /// first.
+    public nonisolated let runResultFormat: ImageType
+
+    /// Whether the capsule offers Fit under (#121) for the run's result: in its original's
+    /// format, or in a format the engine fits.
+    public nonisolated var offersFitUnder: Bool { Self.fitsUnder(runResultFormat, original: source.type) }
+
+    /// Whether Fit under works on a result in `format` of an original in `original`'s.
+    private static func fitsUnder(_ format: ImageType, original: ImageType) -> Bool {
+        format == original || ImageType.fitsUnder.contains(format)
     }
 
     /// Downscales to the next step and writes the result. Nil, and the step stays, when there is
@@ -184,7 +236,7 @@ public actor ResultDownscaler {
         guard !isPressing, let percent = steps.next else { return nil }
         isPressing = true
         defer { isPressing = false }
-        guard let image = await downscaled(crop: crop, percent: percent) else { return nil }
+        guard let image = await renderAndWrite(crop: crop, percent: percent) else { return nil }
         steps.press()
         return pressed(image)
     }
@@ -201,28 +253,92 @@ public actor ResultDownscaler {
         if shownSize == nil { shownSize = try? await engine.shownSize(of: source.start) }
         guard let shownSize else { return nil }
         let rect = ratio.rect(in: shownSize)
-        guard rect != crop, let image = await downscaled(crop: rect, percent: steps.percent) else { return nil }
+        guard rect != crop, let image = await renderAndWrite(crop: rect, percent: steps.percent) else { return nil }
         crop = rect
         return pressed(image)
     }
 
-    /// The original cropped to `crop` and at `percent` of its size, written where the run put its
-    /// result; nil, and nothing written, when the engine fails or the write finds the clipboard
-    /// or the file changed since the run.
-    private func downscaled(crop: PixelRect?, percent: Int) async -> DownscaledImage? {
-        guard let image = try? await engine.downscale(
-            source.start, cropTo: crop, toPercent: percent, longestSide: nil, quality: source.preset,
-            metadata: settings.metadata, pureRustPNG: settings.pureRustPNG, ownPNGQuantizer: settings.ownPNGQuantizer,
-            pureRustJPEG: settings.pureRustJPEG
-        ) else { return nil }
-        guard await write(image.data) else { return nil }
+    /// The original cropped to `crop` and at `percent` of its size, in the result's format,
+    /// written where the run put its result; nil, and nothing written, when the engine fails or
+    /// the write finds the clipboard or the file changed since the run.
+    private func renderAndWrite(crop: PixelRect?, percent: Int) async -> RenderedImage? {
+        guard let image = try? await render(crop: crop, percent: percent, in: format), await write(image.data, as: format)
+        else { return nil }
         return image
     }
 
-    private func pressed(_ image: DownscaledImage) -> Pressed {
+    /// An image `render` makes, and its size in pixels when it was cropped or downscaled.
+    private typealias RenderedImage = (data: Data, size: PixelSize?)
+
+    /// The original cropped to `crop` and at `percent` of its size, optimized at the run's preset
+    /// in `format`. In the original's format, the engine's downscale. In another (#122), the
+    /// downscale at Lossless, of a JPEG as a PNG, then the conversion to `format` at the preset;
+    /// uncropped at its full size, the conversion only.
+    private func render(crop: PixelRect?, percent: Int, in format: ImageType) async throws(EngineFailure) -> RenderedImage {
+        let resizes = crop != nil || percent < 100
+        let sameFormat = format == source.type
+        var image = source.start
+        var size: PixelSize?
+        if resizes {
+            // The engine has no call that resizes and converts at once, so the image is resized
+            // first, at Lossless, and that result is converted. A JPEG at Lossless is still
+            // encoded as a JPEG again, which loses detail, so a JPEG is turned into a PNG first,
+            // without loss and with its EXIF orientation, and resized as that PNG.
+            if !sameFormat, source.type == .jpeg { image = try await convert(image, to: .png, quality: .lossless) }
+            let downscaled = try await engine.downscale(
+                image, cropTo: crop, toPercent: percent, longestSide: nil, quality: sameFormat ? source.preset : .lossless,
+                metadata: settings.metadata, pureRustPNG: settings.pureRustPNG, ownPNGQuantizer: settings.ownPNGQuantizer,
+                pureRustJPEG: settings.pureRustJPEG
+            )
+            (image, size) = (downscaled.data, PixelSize(width: downscaled.width, height: downscaled.height))
+            if sameFormat { return (image, size) }
+        }
+        let converted = try await convert(image, to: format, quality: source.preset)
+        return (converted, size)
+    }
+
+    /// The engine's conversion of `image` to `format` at `quality`, with no time limit, as a file
+    /// saved in another format gets it (#159).
+    private func convert(_ image: Data, to format: ImageType, quality: QualityPreset) async throws(EngineFailure) -> Data {
+        try await engine.convert(
+            image, to: format, quality: quality, metadata: settings.metadata, budget: nil, pureRustPNG: settings.pureRustPNG,
+            ownPNGQuantizer: settings.ownPNGQuantizer, pureRustWebP: settings.pureRustWebP, pureRustJPEG: settings.pureRustJPEG
+        )
+    }
+
+    private func pressed(_ image: RenderedImage) -> Pressed {
         Pressed(
-            originalSize: source.original.count, size: image.data.count, width: image.width, height: image.height,
-            canDownscale: steps.canPress
+            originalSize: source.original.count, size: image.data.count, width: image.size?.width ?? 0,
+            height: image.size?.height ?? 0, canDownscale: steps.canPress, formats: FormatChange(from: source.type, to: format)
+        )
+    }
+
+    /// Convert (#122): converts the original to `target` at the run's preset, at the share of its
+    /// size the minus button reached and with the last crop, and writes the result where the run
+    /// put its result, under the new format's extension for a file. Written even when it is
+    /// larger: the user picked the format. Nothing written when the format cannot take the image
+    /// (`ConvertResult`), the engine fails, another step is running, Cancel stopped it, or the
+    /// clipboard or the file changed since the run.
+    public func convert(to target: ImageType) async -> ConvertResult {
+        guard !isPressing, target != format else { return .notConverted }
+        if let refusal = target.conversionRefusal(at: source.preset) { return .refused(refusal) }
+        isPressing = true
+        defer { isPressing = false }
+        let image: RenderedImage
+        do throws(EngineFailure) {
+            image = try await render(crop: crop, percent: steps.percent, in: target)
+        } catch {
+            switch await ConversionFailure.of(error, converting: source.start, to: target, engine: engine) {
+            case .cancelled: return .notConverted
+            case let .unchanged(reason): return .unchanged(reason)
+            case let .refused(reason): return .refused(reason)
+            case .failed: return .failed
+            }
+        }
+        guard !Task.isCancelled, await write(image.data, as: target) else { return .notConverted }
+        format = target
+        return .converted(
+            before: source.original.count, after: image.data.count, from: source.type, to: target, dimensions: image.size
         )
     }
 
@@ -233,15 +349,19 @@ public actor ResultDownscaler {
     /// the run's original, uncropped.
     /// Writes nothing when the run's result is under `limit` and nothing changed it, when nothing
     /// fits, or when the clipboard or the file changed since the run.
+    /// After Convert (#122), the original is converted to the result's format at the highest
+    /// quality first, then fitted in it: only to a PNG or a JPEG, the formats the engine fits.
     public func fit(under limit: Int) async -> FitResult {
-        guard !isPressing else { return .notFitted }
+        guard !isPressing, Self.fitsUnder(format, original: source.type) else { return .notFitted }
         if !isChanged, let resultSize, resultSize <= limit { return .alreadyUnder(limit: limit) }
         isPressing = true
         defer { isPressing = false }
         let fitted: FitOutcome
+        var start = source.start
         do throws(EngineFailure) {
+            if format != source.type { start = try await convert(source.start, to: format, quality: .lossless) }
             fitted = try await engine.fit(
-                source.start, under: limit, quality: source.preset, metadata: settings.metadata,
+                start, under: limit, quality: source.preset, metadata: settings.metadata,
                 pureRustPNG: settings.pureRustPNG, ownPNGQuantizer: settings.ownPNGQuantizer, pureRustJPEG: settings.pureRustJPEG
             )
         } catch {
@@ -253,23 +373,28 @@ public actor ResultDownscaler {
         case .doesNotFit: return .doesNotFit(limit: limit)
         // The original fits and the preset finds nothing smaller: it is the best there is. Any
         // other original under the limit comes back `.fitted`, as the preset's own result.
-        case .underLimit: (data, downscaled) = (source.start, false)
+        case .underLimit: (data, downscaled) = (start, false)
         case let .fitted(image, wasDownscaled): (data, downscaled) = (image, wasDownscaled)
         }
-        guard await write(data) else { return .notFitted }
+        guard await write(data, as: format) else { return .notFitted }
         return .fitted(before: source.original.count, after: data.count, limit: limit, downscaled: downscaled)
     }
 
-    /// Writes `data` where the run put its result, and History's entry shows it. False, and
-    /// nothing written, when the clipboard or the file changed since the run.
-    private func write(_ data: Data) async -> Bool {
+    /// Writes `data`, in `type`, where the run put its result, and History's entry shows it: a
+    /// file in another type than the result's goes under that type's extension (#122). False,
+    /// and nothing written, when the clipboard or the file changed since the run.
+    private func write(_ data: Data, as type: ImageType) async -> Bool {
+        let keepFileAttributes = settings.keepFileAttributes
         let written = switch target {
-        case let .clipboard(original): await original.replaceShrunk(with: data)
-        case let .file(backups, backup): backups.rewrite(backup, with: data, keepFileAttributes: settings.keepFileAttributes)
+        case let .clipboard(original): await original.replaceShrunk(with: data, type: type)
+        case let .file(backups, backup) where type == format:
+            backups.rewrite(backup, with: data, keepFileAttributes: keepFileAttributes)
+        case let .file(backups, backup):
+            backups.rewrite(backup, with: data, as: type, keepFileAttributes: keepFileAttributes)
         }
         guard written else { return false }
         isChanged = true
-        if let historyEntry { await history?.replaceOptimized(of: historyEntry, with: data) }
+        if let historyEntry { await history?.replaceOptimized(of: historyEntry, with: data, type: type) }
         return true
     }
 }
@@ -278,27 +403,34 @@ public extension ResultDownscaler {
     /// The capsule's minus button, Crop and Fit under for a run's result (#116, #118, #121): one
     /// smaller image, in its own format and not HDR, on the clipboard
     /// (`OriginalKeeper.downscaleSource`) or in the one user file a drop wrote (`fileSource`,
-    /// with its backup in `backups`). Nil for anything else: copied files, several files, a file
-    /// saved in another format.
+    /// with its backup in `backups`), the file in another format when the run saved it in one
+    /// (#159). Nil for anything else: copied files, several files.
     init?(
         for outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun], fileSource: DownscaleSource?,
         clipboard: OriginalKeeper, backups: BackupStore, engine: any Engine, settings: Settings, history: HistoryStore? = nil
     ) {
-        guard case let .replaced(before, after, entry, nil, nil) = outcome, after < before else { return nil }
+        guard case let .replaced(before, after, entry, nil, formats) = outcome, after < before else { return nil }
         let target: Target
         let source: DownscaleSource
         switch (userFileRuns.count, fileSource, clipboard.downscaleSource) {
         case let (1, file?, _):
             (target, source) = (.file(backups, userFileRuns[0].backup), file)
-        // The kept original is this run's: the same size as the run's original.
-        case let (0, nil, kept?) where kept.original.count == before:
+        // The kept original is this run's: the same size as the run's original. A clipboard
+        // image keeps its format.
+        case let (0, nil, kept?) where kept.original.count == before && formats == nil:
             (target, source) = (.clipboard(clipboard), kept)
         default:
             return nil
         }
         self.init(
             source: source, target: target, engine: engine, settings: settings, history: history, historyEntry: entry,
-            resultSize: after
+            resultSize: after, resultFormat: formats?.to
         )
     }
+}
+
+extension ImageType {
+    /// The formats the engine fits under a size (#121): after Convert (#122) to WebP or AVIF,
+    /// the capsule offers no Fit under.
+    public static let fitsUnder: Set<ImageType> = [.png, .jpeg]
 }

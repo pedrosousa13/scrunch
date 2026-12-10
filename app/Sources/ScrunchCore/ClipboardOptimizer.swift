@@ -270,12 +270,13 @@ public struct ClipboardOptimizer: Sendable {
             )
         }
         /// The formats a downscale of this copy (#116) is promised in, as this write's are, made
-        /// from the downscaled image: the original is larger than the result now is.
+        /// from the downscaled image: the original is larger than the result now is. A
+        /// conversion (#122) is promised in its own format first.
         func downscalePromise(transparent: Bool) -> DownscalePromise? {
             guard let pasteContext else { return nil }
-            let (type, metadata, pureRustPNG, ownPNGQuantizer, pureRustJPEG, engine) =
-                (image.type, metadata, pureRustPNG, ownPNGQuantizer, pureRustJPEG, engine)
-            return { downscaled in
+            let (metadata, pureRustPNG, ownPNGQuantizer, pureRustJPEG, engine) =
+                (metadata, pureRustPNG, ownPNGQuantizer, pureRustJPEG, engine)
+            return { downscaled, type in
                 PromisedFormats(
                     original: downscaled, copied: type, optimized: downscaled, opaque: !transparent, quality: quality,
                     metadata: metadata, pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG,
@@ -323,7 +324,7 @@ public struct ClipboardOptimizer: Sendable {
             }
             // A capped image (#119) is promised in formats made from it, as a downscale is: the
             // original is over the limit.
-            let promise = capped ? downscalePromise(transparent: transparent)?(data) : promise(data, transparent: transparent)
+            let promise = capped ? downscalePromise(transparent: transparent)?(data, image.type) : promise(data, transparent: transparent)
             // Warming starts before the write, so a clipboard manager that reads every type right
             // after it finds more of them ready.
             promise?.prepare()

@@ -7,7 +7,7 @@ import Testing
 /// recorded in order. With `refusesDownscale`, a downscale fails as for an HDR or animated image.
 /// With `largerResults`, the capped and the converted image are larger in bytes than the original,
 /// as a resized screenshot can be. With `knowsNoSize`, the engine cannot read the size an image
-/// shows at.
+/// shows at. With `convertFailure`, a conversion fails with it (#122).
 actor CappingEngine: Engine {
     enum Request: Equatable {
         case fast(Data)
@@ -30,13 +30,18 @@ actor CappingEngine: Engine {
     private let refusesDownscale: Bool
     private let largerResults: Bool
     private let knowsNoSize: Bool
+    private let convertFailure: EngineFailure?
     private(set) var requests: [Request] = []
 
-    init(size: PixelSize, refusesDownscale: Bool = false, largerResults: Bool = false, knowsNoSize: Bool = false) {
+    init(
+        size: PixelSize, refusesDownscale: Bool = false, largerResults: Bool = false, knowsNoSize: Bool = false,
+        convertFailure: EngineFailure? = nil
+    ) {
         self.size = size
         self.refusesDownscale = refusesDownscale
         self.largerResults = largerResults
         self.knowsNoSize = knowsNoSize
+        self.convertFailure = convertFailure
     }
 
     func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
@@ -57,6 +62,7 @@ actor CappingEngine: Engine {
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> Data {
         requests.append(.convert(image, to: format))
+        if let convertFailure { throw convertFailure }
         return largerResults ? Self.largerConverted : Self.converted
     }
 

@@ -11,8 +11,8 @@ import SwiftUI
 final class ResultCapsulePresenter {
     /// Room for the capsule and the drop, centered under the icon: the widest capsule, a
     /// downscaled result (#116) with its pixel dimensions, the minus button, Undo, Compare, Fit
-    /// under (#121) and Crop (#118), is about 595 points.
-    private static let panelSize = CGSize(width: 660, height: 56)
+    /// under (#121), Crop (#118) and Convert (#122), is about 675 points.
+    private static let panelSize = CGSize(width: 740, height: 56)
 
     private let state = CapsuleState()
     private let model: ResultCapsuleModel
@@ -25,6 +25,8 @@ final class ResultCapsulePresenter {
     private let crop: (CropRatio) async -> ResultDownscaler.Pressed?
     /// Fit under (#121): shrinks the clipboard again, to at most this many bytes.
     private let fitUnder: (Int) -> Void
+    /// Convert (#122): converts the result to this format.
+    private let convert: (ImageType) -> Void
     /// The History entry Compare opens for a run, once its write is on disk; nil when it is not
     /// in History: `ResultCapsule.compare`.
     private let compareEntry: (ClipboardOutcome) async -> HistoryEntry.ID?
@@ -41,7 +43,7 @@ final class ResultCapsulePresenter {
         isEnabled: @escaping () -> Bool, underMenuBarIcon: @escaping () -> Bool, undo: @escaping () -> Void,
         cancel: @escaping () -> Void, downscale: @escaping () async -> ResultDownscaler.Pressed?,
         crop: @escaping (CropRatio) async -> ResultDownscaler.Pressed?, fitUnder: @escaping (Int) -> Void,
-        compareEntry: @escaping (ClipboardOutcome) async -> HistoryEntry.ID?
+        convert: @escaping (ImageType) -> Void, compareEntry: @escaping (ClipboardOutcome) async -> HistoryEntry.ID?
     ) {
         model = ResultCapsuleModel(isEnabled: isEnabled)
         self.underMenuBarIcon = underMenuBarIcon
@@ -50,16 +52,17 @@ final class ResultCapsulePresenter {
         self.downscale = downscale
         self.crop = crop
         self.fitUnder = fitUnder
+        self.convert = convert
         self.compareEntry = compareEntry
         model.onChange = { [weak self] in self?.update($0) }
         timeout.onTimeout = { [weak self] in
             guard let self, state.content != .shrinking else { return }
             hide()
         }
-        // While the Fit under (#121) or Crop (#118) menu is open, the capsule stays. SwiftUI's
-        // Menu says nothing when it opens, so any menu of this app holds the capsule; another of
-        // its menus open while a capsule shows only keeps it a little longer. Other apps' menus
-        // post nothing here.
+        // While the Fit under (#121), Crop (#118) or Convert (#122) menu is open, the capsule
+        // stays. SwiftUI's Menu says nothing when it opens, so any menu of this app holds the
+        // capsule; another of its menus open while a capsule shows only keeps it a little longer.
+        // Other apps' menus post nothing here.
         for (name, isOpen) in [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.menu(isOpen) }
@@ -70,15 +73,29 @@ final class ResultCapsulePresenter {
     /// A run started: Shrinking shows if it is still going after the delay.
     func runStarted() { model.runStarted() }
 
-    /// The run ended with `outcome`: shows its result, if it has one, with the minus button, Fit
-    /// under and Crop when `canDownscale` (#116, #121, #118).
-    func show(_ outcome: ClipboardOutcome, canDownscale: Bool) {
+    /// The run ended with `outcome`: shows its result, if it has one, with the minus button, Crop
+    /// and Convert when the run's downscaler can downscale it, in `format`, and Fit under when
+    /// it also `offersFitUnder` (#116, #121, #118, #122).
+    func show(_ outcome: ClipboardOutcome, downscaling format: ImageType?, offersFitUnder: Bool) {
         state.minus = nil
         state.offersFitUnder = false
+        state.convertFrom = nil
         model.show(outcome)
-        if canDownscale, let shown = model.shown, shown.outcome == outcome, case .shrunk = shown.content {
+        if let format, let shown = model.shown, shown.outcome == outcome, case .shrunk = shown.content {
             state.minus = .ready
-            state.offersFitUnder = true
+            state.offersFitUnder = offersFitUnder
+            state.convertFrom = format
+        }
+    }
+
+    /// A Convert run ended (#122): shows what it did, if it did anything. A converted result
+    /// keeps the minus button and Crop as they were, offers Convert to the other formats, and
+    /// Fit under for a PNG or a JPEG. A conversion that did not happen shows Skipped, with no
+    /// controls. When nothing was converted, the capsule keeps its controls.
+    func show(_ convert: ConvertResult) {
+        showCapsuleAction(offersFitUnder: convert.offersFitUnder, show: { model.show(convert) }) {
+            if convert.convertedFormat == nil { state.minus = nil }
+            state.convertFrom = convert.convertedFormat
         }
     }
 
@@ -86,12 +103,22 @@ final class ResultCapsulePresenter {
     /// offers Fit under again, for another size. When nothing was fitted, the capsule keeps its
     /// minus button and Fit under.
     func show(_ fit: FitResult) {
-        guard let offersFitUnder = fit.offersFitUnderAgain else {
-            model.show(fit)
+        showCapsuleAction(offersFitUnder: fit.offersFitUnderAgain, show: { model.show(fit) }) {
+            state.minus = nil
+            state.convertFrom = nil
+        }
+    }
+
+    /// An action from the capsule ended, Fit under (#121) or Convert (#122), and `show` shows it.
+    /// Nil `offersFitUnder` when it did nothing: the capsule keeps its controls. Otherwise
+    /// `setControls` sets them first, and Fit under shows as `offersFitUnder` says.
+    private func showCapsuleAction(offersFitUnder: Bool?, show: () -> Void, setControls: () -> Void) {
+        guard let offersFitUnder else {
+            show()
             return
         }
-        state.minus = nil
-        model.show(fit)
+        setControls()
+        show()
         state.offersFitUnder = offersFitUnder
     }
 
@@ -99,6 +126,7 @@ final class ResultCapsulePresenter {
     func show(_ content: ResultCapsule) {
         state.minus = nil
         state.offersFitUnder = false
+        state.convertFrom = nil
         model.show(content)
     }
 
@@ -213,8 +241,8 @@ final class ResultCapsulePresenter {
         holdOrHideLater()
     }
 
-    /// The Fit under (#121) or Crop (#118) menu opened or closed: held while it is open, and its
-    /// time starts again once it closes.
+    /// The Fit under (#121), Crop (#118) or Convert (#122) menu opened or closed: held while it
+    /// is open, and its time starts again once it closes.
     private func menu(_ isOpen: Bool) {
         guard shownID != nil || !isOpen else { return }
         timeout.hold(.menu, isOpen)
@@ -247,7 +275,8 @@ final class ResultCapsulePresenter {
         panel.contentView = NSHostingView(
             rootView: ResultCapsuleView(
                 state: state, undo: undo, cancel: cancel, downscale: { [weak self] in self?.pressMinus() },
-                crop: { [weak self] in self?.pressCrop($0) }, fitUnder: fitUnder, dismiss: { [weak self] in self?.hide() },
+                crop: { [weak self] in self?.pressCrop($0) }, fitUnder: fitUnder, convert: convert,
+                dismiss: { [weak self] in self?.hide() },
                 hover: { [weak self] in self?.hover($0) }, focus: { [weak self] in self?.focus($0) }
             )
             .scrunchTint()
@@ -303,6 +332,8 @@ private final class CapsuleState {
     var minus: Minus?
     /// The capsule has the Fit under control (#121).
     var offersFitUnder = false
+    /// The result's format, for the Convert menu (#122), which lists the others; nil for no menu.
+    var convertFrom: ImageType?
     var isShown = false
 }
 
@@ -315,6 +346,8 @@ private struct ResultCapsuleView: View {
     /// Crop (#118).
     let crop: (CropRatio) -> Void
     let fitUnder: (Int) -> Void
+    /// Convert (#122).
+    let convert: (ImageType) -> Void
     /// Hides the capsule.
     let dismiss: () -> Void
     let hover: (Bool) -> Void
@@ -324,7 +357,7 @@ private struct ResultCapsuleView: View {
     @AccessibilityFocusState private var focused: Part?
 
     /// The parts of the capsule VoiceOver can focus.
-    private enum Part { case result, minus, undo, compare, cancel, fitUnder, crop }
+    private enum Part { case result, minus, undo, compare, cancel, fitUnder, crop, convert }
 
     var body: some View {
         VStack {
@@ -374,6 +407,7 @@ private struct ResultCapsuleView: View {
                     }
                     if state.offersFitUnder { fitUnderMenu }
                     if let minus = state.minus { cropMenu.disabled(minus == .running) }
+                    if let format = state.convertFrom { convertMenu(from: format).disabled(state.minus == .running) }
                 case let .fitted(before, after, change, _, _):
                     // Fit under (#121): the sizes from the original, the limit, Undo, and Fit
                     // under again for another size. No Compare.
@@ -512,6 +546,22 @@ private struct ResultCapsuleView: View {
         .buttonBorderShape(.capsule)
         .fixedSize()
         .accessibilityFocused($focused, equals: .crop)
+    }
+
+    /// Convert (#122): a menu of WebP, AVIF, JPEG and PNG, without the result's own format,
+    /// styled as Fit under.
+    private func convertMenu(from format: ImageType) -> some View {
+        Menu("Convert") {
+            ForEach(ResultCapsule.convertFormats(from: format), id: \.self) { format in
+                Button(format.name) { convert(format) }
+            }
+        }
+        .menuIndicator(.hidden)
+        .font(.callout.weight(.medium))
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .fixedSize()
+        .accessibilityFocused($focused, equals: .convert)
     }
 
     /// The smaller, quieter capsule's content: a symbol and one line.

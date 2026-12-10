@@ -116,8 +116,8 @@ Values come from the mock CSS. 1 CSS px = 1 pt. Use native control sizes; do not
 | Menu separator | 1 pt, inset 10 left and right, 4 above and below |
 | Recent row | thumbnail 34 × 25 (radius 5), gap 10, padding 4; gap 8 before and between buttons |
 | Capsule | height 38, full capsule shape, padding 14 leading / 5 trailing, gap 6 |
-| Capsule button | height 28, padding 11, capsule shape; the minus button (#116), Fit under (#121) and Crop (#118) too |
-| Capsule panel | 660 × 56, the capsule centered at its top: room for the widest capsule, a downscaled result with "−", Undo, Compare, Fit under and Crop (about 595) |
+| Capsule button | height 28, padding 11, capsule shape; the minus button (#116), Fit under (#121), Crop (#118) and Convert (#122) too |
+| Capsule panel | 740 × 56, the capsule centered at its top: room for the widest capsule, a downscaled result with "−", Undo, Compare, Fit under, Crop and Convert (about 675) |
 | Skipped capsule | height 28, padding 10 leading / 12 trailing, icon 14 |
 | HDR lost capsule | as Skipped, with Undo: height 38, padding 10 leading / 5 trailing |
 | Shrinking capsule | as Capsule, with Cancel: height 38, padding 14 leading / 5 trailing |
@@ -233,8 +233,9 @@ capsule"). That setting does not cover Restored (#87).
   same capsule shows the new size and the pixel size, "2.4 MB → **152 KB** −94% 1512 × 982", with
   no second drop, and its 2 seconds start again, so the user can press again. The button is off
   while a press runs. Undo puts the original back, after any number of presses; Recent, History
-  and Compare show the new result. The button shows only for one result in its own format: not
-  for copied files, several files, a file saved in another format, or an HDR image.
+  and Compare show the new result. The button shows only for one result: not for copied files,
+  several files, or an HDR image. A file saved in another format (#159) keeps that format, as
+  after Convert.
 - **Fit under (#121).** Fit under shows where the minus button shows, after Undo and Compare:
   "Fit under", a capsule button that opens a menu of 1 MB, 8 MB, 10 MB and 25 MB, in the units
   the capsule shows sizes in (1 MB is 1,000,000 bytes). While the menu is open, the capsule
@@ -267,6 +268,29 @@ capsule"). That setting does not cover Restored (#87).
   back, as after a press. No crop window: the crop is always centred. The Fitted capsule has no
   Crop, as it has no minus button. Fit under after a crop shrinks the run's original, uncropped,
   as it ignores the minus button's steps.
+- **Convert (#122).** Convert shows with the minus button, after Crop: "Convert", a capsule
+  button styled as Fit under, that opens a menu of WebP, AVIF, JPEG and PNG, without the
+  result's own format. While the menu is open, the capsule stays. Picking a format converts the
+  original, not the shrunk result, to that format at the run's preset, with the conversion a
+  file saved in another format gets (#159), as a run: Shrinking shows after 150 ms, and Cancel
+  stops it. It keeps the minus button's share of the size and the last crop. The result goes
+  where the run's result went, even when it is larger: on the clipboard, in the new format; in
+  place, beside its original under the new extension, with the original in its backup, as for
+  #159; in the output folder, as a new file with the new extension, and the run's new file
+  goes. Undo, and History's Restore, put the original back and remove the new file. The capsule
+  shows the new size, with the formats, "2.4 MB → **610 KB** −75% PNG → WebP", or "+35%" when
+  the result is larger, then the minus button, Undo, Fit under, Crop and Convert for another
+  format; no Compare. After a conversion, the minus button, Crop and Fit under keep the new
+  format: the original is downscaled or converted at the highest quality first, a JPEG as a PNG
+  without loss. The engine fits only PNG and JPEG, so a WebP or AVIF result has no Fit under. A
+  file saved in another format (#159) has Convert too, from its original, and the menu leaves
+  out the format it was saved in. Back in the original's format, the file goes back under the
+  original's name. When the format cannot take the image, the result stays as it is, and a
+  Skipped capsule says why: "Skipped: HDR image" (an HDR image the format would flatten),
+  "Skipped: animated image", "Skipped: multi-page image", "Skipped: has transparency" (JPEG),
+  "Skipped: lossy format at Lossless" (JPEG or AVIF at Lossless), or "Skipped: could not
+  convert" when the engine fails. When nothing was converted for another reason (the clipboard
+  or the file changed), the capsule stays as it was. The Fitted capsule has no Convert.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
   An animated image (a HEIC, WebP or AVIF) shows "Skipped: animated image", and a TIFF with more
