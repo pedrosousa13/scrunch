@@ -1,5 +1,6 @@
-//! Downscaling (#116) and cropping (#118): the capsule's minus button makes the result smaller in
-//! pixels, and its Crop menu keeps a part of it. The engine crops the input's pixels, resizes
+//! Downscaling (#116), cropping (#118) and Maximum size (#119): the capsule's minus button makes
+//! the result smaller in pixels, its Crop menu keeps a part of it, and Maximum size caps the
+//! longest side of every image Scrunch shrinks. The engine crops the input's pixels, resizes
 //! them with a Lanczos filter, then runs the usual search on the smaller image, in the input's
 //! format, so the output meets the preset against the resized pixels.
 
@@ -22,6 +23,11 @@ pub struct Resize {
     /// Each side at `percent` of the crop's, 1 to 100, rounded to the nearest pixel and at least
     /// 1 pixel.
     pub percent: u8,
+    /// Maximum size (#119): after the scale, the longest side at most this many pixels, the
+    /// other side in proportion, rounded to the nearest pixel and at least 1. An image already
+    /// within it keeps its size: no upscaling. None for no limit.
+    #[uniffi(default = None)]
+    pub max_side: Option<u32>,
 }
 
 /// A rectangle of an image in pixels, from its top left corner, in the image as it shows: turned
@@ -63,9 +69,16 @@ pub(crate) fn optimize_resized(
     resize: Resize,
     options: OptimizeOptions,
 ) -> Result<ResizedImage, EngineError> {
-    let Resize { crop, percent } = resize;
+    let Resize {
+        crop,
+        percent,
+        max_side,
+    } = resize;
     if !(1..=100).contains(&percent) {
         return Err(cannot("the scale must be 1 to 100 percent"));
+    }
+    if max_side == Some(0) {
+        return Err(cannot("the maximum size must be at least 1 pixel"));
     }
     let format = input_format(&input)?;
     if metadata::is_hdr(format, &input) {
@@ -83,8 +96,12 @@ pub(crate) fn optimize_resized(
         None => Ok(image),
     };
     let scaled = |side: u32| (u64::from(side) * u64::from(percent) + 50) / 100;
-    let size =
-        |width: u32, height: u32| (scaled(width).max(1) as u32, scaled(height).max(1) as u32);
+    let size = |width: u32, height: u32| {
+        capped(
+            (scaled(width).max(1) as u32, scaled(height).max(1) as u32),
+            max_side,
+        )
+    };
     let (bytes, stored) = match format {
         ImageFormat::Png => {
             let (image, facts) = decode_png(source)?;
@@ -149,6 +166,22 @@ pub(crate) fn optimize_resized(
         width,
         height,
     })
+}
+
+/// `size` with its longest side at most `max_side`, the other side in proportion, rounded to the
+/// nearest pixel and at least 1; as it is when within it. The longest side is the same stored or
+/// turned upright, so the stored size serves.
+fn capped((width, height): (u32, u32), max_side: Option<u32>) -> (u32, u32) {
+    let longest = width.max(height);
+    let Some(max_side) = max_side.filter(|&max_side| longest > max_side) else {
+        return (width, height);
+    };
+    let side = |side: u32| {
+        let side =
+            (u64::from(side) * u64::from(max_side) + u64::from(longest) / 2) / u64::from(longest);
+        side.max(1) as u32
+    };
+    (side(width), side(height))
 }
 
 /// The size `input` shows at: [`crate::shown_size`].

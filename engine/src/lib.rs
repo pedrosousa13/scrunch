@@ -552,15 +552,16 @@ pub fn fit_under(
     fit::fit(input, max_bytes, options, &deadline)
 }
 
-/// Crops (#118) and downscales (#116) a PNG or JPEG, then optimizes the smaller image as
-/// [`optimize`] does, in the input's format: the output meets `options.quality` against the
-/// resized pixels, and keeps the color profile, the EXIF orientation and the other metadata
-/// `options.metadata` keeps. The crop is in the image as it shows, by its EXIF orientation; the
-/// stored pixels it covers are kept, then resized with a Lanczos3 filter, and the orientation
-/// stays as it is. A JPEG is encoded again whatever the preset: at Lossless, or when nothing
-/// passes, at the highest quality the search uses. A 16-bit PNG comes out 8-bit. Refuses an HDR
-/// image, an animated PNG and a CMYK JPEG rather than flatten them, a crop that is empty or not
-/// inside the image, and a scale outside 1 to 100 percent: no upscaling.
+/// Crops (#118) and downscales (#116) a PNG or JPEG, its longest side at most
+/// `resize.max_side` (#119), then optimizes the smaller image as [`optimize`] does, in the
+/// input's format: the output meets `options.quality` against the resized pixels, and keeps the
+/// color profile, the EXIF orientation and the other metadata `options.metadata` keeps. The crop
+/// is in the image as it shows, by its EXIF orientation; the stored pixels it covers are kept,
+/// then resized with a Lanczos3 filter, and the orientation stays as it is. A JPEG is encoded
+/// again whatever the preset: at Lossless, or when nothing passes, at the highest quality the
+/// search uses. A 16-bit PNG comes out 8-bit. Refuses an HDR image, an animated PNG and a CMYK
+/// JPEG rather than flatten them, a crop that is empty or not inside the image, a scale outside
+/// 1 to 100 percent and a maximum size of 0: no upscaling.
 #[uniffi::export]
 pub fn optimize_resized(
     input: Vec<u8>,
