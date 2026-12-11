@@ -4,11 +4,12 @@ import ScrunchDecoderProtocol
 import ScrunchEngine
 
 /// A WAV, AIFF or FLAC file (#139) opened in the decoder helper, the only place a sound is
-/// decoded. The app process reads only the signature in the first 12 bytes (`ImageType(signatureOf:)`),
-/// never the sound. Before AVFoundation reads it, the engine checks that its chunks or metadata
-/// blocks are not cut short and reads the tags the policy keeps (`readAudioTags`). AVFoundation
-/// then decodes it, from a temporary file in the helper's own container, to 32-bit float samples,
-/// one or two channels: a sound with more channels is mixed down to two.
+/// decoded. The app process reads only the signature in the first 12 bytes
+/// (`ImageType(signatureOf:)`), never the sound. Before AVFoundation reads it, the engine checks
+/// that its chunks or metadata blocks are not cut short, and reads how many frames it holds and
+/// the tags the policy keeps (`readAudio`). AVFoundation then decodes it, from a temporary file in
+/// the helper's own container, to 32-bit float samples, one or two channels: a sound with more
+/// channels is mixed down to two.
 struct AudioInput {
     /// The tags and cover art the policy keeps.
     let tags: AudioTags
@@ -116,8 +117,8 @@ struct AudioInput {
 /// (AVFoundation). Tags and cover art come along as the policy allows; the cover art is shrunk
 /// with the engine at the same preset.
 enum Audio {
-    /// The AAC bit rate for two channels: 256 kbps at Balanced, 160 kbps at Smallest, as a long-term
-    /// average, so a quiet sound gets less. One channel gets half.
+    /// The AAC bit rate for two channels: 256 kbps at Balanced, 160 kbps at Smallest, as a
+    /// long-term average, so a quiet sound gets less. One channel gets half.
     static func aacBitRate(_ quality: QualityPreset) -> Int? {
         switch quality {
         case .lossless: nil

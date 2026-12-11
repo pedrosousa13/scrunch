@@ -186,8 +186,8 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
 
     /// A PNG, JPEG, HEIC (#161), WebP (#162), AVIF (#163), TIFF (#164) or GIF (#131) file, or a
     /// WAV, AIFF or FLAC sound (#139), at the top level, by its name, not hidden. The MP3 or M4A a
-    /// sound becomes is not one, so it is not shrunk again. A file still being written under a temporary name (a
-    /// screenshot before its rename, a download) does not count.
+    /// sound becomes is not one, so it is not shrunk again. A file still being written under a
+    /// temporary name (a screenshot before its rename, a download) does not count.
     private static func isImage(_ entry: Entry) -> Bool {
         guard entry.isFile, !entry.name.hasPrefix(".") else { return false }
         return ["png", "jpg", "jpeg", "heic", "heif", "webp", "avif", "tiff", "tif", "gif", "wav", "aiff", "aif", "aifc", "flac"].contains((entry.name as NSString).pathExtension.lowercased())

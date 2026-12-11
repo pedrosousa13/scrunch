@@ -300,6 +300,13 @@ capsule"). That setting does not cover Restored (#87).
   output of an image with transparency), "Skipped: new file not written" (the file in the new
   format could not be written beside its original) or "Skipped: lossy format at Lossless" (JPEG
   or AVIF output at Lossless, which would lose detail).
+- **Sound files (#139).** A WAV, AIFF or FLAC file, dropped, copied, sent with Shrink with Scrunch
+  or in a watched folder, is shrunk into another format whatever Settings > Formats chooses: a WAV
+  into an MP3 (LAME, VBR about V2 at Balanced and V5 at Smallest), an AIFF or a FLAC into an AAC
+  file in M4A (256 kbps at Balanced, 160 kbps at Smallest). It is saved as a file in another format
+  is (#159), only when it is smaller, with its **Sound tags** and its cover art shrunk at the
+  preset. At Lossless it shows "Skipped: lossless preset" and stays as it is. Its capsule has no
+  minus button, Crop, Convert, Fit under or Compare; Undo and Restore put the original back.
 - **Copied image (#114).** A PNG, JPEG, HEIC or AVIF image copied in an app (Preview, Photos, a
   browser) is shrunk on the clipboard and stays in its format. Apps that ask for PNG or JPEG still
   get one, made from the original. When an app copies a HEIC with a PNG or JPEG of the same
