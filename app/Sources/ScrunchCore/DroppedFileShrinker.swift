@@ -1,5 +1,6 @@
 import Foundation
 import ScrunchDecoderProtocol
+import ScrunchServiceProtocol
 import Synchronization
 
 /// Shrinks the files dropped on the menu bar icon, in place (#103). Each dropped item gets the
@@ -93,7 +94,7 @@ public final class DroppedFileShrinker: Sendable {
     }
 
     /// A file the app has only open handles to, from another process over the local interface
-    /// (#141): no path, so no backup and no output folder. `input` is open for reading. The
+    /// (#141): no path, so no backup, no output folder and no **Shrunk mark**. `input` is open for reading. The
     /// shrunk file is written into `output` from its start, only when it is smaller: the same
     /// handle as `input`, open for reading and writing, for in place, or a new, empty file.
     public struct OpenFile: Sendable {
@@ -314,7 +315,7 @@ public final class DroppedFileShrinker: Sendable {
         defer { history?.endRunLater(runID) }
         var outcomes: [ClipboardOutcome] = []
         for file in files {
-            switch Self.read(file.input, skipShrunkFiles: options.skipShrunkFiles) {
+            switch Self.read(file.input) {
             case let .skipped(reason):
                 outcomes.append(.skipped(reason))
             case let .image(data, type):
@@ -325,14 +326,14 @@ public final class DroppedFileShrinker: Sendable {
     }
 
     /// The bytes of an open file and their format, as `CopiedFile.read` reads a file: only a
-    /// regular file, at most `CopiedFile.maximumSize`, in a format Scrunch reads, and, while
-    /// `skipShrunkFiles` is on, without a **Shrunk mark** that still matches.
-    private static func read(_ handle: FileHandle, skipShrunkFiles: Bool) -> CopiedFile.Read {
+    /// regular file, at most `CopiedFile.maximumSize`, in a format Scrunch reads. The **Shrunk
+    /// mark** is the caller's to check: the sandbox does not let the app read an extended
+    /// attribute through a handle.
+    private static func read(_ handle: FileHandle) -> CopiedFile.Read {
         var info = stat()
         guard fstat(handle.fileDescriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
             info.st_size <= CopiedFile.maximumSize
         else { return .skipped(.fileNotAvailable) }
-        if skipShrunkFiles, ShrunkMark.isMarked(handle) { return .skipped(.alreadyShrunk) }
         guard (try? handle.seek(toOffset: 0)) != nil, let data = try? handle.readToEnd() ?? Data() else {
             return .skipped(.fileNotAvailable)
         }
@@ -340,39 +341,13 @@ public final class DroppedFileShrinker: Sendable {
         return .image(data, type)
     }
 
-    /// Writes `data` into `file`'s output from its start, and cuts it there, then marks it
-    /// (`ShrunkMark`). With `keepFileAttributes` (#110), the output keeps the input's
-    /// modification date, and a new file also gets its Finder **Tags** and creation date, as a
-    /// new file in the output folder does.
-    private static func write(_ data: Data, into file: OpenFile, keepFileAttributes: Bool) throws {
-        var original = stat()
-        let captured = keepFileAttributes && fstat(file.input.fileDescriptor, &original) == 0
+    /// Writes `data` into `file`'s output from its start, and cuts it there. The sandbox does not
+    /// let the app set an extended attribute or a date through a handle: the **Shrunk mark** is
+    /// the caller's to write, and "Keep file dates and tags" does not apply. A file written in
+    /// place keeps its Finder **Tags** and creation date anyway, as the same file.
+    private static func write(_ data: Data, into file: OpenFile) throws {
         try file.output.truncate(atOffset: 0)
         try file.output.write(contentsOf: data)
-        let output = file.output.fileDescriptor
-        if captured {
-            if !file.isInPlace { copyTagsAndCreationDate(from: file.input.fileDescriptor, original, to: output) }
-            var times = [original.st_atimespec, original.st_mtimespec]
-            futimens(output, &times)
-        }
-        ShrunkMark.mark(file.output)
-    }
-
-    /// The Finder **Tags** extended attribute, as it is, and the creation date of `input`, whose
-    /// `stat` is `original`, onto `output`. One that cannot be copied is skipped.
-    private static func copyTagsAndCreationDate(from input: Int32, _ original: stat, to output: Int32) {
-        let tags = "com.apple.metadata:_kMDItemUserTags"
-        let size = fgetxattr(input, tags, nil, 0, 0, 0)
-        if size > 0 {
-            var value = [UInt8](repeating: 0, count: size)
-            if fgetxattr(input, tags, &value, size, 0, 0) == size { fsetxattr(output, tags, value, size, 0, 0) }
-        }
-        var list = attrlist(
-            bitmapcount: u_short(ATTR_BIT_MAP_COUNT), reserved: 0, commonattr: attrgroup_t(bitPattern: ATTR_CMN_CRTIME),
-            volattr: 0, dirattr: 0, fileattr: 0, forkattr: 0
-        )
-        var created = original.st_birthtimespec
-        fsetattrlist(output, &list, &created, MemoryLayout<timespec>.size, 0)
     }
 
     /// The output folder a run writes in (#109), and its bookmark, for Restore to delete a copy.
@@ -401,7 +376,7 @@ public final class DroppedFileShrinker: Sendable {
         let folder: OutputTarget?
         switch placement {
         case let .open(open):
-            try Self.write(best, into: open, keepFileAttributes: keepFileAttributes)
+            try Self.write(best, into: open)
             return nil
         case let .userFile(url, target):
             file = url

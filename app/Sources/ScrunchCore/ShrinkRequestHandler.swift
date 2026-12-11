@@ -11,9 +11,9 @@ public protocol ShrinkRequestHandling: Sendable {
 }
 
 /// Shrinks the files of a request with the drop's shrink (`DroppedFileShrinker`), queued behind
-/// any drop, at Settings' options but for what the request sets: its preset, and force, which
-/// shrinks a file Scrunch already shrank. Each file keeps its format, and Settings' output folder
-/// does not apply: the caller chose where each file goes when it opened the handles.
+/// any drop, at Settings' options but for the request's preset. Each file keeps its format, and
+/// Settings' output folder does not apply: the caller chose where each file goes when it opened
+/// the handles.
 public struct ShrinkRequestHandler: ShrinkRequestHandling {
     private let shrinker: DroppedFileShrinker
     private let options: @Sendable () -> DroppedFileShrinker.Options
@@ -28,7 +28,6 @@ public struct ShrinkRequestHandler: ShrinkRequestHandling {
     public func handle(_ request: ShrinkRequest, handles: [FileHandle]) async -> ShrinkResponse {
         var options = options()
         if let preset = request.preset { options.quality = preset }
-        options.skipShrunkFiles = options.skipShrunkFiles && !request.force
         options.outputFormat = .sameAsOriginal
         options.destination = .inPlace
         var results = [ShrinkFileResult](repeating: .failed("no file handle for this file"), count: request.files.count)

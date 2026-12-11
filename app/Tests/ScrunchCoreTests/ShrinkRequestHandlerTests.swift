@@ -52,7 +52,7 @@ import Testing
             let before = try #require(inode(of: file))
 
             let response = await setup.handler.handle(
-                ShrinkRequest(preset: nil, force: false, files: [.init(input: 0, output: 0)]), handles: [try updating(file)]
+                ShrinkRequest(preset: nil, files: [.init(input: 0, output: 0)]), handles: [try updating(file)]
             )
 
             let written = try Data(contentsOf: file)
@@ -60,7 +60,6 @@ import Testing
             #expect(written.count < Fixture.compressible.count)
             #expect(written.starts(with: [0x89, 0x50, 0x4E, 0x47]))
             #expect(inode(of: file) == before)
-            #expect(ShrunkMark.isMarked(file))
             let entries = await setup.entries()
             #expect(entries.count == 1)
             #expect(entries.first?.optimizedSize == written.count)
@@ -76,7 +75,7 @@ import Testing
             let output = try setup.file("Out.png", Data())
 
             let response = await setup.handler.handle(
-                ShrinkRequest(preset: nil, force: false, files: [.init(input: 0, output: 1)]),
+                ShrinkRequest(preset: nil, files: [.init(input: 0, output: 1)]),
                 handles: [try reading(input), try updating(output)]
             )
 
@@ -84,8 +83,6 @@ import Testing
             #expect(response == ShrinkResponse(files: [.shrunk(inputSize: Fixture.compressible.count, outputSize: written.count)]))
             #expect(written.count < Fixture.compressible.count)
             #expect(try Data(contentsOf: input) == Fixture.compressible)
-            #expect(ShrunkMark.isMarked(output))
-            #expect(!ShrunkMark.isMarked(input))
         }
     }
 
@@ -96,7 +93,7 @@ import Testing
             let output = try setup.file("Out.png", Data())
 
             let response = await setup.handler.handle(
-                ShrinkRequest(preset: nil, force: false, files: [.init(input: 0, output: 1)]),
+                ShrinkRequest(preset: nil, files: [.init(input: 0, output: 1)]),
                 handles: [try reading(input), try updating(output)]
             )
 
@@ -112,28 +109,10 @@ import Testing
             let file = try setup.file("Photo.jpg", Fixture.photoJPEG)
 
             _ = await setup.handler.handle(
-                ShrinkRequest(preset: .smallest, force: false, files: [.init(input: 0, output: 0)]), handles: [try updating(file)]
+                ShrinkRequest(preset: .smallest, files: [.init(input: 0, output: 0)]), handles: [try updating(file)]
             )
 
             #expect(await setup.entries().map(\.preset) == [.smallest])
-        }
-    }
-
-    @Test func aFileScrunchAlreadyShrankIsSkippedUnlessForced() async throws {
-        try await withTemporaryFolder { folder in
-            let setup = Setup(folder)
-            let file = try setup.file("Photo.png", Fixture.compressible)
-            let request = ShrinkRequest(preset: nil, force: false, files: [.init(input: 0, output: 0)])
-            _ = await setup.handler.handle(request, handles: [try updating(file)])
-            let size = try Data(contentsOf: file).count
-
-            let again = await setup.handler.handle(request, handles: [try updating(file)])
-            var forced = request
-            forced.force = true
-            let force = await setup.handler.handle(forced, handles: [try updating(file)])
-
-            #expect(again == ShrinkResponse(files: [.skipped("already shrunk", inputSize: size)]))
-            #expect(force.files.first?.status != .skipped)
         }
     }
 
@@ -143,7 +122,7 @@ import Testing
             let file = try setup.file("notes.txt", Data("hello".utf8))
 
             let response = await setup.handler.handle(
-                ShrinkRequest(preset: nil, force: false, files: [.init(input: 0, output: 0)]), handles: [try updating(file)]
+                ShrinkRequest(preset: nil, files: [.init(input: 0, output: 0)]), handles: [try updating(file)]
             )
 
             #expect(response == ShrinkResponse(files: [.skipped("unsupported format", inputSize: 5)]))
@@ -158,7 +137,7 @@ import Testing
             let notes = try setup.file("notes.txt", Data("hello".utf8))
 
             let response = await setup.handler.handle(
-                ShrinkRequest(preset: nil, force: false, files: [.init(input: 0, output: 0), .init(input: 1, output: 1), .init(input: 2, output: 2)]),
+                ShrinkRequest(preset: nil, files: [.init(input: 0, output: 0), .init(input: 1, output: 1), .init(input: 2, output: 2)]),
                 handles: [try updating(notes), try updating(photo)]
             )
 

@@ -2,7 +2,8 @@ import Foundation
 
 /// The **Shrunk mark** (#115): an extended attribute Scrunch puts on each file it writes, a
 /// **User file** in place, a new file in the **Output folder** or the shrunk copy of a file
-/// copied to the clipboard. Its value is the file's size and modification date, to the
+/// copied to the clipboard. The scrunch command (#141) reads and writes it too: the sandbox does
+/// not let the app read or write extended attributes through a file handle. Its value is the file's size and modification date, to the
 /// nanosecond, right after the write, so a file the user edited since no longer matches. It is a
 /// file system attribute, not image **Metadata**: it holds no name, path, app or user data.
 /// Reading it reads none of the file's bytes (ADR-0002: under 1 ms).
@@ -24,26 +25,6 @@ public enum ShrunkMark {
     /// Whether `file` has the mark and is still the size and modification date it records.
     public static func isMarked(_ file: URL) -> Bool {
         has(name, file)
-    }
-
-    /// Marks the open file as it is now: a file that came as a handle (#141), with no path.
-    public static func mark(_ handle: FileHandle) {
-        let descriptor = handle.fileDescriptor
-        var info = stat()
-        guard fstat(descriptor, &info) == 0 else { return }
-        let value = Array(stamp(of: info).utf8)
-        _ = fsetxattr(descriptor, name, value, value.count, 0, 0)
-    }
-
-    /// Whether the open file has the mark and is still the size and modification date it records.
-    public static func isMarked(_ handle: FileHandle) -> Bool {
-        let descriptor = handle.fileDescriptor
-        var info = stat()
-        guard fstat(descriptor, &info) == 0 else { return false }
-        var buffer = [UInt8](repeating: 0, count: 64)
-        let count = fgetxattr(descriptor, name, &buffer, buffer.count, 0, 0)
-        guard count > 0 else { return false }
-        return String(decoding: buffer[..<count], as: UTF8.self) == stamp(of: info)
     }
 
     /// Notes that Restore put `file` back as it is now (`restoredName`).

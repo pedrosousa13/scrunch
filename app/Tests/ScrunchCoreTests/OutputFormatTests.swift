@@ -1,5 +1,6 @@
 import Foundation
 @testable import ScrunchCore
+import ScrunchServiceProtocol
 import Testing
 
 /// Settings > Formats > "When you shrink files" (#159): a shrunk file saved in another format

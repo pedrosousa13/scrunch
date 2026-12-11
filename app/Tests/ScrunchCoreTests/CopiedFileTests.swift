@@ -1,5 +1,6 @@
 import Foundation
 import ScrunchCore
+import ScrunchServiceProtocol
 import Testing
 
 /// A copied image file is shrunk into a new copy, which goes on the clipboard (#65).

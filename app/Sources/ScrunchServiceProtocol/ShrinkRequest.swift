@@ -4,7 +4,9 @@ import ScrunchDecoderProtocol
 /// What another process asks the app to shrink, over the local interface (#141, ADR-0001
 /// amendment 2026-12-11): the scrunch command now, and later the MCP server (#146) and URL actions
 /// (#147). The files travel as file handles next to the request, never as paths, so the app gets
-/// no new file access: the caller opens each file itself.
+/// no new file access: the caller opens each file itself. The sandbox does not let the app read
+/// or write an extended attribute through a handle, so the caller checks and writes the **Shrunk
+/// mark** (`ShrunkMark`) itself.
 public struct ShrinkRequest: Codable, Equatable, Sendable {
     /// One file: indexes into the handles sent with the request. `input` is open for reading. The
     /// result is written into `output`, from its start, only when the file shrinks. The same index
@@ -25,13 +27,10 @@ public struct ShrinkRequest: Codable, Equatable, Sendable {
 
     /// The preset to shrink at; nil for the one chosen in Settings.
     public var preset: QualityPreset?
-    /// Shrink a file even when Scrunch already shrank it (its **Shrunk mark** still matches).
-    public var force: Bool
     public var files: [File]
 
-    public init(preset: QualityPreset?, force: Bool, files: [File]) {
+    public init(preset: QualityPreset?, files: [File]) {
         self.preset = preset
-        self.force = force
         self.files = files
     }
 

@@ -62,13 +62,20 @@ public enum CommandLineTool {
         for path in shrink.files {
             let path = URL(filePath: path, relativeTo: currentDirectory).standardizedFileURL.path(percentEncoded: false)
             results.append(ShrinkFileResult(status: .failed, input: path))
+            // The sandbox does not let the app read the mark through a handle.
+            if !shrink.force, ShrunkMark.isMarked(URL(filePath: path)) {
+                var info = stat()
+                let size = stat(path, &info) == 0 ? Int(info.st_size) : nil
+                results[results.count - 1] = ShrinkFileResult(status: .skipped, input: path, inputSize: size, reason: "already shrunk")
+                continue
+            }
             switch open(path, into: folder, handles: &handles) {
             case let .success(file): opened.append((results.count - 1, file))
             case let .failure(failure): results[results.count - 1].reason = failure.reason
             }
         }
         if !opened.isEmpty {
-            let request = ShrinkRequest(preset: shrink.preset, force: shrink.force, files: opened.map(\.1.file))
+            let request = ShrinkRequest(preset: shrink.preset, files: opened.map(\.1.file))
             let response: ShrinkResponse
             do {
                 response = try await connection.shrink(request, handles: handles)
@@ -85,6 +92,8 @@ public enum CommandLineTool {
                 result.input = file.path
                 if result.status == .shrunk {
                     result.output = file.output
+                    // Nor write it: the mark is the caller's to write (`ShrinkRequest`).
+                    ShrunkMark.mark(URL(filePath: file.output))
                 } else {
                     removeNewFiles([file])
                 }

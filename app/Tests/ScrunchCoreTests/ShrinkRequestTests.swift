@@ -7,16 +7,13 @@ import Testing
 /// app, and the JSON it prints.
 @Suite struct ShrinkRequestTests {
     @Test func aRequestComesBackTheSameFromItsWireForm() throws {
-        let request = ShrinkRequest(
-            preset: .smallest, force: true,
-            files: [.init(input: 0, output: 0), .init(input: 1, output: 2)]
-        )
+        let request = ShrinkRequest(preset: .smallest, files: [.init(input: 0, output: 0), .init(input: 1, output: 2)])
 
         #expect(try ShrinkRequest(wire: request.wire()) == request)
     }
 
     @Test func aRequestWithNoPresetKeepsNone() throws {
-        let request = ShrinkRequest(preset: nil, force: false, files: [.init(input: 0, output: 0)])
+        let request = ShrinkRequest(preset: nil, files: [.init(input: 0, output: 0)])
 
         #expect(try ShrinkRequest(wire: request.wire()).preset == nil)
     }

@@ -84,7 +84,7 @@ import Testing
             let output = await run(["--preset", "smallest", "--force", "a.png"], in: folder, connection)
 
             let request = try #require(connection.received.withLock { $0?.request })
-            #expect(request == ShrinkRequest(preset: .smallest, force: true, files: [.init(input: 0, output: 0)]))
+            #expect(request == ShrinkRequest(preset: .smallest, files: [.init(input: 0, output: 0)]))
             let path = input.path(percentEncoded: false)
             #expect(try json(output) == ShrinkResponse(files: [
                 ShrinkFileResult(status: .shrunk, input: path, output: path, inputSize: 8, outputSize: 4),
@@ -138,6 +138,51 @@ import Testing
             #expect(try json(output).files.first?.output == nil)
             #expect(try FileManager.default.contentsOfDirectory(atPath: out.path(percentEncoded: false)).isEmpty)
             #expect(output.status == 0)
+        }
+    }
+
+    @Test func aFileWrittenGetsTheShrunkMark() async throws {
+        try await withTemporaryFolder { folder throws in
+            let input = try file("a.png", in: folder)
+            let out = folder.appending(path: "out")
+            try FileManager.default.createDirectory(at: out, withIntermediateDirectories: false)
+
+            _ = await run(["a.png"], in: folder, Self.shrinking(to: Data("tiny".utf8), from: 8))
+            let second = try file("b.png", in: folder)
+            _ = await run(["-o", "out", "b.png"], in: folder, Self.shrinking(to: Data("tiny".utf8), from: 8))
+
+            #expect(ShrunkMark.isMarked(input))
+            #expect(ShrunkMark.isMarked(out.appending(path: "b.png")))
+            #expect(!ShrunkMark.isMarked(second))
+        }
+    }
+
+    @Test func aFileScrunchAlreadyShrankIsSkippedWithoutAskingTheApp() async throws {
+        try await withTemporaryFolder { folder throws in
+            let input = try file("a.png", in: folder)
+            ShrunkMark.mark(input)
+            let connection = Self.shrinking(to: Data("tiny".utf8), from: 8)
+
+            let output = await run(["a.png"], in: folder, connection)
+
+            #expect(try json(output) == ShrinkResponse(files: [
+                ShrinkFileResult(status: .skipped, input: input.path(percentEncoded: false), inputSize: 8, reason: "already shrunk"),
+            ]))
+            #expect(output.status == 0)
+            #expect(connection.received.withLock { $0 == nil })
+            #expect(try Data(contentsOf: input) == Data("original".utf8))
+        }
+    }
+
+    @Test func forceShrinksAFileScrunchAlreadyShrank() async throws {
+        try await withTemporaryFolder { folder throws in
+            let input = try file("a.png", in: folder)
+            ShrunkMark.mark(input)
+
+            let output = await run(["--force", "a.png"], in: folder, Self.shrinking(to: Data("tiny".utf8), from: 8))
+
+            #expect(try json(output).files.map(\.status) == [.shrunk])
+            #expect(try Data(contentsOf: input) == Data("tiny".utf8))
         }
     }
 
