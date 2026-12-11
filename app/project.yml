@@ -309,7 +309,7 @@ targets:
     dependencies:
       - target: Scrunch
       - package: ScrunchCore
-        products: [ScrunchCore, ScrunchDecoderProtocol, ScrunchEngine]
+        products: [ScrunchCore, ScrunchDecoderProtocol, ScrunchEngine, ScrunchServiceProtocol]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.pedrosousa.scrunch.integration-tests
