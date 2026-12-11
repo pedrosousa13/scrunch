@@ -251,6 +251,21 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 reply(nil, nil, "unknown quality preset \(quality)")
                 return
             }
+            // A WAV, AIFF or FLAC becomes an MP3 or an AAC file here (#139), never an image.
+            let input = ImageType(signatureOf: image)
+            let sound = input.map { [.wav, .aiff, .flac].contains($0) } ?? false
+            if let audio = ImageType(rawValue: format), [.mp3, .m4a].contains(audio) || sound {
+                guard sound, [.mp3, .m4a].contains(audio) else {
+                    return reply(nil, nil, "cannot convert \(input?.rawValue ?? "this file") to \(format)")
+                }
+                do {
+                    let policy = Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
+                    reply(try Audio.convert(image, to: audio, quality: preset, policy: policy), nil, nil)
+                } catch {
+                    reply(nil, nil, Self.message(error))
+                }
+                return
+            }
             let target: ImageFormat
             switch ImageType(rawValue: format) {
             case .png: target = .png
@@ -434,6 +449,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         case let EngineError.CannotConvert(reason): return "cannot convert: \(reason)"
         case let EngineError.CannotResize(reason): return "cannot downscale: \(reason)"
         case let failure as ImageIOInput.Failure: return failure.message
+        case let EngineError.InvalidAudio(reason): return "not a valid sound file: \(reason)"
+        case let failure as AudioInput.Failure: return failure.description
         default: return "engine error: \(error.localizedDescription)"
         }
     }

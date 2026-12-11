@@ -69,6 +69,8 @@ enum Fixture {
     /// `songWAV`'s sound and tags in an AIFF, with an ID3 chunk that holds them and a 256x256 JPEG
     /// cover saved at ffmpeg's top quality. 187 KB.
     static let songAIFF = load("song", "aiff")
+    /// The size of the cover in `songAIFF` and `songFLAC`, as ffmpeg wrote it.
+    static let songCoverSize = 10_854
     /// `songWAV`'s sound in a FLAC, with its tags and LOCATION=Lisbon as Vorbis comments, and the
     /// same cover as a FLAC picture. 71 KB.
     static let songFLAC = load("song", "flac")

@@ -255,8 +255,8 @@ public final class DroppedFileShrinker: Sendable {
                 runs.append(run)
                 // Only the first file's original is kept: several files have nothing to downscale.
                 // A GIF (#131) has none either: a downscale, crop, conversion or Fit under would
-                // flatten it.
-                if runs.count == 1, type != .gif, case .replaced(_, _, _, nil, _) = outcome {
+                // flatten it. Nor has a sound (#139), which is not an image.
+                if runs.count == 1, type != .gif, !type.isAudio, case .replaced(_, _, _, nil, _) = outcome {
                     source = DownscaleSource(original: data, type: type, preset: options.quality, capped: capped)
                 }
             }
@@ -312,7 +312,8 @@ public final class DroppedFileShrinker: Sendable {
         _ file: URL, _ input: Data, _ type: ImageType, options: Options, into folder: OutputTarget?,
         run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?, capped: Data?) {
-        let limit = await MaximumSizeLimit.of(input, maximumSize: options.maximumSize, engine: engine)
+        // A sound (#139) has no size in pixels: Maximum size does not apply to it.
+        let limit = type.isAudio ? nil : await MaximumSizeLimit.of(input, maximumSize: options.maximumSize, engine: engine)
         let target = options.outputFormat.type(for: type)
         if target != type {
             return await convert(file, input, from: type, to: target, limit: limit, options: options, into: folder, run: runID)

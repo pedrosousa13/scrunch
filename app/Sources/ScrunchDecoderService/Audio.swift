@@ -116,8 +116,8 @@ struct AudioInput {
 /// (AVFoundation). Tags and cover art come along as the policy allows; the cover art is shrunk
 /// with the engine at the same preset.
 enum Audio {
-    /// The AAC bit rate for two channels: 256 kbps at Balanced, 160 kbps at Smallest. One channel
-    /// gets half.
+    /// The AAC bit rate for two channels: 256 kbps at Balanced, 160 kbps at Smallest, as a long-term
+    /// average, so a quiet sound gets less. One channel gets half.
     static func aacBitRate(_ quality: QualityPreset) -> Int? {
         switch quality {
         case .lossless: nil
@@ -170,6 +170,7 @@ enum Audio {
         let settings: [String: Any] = [
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: min(input.sampleRate, 48000),
             AVNumberOfChannelsKey: input.channels, AVEncoderBitRateKey: bitRate * input.channels / 2,
+            AVEncoderBitRateStrategyKey: AVAudioBitRateStrategy_LongTermAverage,
         ]
         let encoder = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
         encoder.expectsMediaDataInRealTime = false
