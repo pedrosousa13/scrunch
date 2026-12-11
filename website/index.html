@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Scrunch: smaller images, right from the clipboard</title>
-<meta name="description" content="A free, open-source menu bar app for Mac. Copy a screenshot or an image, and a lighter copy that looks the same replaces it in under a second.">
+<title>Scrunch: smaller files, right from the menu bar</title>
+<meta name="description" content="A free, open-source menu bar app for Mac. It shrinks images and sounds you copy, drop, send from Finder or save to a watched folder, and keeps how they look.">
 <link rel="canonical" href="https://scrunch.pedrosousa.me/">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#08080a">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Scrunch">
-<meta property="og:description" content="Smaller images, right from the clipboard. A free menu bar app for Mac.">
+<meta property="og:description" content="Smaller files, right from the menu bar. A free menu bar app for Mac.">
 <meta property="og:url" content="https://scrunch.pedrosousa.me/">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -157,6 +157,29 @@ h2 .m{color:var(--ink-3)}
 .when{font:12.5px/1.3 var(--mono);color:var(--ink-3);min-width:9ch}
 .statesbox{padding:clamp(28px,4vw,48px);border-radius:20px;background:var(--wall);box-shadow:inset 0 0 0 1px var(--line);overflow-x:auto}
 
+/* ways in and formats */
+.ways{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-top:clamp(40px,5vw,64px)}
+.way{padding:24px 24px 26px;border-radius:20px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line)}
+.way .k{display:inline-block;font:500 12.5px/1 var(--mono);color:var(--ink-3);margin-bottom:18px}
+h3{font:600 20px/1.2 var(--display);letter-spacing:-.02em;margin:0 0 8px}
+.way p,.spec p{margin:0;color:var(--ink-2);font-size:15.5px;text-wrap:pretty}
+.fmts{display:flex;flex-wrap:wrap;align-items:center;gap:10px 28px;margin-top:28px}
+.fmts div{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.fmts b{font:500 12.5px/1 var(--mono);color:var(--ink-3);margin-right:4px}
+.chip{font:500 13px/1 var(--mono);padding:9px 12px;border-radius:999px;box-shadow:inset 0 0 0 1px var(--line);white-space:nowrap}
+.chip i{font-style:normal;color:var(--ink-3)}
+
+/* capsule menus */
+.pops{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start}
+.pop{min-width:9.5em;padding:5px;border-radius:13px;background:var(--menu);color:var(--menu-ink);font:13px/1.25 var(--ui);
+  backdrop-filter:blur(30px) saturate(1.8);-webkit-backdrop-filter:blur(30px) saturate(1.8);
+  box-shadow:inset 0 0 0 .5px var(--menu-line),0 20px 50px -12px rgba(0,0,0,.35)}
+.minus{width:2.15em;padding:0;font-weight:600}
+
+/* settings */
+.specs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 clamp(24px,4vw,56px);margin-top:clamp(40px,5vw,64px)}
+.spec{padding-block:22px 26px;border-top:1px solid var(--line)}
+
 /* privacy */
 .priv{border-top:1px solid var(--line)}
 .priv .big{font:600 clamp(28px,4.2vw,52px)/1.1 var(--display);letter-spacing:-.035em;max-width:22ch;margin:0;text-wrap:balance}
@@ -182,6 +205,7 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
 
 @media (max-width:860px){
   .split{grid-template-columns:1fr}
+  .ways,.specs{grid-template-columns:repeat(2,minmax(0,1fr))}
   .zoom{font-size:12px}
   .object{height:230px}
   .capsule{right:1.2em}
@@ -196,6 +220,9 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
   .scene .bar .t{display:none}
   .menu{right:auto;left:50%;transform:translateX(-50%);width:min(292px,calc(100% - 24px))}
   .when{display:none}
+  .ways,.specs{grid-template-columns:1fr}
+  .tools .old{display:none}
+  .pop{min-width:0}
 }
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important;transition:none!important}
@@ -217,6 +244,7 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
   <header class="wrap nav">
     <a class="brand" href="#top"><svg aria-hidden="true"><use href="#icon"/></svg>Scrunch</a>
     <nav>
+      <a class="hide" href="#ways">Features</a>
       <a class="hide" href="#menu">The app</a>
       <a class="hide" href="#install">Install</a>
       <a href="https://github.com/pedrosousa13/scrunch">GitHub</a>
@@ -225,8 +253,8 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
 
   <section class="hero" id="top" aria-labelledby="h1">
     <div class="wrap">
-      <h1 id="h1" data-enter="2">Smaller images, right from the clipboard</h1>
-      <p class="lead" data-enter="3">A free menu bar app for Mac. Copy a screenshot or an image, and a lighter copy that looks the same replaces it in under a second.</p>
+      <h1 id="h1" data-enter="2">Smaller files, right from the menu bar</h1>
+      <p class="lead" data-enter="3">A free menu bar app for Mac. Copy a screenshot, drop a file or watch a folder, and Scrunch makes it lighter without changing how it looks.</p>
       <div class="cta" data-enter="3">
         <a class="btn btn-p" href="https://github.com/pedrosousa13/scrunch/releases">Download for Mac</a>
         <a class="brew" href="#install"><code><i>$ </i>brew</code><span class="copy">Install with Homebrew ↓</span></a>
@@ -254,11 +282,28 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
 </div>
 
 <main>
-  <section class="band" id="menu" aria-labelledby="m-h">
+  <section class="band" id="ways" aria-labelledby="w-h">
+    <div class="wrap">
+      <h2 id="w-h">Copy it, drop it, <span class="m">or let a folder do it.</span></h2>
+      <p class="intro">Scrunch works where your files already are. Each way in uses the same presets.</p>
+      <div class="ways">
+        <div class="way"><span class="k">⌘C</span><h3>The clipboard</h3><p>Copy an image or an image file, HEIC and AVIF too. A smaller copy replaces it in under a second.</p></div>
+        <div class="way"><span class="k">Drop</span><h3>Dropped files</h3><p>Drop files on the menu bar icon. Scrunch shrinks each one and says how much it saved.</p></div>
+        <div class="way"><span class="k">⌘⇧J</span><h3>Shrink with Scrunch</h3><p>Select files in Finder and pick Shrink with Scrunch from the right-click menu or the Services menu.</p></div>
+        <div class="way"><span class="k">Settings › General</span><h3>Watched folders</h3><p>Add a folder, and each new file saved to it is shrunk once it is fully written.</p></div>
+      </div>
+      <div class="fmts">
+        <div><b>Images</b><span class="chip">PNG</span><span class="chip">JPEG</span><span class="chip">HEIC</span><span class="chip">AVIF</span><span class="chip">WebP</span><span class="chip">TIFF</span><span class="chip">GIF <i>animated too</i></span></div>
+        <div><b>Sounds</b><span class="chip">WAV <i>→ MP3</i></span><span class="chip">AIFF <i>→ AAC</i></span><span class="chip">FLAC <i>→ AAC</i></span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="menu" aria-labelledby="m-h" style="padding-top:0">
     <div class="wrap split">
       <div>
         <h2 id="m-h">The whole app is one menu.</h2>
-        <p class="intro">Your last results, a way to restore any original, and a switch to pause. The rest of the time it stays out of sight.</p>
+        <p class="intro">Your last results, a switch to pause, and Restore for any original in Recent or History. A file shrunk in place comes back from its Backup. The rest of the time it stays out of sight.</p>
       </div>
       <div class="scene" aria-hidden="true">
         <div class="bar">
@@ -290,14 +335,49 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
     <div class="wrap split">
       <div>
         <h2 id="s-h">It says what it did, then goes away.</h2>
-        <p class="intro">A capsule drops under the menu bar for two seconds. Images from password managers are left alone.</p>
+        <p class="intro">A capsule drops under the menu bar for two seconds. Images from password managers are left alone, and so are files Scrunch already shrank.</p>
       </div>
       <div class="statesbox" aria-hidden="true">
         <div class="states tnum">
           <div class="row"><span class="cap2"><span class="old">291 KB →</span><span class="new">79 KB</span><span class="pct">−73%</span><span class="cb">Undo</span><span class="cb">Compare</span></span></div>
           <div class="row"><span class="cap2" style="padding-right:1em"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="9" fill="#34c759"/><path d="M6 10.4l2.6 2.6L14.2 7.4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><b>Already optimal</b><span class="old">512 KB, no change</span></span></div>
           <div class="row"><span class="cap2 q">Skipped: password manager</span></div>
+          <div class="row"><span class="cap2 q">Skipped: already shrunk</span></div>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="c-h" style="padding-top:0">
+    <div class="wrap split">
+      <div>
+        <h2 id="c-h">Not quite right? <span class="m">Change it from the capsule.</span></h2>
+        <p class="intro">Compare shows the result next to the original, with a quality score. The minus button makes it smaller in pixels. Fit under, Crop and Convert start again from the original, and Undo puts it back.</p>
+      </div>
+      <div class="statesbox" aria-hidden="true">
+        <div class="states tnum">
+          <div class="row"><span class="cap2 tools"><span class="old">291 KB →</span><span class="new">79 KB</span><span class="pct">−73%</span><span class="cb minus">−</span><span class="cb">Undo</span><span class="cb">Compare</span></span></div>
+          <div class="pops">
+            <div class="pop"><div class="hd">Fit under</div><div class="mi">1 MB</div><div class="mi hl">8 MB</div><div class="mi">10 MB</div><div class="mi">25 MB</div></div>
+            <div class="pop"><div class="hd">Crop</div><div class="mi">16:9</div><div class="mi">4:3</div><div class="mi">1:1</div><div class="mi">9:16</div></div>
+            <div class="pop"><div class="hd">Convert</div><div class="mi">WebP</div><div class="mi">AVIF</div><div class="mi">JPEG</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="settings" aria-labelledby="o-h" style="padding-top:0">
+    <div class="wrap">
+      <h2 id="o-h">Set it once.</h2>
+      <p class="intro">Pick how far Scrunch may go and where shrunk files are saved. It remembers the rest.</p>
+      <div class="specs">
+        <div class="spec"><h3>Presets</h3><p>Lossless keeps every pixel. Balanced looks nearly the same. Smallest goes further.</p></div>
+        <div class="spec"><h3>Output format</h3><p>Each preset keeps a file's format or saves it as WebP, AVIF, JPEG or PNG.</p></div>
+        <div class="spec"><h3>Save shrunk files</h3><p>In place, with a Backup of the original. Or as new files in an Output folder.</p></div>
+        <div class="spec"><h3>Maximum size</h3><p>Cap the longest side of every image at 1280, 1920, 2560 or 3840 pixels.</p></div>
+        <div class="spec"><h3>Already shrunk</h3><p>Files Scrunch already shrank are skipped, so nothing is shrunk twice.</p></div>
+        <div class="spec"><h3>Export and import</h3><p>Save your settings to a file and load them on another Mac.</p></div>
       </div>
     </div>
   </section>
@@ -305,7 +385,7 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
   <section class="band priv" aria-labelledby="p-h">
     <div class="wrap">
       <h2 id="p-h" class="big">Nothing leaves the Mac. <span class="m">No account, no analytics, no cloud.</span></h2>
-      <p class="intro">Images are decoded in a sandboxed helper that cannot reach the network. Update checks are the only traffic, and they are off until you say yes.</p>
+      <p class="intro">Files are decoded in a sandboxed helper that cannot reach the network. Update checks are the only traffic, and they are off until you say yes.</p>
     </div>
   </section>
 
