@@ -440,13 +440,6 @@ public actor HistoryStore {
         /// The clipboard changed while Restore wrote: nothing was written.
         case clipboardChanged
 
-        /// Nothing was written: no original could be saved as a new file, and a video's bytes
-        /// never go on the clipboard (#125).
-        var isNotWritten: Bool {
-            if case .restoredFiles(0, 0, _) = self { return true }
-            return false
-        }
-
         /// The original went on the clipboard as a new file, a shrunk copy (#105).
         public var putsNewFile: Bool {
             if case let .restoredFiles(_, onClipboard, _) = self { return onClipboard > 0 }
@@ -488,7 +481,7 @@ public actor HistoryStore {
         }
         var (inFile, lost) = (0, 0)
         var (copiesKept, copiesNotDeleted) = (0, 0)
-        var originals: [(file: URL, type: ImageType)] = []
+        var originals: [(data: Data, type: ImageType)] = []
         for run in runs {
             switch backups?.restore(run.backup, keepFileAttributes: keepFileAttributes) {
             case .restored: inFile += 1
@@ -496,7 +489,7 @@ public actor HistoryStore {
                 inFile += 1
                 copiesKept += 1
             case .copyNotDeleted: copiesNotDeleted += 1
-            case let .fileGone(file), let .fileChanged(file), let .writeFailed(file): originals.append((file, run.originalType))
+            case let .fileGone(data), let .fileChanged(data), let .writeFailed(data): originals.append((data, run.originalType))
             case .backupMissing, nil: lost += 1
             }
         }
@@ -504,15 +497,11 @@ public actor HistoryStore {
         if copiesNotDeleted > 0, originals.isEmpty { return .copiesNotDeleted(count: copiesNotDeleted) }
         if inFile == runs.count { return copiesKept > 0 ? .restoredCopyKept : .restoredInFile }
         if originals.isEmpty { return inFile == 0 ? .originalMissing : .restoredFiles(inFile: inFile, onClipboard: 0, lost: lost) }
-        switch await writeNewFiles(originals.map { (.file($0.file), $0.type) }, to: pasteboard) {
-        case .clipboardChanged:
-            if inFile == 0 { return .clipboardChanged }
-            return .restoredFiles(inFile: inFile, onClipboard: 0, lost: lost + originals.count)
-        case let .restoredFiles(0, 0, notWritten):
-            return .restoredFiles(inFile: inFile, onClipboard: 0, lost: lost + notWritten)
-        default:
+        if await writeNewFiles(originals, to: pasteboard) != .clipboardChanged {
             return .restoredFiles(inFile: inFile, onClipboard: originals.count, lost: lost)
         }
+        if inFile == 0 { return .clipboardChanged }
+        return .restoredFiles(inFile: inFile, onClipboard: 0, lost: lost + originals.count)
     }
 
     /// History > Restore, Recent > Restore and Compare > Restore Original: the entry's original
@@ -534,7 +523,7 @@ public actor HistoryStore {
             return await write([item], to: pasteboard) ? .restored : .clipboardChanged
         }
         guard let data = originalData(of: entry) else { return .originalMissing }
-        if entry.isFromCopiedFile { return await writeNewFile(.data(data), type: entry.originalType, to: pasteboard) }
+        if entry.isFromCopiedFile { return await writeNewFile(data, type: entry.originalType, to: pasteboard) }
         return await write(data, type: entry.originalType, to: pasteboard) ? .restored : .clipboardChanged
     }
 
@@ -559,57 +548,39 @@ public actor HistoryStore {
             return .restoredCopyKept
         case .copyNotDeleted:
             return .copyNotDeleted
-        case let .fileGone(file):
-            return await writeNewFile(.file(file), type: originalType, to: pasteboard)
-        case let .fileChanged(file):
-            let result = await writeNewFile(.file(file), type: originalType, to: pasteboard)
-            return result == .clipboardChanged || result.isNotWritten ? result : .fileChanged
-        case let .writeFailed(file):
-            let result = await writeNewFile(.file(file), type: originalType, to: pasteboard)
-            return result == .clipboardChanged || result.isNotWritten ? result : .fileNotWritten
+        case let .fileGone(data):
+            return await writeNewFile(data, type: originalType, to: pasteboard)
+        case let .fileChanged(data):
+            let result = await writeNewFile(data, type: originalType, to: pasteboard)
+            return result == .clipboardChanged ? result : .fileChanged
+        case let .writeFailed(data):
+            let result = await writeNewFile(data, type: originalType, to: pasteboard)
+            return result == .clipboardChanged ? result : .fileNotWritten
         case .backupMissing, nil:
             guard let original else { return .originalMissing }
-            let result = await writeNewFile(.data(original), type: originalType, to: pasteboard)
+            let result = await writeNewFile(original, type: originalType, to: pasteboard)
             return result == .clipboardChanged ? result : .backupMissing
         }
     }
 
-    /// An original to put on the clipboard as a new file: its bytes, or a file that holds them,
-    /// such as a backup's copy, which is copied and never read whole.
-    private enum Original {
-        case data(Data)
-        case file(URL)
-    }
-
     /// The original as a new file, "Original.png", in the shrunk copies' folder, which
     /// `ShrunkCopyStore` cleans up. Without that folder, the image itself.
-    private func writeNewFile(_ original: Original, type: ImageType, to pasteboard: any Pasteboard) async -> RestoreResult {
-        await writeNewFiles([(original, type)], to: pasteboard)
+    private func writeNewFile(_ data: Data, type: ImageType, to pasteboard: any Pasteboard) async -> RestoreResult {
+        await writeNewFiles([(data, type)], to: pasteboard)
     }
 
     /// Each original as a new file, as `writeNewFile`, all on the clipboard in one write, one item
-    /// each. When a file cannot be saved, the images themselves; but a video's bytes never go on
-    /// the clipboard (#125): with a video among the originals, nothing is written, and the
-    /// result is `.restoredFiles` with every original lost.
-    private func writeNewFiles(_ originals: [(original: Original, type: ImageType)], to pasteboard: any Pasteboard) async -> RestoreResult {
+    /// each. When a file cannot be saved, the images themselves.
+    private func writeNewFiles(_ originals: [(data: Data, type: ImageType)], to pasteboard: any Pasteboard) async -> RestoreResult {
         var files: [URL] = []
         for original in originals {
             let name = "Original.\(UTType(original.type.rawValue)?.preferredFilenameExtension ?? "image")"
-            guard let file = saveNewFile(original.original, named: name) else { break }
+            guard let file = try? copies?.save(original.data, named: name) else { break }
             files.append(file)
         }
         guard let copies, files.count == originals.count else {
             files.forEach { copies?.discard($0) }
-            if originals.contains(where: { $0.type.isVideo }) {
-                return .restoredFiles(inFile: 0, onClipboard: 0, lost: originals.count)
-            }
-            let items = originals.compactMap { original -> [PasteboardEntry]? in
-                let data: Data? = switch original.original {
-                case let .data(data): data
-                case let .file(file): try? Data(contentsOf: file)
-                }
-                return data.map { [PasteboardEntry(type: original.type.rawValue, data: $0)] }
-            }
+            let items = originals.map { [PasteboardEntry(type: $0.type.rawValue, data: $0.data)] }
             return await write(items, to: pasteboard) ? .restored : .clipboardChanged
         }
         let items = files.map { [PasteboardEntry(type: UTType.fileURL.identifier, data: Data($0.absoluteString.utf8))] }
@@ -619,26 +590,6 @@ public actor HistoryStore {
         }
         copies.commit(files, wroteAt: changeCount)
         return .restoredAsNewFile
-    }
-
-    /// Saves `original` as a new copy named `name`; nil when it cannot. A file is copied, a
-    /// clone where the disk can clone (APFS), so a video is never read whole.
-    private func saveNewFile(_ original: Original, named name: String) -> URL? {
-        guard let copies else { return nil }
-        switch original {
-        case let .data(data):
-            return try? copies.save(data, named: name)
-        case let .file(source):
-            guard let file = try? copies.save(Data(), named: name) else { return nil }
-            do {
-                try FileManager.default.removeItem(at: file)
-                try FileManager.default.copyItem(at: source, to: file)
-                return file
-            } catch {
-                copies.discard(file)
-                return nil
-            }
-        }
     }
 
     /// History > Copy Again and Recent > Copy: the entry's optimized image goes on the clipboard,

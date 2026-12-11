@@ -78,7 +78,7 @@ func inode(of url: URL) -> UInt64? {
             let moved = folder.appending(path: "Moved.png")
             try FileManager.default.moveItem(at: file, to: moved)
 
-            #expect(Given(store.restore(backup)) == .fileGone(original))
+            #expect(store.restore(backup) == .fileGone(original: original))
             #expect(try Data(contentsOf: moved) == shrunk)
         }
     }
@@ -90,7 +90,7 @@ func inode(of url: URL) -> UInt64? {
             let backup = try store.backUp(file) { try FileHandle(forWritingTo: $0).truncateAndWrite(shrunk) }
             try FileManager.default.removeItem(at: file)
 
-            #expect(Given(store.restore(backup)) == .fileGone(original))
+            #expect(store.restore(backup) == .fileGone(original: original))
             #expect(!FileManager.default.fileExists(atPath: file.path(percentEncoded: false)))
         }
     }
@@ -151,7 +151,7 @@ func inode(of url: URL) -> UInt64? {
             #expect(now.st_size == left.st_size)
             #expect(now.st_mtimespec.tv_sec == left.st_mtimespec.tv_sec && now.st_mtimespec.tv_nsec == left.st_mtimespec.tv_nsec)
 
-            #expect(Given(store.restore(backup)) == .fileChanged(original))
+            #expect(store.restore(backup) == .fileChanged(original: original))
             #expect(try Data(contentsOf: file) == edited)
         }
     }
@@ -182,7 +182,7 @@ func inode(of url: URL) -> UInt64? {
             let store = BackupStore(directory: folder.appending(path: "Backups"), access: FailingWriteAccess())
             let backup = try store.backUp(file) { try FileHandle(forWritingTo: $0).truncateAndWrite(shrunk) }
 
-            #expect(Given(store.restore(backup)) == .writeFailed(original))
+            #expect(store.restore(backup) == .writeFailed(original: original))
         }
     }
 
@@ -196,7 +196,7 @@ func inode(of url: URL) -> UInt64? {
             let edited = Data(repeating: 9, count: 300)
             try FileHandle(forWritingTo: file).truncateAndWrite(edited)
 
-            #expect(Given(store.restore(backup)) == .fileChanged(original))
+            #expect(store.restore(backup) == .fileChanged(original: original))
             #expect(try Data(contentsOf: file) == edited)
         }
     }
@@ -209,7 +209,7 @@ func inode(of url: URL) -> UInt64? {
             let store = BackupStore(directory: folder.appending(path: "Backups"))
             let backup = try store.backUp(file) { try shrunk.write(to: $0, options: .atomic) }
 
-            #expect(Given(store.restore(backup)) == .fileGone(original))
+            #expect(store.restore(backup) == .fileGone(original: original))
             #expect(try Data(contentsOf: file) == shrunk)
         }
     }
@@ -490,28 +490,6 @@ struct FailingWriteAccess: BackupFileAccess {
         try handle.truncate(atOffset: 0)
         try handle.write(contentsOf: data.prefix(data.count / 2))
         throw DiskFull()
-    }
-
-    func write(contentsOf source: URL, into file: URL) throws {
-        try write(Data(contentsOf: source), into: file)
-    }
-}
-
-/// A restore's case, with the bytes of the original that a file gone, changed or not written
-/// gives (the backup's copy of it), to compare with the original.
-private enum Given: Equatable {
-    case fileGone(Data?)
-    case fileChanged(Data?)
-    case writeFailed(Data?)
-    case other(BackupStore.RestoreResult)
-
-    init(_ result: BackupStore.RestoreResult) {
-        switch result {
-        case let .fileGone(file): self = .fileGone(try? Data(contentsOf: file))
-        case let .fileChanged(file): self = .fileChanged(try? Data(contentsOf: file))
-        case let .writeFailed(file): self = .writeFailed(try? Data(contentsOf: file))
-        default: self = .other(result)
-        }
     }
 }
 
