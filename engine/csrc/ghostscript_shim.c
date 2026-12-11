@@ -74,6 +74,8 @@ static int refuse_handle(const gs_memory_t *mem, void *secret, char *name, const
 static int GSDLLCALL keep_errors(void *handle, const char *text, int len)
 {
     struct run *run = handle;
+    if (run->errors_size == 0)
+        return len;
     size_t room = run->errors_size > run->errors_len + 1 ? run->errors_size - run->errors_len - 1 : 0;
     size_t n = (size_t)len < room ? (size_t)len : room;
     memcpy(run->errors + run->errors_len, text, n);
