@@ -6,7 +6,9 @@ import ScrunchDecoderProtocol
 /// (#147). The files travel as file handles next to the request, never as paths, so the app gets
 /// no new file access: the caller opens each file itself. The sandbox does not let the app read
 /// or write an extended attribute through a handle, so the caller checks and writes the **Shrunk
-/// mark** (`ShrunkMark`) itself.
+/// mark** (`ShrunkMark`) itself, and decides whether a file with the mark shrinks again, as the
+/// scrunch command's --force does: the app shrinks every file it gets, whatever "Skip files
+/// Scrunch already shrank" says.
 public struct ShrinkRequest: Codable, Equatable, Sendable {
     /// One file: indexes into the handles sent with the request. `input` is open for reading. The
     /// result is written into `output`, from its start, only when the file shrinks. The same index
@@ -20,9 +22,6 @@ public struct ShrinkRequest: Codable, Equatable, Sendable {
             self.input = input
             self.output = output
         }
-
-        /// The result goes over the input, in the same file.
-        public var isInPlace: Bool { input == output }
     }
 
     /// The preset to shrink at; nil for the one chosen in Settings.
