@@ -10,6 +10,7 @@ pub const MAX_DIMENSION: u32 = 65_535;
 /// memory, because macOS gives XPC services no reliable hard memory limit.
 pub const MAX_PIXELS: u64 = 100_000_000;
 
+mod audio;
 mod avif;
 mod budget;
 mod color;
@@ -35,6 +36,7 @@ mod webp;
 
 use std::sync::Arc;
 
+pub use audio::{AudioFile, AudioTags, Mp3Encoder, read_audio};
 pub use budget::Cancellation;
 use budget::Deadline;
 pub use convert::convert;
@@ -276,6 +278,9 @@ pub enum EngineError {
     InvalidJpeg { reason: String },
     #[error("input is not a valid GIF: {reason}")]
     InvalidGif { reason: String },
+    /// A sound file (#139) whose container is not valid, or that LAME cannot encode.
+    #[error("input is not a valid sound file: {reason}")]
+    InvalidAudio { reason: String },
     #[error("input is not an image format the engine decodes")]
     UnsupportedFormat,
     #[error("image is {width}x{height}, larger than the engine accepts")]
