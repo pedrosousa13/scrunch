@@ -1,13 +1,16 @@
 # Scrunch
 
-Scrunch makes images on the clipboard smaller, keeping how they look and removing metadata that the user did not choose to keep.
+Scrunch makes images and videos (MP4 and MOV) on the clipboard smaller, keeping how they look and
+removing metadata that the user did not choose to keep.
 
 ## Language
 
 ### Metadata
 
 **Metadata**:
-Data in an image file that is not its pixels or its **Color profile**, such as EXIF, XMP, IPTC, comments and content credentials.
+Data in an image or video file that is not its pixels, its video and audio samples, its **Color
+profile** or a video's **Preferred transform**, such as EXIF, XMP, IPTC, comments, content
+credentials and a movie's metadata items.
 _Avoid_: Tags (those are Finder **Tags**), properties
 
 **Location**:
@@ -17,6 +20,12 @@ _Avoid_: GPS, geotag, position
 **Orientation**:
 The EXIF value that tells how to turn the stored pixels to show the image upright. It is always kept, whatever the **Metadata policy**.
 _Avoid_: Rotation
+
+**Preferred transform**:
+The transform a video track stores (AVFoundation's `preferredTransform`) that tells how to turn
+the stored frames to show the video upright. It is the video's own, not the EXIF **Orientation**,
+and not **Metadata**: Scrunch always keeps it (#125).
+_Avoid_: Rotation, orientation (for a video)
 
 **Metadata policy**:
 The two settings that decide which **Metadata** an output keeps: **Remove location** and **Keep other metadata**.

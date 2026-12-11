@@ -63,7 +63,7 @@ public struct VideoResult: Equatable, Sendable {
     public var scores: [Double]
     /// How long the video plays, in seconds.
     public var duration: Double
-    /// The video track's width and height, as stored (before its rotation, if any).
+    /// The video track's width and height, as stored (before its preferred transform, if any).
     public var width: Int
     public var height: Int
     /// Whether the video has an audio track; it is copied as it is.

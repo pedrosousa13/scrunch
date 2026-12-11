@@ -262,9 +262,8 @@ This note changes the decision above. The text above stays as it was written.
   benchmark (`docs/benchmarks/2026-12-10-video-quality.md`), and three sampled frames must meet
   the preset's video SSIMULACRA2 target with the engine's metric: 75 at Balanced and 65 at
   Smallest, a table separate from and below the image targets (80 and 70), chosen with the same
-  benchmark so that a typical 30 Mb/s recording shrinks at Balanced (the maintainer's decision
-  of 2026-12-10). A
-  result that is not smaller is not kept. At Lossless the samples are copied into a new file of
-  the same container. The Metadata policy applies to the movie's metadata; Remove location
-  removes every QuickTime location item. An HDR video (PQ or HLG) is left as it is at Balanced
-  and Smallest.
+  benchmark so that a typical 30 Mb/s recording shrinks at Balanced (the maintainer's decision of
+  2026-12-10). A result that is not smaller is not kept. At Lossless the samples are copied into a
+  new file of the same container. The Metadata policy applies to the movie's metadata; Remove
+  location removes every QuickTime location item. An HDR video (PQ or HLG) is left as it is at
+  Balanced and Smallest.

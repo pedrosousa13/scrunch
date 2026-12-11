@@ -15,10 +15,10 @@ import Synchronization
 /// SSIMULACRA2 target on a sampled frame (`VideoFrameScore`). The first result that is smaller
 /// and meets the target is written; with none, nothing is written. At Lossless the samples are
 /// only copied into a new file of the same container. Either way the container stays (.mov or
-/// .mp4), audio tracks are copied as they are, the video's rotation is kept, and the movie's
-/// metadata is what the Metadata policy keeps. Other tracks (timecode, timed metadata) are not
-/// kept. An HDR video (a PQ or HLG transfer) is left as it is at Balanced and Smallest, as an HDR
-/// HEIC is: the 8-bit encode would flatten it.
+/// .mp4), audio tracks are copied as they are, the video track's preferred transform is kept,
+/// and the movie's metadata is what the Metadata policy keeps. Other tracks (timecode, timed
+/// metadata) are not kept. An HDR video (a PQ or HLG transfer) is left as it is at Balanced and
+/// Smallest, as an HDR HEIC is: the 8-bit encode would flatten it.
 public enum Video {
     public enum Failure: Error, Equatable {
         /// The file is not a video AVFoundation reads, or has no video track.
@@ -216,8 +216,8 @@ public enum Video {
     }
 
     /// The movie metadata `policy` keeps: none, unless Keep other metadata is on; then all but
-    /// the location while Remove location is on. The rotation is not metadata here: it is the
-    /// track's transform, always kept.
+    /// the location while Remove location is on. The track's preferred transform is not
+    /// metadata: it is always kept.
     static func kept(_ items: [AVMetadataItem], by policy: MetadataPolicy) -> [AVMetadataItem] {
         guard policy.keepOther else { return [] }
         guard policy.removeLocation else { return items }

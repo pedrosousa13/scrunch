@@ -73,7 +73,8 @@ public enum VideoFrameScore {
         }
     }
 
-    /// The frame shown at `time`, as stored (no rotation), in 8-bit sRGB RGBA.
+    /// The frame shown at `time`, as stored (without the track's preferred transform), in 8-bit
+    /// sRGB RGBA.
     static func frame(of asset: AVAsset, at time: CMTime) async throws -> ForeignImage {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.requestedTimeToleranceBefore = .zero
