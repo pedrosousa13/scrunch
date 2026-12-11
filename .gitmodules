@@ -10,3 +10,7 @@
 	path = engine/third_party/libjpeg-turbo
 	url = https://github.com/libjpeg-turbo/libjpeg-turbo.git
 	shallow = true
+[submodule "engine/third_party/ghostpdl"]
+	path = engine/third_party/ghostpdl
+	url = https://github.com/ArtifexSoftware/ghostpdl.git
+	shallow = true

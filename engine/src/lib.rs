@@ -22,6 +22,7 @@ mod hdr;
 mod jpeg;
 mod jpeg_encode;
 mod metadata;
+mod pdf;
 mod png_search;
 mod quality_search;
 mod quantize;
@@ -42,6 +43,7 @@ pub use convert::convert;
 pub use foreign::search_foreign_from_bytes;
 pub use foreign::{ForeignCodec, ForeignImage, ForeignSearch, search_foreign};
 use jpeg_encode::JpegEncoder;
+pub use pdf::{PdfOutcome, shrink_pdf};
 #[doc(hidden)]
 pub use png_search::{compressions_running, palette_trial};
 #[doc(hidden)]
@@ -276,6 +278,9 @@ pub enum EngineError {
     InvalidJpeg { reason: String },
     #[error("input is not a valid GIF: {reason}")]
     InvalidGif { reason: String },
+    /// [`shrink_pdf`] could not read or write the PDF (#134).
+    #[error("cannot shrink the PDF: {reason}")]
+    InvalidPdf { reason: String },
     #[error("input is not an image format the engine decodes")]
     UnsupportedFormat,
     #[error("image is {width}x{height}, larger than the engine accepts")]

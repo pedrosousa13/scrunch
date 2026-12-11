@@ -1,0 +1,440 @@
+//! Shrinking a PDF with Ghostscript (#134). Ghostscript reads the PDF and writes the result
+//! through file descriptors the app opened: it opens no file by path (csrc/ghostscript_shim.c).
+
+use std::ffi::{CString, c_char, c_int};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::os::fd::{BorrowedFd, RawFd};
+use std::os::unix::fs::FileExt;
+
+use crate::{EngineError, MetadataPolicy, Quality, metadata};
+
+unsafe extern "C" {
+    fn scrunch_gs_run(
+        input: c_int,
+        output: c_int,
+        argc: c_int,
+        argv: *const *const c_char,
+        errors: *mut c_char,
+        errors_size: usize,
+    ) -> c_int;
+}
+
+/// What shrinking a PDF gave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PdfOutcome {
+    /// A smaller PDF of `size` bytes was written to the output.
+    Shrunk { size: u64 },
+    /// Nothing smaller came out: the output is left empty, and the PDF stays as it is.
+    Unchanged,
+}
+
+/// Shrinks the PDF that the file descriptor `input` reads into `output`, a file open for
+/// reading and writing, at `quality` and with the metadata `policy` keeps ([`ghostscript_args`]).
+/// The output is written only when it is smaller than the input; otherwise it is left empty and
+/// the outcome is [`PdfOutcome::Unchanged`]. Neither descriptor is closed.
+///
+/// Ghostscript keeps of the document information only the title, author, subject, keywords and
+/// creator, and writes XMP of its own from them: a location elsewhere in either goes. A JPEG it
+/// copies keeps its own metadata, which is blanked where it is as the policy says
+/// ([`blank_image_metadata`]). When a JPEG cannot be read for that, nothing is written.
+#[uniffi::export]
+pub fn shrink_pdf(
+    input: i32,
+    output: i32,
+    quality: Quality,
+    policy: MetadataPolicy,
+) -> Result<PdfOutcome, EngineError> {
+    let invalid = |reason: String| EngineError::InvalidPdf { reason };
+    let open = |fd: RawFd| -> Result<File, EngineError> {
+        if fd < 0 {
+            return Err(invalid("no file".into()));
+        }
+        // SAFETY: the caller keeps the descriptor open for the call; this duplicates it.
+        let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
+        let owned = borrowed.try_clone_to_owned();
+        owned.map(File::from).map_err(|e| invalid(e.to_string()))
+    };
+    let (input_file, mut output_file) = (open(input)?, open(output)?);
+    let input_size = input_file
+        .metadata()
+        .map_err(|e| invalid(e.to_string()))?
+        .len();
+    output_file.set_len(0).map_err(|e| invalid(e.to_string()))?;
+    run_ghostscript(input, output, &ghostscript_args(quality, policy)).map_err(invalid)?;
+    let mut pdf = Vec::new();
+    output_file
+        .seek(SeekFrom::Start(0))
+        .and_then(|_| output_file.read_to_end(&mut pdf))
+        .map_err(|e| invalid(format!("cannot read the result: {e}")))?;
+    let unchanged = |file: &File| {
+        file.set_len(0).map_err(|e| invalid(e.to_string()))?;
+        Ok(PdfOutcome::Unchanged)
+    };
+    if !pdf.starts_with(b"%PDF-") || pdf.len() as u64 >= input_size {
+        return unchanged(&output_file);
+    }
+    if !(policy.keep_other && !policy.remove_location) {
+        if let Err(reason) = blank_image_metadata(&mut pdf, policy) {
+            output_file.set_len(0).map_err(|e| invalid(e.to_string()))?;
+            return Err(invalid(reason));
+        }
+        output_file
+            .write_all_at(&pdf, 0)
+            .map_err(|e| invalid(e.to_string()))?;
+    }
+    Ok(PdfOutcome::Shrunk {
+        size: pdf.len() as u64,
+    })
+}
+
+/// Runs Ghostscript with `args` on the two descriptors; its error output on failure.
+fn run_ghostscript(input: RawFd, output: RawFd, args: &[String]) -> Result<(), String> {
+    let args: Vec<CString> = args
+        .iter()
+        .map(|a| CString::new(a.as_str()).expect("no NUL in an argument"))
+        .collect();
+    let argv: Vec<*const c_char> = args.iter().map(|a| a.as_ptr()).collect();
+    let mut errors = vec![0u8; 4096];
+    // SAFETY: argv points to `args.len()` NUL-terminated strings that outlive the call, and
+    // `errors` is writable for its length.
+    let code = unsafe {
+        scrunch_gs_run(
+            input,
+            output,
+            argv.len() as c_int,
+            argv.as_ptr(),
+            errors.as_mut_ptr().cast(),
+            errors.len(),
+        )
+    };
+    if code >= 0 {
+        return Ok(());
+    }
+    let printed =
+        String::from_utf8_lossy(&errors[..errors.iter().position(|&b| b == 0).unwrap_or(0)])
+            .trim()
+            .to_string();
+    let last: String = printed
+        .lines()
+        .rev()
+        .take(3)
+        .collect::<Vec<_>>()
+        .join(" / ");
+    Err(if last.is_empty() {
+        format!("Ghostscript failed ({code})")
+    } else {
+        format!("Ghostscript failed ({code}): {last}")
+    })
+}
+
+/// Blanks, where it is, the metadata `policy` removes from every JPEG image in `pdf`, a PDF as
+/// pdfwrite writes it ([`metadata::blank_metadata`]): the same bytes count, so every offset in
+/// the file still holds. Each JPEG is found by its stream: a dictionary with the DCTDecode
+/// filter and a direct length, whose data starts with a JPEG's start of image. An error when a
+/// DCTDecode stream does not look so: its metadata could not be blanked.
+pub(crate) fn blank_image_metadata(pdf: &mut [u8], policy: MetadataPolicy) -> Result<(), String> {
+    let mut at = 0;
+    while let Some(found) = find_from(pdf, b"stream", at) {
+        at = found + b"stream".len();
+        // The keyword ends the dictionary, and its line ends right after it.
+        let data = match pdf.get(at..at + 2) {
+            Some([b'\r', b'\n']) => at + 2,
+            Some([b'\n', _]) => at + 1,
+            _ => continue,
+        };
+        if !pdf[..found].trim_ascii_end().ends_with(b">>") {
+            continue;
+        }
+        // The dictionary: back to the object's "obj" keyword, within a few kilobytes.
+        let start = found.saturating_sub(4096);
+        let Some(obj) = rfind(&pdf[start..found], b"obj") else {
+            continue;
+        };
+        let dictionary = &pdf[start + obj..found];
+        if !metadata::contains(dictionary, b"/DCTDecode") {
+            continue;
+        }
+        let length = direct_length(dictionary)
+            .ok_or_else(|| "a JPEG image in the PDF has no length to read".to_string())?;
+        let end = data
+            .checked_add(length)
+            .filter(|&end| end <= pdf.len())
+            .ok_or_else(|| "a JPEG image in the PDF is cut short".to_string())?;
+        let jpeg = &mut pdf[data..end];
+        if !jpeg.starts_with(&[0xFF, 0xD8]) {
+            return Err("a JPEG image in the PDF is not a JPEG".into());
+        }
+        if let Some(blanked) = metadata::blank_metadata(jpeg, policy) {
+            jpeg.copy_from_slice(&blanked.bytes);
+        }
+        at = end;
+    }
+    Ok(())
+}
+
+/// Where `needle` first is in `bytes` from `from` on.
+fn find_from(bytes: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    let rest = bytes.get(from..)?;
+    rest.windows(needle.len())
+        .position(|w| w == needle)
+        .map(|i| from + i)
+}
+
+/// Where `needle` last is in `bytes`.
+fn rfind(bytes: &[u8], needle: &[u8]) -> Option<usize> {
+    bytes.windows(needle.len()).rposition(|w| w == needle)
+}
+
+/// The value of a dictionary's `/Length` when it is a number, not a reference.
+fn direct_length(dictionary: &[u8]) -> Option<usize> {
+    let after = find_from(dictionary, b"/Length", 0)? + b"/Length".len();
+    let rest = dictionary[after..].trim_ascii_start();
+    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    let tail = rest[digits..].trim_ascii_start();
+    // "12 0 R" is a reference.
+    if digits == 0 || tail.first().is_some_and(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(&rest[..digits]).ok()?.parse().ok()
+}
+
+/// The name the shim gives the input file descriptor (csrc/ghostscript_shim.c).
+const INPUT_NAME: &str = "scrunch-input.pdf";
+/// The name the shim gives the output file descriptor.
+const OUTPUT_NAME: &str = "scrunch-output.pdf";
+
+/// How a preset changes a PDF's images: the resolution, in dots per inch, color and gray images
+/// are downsampled to and monochrome ones, and the JPEG settings of the images Ghostscript
+/// encodes (QFactor: 0.15 is near lossless, 0.76 is Ghostscript's screen setting; the samples
+/// are the chroma subsampling, 1 for none). None at Lossless, which changes no image.
+struct ImageSettings {
+    resolution: u32,
+    mono_resolution: u32,
+    q_factor: f64,
+    samples: &'static str,
+}
+
+impl ImageSettings {
+    fn of(quality: Quality) -> Option<Self> {
+        let score = match quality {
+            Quality::Lossless => return None,
+            Quality::Balanced => crate::BALANCED_SCORE,
+            Quality::Smallest => crate::SMALLEST_SCORE,
+            Quality::Target { score } if score.is_nan() || score >= 100.0 => return None,
+            Quality::Target { score } => score,
+        };
+        Some(if score >= crate::BALANCED_SCORE {
+            Self {
+                resolution: 150,
+                mono_resolution: 300,
+                q_factor: 0.4,
+                samples: "[1 1 1 1]",
+            }
+        } else {
+            Self {
+                resolution: 100,
+                mono_resolution: 200,
+                q_factor: 0.76,
+                samples: "[2 1 1 2]",
+            }
+        })
+    }
+}
+
+/// The command line Ghostscript runs with for `quality` and `policy` (its first item is the
+/// program name). Always `-dSAFER` and the pdfwrite device, which writes text, vectors and
+/// fonts as they are: nothing is rasterized. Pages are never turned. An error that Ghostscript
+/// would work around stops the run (`-dPDFSTOPONERROR`): a damaged file stays as it is rather
+/// than lose what Ghostscript skipped.
+///
+/// At Lossless no image changes: none is downsampled, a JPEG is copied as it is, and every
+/// other image Ghostscript writes again is Flate (lossless). Balanced and Smallest downsample
+/// images above 1.5 times the preset's resolution to it, and encode photos as JPEG; a JPEG that
+/// is not downsampled is copied as it is, so it never loses quality twice.
+///
+/// With Remove location on, a JPEG 2000 image is written again rather than copied: its boxes
+/// can hold a location, which nothing here reads. A JPEG is still copied; its metadata is
+/// blanked afterwards ([`blank_image_metadata`]).
+pub(crate) fn ghostscript_args(quality: Quality, policy: MetadataPolicy) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "gs",
+        "-dSAFER",
+        "-dBATCH",
+        "-dNOPAUSE",
+        "-dQUIET",
+        "-dPDFSTOPONERROR",
+        "-sDEVICE=pdfwrite",
+        "-dAutoRotatePages=/None",
+        "-dDetectDuplicateImages=true",
+        "-dCompressFonts=true",
+        "-dSubsetFonts=true",
+        "-dPassThroughJPEGImages=true",
+    ]
+    .map(String::from)
+    .into();
+    args.push(format!(
+        "-dPassThroughJPXImages={}",
+        !policy.remove_location
+    ));
+    let settings = ImageSettings::of(quality);
+    let downsample = settings.is_some();
+    for kind in ["Color", "Gray", "Mono"] {
+        args.push(format!("-dDownsample{kind}Images={downsample}"));
+    }
+    let mut code = None;
+    match settings {
+        None => {
+            for kind in ["Color", "Gray"] {
+                args.push(format!("-dAutoFilter{kind}Images=false"));
+                args.push(format!("-d{kind}ImageFilter=/FlateEncode"));
+            }
+        }
+        Some(settings) => {
+            for kind in ["Color", "Gray"] {
+                args.push(format!("-d{kind}ImageDownsampleType=/Bicubic"));
+                args.push(format!("-d{kind}ImageResolution={}", settings.resolution));
+            }
+            args.push("-dMonoImageDownsampleType=/Subsample".into());
+            args.push(format!(
+                "-dMonoImageResolution={}",
+                settings.mono_resolution
+            ));
+            let dict = format!(
+                "<< /QFactor {} /Blend 1 /HSamples {} /VSamples {} >>",
+                settings.q_factor, settings.samples, settings.samples
+            );
+            code = Some(format!(
+                "<< /ColorACSImageDict {dict} /GrayACSImageDict {dict} >> setdistillerparams"
+            ));
+        }
+    }
+    args.push(format!("-sOutputFile={OUTPUT_NAME}"));
+    if let Some(code) = code {
+        args.push("-c".into());
+        args.push(code);
+    }
+    args.push("-f".into());
+    args.push(INPUT_NAME.into());
+    args
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PRESETS: [Quality; 3] = [Quality::Lossless, Quality::Balanced, Quality::Smallest];
+
+    fn policies() -> [MetadataPolicy; 3] {
+        [
+            MetadataPolicy::default(),
+            MetadataPolicy {
+                remove_location: false,
+                keep_other: true,
+            },
+            MetadataPolicy {
+                remove_location: true,
+                keep_other: true,
+            },
+        ]
+    }
+
+    fn has(args: &[String], arg: &str) -> bool {
+        args.iter().any(|a| a == arg)
+    }
+
+    /// The value of `-d<name>=` or `-s<name>=` in `args`, when it is there once.
+    fn value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+        let mut values = args.iter().filter_map(|a| {
+            a.strip_prefix("-d")
+                .or_else(|| a.strip_prefix("-s"))
+                .and_then(|a| a.strip_prefix(name))
+                .and_then(|a| a.strip_prefix('='))
+        });
+        let first = values.next();
+        assert!(values.next().is_none(), "{name} is set twice in {args:?}");
+        first
+    }
+
+    #[test]
+    fn every_preset_runs_safer_with_pdfwrite_and_nothing_that_rasterizes() {
+        for quality in PRESETS {
+            for policy in policies() {
+                let args = ghostscript_args(quality, policy);
+                assert!(has(&args, "-dSAFER"), "{quality:?}: {args:?}");
+                assert_eq!(value(&args, "DEVICE"), Some("pdfwrite"), "{args:?}");
+                // Text drawn as paths or as pixels, a resolution for a raster, or SAFER off.
+                for banned in [
+                    "NoOutputFonts",
+                    "NOSAFER",
+                    "DELAYSAFER",
+                    "FILTERTEXT",
+                    "FILTERVECTOR",
+                ] {
+                    assert!(
+                        !args.iter().any(|a| a.contains(banned)),
+                        "{banned} in {args:?}"
+                    );
+                }
+                assert!(!args.iter().any(|a| a.starts_with("-r")), "{args:?}");
+                // Never turns pages around: a scan stays as the user saw it.
+                assert_eq!(value(&args, "AutoRotatePages"), Some("/None"));
+            }
+        }
+    }
+
+    #[test]
+    fn lossless_keeps_every_image_as_it_is() {
+        let args = ghostscript_args(Quality::Lossless, MetadataPolicy::default());
+        for kind in ["Color", "Gray", "Mono"] {
+            assert_eq!(
+                value(&args, &format!("Downsample{kind}Images")),
+                Some("false")
+            );
+        }
+        for kind in ["Color", "Gray"] {
+            assert_eq!(
+                value(&args, &format!("AutoFilter{kind}Images")),
+                Some("false")
+            );
+            assert_eq!(
+                value(&args, &format!("{kind}ImageFilter")),
+                Some("/FlateEncode")
+            );
+        }
+        assert_eq!(value(&args, "PassThroughJPEGImages"), Some("true"));
+    }
+
+    #[test]
+    fn balanced_and_smallest_downsample_and_recompress_images() {
+        let resolution = |quality, kind: &str| -> u32 {
+            let args = ghostscript_args(quality, MetadataPolicy::default());
+            assert_eq!(
+                value(&args, &format!("Downsample{kind}Images")),
+                Some("true")
+            );
+            value(&args, &format!("{kind}ImageResolution"))
+                .unwrap()
+                .parse()
+                .unwrap()
+        };
+        for kind in ["Color", "Gray"] {
+            assert_eq!(resolution(Quality::Balanced, kind), 150);
+            assert!(resolution(Quality::Smallest, kind) < 150);
+        }
+        assert_eq!(resolution(Quality::Balanced, "Mono"), 300);
+        assert!(resolution(Quality::Smallest, "Mono") < 300);
+        for quality in [Quality::Balanced, Quality::Smallest] {
+            let args = ghostscript_args(quality, MetadataPolicy::default());
+            // JPEG quality for the images it encodes, through the distiller parameters.
+            let code = args
+                .iter()
+                .find(|a| a.contains("setdistillerparams"))
+                .unwrap();
+            assert!(
+                code.contains("/ColorACSImageDict") && code.contains("/QFactor"),
+                "{code}"
+            );
+        }
+    }
+}
