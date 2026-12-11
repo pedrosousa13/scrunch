@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests scripts/check-entitlements.sh on small fake apps, signed ad hoc with the entitlements
 # under test: a good app passes; each way to open the network outside Sparkle's downloader
-# fails; any app entitlement off the allowlist fails; and in signed (--release) mode,
+# fails; any app entitlement off the allowlist fails; the app and the broker must have exactly
+# the one application group (#141); and in signed (--release) mode,
 # get-task-allow and any com.apple.security.cs.* key fail in every bundle. Needs no keychain,
 # no network and no build.
 # The entitlement lists in APP, DECODER and the others split into one argument per key.
@@ -78,7 +79,23 @@ library_validation=com.apple.security.cs.disable-library-validation
 mach=com.apple.security.temporary-exception.mach-lookup.global-name
 spks=test.Scrunch-spks
 spki=test.Scrunch-spki
-good_app="$sandbox $user_selected $bookmarks $mach=$spks,$spki"
+# The application group of the scrunch command's broker (#141): <team id>.<bundle id>.
+groups=com.apple.security.application-groups
+group=ABCDE12345.test.Scrunch
+good_app="$sandbox $user_selected $bookmarks $mach=$spks,$spki $groups=$group"
+
+# helper <path> <key>...: an executable with no bundle, signed ad hoc with those keys.
+helper() {
+  local path="$1"
+  shift
+  cp /usr/bin/true "$path"
+  if [[ $# -gt 0 ]]; then
+    entitlements "$tmp/helper.entitlements" "$@"
+    codesign --force --sign - --entitlements "$tmp/helper.entitlements" "$path" 2>/dev/null
+  else
+    codesign --force --sign - "$path" 2>/dev/null
+  fi
+}
 
 # app <name> [overrides]: a fake Scrunch.app laid out like the real one. Each part's keys can
 # be changed through the variables below, set for one call.
@@ -98,6 +115,11 @@ app() {
     codesign --force --sign - "$sparkle/Autoupdate" 2>/dev/null
   fi
   [[ -z "${NO_DOWNLOADER-}" ]] || rm -rf "$sparkle/XPCServices/Downloader.xpc"
+  # The broker and the scrunch command (#141): executables with no bundle, in Contents/Helpers.
+  mkdir -p "$root/Contents/Helpers"
+  helper "$root/Contents/Helpers/ScrunchBroker" ${BROKER-$sandbox $groups=$group}
+  helper "$root/Contents/Helpers/scrunch" ${COMMAND-}
+  [[ -z "${NO_BROKER-}" ]] || rm "$root/Contents/Helpers/ScrunchBroker"
   # Enough of a framework for codesign to seal it, so the app around it can be signed.
   mkdir -p "$sparkle/Resources"
   cp /usr/bin/true "$sparkle/Sparkle"
@@ -210,6 +232,29 @@ fails "app with document-scoped bookmarks" "Scrunch.app: com.apple.security.file
   "$(APP="$good_app com.apple.security.files.bookmarks.document-scope" app bookmarks-document)"
 fails "cs.* key on Sparkle's installer" "Installer.xpc: $library_validation must not be present" \
   "$(INSTALLER="$library_validation" app installer-cs)"
+
+echo "--> The app and the broker have exactly the one application group (#141)"
+no_group="$sandbox $user_selected $bookmarks $mach=$spks,$spki"
+fails "app without an application group" "Scrunch.app: $groups is missing" "$(APP="$no_group" app group-missing)"
+fails "app with another bundle id's group" "Scrunch.app: $groups must be exactly one group" \
+  "$(APP="$no_group $groups=ABCDE12345.other.app" app group-other)"
+fails "app with a group without a team id" "Scrunch.app: $groups must be exactly one group" \
+  "$(APP="$no_group $groups=test.Scrunch" app group-no-team)"
+fails "app with a second group" "Scrunch.app: $groups must be exactly one group" \
+  "$(APP="$no_group $groups=$group,ABCDE12345.test.Scrunch.other" app group-second)"
+fails "broker with the network client" "ScrunchBroker: $client must not be present" \
+  "$(BROKER="$sandbox $groups=$group $client" app broker-client)"
+fails "broker with user-selected file access" "ScrunchBroker: $user_selected must not be present" \
+  "$(BROKER="$sandbox $groups=$group $user_selected" app broker-files)"
+fails "broker without the App Sandbox" "ScrunchBroker: com.apple.security.app-sandbox is not true" \
+  "$(BROKER="$groups=$group" app broker-unsandboxed)"
+fails "broker with another group than the app's" "ScrunchBroker: $groups must be exactly one group" \
+  "$(BROKER="$sandbox $groups=ABCDE12345.test.Scrunch.other" app broker-group-other)"
+fails "broker without a group" "ScrunchBroker: $groups is missing" "$(BROKER="$sandbox" app broker-group-missing)"
+fails "no broker" "ScrunchBroker: missing" "$(NO_BROKER=1 app no-broker)"
+fails "scrunch command with the network client" "scrunch: $client must not be present" \
+  "$(COMMAND="$client" app command-client)"
+
 debug_app="$(APP="$good_app $get_task_allow" app debug)"
 passes "app with get-task-allow (a Debug build), not in signed mode" "$debug_app"
 
@@ -233,6 +278,8 @@ CHECK_OPTIONS=--release fails "cs.* key on a loadable bundle" "Extra.bundle: $li
   "$(BUNDLE="$library_validation" app release-bundle-cs)"
 CHECK_OPTIONS=--release fails "get-task-allow on a loadable bundle" "Extra.bundle: $get_task_allow must not be present" \
   "$(BUNDLE="$get_task_allow" app release-bundle-gta)"
+CHECK_OPTIONS=--release fails "get-task-allow on the scrunch command" "scrunch: $get_task_allow must not be present" \
+  "$(COMMAND="$get_task_allow" app release-command-gta)"
 CHECK_OPTIONS=--release fails "get-task-allow on Sparkle's Autoupdate" "Autoupdate: $get_task_allow must not be present" \
   "$(AUTOUPDATE="$get_task_allow" app release-autoupdate-gta)"
 
