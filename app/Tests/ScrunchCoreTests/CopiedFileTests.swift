@@ -708,7 +708,8 @@ import Testing
         ("msf1", ["msf1", "avis"], .avif),
         ("mif1", ["mif1", "miaf"], nil),
         ("AVIF", ["mif1"], nil),
-        ("isom", ["isom", "avif"], nil),
+        // Not an AVIF: an ISO base media major brand is an MP4 video (#125).
+        ("isom", ["isom", "avif"], .mp4),
     ])
     func aHEIFFileIsAVIFByItsBrands(_ major: String, _ compatible: [String], _ expected: ImageType?) {
         let size = 16 + 4 * compatible.count
