@@ -34,6 +34,11 @@ public struct ShrinkRequestHandler: ShrinkRequestHandling {
         var results = [ShrinkFileResult](repeating: .failed("no file handle for this file"), count: request.files.count)
         let open = request.files.enumerated().compactMap { index, file -> (Int, DroppedFileShrinker.OpenFile)? in
             guard handles.indices.contains(file.input), handles.indices.contains(file.output) else { return nil }
+            // Writing into the file being read would damage it when a run fails partway.
+            guard file.input != file.output else {
+                results[index] = .failed("the output is the input; give a new file for the result")
+                return nil
+            }
             return (index, DroppedFileShrinker.OpenFile(input: handles[file.input], output: handles[file.output]))
         }
         let outcomes = await shrinker.enqueue(open.map(\.1), options: options).value

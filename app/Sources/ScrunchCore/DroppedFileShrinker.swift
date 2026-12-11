@@ -95,9 +95,8 @@ public final class DroppedFileShrinker: Sendable {
 
     /// A file the app has only open handles to, from another process over the local interface
     /// (#141): no path, so no backup, no output folder and no **Shrunk mark**. `input` is open for
-    /// reading. The shrunk file is written into `output` from its start, only when it is smaller:
-    /// the same handle as `input`, open for reading and writing, for in place, or a new, empty
-    /// file.
+    /// reading. The shrunk file is written into `output`, a new, empty file, only when it is
+    /// smaller.
     public struct OpenFile: Sendable {
         public let input: FileHandle
         public let output: FileHandle
@@ -340,12 +339,11 @@ public final class DroppedFileShrinker: Sendable {
         return .image(data, type)
     }
 
-    /// Writes `data` into `file`'s output from its start, whole, then cuts the output at its end:
-    /// a write that stops short throws and leaves the output its length, never empty. The sandbox
-    /// does not let the app set an extended attribute or a date through a handle: the **Shrunk
-    /// mark** is the caller's to write, and "Keep file dates and tags" does not apply. A file
-    /// written in place keeps its Finder **Tags** and creation date anyway, as the same file.
-    /// `pwrite`: a test's seam for a short write.
+    /// Writes `data` into `file`'s output, a new, empty file, whole: a write that stops short
+    /// throws, so the caller never takes part of a result for it. The sandbox does not let the app
+    /// set an extended attribute or a date through a handle: the **Shrunk mark** is the caller's
+    /// to write, and "Keep file dates and tags" does not apply. `pwrite`: a test's seam for a short
+    /// write.
     static func write(
         _ data: Data, into file: OpenFile,
         pwrite: (Int32, UnsafeRawPointer?, Int, off_t) -> Int = { Darwin.pwrite($0, $1, $2, $3) }
@@ -353,7 +351,6 @@ public final class DroppedFileShrinker: Sendable {
         let descriptor = file.output.fileDescriptor
         let written = data.withUnsafeBytes { pwrite(descriptor, $0.baseAddress, $0.count, 0) }
         guard written == data.count else { throw CocoaError(.fileWriteUnknown) }
-        try file.output.truncate(atOffset: UInt64(data.count))
     }
 
     /// The output folder a run writes in (#109), and its bookmark, for Restore to delete a copy.

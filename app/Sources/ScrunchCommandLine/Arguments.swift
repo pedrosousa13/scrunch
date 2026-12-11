@@ -47,8 +47,12 @@ public enum CommandLineArguments {
                                  own name, with " 2", " 3" and so on when the name is taken. The
                                  original is not changed. A file that does not shrink is not
                                  written there.
-                                 Default: write each shrunk file over the original, in place,
-                                 only when it is smaller. There is no backup to restore.
+                                 Default: replace the original, in place, only when the shrunk
+                                 file is smaller. It is written to a new hidden file beside the
+                                 original first, then renamed over it, so a run that fails
+                                 leaves the original as it was. It keeps the original's
+                                 permissions and Finder tags, not its dates. There is no backup
+                                 to restore.
           -f, --force            Shrink files that Scrunch already shrank, which are skipped
                                  otherwise.
           -h, --help             Show this help.

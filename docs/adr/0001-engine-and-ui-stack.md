@@ -307,13 +307,17 @@ This note changes the decision above. The text above stays as it was written.
 - **Who may call (#141).** Any process of the same user may call the local interface. This is
   the trust of a Finder Service, and it is accepted: such a process can already read and write
   the files it would send. Callers are not authenticated beyond that.
-- **Files as handles (#141).** The caller opens each file itself and passes file handles: one
-  open for reading and writing to shrink in place, or one for reading and a new, empty file for
-  the result. The app gets no access to any path, and no new file access. The sandbox does not
-  let the app read or set an extended attribute or a date through a handle, so the caller checks
-  and writes the **Shrunk mark**, and "Keep file dates and tags" does not apply (a file shrunk in
-  place keeps its Tags and creation date as the same file). Nor can the app restore the file:
-  its History entry has no backup. The files are shrunk by the drop's code
+- **Files as handles (#141).** The caller opens each file itself and passes two file handles:
+  the file, open for reading, and a new, empty file for the result. The app never writes into the
+  file it reads, and refuses a request that asks it to. To shrink in place, the scrunch command
+  (which has no sandbox) makes the new file hidden beside the original, and renames it over the
+  original with `rename(2)` only when the app answers with a smaller result; otherwise it
+  deletes it. So a run that fails partway leaves the original as it was. The renamed file gets
+  the original's permissions and extended attributes, Finder Tags among them, but not its dates.
+  The app gets no access to any path, and no new file access. The sandbox does not let the app
+  read or set an extended attribute or a date through a handle, so the caller checks and writes
+  the **Shrunk mark**, and "Keep file dates and tags" does not apply. Nor can the app restore
+  the file: its History entry has no backup. The files are shrunk by the drop's code
   (`DroppedFileShrinker`), queued behind drops, in their own format: Settings' output format
   needs a new name, and a handle has none.
 - **Distribution (#141).** The scrunch command ships in `Scrunch.app/Contents/Helpers`, not in

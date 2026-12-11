@@ -10,10 +10,12 @@ import ScrunchDecoderProtocol
 /// scrunch command's --force does: the app shrinks every file it gets, whatever "Skip files
 /// Scrunch already shrank" says.
 public struct ShrinkRequest: Codable, Equatable, Sendable {
-    /// One file: indexes into the handles sent with the request. `input` is open for reading. The
-    /// result is written into `output`, from its start, only when the file shrinks. The same index
-    /// for both writes the file in place, so its handle is open for reading and writing. Another
-    /// index is a new, empty file the caller made for the result.
+    /// One file: indexes into the handles sent with the request. `input` is open for reading.
+    /// `output` is a new, empty file the caller made for the result, written only when the file
+    /// shrinks; never the same index as `input`, which the app refuses. To shrink in place, the
+    /// caller makes the new file beside the original and renames it over the original once the
+    /// app answers, as the scrunch command does: a run that fails partway leaves the original as
+    /// it was.
     public struct File: Codable, Equatable, Sendable {
         public var input: Int
         public var output: Int

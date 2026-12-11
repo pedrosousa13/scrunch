@@ -30,9 +30,16 @@ public enum CommandLineTool {
     /// One file given: its path, and where its result goes once it is open.
     private struct Opened {
         let path: String
-        /// The file the result goes into: `path` in place, or a new file in the output folder.
+        /// Where the result ends up: `path` in place, or a new file in the output folder.
         let output: String
+        /// In place: the new hidden file beside the original that the app writes the result
+        /// into, renamed over the original (`replace`) once it is smaller. The original itself
+        /// is never written, so a run that fails partway leaves it as it was.
+        let temporary: String?
         let file: ShrinkRequest.File
+
+        /// The new file the app wrote the result into.
+        var written: String { temporary ?? output }
     }
 
     public static func run(
@@ -91,9 +98,7 @@ public enum CommandLineTool {
             for ((index, file), var result) in zip(opened, response.files) {
                 result.input = file.path
                 if result.status == .shrunk {
-                    result.output = file.output
-                    // Nor write it: the mark is the caller's to write (`ShrinkRequest`).
-                    ShrunkMark.mark(URL(filePath: file.output))
+                    result = finish(file, result)
                 } else {
                     removeNewFiles([file])
                 }
@@ -108,23 +113,82 @@ public enum CommandLineTool {
         Output(standardOutput: String(decoding: response.json(), as: UTF8.self) + "\n", status: status)
     }
 
-    /// Opens `path` for the request: for reading and writing in place, or for reading with a new,
-    /// empty file for the result in `folder`. Each handle goes in `handles`; the reason when the
-    /// file cannot be opened.
+    /// A shrunk file's result, once its new file is checked: in place, renamed over the
+    /// original (`replace`). The file written gets the **Shrunk mark**: the app cannot write it
+    /// (`ShrinkRequest`).
+    private static func finish(_ file: Opened, _ shrunk: ShrinkFileResult) -> ShrinkFileResult {
+        var result = shrunk
+        if let temporary = file.temporary {
+            // Never a result that is not smaller over the original, whatever the answer says.
+            var original = stat()
+            var written = stat()
+            guard stat(file.path, &original) == 0, stat(temporary, &written) == 0, written.st_size < original.st_size else {
+                removeNewFiles([file])
+                return ShrinkFileResult(status: .unchanged, input: file.path, inputSize: shrunk.inputSize, reason: "not smaller")
+            }
+            if let failure = replace(file.path, with: temporary) {
+                removeNewFiles([file])
+                return ShrinkFileResult(status: .failed, input: file.path, inputSize: shrunk.inputSize, reason: failure.reason)
+            }
+        }
+        result.output = file.output
+        ShrunkMark.mark(URL(filePath: file.output))
+        return result
+    }
+
+    /// Renames `temporary` over `path`, at once: a file that follows a symbolic link is replaced
+    /// where the link points. It keeps the original's permissions and extended attributes, such
+    /// as Finder **Tags**, but not its dates. The reason when it cannot.
+    private static func replace(_ path: String, with temporary: String) -> Failure? {
+        guard let target = realpath(path, nil) else { return Failure("could not find the file: \(String(cString: strerror(errno)))") }
+        defer { free(target) }
+        // Best effort: a file that cannot take them still shrinks.
+        _ = copyfile(target, temporary, nil, copyfile_flags_t(COPYFILE_SECURITY | COPYFILE_XATTR))
+        guard rename(temporary, target) == 0 else {
+            return Failure("could not replace the file: \(String(cString: strerror(errno)))")
+        }
+        return nil
+    }
+
+    /// Opens `path` for reading, with a new, empty file for the result: in `folder`, or, in
+    /// place, a hidden one beside the original (`Opened.temporary`). Each handle goes in
+    /// `handles`; the reason when the file cannot be opened.
     private static func open(_ path: String, into folder: URL?, handles: inout [FileHandle]) -> Result<Opened, Failure> {
-        let input = Darwin.open(path, (folder == nil ? O_RDWR : O_RDONLY) | O_CLOEXEC)
+        let input = Darwin.open(path, O_RDONLY | O_CLOEXEC)
         guard input >= 0 else { return .failure(Failure("could not open the file: \(String(cString: strerror(errno)))")) }
         handles.append(FileHandle(fileDescriptor: input, closeOnDealloc: true))
         let inputIndex = handles.count - 1
-        guard let folder else { return .success(Opened(path: path, output: path, file: .init(input: inputIndex, output: inputIndex))) }
-        switch newFile(named: (path as NSString).lastPathComponent, in: folder) {
+        let made = if let folder {
+            newFile(named: (path as NSString).lastPathComponent, in: folder)
+        } else {
+            temporaryFile(beside: path)
+        }
+        switch made {
         case let .success((output, descriptor)):
             handles.append(FileHandle(fileDescriptor: descriptor, closeOnDealloc: true))
-            return .success(Opened(path: path, output: output, file: .init(input: inputIndex, output: handles.count - 1)))
+            let file = ShrinkRequest.File(input: inputIndex, output: handles.count - 1)
+            return .success(folder == nil
+                ? Opened(path: path, output: path, temporary: output, file: file)
+                : Opened(path: path, output: output, temporary: nil, file: file))
         case let .failure(failure):
             handles.removeLast()
             return .failure(failure)
         }
+    }
+
+    /// Makes a new, empty, hidden file in the folder of the file `path` leads to, so a rename can
+    /// put it over that file at once. Never replaces a file.
+    private static func temporaryFile(beside path: String) -> Result<(String, Int32), Failure> {
+        guard let target = realpath(path, nil) else { return .failure(Failure("could not find the file: \(String(cString: strerror(errno)))")) }
+        defer { free(target) }
+        let real = String(cString: target)
+        let folder = (real as NSString).deletingLastPathComponent
+        var template = Array("\(folder)/.\((real as NSString).lastPathComponent).scrunch-XXXXXX".utf8CString)
+        let descriptor = mkostemp(&template, O_CLOEXEC)
+        guard descriptor >= 0 else {
+            return .failure(Failure("could not make the new file beside the original: \(String(cString: strerror(errno)))"))
+        }
+        return .success((String(cString: template), descriptor))
     }
 
     /// Makes a new, empty file in `folder` under `name`, or, when that is taken, with " 2", " 3"
@@ -142,10 +206,11 @@ public enum CommandLineTool {
         return .failure(Failure("could not make the new file in the output folder: \(String(cString: strerror(errno)))"))
     }
 
-    /// Deletes the new files made in the output folder for `files`, which got no result.
+    /// Deletes the new files made for `files`, which got no result: in the output folder, or
+    /// beside the original.
     private static func removeNewFiles(_ files: [Opened]) {
-        for file in files where file.output != file.path {
-            unlink(file.output)
+        for file in files {
+            unlink(file.written)
         }
     }
 
