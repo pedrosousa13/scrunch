@@ -22,54 +22,72 @@ import Testing
         ScrunchEngine.MetadataPolicy(removeLocation: false, keepOther: true),
     ]
 
-    /// Opens and decodes `data` as the helper does, and checks what holds for any input. Returns
-    /// whether it decoded to its end.
+    /// What opening and decoding an input gave: nil when it did not open.
+    struct Report: Sendable {
+        let channels: Int
+        let sampleRate: Int
+        let coverIsAnImage: Bool
+        let hasLocation: Bool
+        /// The samples decoded, when the decode reached the end.
+        let samples: Int?
+        let finite: Bool
+    }
+
+    /// Opens and decodes `data` as the helper does, on a dispatch queue
+    /// (`AudioDecoderTests.offThePool`), and checks what holds for any input. Returns whether it
+    /// decoded to its end.
     @discardableResult
-    static func readEverything(_ data: Data, _ label: @autoclosure () -> String, policy: Int = 0) -> Bool {
+    static func readEverything(_ data: Data, _ label: String, policy: Int = 0) async -> Bool {
         let type = ImageType(signatureOf: data)
-        guard let input = try? AudioInput(data, policy: policies[policy % policies.count]) else { return false }
-        // Only a sound's signature opens.
-        #expect([.wav, .aiff, .flac].contains(type), "\(label())")
-        #expect((1...2).contains(input.channels), "\(label())")
-        #expect(input.sampleRate > 0, "\(label())")
-        if let cover = input.tags.cover {
-            #expect(cover.starts(with: [0xFF, 0xD8, 0xFF]) || cover.starts(with: [0x89, 0x50, 0x4E, 0x47]), "\(label())")
-        }
-        if policy.isMultiple(of: 2) { #expect(input.tags.location == nil, "\(label())") }
-        var (count, finite) = (0, true)
-        do {
-            try input.readSamples { samples in
+        let chosen = policies[policy % policies.count]
+        let report = try? await AudioDecoderTests.offThePool { () throws -> Report? in
+            guard let input = try? AudioInput(data, policy: chosen) else { return nil }
+            var (count, finite) = (0, true)
+            let decoded = (try? input.readSamples { samples in
                 count += samples.count
                 finite = finite && samples.allSatisfy(\.isFinite)
-            }
-        } catch {
-            return false
+            }) != nil
+            let cover = input.tags.cover.map {
+                $0.starts(with: [0xFF, 0xD8, 0xFF]) || $0.starts(with: [0x89, 0x50, 0x4E, 0x47])
+            } ?? true
+            return Report(
+                channels: input.channels, sampleRate: input.sampleRate, coverIsAnImage: cover,
+                hasLocation: input.tags.location != nil, samples: decoded ? count : nil, finite: finite
+            )
         }
-        #expect(finite, "\(label())")
-        #expect(count.isMultiple(of: input.channels), "\(label())")
+        guard let report = report ?? nil else { return false }
+        // Only a sound's signature opens.
+        #expect([.wav, .aiff, .flac].contains(type), "\(label)")
+        #expect((1...2).contains(report.channels), "\(label)")
+        #expect(report.sampleRate > 0, "\(label)")
+        #expect(report.coverIsAnImage, "\(label)")
+        if chosen.removeLocation { #expect(!report.hasLocation, "\(label)") }
+        guard let samples = report.samples else { return false }
+        #expect(report.finite, "\(label)")
+        #expect(samples.isMultiple(of: report.channels), "\(label)")
         return true
     }
 
-    @Test func theSeedsDecode() {
+    @Test func theSeedsDecode() async {
         for (name, data) in Self.seeds {
-            #expect(Self.readEverything(data, name), "\(name)")
+            #expect(await Self.readEverything(data, name), "\(name)")
         }
     }
 
     /// No cut of a file decodes: its chunks or blocks are cut short, or its frames are.
-    @Test func everyTruncationIsRejected() {
+    @Test func everyTruncationIsRejected() async {
         var random = Seeded(state: 139)
         for (name, data) in Self.seeds {
             var cuts = Set<Int>(0..<min(data.count, 300))
             for _ in 0..<40 { cuts.insert(Int.random(in: 0..<data.count, using: &random)) }
             for cut in cuts.sorted() {
-                #expect(!Self.readEverything(data.prefix(cut), "\(name) cut at \(cut)"), "\(name) cut at \(cut)")
+                #expect(await !Self.readEverything(data.prefix(cut), "\(name) cut at \(cut)"), "\(name) cut at \(cut)")
             }
         }
     }
 
     /// Bit flips, half of the rounds in the headers where the parsers read: no crash.
-    @Test func bitFlipsAreAnsweredWithoutACrash() {
+    @Test func bitFlipsAreAnsweredWithoutACrash() async {
         var random = Seeded(state: 0x41_55_44)
         for (name, data) in Self.seeds {
             for round in 0..<40 {
@@ -78,13 +96,13 @@ import Testing
                 for _ in 0..<Int.random(in: 1...8, using: &random) {
                     flipped[Int.random(in: range, using: &random)] ^= 1 << UInt8.random(in: 0...7, using: &random)
                 }
-                Self.readEverything(flipped, "\(name) round \(round)", policy: round)
+                await Self.readEverything(flipped, "\(name) round \(round)", policy: round)
             }
         }
     }
 
     /// Any 32-bit value in the size fields of the first chunks or blocks: no crash.
-    @Test func sizeEditsAreAnsweredWithoutACrash() {
+    @Test func sizeEditsAreAnsweredWithoutACrash() async {
         var random = Seeded(state: 0x53_49_5A)
         for (name, data) in Self.seeds {
             // The RIFF or FORM size and the first chunks' sizes; a FLAC's first block lengths.
@@ -95,9 +113,9 @@ import Testing
                 for size in sizes {
                     var edited = data
                     withUnsafeBytes(of: size.bigEndian) { edited.replaceSubrange(offset..<offset + 4, with: $0) }
-                    Self.readEverything(edited, "\(name) size \(size) at \(offset)")
+                    await Self.readEverything(edited, "\(name) size \(size) at \(offset)")
                     withUnsafeBytes(of: size.littleEndian) { edited.replaceSubrange(offset..<offset + 4, with: $0) }
-                    Self.readEverything(edited, "\(name) size \(size) at \(offset), little-endian", policy: 1)
+                    await Self.readEverything(edited, "\(name) size \(size) at \(offset), little-endian", policy: 1)
                 }
             }
         }
@@ -105,7 +123,7 @@ import Testing
 
     /// Random bytes behind each sound's header, and slices that do not start at index 0: no
     /// crash, and nothing random decodes.
-    @Test func randomBytesAreRejected() {
+    @Test func randomBytesAreRejected() async {
         var random = Seeded(state: 2026_12_11)
         for (name, data) in Self.seeds {
             let header = data.prefix(12)
@@ -114,7 +132,7 @@ import Testing
                 let bytes = Data((0..<count).map { _ in UInt8.random(in: 0...255, using: &random) })
                 let offset = Int.random(in: 0...16, using: &random)
                 let sliced = (Data(count: offset) + header + bytes).dropFirst(offset)
-                #expect(!Self.readEverything(sliced, "\(name) random \(round)"))
+                #expect(await !Self.readEverything(sliced, "\(name) random \(round)"))
             }
         }
     }

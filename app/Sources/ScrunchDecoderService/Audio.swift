@@ -9,7 +9,9 @@ import ScrunchEngine
 /// that its chunks or metadata blocks are not cut short, and reads how many frames it holds and
 /// the tags the policy keeps (`readAudio`). AVFoundation then decodes it, from a temporary file in
 /// the helper's own container, to 32-bit float samples, one or two channels: a sound with more
-/// channels is mixed down to two.
+/// channels is mixed down to two. Its calls block until AVFoundation answers, and AVFoundation's
+/// reader waits on Swift's cooperative pool: call it from a dispatch queue, as the helper's
+/// requests run, never from a task on that pool.
 struct AudioInput {
     /// The tags and cover art the policy keeps.
     let tags: AudioTags
