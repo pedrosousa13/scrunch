@@ -303,8 +303,8 @@ capsule"). That setting does not cover Restored (#87).
 - **Sound files (#139).** A WAV, AIFF or FLAC file, dropped, copied, sent with Shrink with Scrunch
   or in a watched folder, is shrunk into another format whatever Settings > Formats chooses: a WAV
   into an MP3 (LAME, VBR about V2 at Balanced and V5 at Smallest), an AIFF or a FLAC into an AAC
-  file in M4A (256 kbps at Balanced, 160 kbps at Smallest). It is saved as a file in another format
-  is saved (#159), only when it is smaller, with its **Sound tags** and its cover art shrunk at the
+  file in M4A (256 kbps at Balanced, 160 kbps at Smallest). It is saved like any file in another
+  format (#159), only when it is smaller, with its **Sound tags** and its cover art shrunk at the
   preset. At Lossless it shows "Skipped: lossless preset" and stays as it is. Its capsule has no
   minus button, Crop, Convert, Fit under or Compare; Undo and Restore put the original back.
 - **Copied image (#114).** A PNG, JPEG, HEIC or AVIF image copied in an app (Preview, Photos, a
