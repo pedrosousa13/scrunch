@@ -806,7 +806,7 @@ final class AppModel {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Watch"
-        panel.message = "New PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF images in this folder shrink in place. The originals are backed up."
+        panel.message = "New PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF images, and WAV, AIFF and FLAC sounds, in this folder shrink in place. The originals are backed up."
         // The real Desktop, not the sandbox container's.
         if let home = getpwuid(getuid())?.pointee.pw_dir {
             panel.directoryURL = URL(filePath: String(cString: home), directoryHint: .isDirectory).appending(path: "Desktop")

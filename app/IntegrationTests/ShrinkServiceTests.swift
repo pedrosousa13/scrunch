@@ -21,7 +21,10 @@ import Testing
         #expect(service["NSPortName"] as? String == "me.pedrosousa.scrunch.debug")
         #expect(service["NSPortName"] as? String == Bundle.main.bundleIdentifier)
         #expect(ShrinkService.title() == "Shrink with \(name)")
-        #expect(service["NSSendFileTypes"] as? [String] == ["public.png", "public.jpeg", "public.heic", "public.heif", "org.webmproject.webp", "public.avif", "public.tiff", "com.compuserve.gif"])
+        #expect(service["NSSendFileTypes"] as? [String] == [
+            "public.png", "public.jpeg", "public.heic", "public.heif", "org.webmproject.webp", "public.avif", "public.tiff",
+            "com.compuserve.gif", "com.microsoft.waveform-audio", "public.aiff-audio", "public.aifc-audio", "org.xiph.flac",
+        ])
         // Uppercase: ⌘⇧J.
         #expect((service["NSKeyEquivalent"] as? [String: String])?["default"] == "J")
         #expect(service["NSReturnTypes"] == nil)

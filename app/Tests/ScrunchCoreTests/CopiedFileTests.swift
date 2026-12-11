@@ -640,6 +640,32 @@ import Testing
         }
     }
 
+    /// A copied WAV file (#139) is shrunk by the decoder helper into an MP3 copy under the MP3
+    /// extension, and a copied FLAC into an AAC copy (M4A); the copied file stays as it is.
+    @Test(arguments: [("Song.wav", Fixture.songWAV, "Song.mp3", ImageType.mp3), ("Song.flac", Fixture.songFLAC, "Song.m4a", .m4a)])
+    func aCopiedSoundIsShrunkIntoAnMP3OrAACCopy(_ name: String, _ data: Data, _ copyName: String, _ type: ImageType) async throws {
+        try await withTemporaryFolder { folder in
+            let file = try write(data, named: name, in: folder)
+            let pasteboard = FakePasteboard(files: [file])
+            let optimizer = ClipboardOptimizer(
+                pasteboard: pasteboard, engine: InProcessHelper().engine(), clock: TestClock(), metadata: MetadataPolicy(),
+                copies: ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            )
+
+            let outcome = await automatic(optimizer)
+
+            let copy = try #require(await pasteboard.writtenFile)
+            #expect(copy.lastPathComponent == copyName)
+            let written = try Data(contentsOf: copy)
+            #expect(written.count < data.count)
+            #expect(outcome == .replaced(
+                before: data.count, after: written.count, formats: FormatChange(from: ImageType(signatureOf: data)!, to: type)
+            ))
+            #expect(await pasteboard.imageType == type)
+            #expect(try Data(contentsOf: file) == data)
+        }
+    }
+
     /// A copied TIFF file (#164) is shrunk by the decoder helper into a TIFF copy. Its format
     /// comes from its bytes (its header), whatever its name says.
     @Test(arguments: ["photo.tiff", "photo.TIF", "mislabeled.png", "mislabeled.jpg"])
@@ -665,13 +691,26 @@ import Testing
         }
     }
 
-    /// WebP is a RIFF file whose form type is "WEBP"; another RIFF file (a WAVE sound, an AVI
-    /// video) is not an image Scrunch reads.
-    @Test(arguments: [("WEBP", ImageType?.some(.webp)), ("WAVE", nil), ("AVI ", nil), ("webp", nil)])
+    /// WebP is a RIFF file whose form type is "WEBP", and a WAV sound (#139) one whose form type is
+    /// "WAVE"; another RIFF file (an AVI video) is not a file Scrunch reads.
+    @Test(arguments: [("WEBP", ImageType?.some(.webp)), ("WAVE", .wav), ("AVI ", nil), ("webp", nil), ("wave", nil)])
     func aRIFFFileIsWebPByItsFormType(_ form: String, _ expected: ImageType?) {
         let header = Data("RIFF".utf8) + Data([100, 0, 0, 0]) + Data(form.utf8) + Data("VP8L".utf8)
 
         #expect(ImageType(signatureOf: header + Data(count: 100)) == expected)
+    }
+
+    /// An AIFF sound (#139) is an IFF file whose form type is "AIFF", or "AIFC" for a compressed
+    /// or little-endian AIFF; a FLAC sound starts with "fLaC". Another IFF form is not a sound.
+    @Test(arguments: [
+        ("FORM\0\0\0\u{64}AIFFCOMM", ImageType?.some(.aiff)),
+        ("FORM\0\0\0\u{64}AIFCFVER", .aiff),
+        ("FORM\0\0\0\u{64}ILBMBMHD", nil),
+        ("fLaC\0\0\0\u{22}", .flac),
+        ("flac\0\0\0\u{22}", nil),
+    ])
+    func anAIFFOrFLACSoundIsToldByItsSignature(_ header: String, _ expected: ImageType?) {
+        #expect(ImageType(signatureOf: Data(header.utf8) + Data(count: 100)) == expected)
     }
 
     /// A file type box's brands decide whether a HEIF file is a HEIC, whatever its name or type

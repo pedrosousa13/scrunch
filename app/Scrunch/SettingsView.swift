@@ -142,7 +142,7 @@ struct GeneralPane: View {
                 HotkeyWarning(hotkey: model.hotkey)
                 Toggle(isOn: $model.shrinkCopiedFiles) {
                     Text("Shrink copied image files")
-                    Text("A copied PNG, JPEG, HEIC, WebP, AVIF, TIFF or GIF file is shrunk into a new copy. The original file stays as it is.")
+                    Text("A copied PNG, JPEG, HEIC, WebP, AVIF, TIFF or GIF file is shrunk into a new copy, and a WAV, AIFF or FLAC sound into an MP3 or AAC copy. The original file stays as it is.")
                 }
                 Toggle(isOn: $model.shrinkFilesDroppedOnIcon) {
                     Text("Shrink files dropped on the menu bar icon")
@@ -158,7 +158,7 @@ struct GeneralPane: View {
                 }
                 Toggle(isOn: $model.shrinkWithScrunchService) {
                     Text("\(ShrinkService.title()) in Finder")
-                    Text("Right-click PNG, JPEG, HEIC, WebP, AVIF, TIFF or GIF files, or press ⌘⇧J, to shrink them. Change the shortcut, or hide the menu item, in System Settings > Keyboard > Keyboard Shortcuts > Services.")
+                    Text("Right-click PNG, JPEG, HEIC, WebP, AVIF, TIFF, GIF, WAV, AIFF or FLAC files, or press ⌘⇧J, to shrink them. Change the shortcut, or hide the menu item, in System Settings > Keyboard > Keyboard Shortcuts > Services.")
                 }
                 Picker(selection: saveChoice) {
                     Text("In place (original backed up)").tag(SaveChoice.inPlace)
@@ -183,7 +183,7 @@ struct GeneralPane: View {
                     Button("Add…") { model.addWatchedFolder() }
                 } label: {
                     Text("Watched folders")
-                    Text("New PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF images in these folders shrink in place, like a drop. Pause Automatic Mode pauses them.")
+                    Text("New PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF images, and WAV, AIFF and FLAC sounds, in these folders shrink in place, like a drop. Pause Automatic Mode pauses them.")
                 }
                 ForEach(model.watchedFolderRows) { row in
                     HStack {
@@ -388,6 +388,12 @@ struct FormatsPane: View {
                 Text("At Lossless, JPEG and AVIF leave files as they are.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                Text("""
+                    Sounds do not follow this choice: WAV becomes MP3, and AIFF and FLAC become \
+                    AAC. At Lossless, sounds stay as they are.
+                    """)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
             Section("When you paste") {
                 Toggle("Give each app the best format it accepts", isOn: $pasteTargetFormats)

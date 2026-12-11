@@ -84,7 +84,7 @@ enum ImageIOInput {
         case .webp: .webp
         case .avif: .avif
         case .tiff: .tiff
-        case .png, .jpeg, .gif, nil: nil
+        case .png, .jpeg, .gif, .wav, .aiff, .flac, .mp3, .m4a, nil: nil
         }
     }
 

@@ -343,7 +343,9 @@ public struct ClipboardOptimizer: Sendable {
         /// Saves `data` as a new copy of the file at `index` and puts it on the clipboard in that
         /// file's place, with the run's other copies. The kept original is the clipboard as
         /// copied, or at least the file URLs, so Undo puts the original files back.
-        func writeCopy(_ data: Data, at index: Int, of run: FileRun, over changeCount: Int) async -> Int? {
+        /// `type`: the copy's type when it is not the copied file's, a sound's MP3 or AAC (#139),
+        /// which gets that type's extension.
+        func writeCopy(_ data: Data, at index: Int, of run: FileRun, as type: ImageType? = nil, over changeCount: Int) async -> Int? {
             var kept: [[PasteboardEntry]]?
             if let original {
                 let fileItems = run.files.map { [PasteboardEntry(type: UTType.fileURL.identifier, data: Data($0.absoluteString.utf8))] }
@@ -351,7 +353,10 @@ public struct ClipboardOptimizer: Sendable {
             }
             let copy: URL
             do {
-                copy = try run.store.save(data, named: run.files[index].lastPathComponent)
+                let name = run.files[index].lastPathComponent
+                copy = try run.store.save(data, named: type.map {
+                    "\((name as NSString).deletingPathExtension).\($0.fileExtension)"
+                } ?? name)
             } catch {
                 saveFailure = "could not save the shrunk copy"
                 return nil
@@ -359,7 +364,7 @@ public struct ClipboardOptimizer: Sendable {
             // The shrunk copy gets the Shrunk mark (#115); `save` makes no later change to it.
             ShrunkMark.mark(copy)
             var onClipboard = run.copies
-            onClipboard[index] = ShrunkFile(url: copy, image: data, type: image.type)
+            onClipboard[index] = ShrunkFile(url: copy, image: data, type: type ?? image.type)
             guard let written = await pasteboard.writeFiles(onClipboard, ifChangeCountIs: changeCount) else {
                 run.store.discard(copy)
                 return nil
@@ -369,6 +374,41 @@ public struct ClipboardOptimizer: Sendable {
             run.store.commit(onClipboard.values.map(\.url), wroteAt: written)
             if let kept { original?.keep(kept, wroteAt: written) }
             return written
+        }
+
+        // A copied sound (#139) becomes an MP3 or AAC copy in one step, as a dropped one does.
+        if let sound = image.type.shrunkSoundType, case let .copy(index, run) = target {
+            if let refusal = sound.conversionRefusal(at: quality) { return .skipped(refusal) }
+            let conversion: Swift.Result<Data, EngineFailure>? = await cancellingOnNewCopy(
+                since: image.changeCount, cancelled: .failure(.cancelled)
+            ) { [engine, metadata] in
+                do throws(EngineFailure) {
+                    return .success(try await engine.convert(
+                        input, to: sound, quality: quality, metadata: metadata, budget: nil, pureRustPNG: false,
+                        ownPNGQuantizer: false, pureRustWebP: false, pureRustJPEG: false
+                    ))
+                } catch {
+                    return .failure(error)
+                }
+            }
+            switch conversion {
+            case nil: return .clipboardChanged
+            case .failure(.cancelled)?: return .cancelled
+            case let .failure(error)?: return .failed(reason: error.reason)
+            case let .success(converted)? where converted.count < input.count:
+                guard await writeCopy(converted, at: index, of: run, as: sound, over: image.changeCount) != nil else {
+                    return notWritten()
+                }
+                let entry = history?.recordLater(
+                    original: input, originalType: image.type, optimized: converted, optimizedType: sound, preset: quality,
+                    originalFile: originalFile
+                )
+                return .replaced(
+                    before: input.count, after: converted.count, historyEntry: entry,
+                    formats: FormatChange(from: image.type, to: sound)
+                )
+            case .success?: return .unchanged(size: input.count, reason: .alreadyOptimal)
+            }
         }
 
         // Tier 1: what the clipboard holds after it, and the change count to write over. A JPEG

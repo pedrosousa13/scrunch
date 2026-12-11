@@ -12,9 +12,12 @@ public enum OutputFormat: String, CaseIterable, Sendable {
     case png
 
     /// The type a shrunk file of type `original` is saved as. A GIF (#131) stays a GIF whatever
-    /// the choice: another format would lose its frames or its look.
+    /// the choice: another format would lose its frames or its look. A sound (#139) is not an
+    /// image, so the choice does not apply to it either: a WAV becomes an MP3, and an AIFF or a
+    /// FLAC an AAC file (M4A).
     public func type(for original: ImageType) -> ImageType {
         if original == .gif { return .gif }
+        if let sound = original.shrunkSoundType { return sound }
         switch self {
         case .sameAsOriginal: return original
         case .webp: return .webp
@@ -62,7 +65,17 @@ extension ImageType {
     public var isDecodable: Bool {
         switch self {
         case .png, .jpeg, .heic, .tiff: true
-        case .webp, .avif, .gif: false
+        case .webp, .avif, .gif, .wav, .aiff, .flac, .mp3, .m4a: false
+        }
+    }
+
+    /// The type a sound file (#139) is shrunk into: an MP3 for a WAV, an AAC file (M4A) for an
+    /// AIFF or a FLAC. Nil for an image, and for an MP3 or M4A, which Scrunch never reads.
+    var shrunkSoundType: ImageType? {
+        switch self {
+        case .wav: .mp3
+        case .aiff, .flac: .m4a
+        default: nil
         }
     }
 
@@ -72,9 +85,12 @@ extension ImageType {
 
     /// Why a conversion into this format at `quality` is refused before it starts, for a file
     /// saved in another format (#159) and Convert (#122): at Lossless, a JPEG or an AVIF, which
-    /// the engine encodes lossy even then. Nil when it may run.
+    /// the engine encodes lossy even then, or an MP3 or AAC sound (#139), which is always lossy.
+    /// Nil when it may run.
     func conversionRefusal(at quality: QualityPreset) -> SkipReason? {
-        quality == .lossless && isLossyOutput ? .lossyFormatAtLossless : nil
+        guard quality == .lossless else { return nil }
+        if isAudio { return .losslessPreset }
+        return isLossyOutput ? .lossyFormatAtLossless : nil
     }
 }
 

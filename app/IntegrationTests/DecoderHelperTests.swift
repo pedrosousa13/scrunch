@@ -49,6 +49,22 @@ import UniformTypeIdentifiers
         #expect(image.width == 256 && image.height == 192)
     }
 
+    /// A WAV becomes an MP3 and a FLAC an AAC file in the sandboxed helper (#139), which decodes
+    /// them from a temporary file in its own container.
+    @Test(arguments: [("song.wav", ScrunchDecoderProtocol.ImageType.mp3), ("song.flac", .m4a)])
+    func aSoundShrinksInTheSandboxedHelper(_ name: String, _ target: ScrunchDecoderProtocol.ImageType) async throws {
+        let input = try Self.resource("Fixtures", name)
+
+        let output = try await engine.convert(
+            input, to: target, quality: .balanced, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: nil,
+            pureRustPNG: false, ownPNGQuantizer: false, pureRustWebP: false, pureRustJPEG: false
+        )
+
+        #expect(output.count < input.count)
+        // An ID3 tag before the MP3 frames; an MPEG-4 file type box for the M4A.
+        #expect(target == .mp3 ? output.starts(with: Array("ID3".utf8)) : output.dropFirst(4).starts(with: Array("ftyp".utf8)))
+    }
+
     @Test(arguments: ["truncated.png", "huge-header-100000x100000.png", "truncated.jpg", "huge-header-60000x60000.jpg"])
     func malformedAndHugeInputsAreRejected(_ name: String) async throws {
         let input = try Self.resource("untrusted_input", name)

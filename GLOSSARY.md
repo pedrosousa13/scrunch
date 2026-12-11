@@ -12,6 +12,8 @@ _Avoid_: Tags (those are Finder **Tags**), properties
 
 **Location**:
 The **Metadata** that tells where an image was made: GPS data, in EXIF, XMP or any other block.
+In a sound file (#139), the LOCATION tag: a FLAC's Vorbis comment, or an ID3 user text tag of that
+name.
 _Avoid_: GPS, geotag, position
 
 **Orientation**:
@@ -29,6 +31,13 @@ _Avoid_: Strip GPS
 **Keep other metadata**:
 The **Metadata policy** setting that keeps all **Metadata** except the **Location** and the **Orientation**, which follow their own rules. Off by default. One exception: the XMP of an **HDR image** JPEG keeps all but its **Location** even when this setting is off, because the gain map's own settings are in the XMP. For the same reason, the EXIF maker note of an **HDR image** JPEG with an Apple gain map is kept too: it holds the gain map's headroom.
 _Avoid_: Keep EXIF, keep all
+
+**Sound tags**:
+The **Metadata** of a WAV, AIFF or FLAC file (#139): its title, artist, album, track number and
+cover art, which a shrunk sound always keeps, and its date, genre and comment, which follow **Keep
+other metadata**. Its **Location** follows **Remove location**. The cover art is shrunk at the run's
+preset.
+_Avoid_: ID3 (one of the ways a file stores them), Finder **Tags**
 
 ### Color
 
@@ -58,10 +67,10 @@ to the clipboard is not a user file: Scrunch never writes over it.
 _Avoid_: Source file, input file
 
 **Shrink with Scrunch**:
-The Finder Service that shrinks the selected PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF files, as a
-drop on the menu bar icon does, in place or into the output folder, from Finder's right-click menu,
-the Services menu or ⌘⇧J. Settings > General can turn it off; macOS still lists it then, and it
-shrinks nothing. "Shrink with Scrunch Debug" in the Debug build.
+The Finder Service that shrinks the selected PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF files and
+WAV, AIFF and FLAC sounds, as a drop on the menu bar icon does, in place or into the output folder,
+from Finder's right-click menu, the Services menu or ⌘⇧J. Settings > General can turn it off; macOS
+still lists it then, and it shrinks nothing. "Shrink with Scrunch Debug" in the Debug build.
 _Avoid_: Quick Action, Finder extension
 
 **Backup**:
@@ -131,12 +140,12 @@ _Avoid_: Destination folder, export folder
 
 **Watched folder**:
 A folder the user adds in Settings > General > Watched folders (#108). A new PNG, JPEG, HEIC, WebP,
-AVIF, TIFF or GIF file at its top level (not hidden, not in a subfolder) shrinks in place like a
-drop, once its size has not changed for 1 s. Files already there when Scrunch starts watching are
-left alone, and so are files that come while automatic mode is paused. A file with a matching
-**Shrunk mark** is skipped with no capsule, whatever "Skip files Scrunch already shrank" says. So is
-an original that Restore puts back beside a converted file (#159), until the user changes that
-original.
+AVIF, TIFF or GIF file, or WAV, AIFF or FLAC sound (#139), at its top level (not hidden, not in a
+subfolder) shrinks in place like a drop, once its size has not changed for 1 s. Files already there
+when Scrunch starts watching are left alone, and so are files that come while automatic mode is
+paused. A file with a matching **Shrunk mark** is skipped with no capsule, whatever "Skip files
+Scrunch already shrank" says. So is an original that Restore puts back beside a converted file
+(#159), until the user changes that original.
 _Avoid_: Hot folder, monitored folder, inbox
 
 **Tags**:

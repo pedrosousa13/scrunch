@@ -1,7 +1,8 @@
 # 0001: Engine and UI stack
 
 Status: accepted (2026-11-27). Amended 2026-11-28, 2026-11-29, 2026-11-30, 2026-12-01,
-2026-12-04, 2026-12-06, 2026-12-07, 2026-12-09 and 2026-12-10 (see the amendments at the end).
+2026-12-04, 2026-12-06, 2026-12-07, 2026-12-09, 2026-12-10 and 2026-12-11 (see the amendments at
+the end).
 The license section is superseded by [ADR-0003](0003-gpl-license.md).
 
 ## Context
@@ -249,3 +250,37 @@ This note changes the decision above. The text above stays as it was written.
   (`engine/fuzz/fuzz_targets/untrusted_input.rs`) runs `optimize` with the setting on, so
   zenjpeg's parse and rewrite of the input are fuzzed. Random input reaches the gain-map
   rewrite only when it forms an Ultra HDR file.
+
+## Amendment (2026-12-11)
+
+- **Sound input (#139).** WAV, AIFF and FLAC files are shrunk into another format: a WAV into an
+  MP3, an AIFF or a FLAC into an AAC file in M4A, at Balanced and Smallest only; at Lossless a
+  sound stays as it is. This uses the 2026-11-28 "Audio" note: LAME for MP3 and AVFoundation for
+  AAC. The app reads only the signature in the first 12 bytes ("RIFF", a size, "WAVE"; "FORM", a
+  size, "AIFF" or "AIFC"; "fLaC"; `ImageType(signatureOf:)`) and never decodes a sound. In the
+  decoder helper, the engine first checks the file's chunks (WAV, AIFF) or metadata blocks (FLAC)
+  and refuses one that is cut short, and reads its tags and cover art (`read_audio`). A WAV's
+  sizes may be as recording and streaming tools leave them: a RIFF size of 0, 0xFFFFFFFF or past
+  the end, and a data size of 0 or 0xFFFFFFFF, are read to the end of the file, and the last chunk
+  may lack its pad byte. AVFoundation refuses a WAV whose RIFF or data size is 0, so such a file
+  fails in the helper. A WAV over 4 GB (RF64) is not read. AVFoundation
+  (`AVURLAsset`, `AVAssetReader`) then decodes the sound in the helper only, from a temporary file
+  in the helper's own container, to 32-bit float samples, at most two channels; a sound that
+  decodes to fewer frames than it says it holds is refused. `scripts/check-decode-sources.sh` and
+  `scripts/check-engine-isolation.sh` still pass. A seeded fuzz pass (`AudioInputFuzzTests`) drives
+  this open path, and a cargo-fuzz target (`engine/fuzz/fuzz_targets/audio_input.rs`) the engine's
+  reader and the MP3 encoder.
+- **LAME (#139).** libmp3lame is built into the engine from the LAME 4.1 release
+  (LGPL-2.0-or-later, which GPL-3.0 allows). LAME has no git repository to pin as a submodule, as
+  jpegli is, so its library sources are vendored unchanged in `engine/third_party/lame`; the
+  release tarball's SHA-256 is in `engine/build.rs`. The sources are in the repository, so the
+  source of a release's tag carries them, as ADR-0003's source terms ask. MP3s are VBR, about V2
+  (190 kbps) at Balanced and V5 (130 kbps) at Smallest, with an ID3v2.4 tag and LAME's Info tag
+  frame, so players read the exact duration.
+- **AAC (#139).** `AVAssetWriter` encodes AAC at a long-term average of 256 kbps at Balanced and
+  160 kbps at Smallest, for one channel or two, at the input's sample rate up to 48 kHz. Below
+  44.1 kHz the encoder takes less (64 kbps for one channel at 22.05 kHz): such a sound gets the
+  highest rate the encoder reports for it.
+- **Tags (#139).** Title, artist, album, track number and cover art always stay; date, genre and
+  comment follow "Keep other metadata"; a LOCATION tag follows "Remove location". The cover art,
+  a JPEG or a PNG, is shrunk by the engine at the run's preset and kept only when smaller.

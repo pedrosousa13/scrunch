@@ -74,6 +74,10 @@
 				<string>public.avif</string>
 				<string>public.tiff</string>
 				<string>com.compuserve.gif</string>
+				<string>com.microsoft.waveform-audio</string>
+				<string>public.aiff-audio</string>
+				<string>public.aifc-audio</string>
+				<string>org.xiph.flac</string>
 			</array>
 		</dict>
 	</array>
