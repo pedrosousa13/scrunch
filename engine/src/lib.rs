@@ -1,6 +1,8 @@
-//! Scrunch engine: decodes and optimizes image bytes. It never touches files, the clipboard or
-//! the network. Every input is untrusted: the app calls the engine only from its sandboxed
-//! decoder helper, and the engine rejects oversized images before it allocates their pixels.
+//! Scrunch engine: decodes and optimizes image bytes. It never opens files, and never touches the
+//! clipboard or the network; a PDF (#134) it reads and writes only through the file descriptors
+//! it is given ([`shrink_pdf`]). Every input is untrusted: the app calls the engine only from its
+//! sandboxed decoder helper, and the engine rejects oversized images before it allocates their
+//! pixels.
 
 uniffi::setup_scaffolding!();
 

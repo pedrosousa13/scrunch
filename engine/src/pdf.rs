@@ -30,14 +30,14 @@ pub enum PdfOutcome {
 }
 
 /// Shrinks the PDF that the file descriptor `input` reads into `output`, a file open for
-/// reading and writing, at `quality` and with the metadata `policy` keeps ([`ghostscript_args`]).
+/// reading and writing, at `quality` and with the metadata `policy` keeps (`ghostscript_args`).
 /// The output is written only when it is smaller than the input; otherwise it is left empty and
 /// the outcome is [`PdfOutcome::Unchanged`]. Neither descriptor is closed.
 ///
 /// Ghostscript keeps of the document information only the title, author, subject, keywords and
 /// creator, and writes XMP of its own from them: a location elsewhere in either goes. A JPEG it
 /// copies keeps its own metadata, which is blanked where it is as the policy says
-/// ([`blank_image_metadata`]). When a JPEG cannot be read for that, nothing is written.
+/// (`blank_image_metadata`). When a JPEG cannot be read for that, nothing is written.
 #[uniffi::export]
 pub fn shrink_pdf(
     input: i32,
