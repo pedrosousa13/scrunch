@@ -179,8 +179,11 @@ import Testing
     }
 
     /// HEIC (#161), WebP (#162), AVIF (#163), TIFF (#164) and GIF (#131) files run too, by their
-    /// names.
-    @Test(arguments: ["Photo.heic", "Photo.HEIF", "Photo.webp", "Photo.avif", "Photo.AVIF", "Scan.tiff", "Scan.TIF", "Anim.gif", "Anim.GIF"])
+    /// names, and so do PDF files (#134).
+    @Test(arguments: [
+        "Photo.heic", "Photo.HEIF", "Photo.webp", "Photo.avif", "Photo.AVIF", "Scan.tiff", "Scan.TIF", "Anim.gif", "Anim.GIF",
+        "Report.pdf", "Report.PDF",
+    ])
     func theOtherImageFormatsRun(_ name: String) {
         let watch = makeWatch()
         watch.watch(folder)

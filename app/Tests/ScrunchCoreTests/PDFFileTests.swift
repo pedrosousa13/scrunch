@@ -121,6 +121,38 @@ import Testing
         }
     }
 
+    /// A PDF added to a **Watched folder** (#108) shrinks as a dropped one does: in place after a
+    /// backup, even with an output folder chosen, and Undo puts it back.
+    @Test func aWatchedPDFIsWrittenInPlaceEvenWithAnOutputFolderChosenAndUndoPutsItBack() async throws {
+        let name = "scrunch-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = Settings(defaults: defaults)
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Scan.pdf", Self.pdf)
+            let before = try #require(inode(of: file))
+            let output = folder.appending(path: "Out", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+            settings.destination = .folder(bookmark: try SecurityScopedFileAccess().bookmark(for: output))
+            let engine = PDFEngine(writes: Self.shrunk)
+
+            let result = await setup.shrinker(engine).enqueue([file], settings: settings, alwaysInPlace: true).value
+
+            #expect(result.outcome == .replaced(before: Self.pdf.count, after: Self.shrunk.count))
+            #expect(try Data(contentsOf: file) == Self.shrunk)
+            #expect(inode(of: file) == before)
+            #expect(folders(in: output).isEmpty)
+            #expect(result.userFileRuns.map(\.originalType) == [.pdf])
+            await setup.history.finishWrites()
+
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(files: [])) { false }
+
+            #expect(undo == .restoredInFile)
+            #expect(try Data(contentsOf: file) == Self.pdf)
+        }
+    }
+
     /// A PDF the helper leaves as it is, or a result that is not smaller, is never written, and
     /// nothing is backed up.
     @Test(arguments: [PDFEngine.Answer.unchanged, .larger])

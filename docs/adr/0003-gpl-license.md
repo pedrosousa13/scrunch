@@ -120,5 +120,5 @@ it can.
   engine's PDF path; in fuzz builds Ghostscript itself is built with the fuzzer's coverage and
   AddressSanitizer. `scripts/fuzz.sh` runs it after `gif_input`, and the Rust tests replay its
   corpus.
-- **Not in this change.** A PDF copied to the clipboard is left as it is, and so is one added to
-  a watched folder. Signed PDFs (#135) and Fit under for PDFs (#136) have their own issues.
+- **Not in this change.** A PDF copied to the clipboard is left as it is. Signed PDFs (#135) and
+  Fit under for PDFs (#136) have their own issues.

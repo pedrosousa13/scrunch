@@ -131,12 +131,12 @@ _Avoid_: Destination folder, export folder
 
 **Watched folder**:
 A folder the user adds in Settings > General > Watched folders (#108). A new PNG, JPEG, HEIC, WebP,
-AVIF, TIFF or GIF file at its top level (not hidden, not in a subfolder) shrinks in place like a
-drop, once its size has not changed for 1 s. Files already there when Scrunch starts watching are
-left alone, and so are files that come while automatic mode is paused. A file with a matching
-**Shrunk mark** is skipped with no capsule, whatever "Skip files Scrunch already shrank" says. So is
-an original that Restore puts back beside a converted file (#159), until the user changes that
-original.
+AVIF, TIFF, GIF or PDF (#134) file at its top level (not hidden, not in a subfolder) shrinks in
+place like a drop, once its size has not changed for 1 s. Files already there when Scrunch starts
+watching are left alone, and so are files that come while automatic mode is paused. A file with a
+matching **Shrunk mark** is skipped with no capsule, whatever "Skip files Scrunch already shrank"
+says. So is an original that Restore puts back beside a converted file (#159), until the user
+changes that original.
 _Avoid_: Hot folder, monitored folder, inbox
 
 **Tags**:
