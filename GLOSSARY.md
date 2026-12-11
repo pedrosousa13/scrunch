@@ -14,7 +14,9 @@ credentials and a movie's metadata items.
 _Avoid_: Tags (those are Finder **Tags**), properties
 
 **Location**:
-The **Metadata** that tells where an image was made: GPS data, in EXIF, XMP or any other block.
+The **Metadata** that tells where an image or a video was made: GPS data, in EXIF, XMP or any
+other block, and a video's location items: the QuickTime metadata location keys, the user data
+location ("©xyz"), the 3GPP location and the common location key (#125).
 _Avoid_: GPS, geotag, position
 
 **Orientation**:
@@ -61,8 +63,9 @@ _Avoid_: Wide-range image
 ### Files
 
 **User file**:
-A file of the user's that Scrunch writes a shrunk image over, in place: from a drop, Shrink with
-Scrunch (the Finder Service) or a watched folder, with "Save shrunk files" in place. A file copied
+A file of the user's that Scrunch writes a shrunk image or video over, in place: from a drop,
+Shrink with Scrunch (the Finder Service) or a watched folder, with "Save shrunk files" in place. A
+shrunk video keeps its container: a .mov stays a .mov, an .mp4 an .mp4 (#125). A file copied
 to the clipboard is not a user file: Scrunch never writes over it.
 _Avoid_: Source file, input file
 
