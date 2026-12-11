@@ -1,4 +1,6 @@
 import ScrunchCore
+import ScrunchServiceProtocol
+import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -118,6 +120,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // only name the App Sandbox lets it register, so Info.plist's NSPortName is the bundle
         // ID too.
         NSApp.servicesProvider = shrinkService
+        // The scrunch command (#141). Not in a test host, which would register the broker of a
+        // build that is gone when the test ends.
+        if SingleInstance.takesPart(environment: ProcessInfo.processInfo.environment) {
+            model.startLocalInterface()
+        }
         model.watchDrags()
         // The open-application event is the current one while launching finishes.
         let atLogin = AppPresence.launchedAtLogin(NSAppleEventManager.shared().currentAppleEvent)
@@ -382,6 +389,8 @@ final class AppModel {
     /// #104) or Shrink with Scrunch (#107), one request after another, in place or into the
     /// output folder (#109).
     @ObservationIgnored private lazy var sentFileShrinker = DroppedFileShrinker(engine: engine, backups: backups, history: history)
+    /// The local interface (#141), once started.
+    @ObservationIgnored private var localInterface: LocalInterfaceHost?
     /// The drag destination on the menu bar icon.
     @ObservationIgnored private lazy var statusItemDrop: StatusItemDrop = {
         let drop = StatusItemDrop(
@@ -1035,6 +1044,24 @@ final class AppModel {
         }
     }
 
+    /// Serves the local interface (#141): the scrunch command's files take the drop's queue, at
+    /// the drop's settings (`ShrinkRequestHandler`), and History shows them once each request
+    /// ends. Registers the broker's launch agent first, which macOS lists in System Settings >
+    /// General > Login Items; a user who turns it off there turns the command off.
+    func startLocalInterface() {
+        guard localInterface == nil, let group = LocalInterface.appGroup() else { return }
+        let agent = SMAppService.agent(plistName: "ScrunchBroker.plist")
+        if agent.status == .notRegistered || agent.status == .notFound { try? agent.register() }
+        let handler = ShrinkRequestHandler(shrinker: sentFileShrinker) { [settings] in .init(settings: settings) }
+        let host = LocalInterfaceHost(handler: RefreshingHistory(handler: handler) { [weak self] in
+            await self?.refreshHistory()
+        }) {
+            NSXPCConnection(machServiceName: LocalInterface.appServiceName(appGroup: group))
+        }
+        host.start()
+        localInterface = host
+    }
+
     /// A run from the hotkey, automatic mode or a drop started: the glyph fills, and a slow run
     /// shows Shrinking. Already filling during another run.
     private func runStarted() {
@@ -1441,4 +1468,16 @@ extension AppModel {
 extension UTType {
     /// An exported settings file (#148): JSON inside, declared in Info.plist.
     static let scrunchSettings = UTType(exportedAs: "me.pedrosousa.scrunch.settings", conformingTo: .json)
+}
+
+/// A request over the local interface (#141), then History refreshed, so the files it shrank show.
+private struct RefreshingHistory: ShrinkRequestHandling {
+    let handler: any ShrinkRequestHandling
+    let refresh: @Sendable () async -> Void
+
+    func handle(_ request: ShrinkRequest, handles: [FileHandle]) async -> ShrinkResponse {
+        let response = await handler.handle(request, handles: handles)
+        await refresh()
+        return response
+    }
 }

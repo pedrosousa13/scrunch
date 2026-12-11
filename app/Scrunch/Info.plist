@@ -99,6 +99,8 @@
 	<true/>
 	<key>SUVerifyUpdateBeforeExtraction</key>
 	<true/>
+	<key>ScrunchAppGroup</key>
+	<string>$(SCRUNCH_APP_GROUP)</string>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>

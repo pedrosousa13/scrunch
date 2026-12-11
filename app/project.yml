@@ -22,6 +22,19 @@ settings:
     # Sparkle compares CFBundleVersion to the appcast's sparkle:version, so it must grow with
     # every release: it is the marketing version.
     CURRENT_PROJECT_VERSION: $(MARKETING_VERSION)
+    # The application group of the local interface (#141, ADR-0001 amendment 2026-12-11): the
+    # broker's Mach services are named under it, and the app and the scrunch command find them
+    # by it. On macOS a group starts with the team ID; Debug has its own, so the Debug app and
+    # its command never reach the Release app (#7).
+    SCRUNCH_APP_GROUP: 89925R72N3.me.pedrosousa.scrunch
+    # The code signature the broker requires of the app that registers with it: the Release app,
+    # signed with the Developer ID (scripts/release.sh).
+    SCRUNCH_APP_REQUIREMENT: identifier "me.pedrosousa.scrunch" and anchor apple generic and certificate leaf[subject.OU] = "89925R72N3"
+  configs:
+    Debug:
+      SCRUNCH_APP_GROUP: 89925R72N3.me.pedrosousa.scrunch.debug
+      # The Debug app is signed ad hoc: its identifier is all there is to check.
+      SCRUNCH_APP_REQUIREMENT: identifier "me.pedrosousa.scrunch.debug"
 targets:
   Scrunch:
     type: application
@@ -31,6 +44,19 @@ targets:
       - package: ScrunchCore
       - package: Sparkle
       - target: ScrunchDecoder
+      # The scrunch command and its broker (#141), in Contents/Helpers: not in Contents/MacOS,
+      # where "scrunch" would clash with "Scrunch" on a case-insensitive volume. Each keeps the
+      # signature its own target gave it.
+      - target: ScrunchCommand
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
+        codeSign: false
+      - target: ScrunchBroker
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
+        codeSign: false
     info:
       path: Scrunch/Info.plist
       properties:
@@ -86,6 +112,8 @@ targets:
             NSIsRelatedItemType: true
             LSItemContentTypes: [public.png, public.jpeg, org.webmproject.webp, public.avif, public.heic, public.heif, public.tiff]
         # Export Settings… and Import Settings… (#148): the settings file, JSON inside.
+        # The local interface's application group (#141): see SCRUNCH_APP_GROUP.
+        ScrunchAppGroup: $(SCRUNCH_APP_GROUP)
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: me.pedrosousa.scrunch.settings
             UTTypeDescription: Scrunch Settings
@@ -107,6 +135,10 @@ targets:
         com.apple.security.temporary-exception.mach-lookup.global-name:
           - $(PRODUCT_BUNDLE_IDENTIFIER)-spks
           - $(PRODUCT_BUNDLE_IDENTIFIER)-spki
+        # The local interface (#141, ADR-0001 amendment 2026-12-11): lets the app look up the
+        # broker's Mach services, named under this group. No group container is used.
+        com.apple.security.application-groups:
+          - $(SCRUNCH_APP_GROUP)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.pedrosousa.scrunch
@@ -150,6 +182,24 @@ targets:
             --entitlements "$SRCROOT/Sparkle/Downloader.entitlements" \
             "$sparkle/Versions/B/XPCServices/Downloader.xpc"
           codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --options runtime --timestamp=none "$sparkle"
+      # The broker's launch agent (#141), which the app registers with SMAppService.agent. Written
+      # here, as its label and Mach service names hold the build's application group.
+      - name: Broker launch agent
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          agents="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchAgents"
+          plist="$agents/ScrunchBroker.plist"
+          mkdir -p "$agents"
+          rm -f "$plist"
+          buddy=/usr/libexec/PlistBuddy
+          $buddy -c "Add :Label string $SCRUNCH_APP_GROUP.broker" "$plist"
+          $buddy -c "Add :BundleProgram string Contents/Helpers/ScrunchBroker" "$plist"
+          $buddy -c "Add :AssociatedBundleIdentifiers array" "$plist"
+          $buddy -c "Add :AssociatedBundleIdentifiers:0 string $PRODUCT_BUNDLE_IDENTIFIER" "$plist"
+          $buddy -c "Add :MachServices dict" "$plist"
+          $buddy -c "Add :MachServices:$SCRUNCH_APP_GROUP.shrink bool true" "$plist"
+          $buddy -c "Add :MachServices:$SCRUNCH_APP_GROUP.app bool true" "$plist"
     scheme:
       testTargets: [ScrunchIntegrationTests]
   ScrunchDecoder:
@@ -185,6 +235,67 @@ targets:
         # The app's Debug bundle ID plus .decoder, as DecoderHelper.serviceName expects (#7).
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: me.pedrosousa.scrunch.debug.decoder
+  ScrunchCommand:
+    # The scrunch command (#141). Unsandboxed, as a command the user runs: it opens the files it
+    # is given and passes their handles to the app. No entitlements.
+    type: tool
+    platform: macOS
+    sources: [CommandLine]
+    dependencies:
+      - package: ScrunchCore
+        product: ScrunchCommandLine
+    info:
+      path: CommandLine/Info.plist
+      properties:
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ScrunchAppGroup: $(SCRUNCH_APP_GROUP)
+    settings:
+      base:
+        PRODUCT_NAME: scrunch
+        PRODUCT_BUNDLE_IDENTIFIER: me.pedrosousa.scrunch.command
+        # The Info.plist goes in the binary, which has no bundle (LocalInterface.appGroup).
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+        CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        ENABLE_HARDENED_RUNTIME: YES
+  ScrunchBroker:
+    # The broker (#141): a launch agent that publishes the local interface's Mach services and
+    # hands callers the running app's endpoint. The App Sandbox and the application group are its
+    # only entitlements.
+    type: tool
+    platform: macOS
+    sources: [Broker]
+    dependencies:
+      - package: ScrunchCore
+        product: ScrunchServiceProtocol
+    info:
+      path: Broker/Info.plist
+      properties:
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ScrunchAppGroup: $(SCRUNCH_APP_GROUP)
+        ScrunchAppRequirement: $(SCRUNCH_APP_REQUIREMENT)
+    entitlements:
+      path: Broker/Broker.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.application-groups:
+          - $(SCRUNCH_APP_GROUP)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.pedrosousa.scrunch.broker
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+        CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        ENABLE_HARDENED_RUNTIME: YES
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: me.pedrosousa.scrunch.debug.broker
   ScrunchIntegrationTests:
     # Runs inside Scrunch.app, against the real decoder helper.
     type: bundle.unit-test
