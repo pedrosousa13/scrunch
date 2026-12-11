@@ -224,30 +224,46 @@ extension ImageType {
     }
 
     /// The major brands of an MPEG-4 video's file type box: the ISO base media brands and the
-    /// MP4 ones (ISO/IEC 14496-12 and 14496-14), and the MPEG-4 videos of cameras ("XAVC"),
-    /// iTunes ("M4V ", "M4VH", "M4VP"), 3GPP and 3GPP2, DASH and Flash ("f4v "). "M4A " (sound)
-    /// and the HEIF brands are not.
+    /// MP4 ones (ISO/IEC 14496-12 and 14496-14), and the MPEG-4 videos of cameras ("XAVC") and
+    /// iTunes ("M4V ", "M4VH", "M4VP"). "M4A " (sound) and the HEIF brands are not, nor are 3GPP,
+    /// 3GPP2, DASH and Flash: they are other containers, and writing them as MP4 would change it.
     private static let mp4Brands: Set<String> = [
         "isom", "iso2", "iso3", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1", "XAVC", "M4V ", "M4VH", "M4VP",
-        "3gp4", "3gp5", "3gp6", "3g2a", "dash", "f4v ",
     ]
 
-    /// The first atom of a QuickTime movie written before file type boxes: the movie, its media
-    /// data, the padding atom QuickTime puts before the media data, free space ("free",
-    /// "skip"), or the preview atom ("pnot").
-    private static let quickTimeAtoms: Set<String> = ["moov", "mdat", "wide", "free", "skip", "pnot"]
+    /// The first atom of a QuickTime movie written before file type boxes: the movie or its
+    /// media data.
+    private static let quickTimeAtoms: Set<String> = ["moov", "mdat"]
+
+    /// The atoms that can come before the file type box or the movie: the padding atom
+    /// QuickTime puts before the media data ("wide"), the preview atom ("pnot") and free space
+    /// ("free", "skip"). Only "wide" and "pnot" are QuickTime's own; free space can lead any
+    /// ISO base media file.
+    private static let leadingAtoms: Set<String> = ["wide", "pnot", "free", "skip"]
 
     /// MOV for a file type box whose major brand is QuickTime's ("qt  ") or a QuickTime movie with
-    /// no file type box; MP4 for one whose major brand is an MPEG-4 brand. The boxes behind it
-    /// are the helper's to check (#125).
+    /// no file type box; MP4 for one whose major brand is an MPEG-4 brand. Leading atoms are
+    /// walked past, within the bytes read, to the atom that tells; if it lies beyond them, only
+    /// a QuickTime leading atom makes the file a MOV. The boxes behind it are the helper's to
+    /// check (#125).
     private static func videoType(_ bytes: [UInt8]) -> ImageType? {
-        guard bytes.count >= 8 else { return nil }
-        let type = String(decoding: bytes[4..<8], as: UTF8.self)
-        guard type == "ftyp" else { return quickTimeAtoms.contains(type) ? .mov : nil }
-        guard bytes.count >= 12 else { return nil }
-        let major = String(decoding: bytes[8..<12], as: UTF8.self)
-        if major == "qt  " { return .mov }
-        return mp4Brands.contains(major) ? .mp4 : nil
+        var offset = 0
+        var quickTimeLead = false
+        while offset + 8 <= bytes.count {
+            let size = Int(bytes[offset..<offset + 4].bigEndianValue)
+            let type = String(decoding: bytes[offset + 4..<offset + 8], as: UTF8.self)
+            if type == "ftyp" {
+                guard offset + 12 <= bytes.count else { break }
+                let major = String(decoding: bytes[offset + 8..<offset + 12], as: UTF8.self)
+                if major == "qt  " { return .mov }
+                return mp4Brands.contains(major) ? .mp4 : nil
+            }
+            if quickTimeAtoms.contains(type) { return .mov }
+            guard leadingAtoms.contains(type), size >= 8 else { break }
+            quickTimeLead = quickTimeLead || type == "wide" || type == "pnot"
+            offset += size
+        }
+        return quickTimeLead ? .mov : nil
     }
 
     /// How many bytes the signature check reads at most: a file type box with a few brands.

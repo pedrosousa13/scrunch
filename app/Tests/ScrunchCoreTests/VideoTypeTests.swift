@@ -21,17 +21,19 @@ import Testing
         ("mp41", ["mp41"], .mp4),
         ("iso5", ["iso5", "dash"], .mp4),
         ("avc1", ["isom"], .mp4),
-        // Camera, iTunes, 3GPP, DASH and Flash MPEG-4 videos.
+        // Camera and iTunes MPEG-4 videos.
         ("XAVC", ["XAVC", "mp42", "iso2"], .mp4),
         ("M4V ", ["M4V ", "M4A ", "mp42", "isom"], .mp4),
         ("M4VH", ["M4VH", "M4A ", "mp42", "isom"], .mp4),
         ("M4VP", ["M4VP", "M4A ", "mp42", "isom"], .mp4),
-        ("3gp4", ["3gp4", "isom"], .mp4),
-        ("3gp5", ["3gp5", "isom"], .mp4),
-        ("3gp6", ["3gp6", "isom"], .mp4),
-        ("3g2a", ["3g2a"], .mp4),
-        ("dash", ["iso6", "dash"], .mp4),
-        ("f4v ", ["isom", "mp42", "m4v "], .mp4),
+        // 3GPP, 3GPP2, DASH and Flash videos are other containers: written as MP4, they would
+        // change container.
+        ("3gp4", ["3gp4", "isom"], nil),
+        ("3gp5", ["3gp5", "isom"], nil),
+        ("3gp6", ["3gp6", "isom"], nil),
+        ("3g2a", ["3g2a"], nil),
+        ("dash", ["iso6", "dash"], nil),
+        ("f4v ", ["isom", "mp42", "m4v "], nil),
         // An MPEG-4 sound file is not a video.
         ("M4A ", ["M4A ", "mp42", "isom"], nil),
         // HEIF still images stay images.
@@ -43,12 +45,39 @@ import Testing
     }
 
     /// A QuickTime movie written before file type boxes starts with a movie, media data,
-    /// padding, free space or preview atom.
-    @Test(arguments: ["moov", "mdat", "wide", "free", "skip", "pnot"])
+    /// padding or preview atom.
+    @Test(arguments: ["moov", "mdat", "wide", "pnot"])
     func aQuickTimeMovieWithNoFileTypeBoxIsAMOV(_ atom: String) {
         let header = Data([0, 0, 0, 8]) + Data(atom.utf8)
 
         #expect(ImageType(signatureOf: header + Data(count: 100)) == .mov)
+    }
+
+    /// Free space ("free", "skip") can lead any ISO base media file: the atom after it tells.
+    @Test(arguments: ["free", "skip"])
+    func freeSpaceAloneIsNotAVideo(_ atom: String) {
+        let header = Data([0, 0, 0, 8]) + Data(atom.utf8)
+
+        #expect(ImageType(signatureOf: header + Data(count: 100)) == nil)
+    }
+
+    @Test func freeSpaceThenAnMPEG4FileTypeBoxIsAnMP4() {
+        let head = Data([0, 0, 0, 8]) + Data("free".utf8) + fileTypeBox("mp42", ["isom", "mp42"])
+
+        #expect(ImageType(signatureOf: head + Data(count: 100)) == .mp4)
+    }
+
+    @Test func freeSpaceThenAMovieAtomIsAMOV() {
+        let head = Data([0, 0, 0, 8]) + Data("free".utf8) + Data([0, 0, 0, 8]) + Data("moov".utf8)
+
+        #expect(ImageType(signatureOf: head + Data(count: 100)) == .mov)
+    }
+
+    /// Free space bigger than the bytes read hides the atom after it.
+    @Test func freeSpacePastTheBytesReadIsNotAVideo() {
+        let head = Data([0, 0, 1, 0]) + Data("free".utf8) + fileTypeBox("mp42", ["isom", "mp42"])
+
+        #expect(ImageType(signatureOf: head + Data(count: 300)) == nil)
     }
 
     /// Only the first 64 bytes count: what follows them does not change the type.
