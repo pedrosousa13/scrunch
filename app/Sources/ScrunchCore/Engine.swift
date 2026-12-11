@@ -114,7 +114,8 @@ public protocol Engine: Sendable {
     /// The smallest image in `format` that meets `quality`, converted from the other format when
     /// needed, with the metadata `metadata` keeps. Unlike `optimize`, the result may be larger
     /// than the input. With `pureRustWebP` on ("Pure-Rust WebP encoder", #185), lossy WebP is
-    /// encoded by zenwebp instead of libwebp.
+    /// encoded by zenwebp instead of libwebp. A WAV, AIFF or FLAC sound (#139) converts to an MP3
+    /// or an AAC file (`.mp3`, `.m4a`) at Balanced or Smallest, with its tags and its cover art.
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
         ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
