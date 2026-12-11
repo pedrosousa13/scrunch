@@ -35,15 +35,21 @@ struct AudioInput {
         frames = read.frames
         file = try TemporaryFile(data, fileExtension: fileExtension)
         asset = AVURLAsset(url: file.url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
-        let asset = Unchecked(asset)
-        guard let track = try blocking({ Unchecked(try await asset.value.loadTracks(withMediaType: .audio).first) }).value
-        else {
-            throw Failure(description: "the file has no sound track")
-        }
+        // The completion handler, not `async`: a request's thread waits for it, and an `async`
+        // load would need a thread of Swift's cooperative pool, which such waits can use up.
+        let loaded = Loaded<[AVAssetTrack]>()
+        asset.loadTracks(withMediaType: .audio) { tracks, error in loaded.set(tracks, error) }
+        guard let track = try loaded.wait().first else { throw Failure(description: "the file has no sound track") }
         self.track = track
-        let unchecked = Unchecked(track)
-        let descriptions = try blocking { try await unchecked.value.load(.formatDescriptions) }
-        guard let description = descriptions.first,
+        // The decoder's own output format, from its first buffer, gives the sample rate and the
+        // number of channels.
+        let probe = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM])
+        guard probe.canAdd(output) else { throw Failure(description: "the sound cannot be decoded") }
+        probe.add(output)
+        defer { probe.cancelReading() }
+        guard probe.startReading(), let first = output.copyNextSampleBuffer(),
+              let description = CMSampleBufferGetFormatDescription(first),
               let format = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee,
               format.mSampleRate >= 1, format.mSampleRate <= 768_000, format.mChannelsPerFrame >= 1
         else { throw Failure(description: "the sound's format cannot be read") }
@@ -255,21 +261,19 @@ final class TemporaryFile: Sendable {
     deinit { try? FileManager.default.removeItem(at: url) }
 }
 
-/// A value the helper hands between its request's queue and the task `blocking` waits for, one
-/// at a time: AVFoundation's asset and track are not `Sendable`, but are only read here.
-private struct Unchecked<Value>: @unchecked Sendable {
-    let value: Value
-    init(_ value: Value) { self.value = value }
-}
+/// A value an AVFoundation completion handler hands to the request that waits for it.
+private final class Loaded<Value>: @unchecked Sendable {
+    private let done = DispatchSemaphore(value: 0)
+    private var result: Result<Value, any Error>?
 
-/// Runs `work` and waits for it: the helper's requests are synchronous, on their own queue.
-private func blocking<T: Sendable>(_ work: @escaping @Sendable () async throws -> T) throws -> T {
-    let done = DispatchSemaphore(value: 0)
-    nonisolated(unsafe) var result: Result<T, any Error>?
-    Task {
-        do { result = .success(try await work()) } catch { result = .failure(error) }
+    func set(_ value: Value?, _ error: (any Error)?) {
+        result = value.map { .success($0) } ?? .failure(error ?? AudioInput.Failure(description: "nothing loaded"))
         done.signal()
     }
-    done.wait()
-    return try result!.get()
+
+    /// The value, once `set` gave it; the semaphore orders the write before this read.
+    func wait() throws -> Value {
+        done.wait()
+        return try result!.get()
+    }
 }
