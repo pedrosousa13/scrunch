@@ -40,8 +40,11 @@ import Testing
         })
     }
 
+    /// The new files of this test's runs, as the command's signal handler sees them.
+    private let newFiles = NewFiles()
+
     private func run(_ arguments: [String], in folder: URL, _ connection: FakeConnection) async -> CommandLineTool.Output {
-        await CommandLineTool.run(arguments, currentDirectory: folder, connection: connection)
+        await CommandLineTool.run(arguments, currentDirectory: folder, connection: connection, newFiles: newFiles)
     }
 
     private func json(_ output: CommandLineTool.Output) throws -> ShrinkResponse {
@@ -170,6 +173,47 @@ import Testing
             #expect(output.status == 1)
             #expect(try Data(contentsOf: input) == Data("original".utf8))
             #expect(try names(in: folder) == ["a.png"])
+        }
+    }
+
+    /// Ctrl-C or kill while the app works: the signal handler removes the new files, in place and
+    /// in the output folder, and the originals stay.
+    @Test func anInterruptWhileTheAppWorksRemovesTheNewFiles() async throws {
+        try await withTemporaryFolder { folder throws in
+            let input = try file("a.png", in: folder)
+            let out = folder.appending(path: "out")
+            try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+            let newFiles = newFiles
+            let seen = Mutex<[Set<String>]>([])
+            let connection = FakeConnection { _, _ in
+                newFiles.removeAll()
+                let names = try [folder, out].map { Set(try FileManager.default.contentsOfDirectory(atPath: $0.path(percentEncoded: false))) }
+                seen.withLock { $0 += names }
+                throw ShrinkServiceFailure(message: "interrupted")
+            }
+
+            _ = await run(["a.png"], in: folder, connection)
+            _ = await run(["a.png", "--output", "out"], in: folder, connection)
+
+            #expect(seen.withLock { $0 } == [["a.png", "out"], [], ["a.png", "out"], []])
+            #expect(try Data(contentsOf: input) == Data("original".utf8))
+        }
+    }
+
+    /// Once a run ends, its files are its results: a signal then removes nothing.
+    @Test func anInterruptAfterTheRunLeavesItsResults() async throws {
+        try await withTemporaryFolder { folder throws in
+            let input = try file("a.png", in: folder)
+            let out = folder.appending(path: "out")
+            try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+            let connection = Self.shrinking(to: Data("ti".utf8), from: 8)
+
+            _ = await run(["a.png", "--output", "out"], in: folder, connection)
+            _ = await run(["a.png"], in: folder, connection)
+            newFiles.removeAll()
+
+            #expect(try Data(contentsOf: input) == Data("ti".utf8))
+            #expect(try names(in: out) == ["a.png"])
         }
     }
 
