@@ -319,7 +319,9 @@ This note changes the decision above. The text above stays as it was written.
   the **Shrunk mark**, and "Keep file dates and tags" does not apply. Nor can the app restore
   the file: its History entry has no backup. The files are shrunk by the drop's code
   (`DroppedFileShrinker`), queued behind drops, in their own format: Settings' output format
-  needs a new name, and a handle has none.
+  needs a new name, and a handle has none. Known gap: the app records the History entry when it
+  writes the new file, so when the command's final rename then fails, History shows a file as
+  shrunk that the command reports as failed.
 - **Distribution (#141).** The scrunch command ships in `Scrunch.app/Contents/Helpers`, not in
   `Contents/MacOS`, where "scrunch" and "Scrunch" would clash on a case-insensitive volume. The
   Homebrew cask links it with a `binary` stanza; Settings > Advanced shows its path.
