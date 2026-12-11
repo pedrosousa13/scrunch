@@ -171,16 +171,22 @@ else
     "$repo/scripts/release.sh" 4.5.6 --local
 fi
 
-echo "--> The draft release carries the DMG and the signed appcast"
+echo "--> The draft release carries the DMG, the signed appcast and the Ghostscript source"
 # Publishing the draft starts .github/workflows/appcast.yml, which deploys the appcast it finds
-# among the release's assets. The gh release create line must list both files before its flags.
+# among the release's assets. The gh release create line must list the files before its flags.
+# Ghostscript is AGPL and not on crates.io, so each release carries its source too (#134).
 create="$(grep -E '^[^#]*\$\(gh release create ' scripts/release.sh || true)"
 if [[ "$(grep -c . <<<"$create")" -ne 1 ]]; then
   flunk "release.sh does not call gh release create exactly once: $create"
-elif [[ "$create" =~ gh\ release\ create\ \"\$tag\"\ \"\$dmg\"\ \"\$out/appcast.xml\"\ -R ]]; then
-  pass "gh release create uploads \$dmg and \$out/appcast.xml"
+elif [[ "$create" =~ gh\ release\ create\ \"\$tag\"\ \"\$dmg\"\ \"\$out/appcast.xml\"\ \"\$ghostscript_source\"\ -R ]]; then
+  pass "gh release create uploads \$dmg, \$out/appcast.xml and \$ghostscript_source"
 else
-  flunk "gh release create does not upload both \$dmg and \$out/appcast.xml: $create"
+  flunk "gh release create does not upload \$dmg, \$out/appcast.xml and \$ghostscript_source: $create"
+fi
+if grep -qE '^[^#]*git -C "\$ghostpdl" archive .*-o "\$ghostscript_source" HEAD' scripts/release.sh; then
+  pass "release.sh archives the pinned Ghostscript submodule"
+else
+  flunk "release.sh does not archive the Ghostscript submodule into \$ghostscript_source"
 fi
 # The closing message: every echo after the cask PR is opened.
 closing="$(sed -n '/^echo "Cask PR:/,$p' scripts/release.sh)"

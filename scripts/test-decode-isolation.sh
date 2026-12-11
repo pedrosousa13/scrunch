@@ -34,12 +34,22 @@ expect() {
 }
 
 echo "--> Mach-O check (scripts/check-engine-isolation.sh)"
-# The helper defines the engine's decode symbol and imports ImageIO's decoder: both are allowed
-# in Contents/XPCServices.
+# The helper defines the engine's decode symbol and Ghostscript's entry point (#134), and imports
+# ImageIO's decoder: all are allowed in Contents/XPCServices.
 cat >"$tmp/helper.c" <<'EOF'
 extern void *CGImageSourceCreateWithData(void *, void *);
 void uniffi_scrunch_engine_fn_func_decode(void) {}
+void scrunch_gs_run(void) {}
 int main(void) { return CGImageSourceCreateWithData(0, 0) != 0; }
+EOF
+# An app executable with Ghostscript in it, and a helper with the engine but no Ghostscript.
+cat >"$tmp/ghostscript.c" <<'EOF'
+void scrunch_gs_run(void) {}
+int main(void) { return 0; }
+EOF
+cat >"$tmp/no-ghostscript.c" <<'EOF'
+void uniffi_scrunch_engine_fn_func_decode(void) {}
+int main(void) { return 0; }
 EOF
 cat >"$tmp/clean.c" <<'EOF'
 int main(void) { return 0; }
@@ -53,6 +63,8 @@ mkdir -p "$bin"
 clang -o "$bin/helper" "$tmp/helper.c" -framework ImageIO
 clang -o "$bin/clean" "$tmp/clean.c"
 clang -o "$bin/leaky" "$tmp/leaky.c" -framework ImageIO
+clang -o "$bin/ghostscript" "$tmp/ghostscript.c"
+clang -o "$bin/no-ghostscript" "$tmp/no-ghostscript.c"
 cat >"$tmp/bitmap.m" <<'EOF'
 #import <AppKit/AppKit.h>
 int main(void) { return [NSBitmapImageRep class] == nil; }
@@ -79,6 +91,13 @@ expect "clean app passes; the helper may import a decoder" pass "" \
 expect "app that imports CGImageSourceCreateWithData outside the helper fails" fail \
   "Contents/MacOS/Scrunch imports _CGImageSourceCreateWithData" \
   scripts/check-engine-isolation.sh "$(fake_app leaky "$bin/leaky")"
+expect "app that links Ghostscript outside the helper fails" fail \
+  "Ghostscript found outside the decoder helper" \
+  scripts/check-engine-isolation.sh "$(fake_app ghostscript "$bin/ghostscript")"
+no_ghostscript="$(fake_app no-ghostscript "$bin/clean")"
+cp "$bin/no-ghostscript" "$no_ghostscript/Contents/XPCServices/ScrunchDecoder.xpc/Contents/MacOS/ScrunchDecoder"
+expect "a helper without Ghostscript fails" fail "the decoder helper does not link Ghostscript" \
+  scripts/check-engine-isolation.sh "$no_ghostscript"
 expect "Sparkle's installer may import NSBitmapImageRep" pass "" \
   scripts/check-engine-isolation.sh "$(fake_app sparkle "$bin/clean" "$installer/Installer" "$bin/bitmap")"
 expect "the allowed import at another path fails" fail "$other/Installer imports" \

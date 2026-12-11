@@ -285,8 +285,19 @@ scripts/release/render-appcast.sh "$version" "$ed_signature" "$length" \
   "$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')" >"$out/appcast.xml"
 scripts/release/sparkle.sh "$sparkle_bin" "$sparkle_account" sign-appcast "$out/appcast.xml"
 
+# --- Ghostscript's source (#134): AGPL, and not on crates.io, so each release carries it. ---
+
+step "Archive the Ghostscript source"
+ghostpdl=engine/third_party/ghostpdl
+[[ "$(git submodule status "$ghostpdl")" == " "* ]] \
+  || die "$ghostpdl is not checked out at its pinned commit; run: git submodule update --init --depth 1"
+ghostpdl_commit="$(git -C "$ghostpdl" rev-parse HEAD)"
+ghostscript_source="$out/ghostpdl-${ghostpdl_commit:0:12}-source.tar.gz"
+git -C "$ghostpdl" archive --format=tar.gz --prefix="ghostpdl-$ghostpdl_commit/" -o "$ghostscript_source" HEAD
+
 echo "$dmg"
 echo "sha256 $sha256"
+echo "Ghostscript source: $ghostscript_source"
 echo "cask: $out/scrunch.rb"
 echo "appcast: $out/appcast.xml"
 
@@ -298,11 +309,13 @@ fi
 # --- Publish drafts: the maintainer publishes the release and merges the cask PR. ---
 
 step "Draft release $tag on $repo"
-release_url="$(gh release create "$tag" "$dmg" "$out/appcast.xml" -R "$repo" --draft --target "$head" \
+release_url="$(gh release create "$tag" "$dmg" "$out/appcast.xml" "$ghostscript_source" -R "$repo" --draft --target "$head" \
   --title "Scrunch $version" \
   --notes "Install with \`brew install --cask pedrosousa13/tap/scrunch\` or open $(basename "$dmg"). Needs macOS 26 on Apple silicon.
 
-sha256: \`$sha256\`")" || die "gh release create failed"
+sha256: \`$sha256\`
+
+$(basename "$ghostscript_source") is the source of Ghostscript (AGPL-3.0), commit $ghostpdl_commit, which Scrunch is built with to shrink PDFs.")" || die "gh release create failed"
 
 step "Cask PR on $tap"
 # The draft release exists from here on: say how to finish or undo it if the PR fails.

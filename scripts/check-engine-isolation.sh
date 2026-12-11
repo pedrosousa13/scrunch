@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Asserts that only the decoder helper links the engine: no executable in the app outside
-# Contents/XPCServices has engine symbols, and the helper does.
+# Contents/XPCServices has engine symbols, and the helper does. Ghostscript (#134) is inside the
+# engine: its entry point, scrunch_gs_run, must be in the helper and nowhere else.
 # Also asserts that no Mach-O outside Contents/XPCServices imports a system entry point that
 # parses image, PDF or video bytes (#156), so untrusted files decode only in the helper.
 # Usage: check-engine-isolation.sh Scrunch.app
@@ -64,8 +65,17 @@ if grep -q uniffi_scrunch_engine <<<"$symbols"; then
   echo "FAIL: $app: engine symbols found outside the decoder helper"
   fail=1
 fi
-if ! [[ -f "$helper" ]] || ! grep -q uniffi_scrunch_engine_fn_func_decode <<<"$(nm -a "$helper" 2>/dev/null || true)"; then
+if grep -q scrunch_gs_run <<<"$symbols"; then
+  echo "FAIL: $app: Ghostscript found outside the decoder helper"
+  fail=1
+fi
+helper_symbols="$(nm -a "$helper" 2>/dev/null || true)"
+if ! [[ -f "$helper" ]] || ! grep -q uniffi_scrunch_engine_fn_func_decode <<<"$helper_symbols"; then
   echo "FAIL: $app: the decoder helper does not link the engine"
+  fail=1
+fi
+if ! grep -q scrunch_gs_run <<<"$helper_symbols"; then
+  echo "FAIL: $app: the decoder helper does not link Ghostscript"
   fail=1
 fi
 [[ $fail -eq 0 ]] && echo "engine and decoders only in the helper: ok"

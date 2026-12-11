@@ -4,6 +4,9 @@
 #   - Rust crates: cargo-about (MIT OR Apache-2.0, a dev tool only) with the config and templates
 #     in scripts/acknowledgements/. It runs offline and reads only the crate sources in Cargo.lock.
 #   - C and C++ libraries: their license files, copied from the pinned submodules and crates.
+#     Ghostscript (#134) is AGPL-3.0-or-later with the libraries it bundles; cargo deny does not
+#     see it, so this script checks its license (check_ghostscript_license) and fails when the
+#     pinned source says otherwise.
 #   - Sparkle (#4): its license file, from the Swift package at the revision pinned in
 #     app/project.yml, which xcodebuild resolves into SourcePackages under the build root. The
 #     script checks the checkout is that commit and the commit of the tag named in the
@@ -60,6 +63,23 @@ check_zlib_notices() {
   done < <(sed -n '/crate.name "mozjpeg-sys"/,/{{\/if}}/p' "$dir/licenses.hbs" | grep '^Copyright')
 }
 
+# Ghostscript's license, which ADR-0003 allows (its 2026-12-10 amendment): AGPL version 3 or
+# later, with the full AGPL text beside it. The JPEG XR folder, under a license that is not
+# AGPL compatible, is never built (engine/build.rs leaves it out).
+ghostpdl="$third_party/ghostpdl"
+check_ghostscript_license() {
+  grep -q "GNU Affero General Public License" "$ghostpdl/LICENSE" \
+    && grep -q "either version 3" "$ghostpdl/LICENSE" \
+    && head -2 "$ghostpdl/doc/COPYING" | grep -q "GNU AFFERO GENERAL PUBLIC LICENSE" \
+    || { echo "$ghostpdl/LICENSE is no longer AGPL version 3 or later; check its license against ADR-0003" >&2; exit 1; }
+  grep -q '"jpegxr"' engine/build.rs \
+    || { echo "engine/build.rs must leave out Ghostscript's jpegxr folder (not AGPL compatible)" >&2; exit 1; }
+}
+check_ghostscript_license
+ghostscript_version="$(sed -nE 's/^GS_VERSION_(MAJOR|MINOR|PATCH)=([0-9]+).*/\2/p' "$ghostpdl/base/version.mak" | paste -sd. -)"
+# The Adobe CMaps' license: the comment at the top of each, the same in every one.
+adobe_cmap_license() { sed -n 's/^%%Copyright: \{0,1\}//p' "$ghostpdl/Resource/CMap/Identity-H"; }
+
 mozjpeg="$(crate_dir mozjpeg-sys)"
 check_zlib_notices "$mozjpeg"
 libdeflate="$(crate_dir libdeflate-sys)/libdeflate"
@@ -105,6 +125,14 @@ Scrunch is free software under the GNU General Public License, version 3 or late
 | mozjpeg (built by the mozjpeg-sys crate) | mozjpeg-sys $(crate_version mozjpeg-sys) | IJG, BSD-3-Clause, Zlib | https://github.com/mozilla/mozjpeg | Fallback JPEG encode |
 | libdeflate (built by the libdeflate-sys crate) | $libdeflate_version | MIT | https://github.com/ebiggers/libdeflate | DEFLATE compression in oxipng |
 | libwebp (built by the libwebp-sys crate) | $libwebp_version, libwebp-sys $(crate_version libwebp-sys) | BSD-3-Clause | https://chromium.googlesource.com/webm/libwebp | WebP encode |
+| Ghostscript (libgs with the pdfwrite device, its fonts, CMaps and ICC profiles) | $ghostscript_version, commit $(commit ghostpdl) | AGPL-3.0-or-later; its fonts with a font embedding exception; Adobe's CMaps BSD-3-Clause; Droid Sans Fallback Apache-2.0 | https://github.com/ArtifexSoftware/ghostpdl (its source is attached to each Scrunch release) | PDF shrink |
+| jbig2dec (bundled with Ghostscript) | commit $(commit ghostpdl) | AGPL-3.0-or-later | https://github.com/ArtifexSoftware/ghostpdl | JBIG2 images in PDFs |
+| FreeType (bundled with Ghostscript) | commit $(commit ghostpdl) | FTL (FreeType License) | https://freetype.org | Fonts in PDFs |
+| OpenJPEG (bundled with Ghostscript) | commit $(commit ghostpdl) | BSD-2-Clause | https://www.openjpeg.org | JPEG 2000 images in PDFs |
+| Little CMS (lcms2mt, bundled with Ghostscript) | commit $(commit ghostpdl) | MIT | https://www.littlecms.com | Color in PDFs |
+| libjpeg (IJG, bundled with Ghostscript) | commit $(commit ghostpdl) | IJG | https://ijg.org | JPEG images in PDFs |
+| zlib (bundled with Ghostscript) | commit $(commit ghostpdl) | Zlib | https://zlib.net | Compression in PDFs |
+| Brotli (bundled with Ghostscript) | commit $(commit ghostpdl) | MIT | https://github.com/google/brotli | Compression in PDFs |
 
 ## Frameworks
 
@@ -139,6 +167,21 @@ EOF
   license_file "libdeflate: MIT" "$libdeflate/COPYING" "libdeflate-sys $(crate_version libdeflate-sys)/libdeflate/COPYING"
   license_file "libwebp: BSD-3-Clause" "$libwebp/COPYING" "libwebp-sys $(crate_version libwebp-sys)/vendor/COPYING"
   license_file "libwebp: patent grant" "$libwebp/PATENTS" "libwebp-sys $(crate_version libwebp-sys)/vendor/PATENTS"
+  license_file "Ghostscript: license notice" "$ghostpdl/LICENSE" "engine/third_party/ghostpdl/LICENSE"
+  license_file "Ghostscript and jbig2dec: GNU Affero General Public License, version 3" \
+    "$ghostpdl/doc/COPYING" "engine/third_party/ghostpdl/doc/COPYING"
+  license_file "jbig2dec: copying notice" "$ghostpdl/jbig2dec/COPYING" "engine/third_party/ghostpdl/jbig2dec/COPYING"
+  license_file "Ghostscript's Adobe CMaps: BSD-3-Clause" <(adobe_cmap_license) \
+    "engine/third_party/ghostpdl/Resource/CMap/Identity-H"
+  license_file "Ghostscript's Droid Sans Fallback font: Apache-2.0" "$ghostpdl/DroidSansFallback.NOTICE" \
+    "engine/third_party/ghostpdl/DroidSansFallback.NOTICE"
+  license_file "FreeType: FreeType License" "$ghostpdl/freetype/docs/FTL.TXT" "engine/third_party/ghostpdl/freetype/docs/FTL.TXT"
+  license_file "OpenJPEG: BSD-2-Clause" "$ghostpdl/openjpeg/LICENSE" "engine/third_party/ghostpdl/openjpeg/LICENSE"
+  license_file "Little CMS (lcms2mt): MIT" "$ghostpdl/lcms2mt/COPYING" "engine/third_party/ghostpdl/lcms2mt/COPYING"
+  license_file "libjpeg (IJG), bundled with Ghostscript: README" "$ghostpdl/jpeg/README" \
+    "engine/third_party/ghostpdl/jpeg/README"
+  license_file "zlib: Zlib" "$ghostpdl/zlib/LICENSE" "engine/third_party/ghostpdl/zlib/LICENSE"
+  license_file "Brotli: MIT" "$ghostpdl/brotli/LICENSE" "engine/third_party/ghostpdl/brotli/LICENSE"
   cat <<'EOF'
 ### Frameworks
 
