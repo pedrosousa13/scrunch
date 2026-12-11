@@ -98,13 +98,20 @@ pub fn shrink_pdf(
 
 /// Whether the PDF in `file` has an attachment, which Ghostscript keeps as it is: the name
 /// `/EmbeddedFile` (of the document's attachments, `/EmbeddedFiles`, or of an attached file's
-/// stream) or `/FileAttachment` (an annotation with a file) is in its bytes. The file is read
-/// a megabyte at a time.
+/// stream) or `/FileAttachment` (an annotation with a file) is in its bytes, with each `#xx` in
+/// them read as the character it stands for, as Ghostscript reads a name. The file is read a
+/// megabyte at a time.
 fn has_attachment(file: &File) -> std::io::Result<bool> {
+    has_attachment_in_reads(file, 1 << 20)
+}
+
+/// [`has_attachment`], reading `file` `chunk` bytes at a time.
+fn has_attachment_in_reads(file: &File, chunk: usize) -> std::io::Result<bool> {
     const NAMES: [&[u8]; 2] = [b"/EmbeddedFile", b"/FileAttachment"];
-    // Enough of the end of each read kept to find a name that two reads cut.
-    const KEPT: usize = b"/FileAttachment".len() - 1;
-    let mut buffer = vec![0; 1 << 20];
+    // Enough of the end of each read kept to find a name that two reads cut, with every
+    // character after its slash written as `#xx`: three bytes each.
+    const KEPT: usize = 3 * b"/FileAttachment".len() - 1;
+    let mut buffer = vec![0; chunk];
     let (mut offset, mut kept) = (0, 0);
     loop {
         let read = file.read_at(&mut buffer[kept..], offset)?;
@@ -113,15 +120,36 @@ fn has_attachment(file: &File) -> std::io::Result<bool> {
         }
         offset += read as u64;
         let filled = kept + read;
+        let bytes = unescape_names(&buffer[..filled]);
         if NAMES
             .iter()
-            .any(|name| find_from(&buffer[..filled], name, 0).is_some())
+            .any(|name| find_from(&bytes, name, 0).is_some())
         {
             return Ok(true);
         }
         kept = KEPT.min(filled);
         buffer.copy_within(filled - kept..filled, 0);
     }
+}
+
+/// `bytes` with each `#` and two hex digits after it read as the byte they stand for, as in a
+/// PDF name. Outside names too: that can only find more, so an attachment is never missed.
+fn unescape_names(bytes: &[u8]) -> Vec<u8> {
+    let hex = |b: u8| (b as char).to_digit(16);
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if let (b'#', Some(&high), Some(&low)) = (bytes[i], bytes.get(i + 1), bytes.get(i + 2))
+            && let (Some(high), Some(low)) = (hex(high), hex(low))
+        {
+            out.push((high * 16 + low) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    out
 }
 
 /// Runs Ghostscript with `args` on the two descriptors; its error output on failure.
@@ -618,6 +646,59 @@ mod tests {
         );
         // Ghostscript kept the attachment.
         assert!(find_from(&written, b"/EmbeddedFile", 0).is_some());
+    }
+
+    /// Whether `bytes`, in a file, have an attachment, read `chunk` bytes at a time.
+    fn attachment_in(bytes: &[u8], chunk: usize) -> bool {
+        let folder = std::env::temp_dir().join(format!(
+            "scrunch-attachment-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("in.pdf"), bytes).unwrap();
+        let found = has_attachment_in_reads(&File::open(folder.join("in.pdf")).unwrap(), chunk);
+        std::fs::remove_dir_all(&folder).unwrap();
+        found.unwrap()
+    }
+
+    /// `name` with every character after its slash written as `#xx`, as a PDF may write it.
+    fn escaped(name: &str) -> String {
+        let rest: String = name[1..].bytes().map(|b| format!("#{b:02x}")).collect();
+        format!("/{rest}")
+    }
+
+    /// Ghostscript reads `#xx` in a name as the character: an attachment's name written so is
+    /// still an attachment.
+    #[test]
+    fn an_attachment_name_written_with_escapes_is_found() {
+        for name in [
+            "/EmbeddedFil#65",
+            "/FileAttachmen#74",
+            "/#45mbeddedFiles",
+            "/File#41ttachment",
+            &escaped("/EmbeddedFile"),
+            &escaped("/FileAttachment"),
+        ] {
+            let pdf = format!("%PDF-1.7\n1 0 obj\n<< /Type {name} >>\nendobj\n");
+            assert!(attachment_in(pdf.as_bytes(), 1 << 20), "{name}");
+        }
+        let pdf = b"%PDF-1.7\n1 0 obj\n<< /Type /EmbeddedFonts /F#41 1 >>\nendobj\n";
+        assert!(!attachment_in(pdf, 1 << 20));
+    }
+
+    /// An escaped name, three times as long, is still found where two reads cut it, wherever
+    /// the cut is.
+    #[test]
+    fn an_escaped_attachment_name_that_two_reads_cut_is_found() {
+        for name in [escaped("/FileAttachment"), escaped("/EmbeddedFile")] {
+            for at in 0..130 {
+                let mut pdf = vec![b' '; at];
+                pdf.extend(name.as_bytes());
+                pdf.extend(b" >>\n");
+                assert!(attachment_in(&pdf, 64), "{name} at {at}");
+            }
+        }
     }
 
     /// The same PDF without the attachment shrinks with Remove location on.
