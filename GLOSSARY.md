@@ -168,3 +168,20 @@ mark. An original that Restore puts back beside a converted file gets a separate
 attribute with the same record, so a watched folder does not convert it again; a drop still
 shrinks it. It is not **Metadata**.
 _Avoid_: Tag, flag, optimized marker
+
+### Other processes
+
+**Local interface**:
+The one way another process of the user's shrinks files with the running app (#141): an XPC
+interface reached through the broker, a launch agent in the app's bundle. The caller opens each
+file and passes its handle, so the app gets no access to a path. The **scrunch command** uses it;
+the MCP server (#146) and URL actions (#147) will too.
+_Avoid_: API, server, daemon
+
+**scrunch command**:
+The command-line tool in `Scrunch.app/Contents/Helpers` (#141): `scrunch [--preset <name>]
+[--output <folder>] [--force] <file>...`. It shrinks each file through the **Local interface**, in
+place or as a new file in the folder, and prints one JSON object. It skips a file with a matching
+**Shrunk mark** unless `--force`. Homebrew links it onto the PATH; Settings > Advanced shows where
+it is.
+_Avoid_: CLI (in text for users), terminal tool

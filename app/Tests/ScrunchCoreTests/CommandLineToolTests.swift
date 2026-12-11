@@ -8,7 +8,7 @@ import Testing
 /// handles, prints JSON with each file's paths, and exits non-zero when a file fails or the app
 /// cannot be reached.
 @Suite struct CommandLineToolTests {
-    /// Stands in for the app: answers with `answer`, or fails with `failure`, and keeps what it got.
+    /// Stands in for the app: answers with `answer`, or throws, and keeps what it got.
     private final class FakeConnection: ShrinkServiceConnection, @unchecked Sendable {
         private let answer: @Sendable (ShrinkRequest, [FileHandle]) throws -> ShrinkResponse
         let received = Mutex<(request: ShrinkRequest, handles: [FileHandle])?>(nil)

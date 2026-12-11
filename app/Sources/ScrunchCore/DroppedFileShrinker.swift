@@ -94,9 +94,10 @@ public final class DroppedFileShrinker: Sendable {
     }
 
     /// A file the app has only open handles to, from another process over the local interface
-    /// (#141): no path, so no backup, no output folder and no **Shrunk mark**. `input` is open for reading. The
-    /// shrunk file is written into `output` from its start, only when it is smaller: the same
-    /// handle as `input`, open for reading and writing, for in place, or a new, empty file.
+    /// (#141): no path, so no backup, no output folder and no **Shrunk mark**. `input` is open for
+    /// reading. The shrunk file is written into `output` from its start, only when it is smaller:
+    /// the same handle as `input`, open for reading and writing, for in place, or a new, empty
+    /// file.
     public struct OpenFile: Sendable {
         public let input: FileHandle
         public let output: FileHandle

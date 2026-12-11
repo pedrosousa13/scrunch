@@ -47,8 +47,9 @@ trap 'rm -f "$plist" "$list"' EXIT
 
 # Prints the entitlement keys of an .entitlements file or a signed bundle, one per line; then
 # "true=<key>" for each key whose value is true, "mach-lookup=<name>" for each Mach lookup
-# name, and "app-group=<name>" for each application group. Keys hold no "=", so the extra lines cannot pass for keys. Fails when there is nothing
-# to read. Signed code with no entitlements prints nothing.
+# name, and "app-group=<name>" for each application group. Keys hold no "=", so the extra lines
+# cannot pass for keys. Fails when there is nothing to read. Signed code with no entitlements
+# prints nothing.
 keys() {
   rm -f "$plist"
   if [[ -d "$1" || "$(file -b "$1")" == *Mach-O* ]]; then

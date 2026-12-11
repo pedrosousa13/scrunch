@@ -3,9 +3,10 @@ import Foundation
 /// The **Shrunk mark** (#115): an extended attribute Scrunch puts on each file it writes, a
 /// **User file** in place, a new file in the **Output folder** or the shrunk copy of a file
 /// copied to the clipboard. The scrunch command (#141) reads and writes it too: the sandbox does
-/// not let the app read or write extended attributes through a file handle. Its value is the file's size and modification date, to the
-/// nanosecond, right after the write, so a file the user edited since no longer matches. It is a
-/// file system attribute, not image **Metadata**: it holds no name, path, app or user data.
+/// not let the app read or write extended attributes through a file handle. Its value is the
+/// file's size and modification date, to the nanosecond, right after the write, so a file the user
+/// edited since no longer matches. It is a file system attribute, not image **Metadata**: it holds
+/// no name, path, app or user data.
 /// Reading it reads none of the file's bytes (ADR-0002: under 1 ms).
 public enum ShrunkMark {
     /// The extended attribute's name.
