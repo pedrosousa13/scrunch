@@ -19,7 +19,8 @@ enum CopiedFile {
         // The format the bytes are in, which the engine keeps; the name's extension can be wrong.
         if ImageType(signatureOf: head) == .pdf { return .pdf }
         guard let data = contents(of: url) else { return .skipped(.fileNotAvailable) }
-        guard let type = ImageType(signatureOf: data) else { return .skipped(.unsupportedImage) }
+        // The file can be replaced by a PDF between the two reads: a PDF is never an image.
+        guard let type = ImageType(signatureOf: data), !type.isPDF else { return .skipped(.unsupportedImage) }
         return .image(data, type)
     }
 
