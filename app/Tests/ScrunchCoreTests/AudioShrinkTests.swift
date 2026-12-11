@@ -39,12 +39,12 @@ import Testing
 
     private func drop(
         _ urls: [URL], on shrinker: DroppedFileShrinker, quality: QualityPreset = .balanced,
-        metadata: MetadataPolicy = MetadataPolicy()
+        metadata: MetadataPolicy = MetadataPolicy(), destination: ShrunkFileDestination = .inPlace
     ) async -> DroppedFileShrinker.Result {
         // Settings > Formats' choice does not apply to a sound.
         let options = DroppedFileShrinker.Options(
             quality: quality, metadata: metadata, shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
-            pureRustJPEG: false, keepFileAttributes: true, destination: .inPlace, outputFormat: .webp
+            pureRustJPEG: false, keepFileAttributes: true, destination: destination, outputFormat: .webp
         )
         return await shrinker.enqueue(urls, options: options).value
     }
@@ -266,6 +266,63 @@ import Testing
 
             #expect(undo == .restoredInFile)
             #expect(setup.names == ["Song.wav"])
+            #expect(try Data(contentsOf: file) == Fixture.songWAV)
+        }
+    }
+
+    /// History > Restore of a converted sound puts the original back under its name and removes
+    /// the converted file, as for a file in another format (#159).
+    @Test func historyRestorePutsTheOriginalSoundBack() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Song.flac", Fixture.songFLAC)
+            _ = await drop([file], on: setup.shrinker())
+            await setup.history.finishWrites()
+            #expect(setup.names == ["Song.m4a"])
+            let entry = try #require(await setup.history.pruneAndList().first)
+
+            let restore = await setup.history.copyOriginal(
+                of: entry, keepFileAttributes: false, to: FakePasteboard(png: Fixture.minimal)
+            )
+
+            #expect(restore == .restoredInFile)
+            #expect(setup.names == ["Song.flac"])
+            #expect(try Data(contentsOf: file) == Fixture.songFLAC)
+        }
+    }
+
+    /// With an output folder (#109), a dropped sound's MP3 is written there under the original's
+    /// name with its new extension, and the original stays as it was; History > Restore deletes
+    /// the MP3.
+    @Test func aSoundGoesToTheOutputFolderInItsNewFormat() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Song.wav", Fixture.songWAV)
+            let output = folder.appending(path: "Out", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+            let destination = ShrunkFileDestination.folder(bookmark: try SecurityScopedFileAccess().bookmark(for: output))
+
+            let result = await drop([file], on: setup.shrinker(), destination: destination)
+
+            #expect(try Data(contentsOf: file) == Fixture.songWAV)
+            #expect(setup.names == ["Song.wav", "Out"])
+            #expect(folders(in: output) == ["Song.mp3"])
+            let written = try Data(contentsOf: output.appending(path: "Song.mp3"))
+            #expect(written.count < Fixture.songWAV.count)
+            #expect(result.outcome == .replaced(
+                before: Fixture.songWAV.count, after: written.count, historyEntry: result.outcome.historyEntry,
+                formats: FormatChange(from: .wav, to: .mp3)
+            ))
+            #expect(try await Sound(output.appending(path: "Song.mp3")).format == kAudioFormatMPEGLayer3)
+            await setup.history.finishWrites()
+            let entry = try #require(await setup.history.pruneAndList().first)
+
+            let restore = await setup.history.copyOriginal(
+                of: entry, keepFileAttributes: false, to: FakePasteboard(png: Fixture.minimal)
+            )
+
+            #expect(restore == .restoredInFile)
+            #expect(folders(in: output).isEmpty)
             #expect(try Data(contentsOf: file) == Fixture.songWAV)
         }
     }
