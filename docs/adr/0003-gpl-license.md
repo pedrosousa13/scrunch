@@ -1,7 +1,7 @@
 # 0003: Scrunch is GPL-3.0-or-later
 
 Status: accepted (2026-11-28), amended (2026-12-01): Sparkle is built; amended (2026-12-05): AGPL
-dependencies are allowed.
+dependencies are allowed; amended (2026-12-11): Ghostscript shrinks PDFs.
 Supersedes the license section of [ADR-0001](0001-engine-and-ui-stack.md).
 
 ## Context
@@ -62,3 +62,63 @@ Maintainer decision (#185): **AGPL is allowed for now.** A later issue may revis
   `OR` is allowed.
 - New encoders land behind an Advanced setting, off by default, until their benchmark shows
   parity. A separate issue turns the default on and removes the old dependency.
+
+## Amendment (2026-12-11): Ghostscript for PDF (#134)
+
+Maintainer decision (#134, 2026-12-10): **PDF files shrink with Ghostscript**, linked into the
+decoder helper. This replaces the PDF row of ADR-0001's table (lopdf, which was there only to
+avoid the AGPL). lopdf stays out: it was the fallback if Ghostscript could not run sandboxed, and
+it can.
+
+- **What and which version.** Ghostscript 10.08.0, from the ghostpdl repository at commit
+  `05631c2cba4e578fdd6bd25cae6f0939436de848` (the `ghostpdl-10.08.0` tag), a git submodule at
+  `engine/third_party/ghostpdl` pinned by commit, like libjxl. `engine/build.rs` builds it with
+  its own configure script (autoconf must be installed) and make: only the PostScript and PDF
+  interpreter (libgs) with the pdfwrite device, its init files, fonts, CMaps and ICC profiles
+  compiled in. The PCL, XPS and JPEG XR folders are never built. It is linked with a small C shim
+  (`engine/csrc/ghostscript_shim.c`) into one object that exports only `scrunch_gs_run`, so the
+  libraries Ghostscript bundles (its libjpeg, zlib and others) never clash with the engine's.
+  That object is part of the engine, which only the decoder helper links;
+  `scripts/check-engine-isolation.sh` checks that `scrunch_gs_run` is in the helper and nowhere
+  else.
+- **License.** Ghostscript and jbig2dec are AGPL-3.0-or-later; Ghostscript's fonts are AGPL with
+  an exception for documents that embed them. The libraries it bundles and links are FreeType
+  (FreeType License), OpenJPEG (BSD-2-Clause), Little CMS (MIT), the IJG's libjpeg (IJG), zlib
+  (Zlib) and Brotli (MIT); its Adobe CMaps are BSD-3-Clause and its Droid Sans Fallback font is
+  Apache-2.0. All are compatible with GPL-3.0, and the AGPL parts combine with Scrunch as the
+  2026-12-05 amendment says. As Ghostscript is "or later", it adds no new version lock.
+- **License check.** cargo deny does not see a submodule. `scripts/acknowledgements.sh` checks
+  Ghostscript's license notice and its AGPL text, fails when the pinned source says otherwise or
+  when the JPEG XR folder would be built, and lists every part above with its license text in
+  `ACKNOWLEDGEMENTS.md`.
+- **Source.** Ghostscript is not on crates.io, and the source archive GitHub makes for a tag
+  leaves submodules out. So `scripts/release.sh` attaches `ghostpdl-<commit>-source.tar.gz`, the
+  pinned submodule's source, to each draft release, and the release notes name it: with the
+  tagged repository and the crate versions of its `Cargo.lock`, that is the complete corresponding
+  source the GPL and the AGPL ask for (GPLv3 section 6(d)).
+- **Sandbox.** The helper keeps the App Sandbox as its only entitlement: no file access, no
+  network. The app opens the PDF and an empty output file and sends their file handles over XPC
+  (`PDFRequest`); no PDF bytes cross XPC. Ghostscript opens files only through its file system
+  callouts (`gsapi_add_fs`): the shim maps the two names on its command line to the two
+  descriptors and refuses every other file. Its scratch files go to the helper's own temporary
+  folder, in its container. It always runs with `-dSAFER`, and stops at an error it would
+  otherwise work around (`-dPDFSTOPONERROR`), so a damaged file stays as it is.
+- **Presets.** pdfwrite writes text, vectors and fonts as they are: nothing is rasterized, and
+  pages are never turned. Lossless changes no image: none is downsampled, a JPEG is copied as it
+  is, and every other image is Flate. Balanced downsamples color and gray images above 225 dpi to
+  150 dpi and monochrome ones above 450 dpi to 300 dpi, and encodes photos as JPEG at a QFactor of
+  0.4; Smallest uses 100 and 200 dpi and a QFactor of 0.76 with chroma subsampling. A JPEG that
+  is not downsampled is copied as it is. There is no SSIMULACRA2 search for a PDF, and a result
+  that is not smaller is never kept. On a two-page scan at 300 dpi (`scanned.pdf`, 597 KB),
+  Balanced gives 300 KB and Smallest 144 KB; Lossless leaves it as it is.
+- **Metadata.** pdfwrite keeps only the title, author, subject, keywords and creator of the
+  document information and writes its own XMP from them, so a location elsewhere in either goes.
+  A JPEG it copies keeps its own metadata: the engine blanks what the policy removes where it is
+  (the same blanking an HDR JPEG gets), so the file's offsets hold. With Remove location on, a
+  JPEG 2000 image is written again rather than copied.
+- **Fuzzing.** `engine/fuzz/fuzz_targets/pdf_input.rs` feeds input behind a PDF header to the
+  engine's PDF path; in fuzz builds Ghostscript itself is built with the fuzzer's coverage and
+  AddressSanitizer. `scripts/fuzz.sh` runs it after `gif_input`, and the Rust tests replay its
+  corpus.
+- **Not in this change.** A PDF copied to the clipboard is left as it is, and so is one added to
+  a watched folder. Signed PDFs (#135) and Fit under for PDFs (#136) have their own issues.
