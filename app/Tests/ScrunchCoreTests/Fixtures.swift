@@ -70,7 +70,8 @@ enum Fixture {
     /// - `text`: one page of text in Helvetica, smaller than Ghostscript writes it. 591 bytes.
     /// - `location`: one page with `photoJPEG`, its JPEG carrying a GPS location in EXIF and in
     ///   XMP, under the same photo as an uncompressed image; document XMP and document
-    ///   information with a location. 198 KB.
+    ///   information with a location, and a title, author, subject, keywords, creator and
+    ///   producer. 198 KB.
     static func pdf(_ name: String) -> Data { load(name, "pdf") }
 
     /// Two 16x12 pages from `photoHEIC` in one TIFF (#164), made with `photoTIFF`.

@@ -35,9 +35,10 @@ pub enum PdfOutcome {
 /// the outcome is [`PdfOutcome::Unchanged`]. Neither descriptor is closed.
 ///
 /// Ghostscript keeps of the document information only the title, author, subject, keywords and
-/// creator, and writes XMP of its own from them: a location elsewhere in either goes. A JPEG it
-/// copies keeps its own metadata, which is blanked where it is as the policy says
-/// (`blank_image_metadata`). When a JPEG cannot be read for that, nothing is written.
+/// creator, and writes XMP of its own from them: a location elsewhere in either goes. With "Keep
+/// other metadata" off, those go too (`ghostscript_args`). A JPEG it copies keeps its own
+/// metadata, which is blanked where it is as the policy says (`blank_image_metadata`). When a
+/// JPEG cannot be read for that, nothing is written.
 #[uniffi::export]
 pub fn shrink_pdf(
     input: i32,
@@ -256,6 +257,12 @@ impl ImageSettings {
 /// With Remove location on, a JPEG 2000 image is written again rather than copied: its boxes
 /// can hold a location, which nothing here reads. A JPEG is still copied; its metadata is
 /// blanked afterwards ([`blank_image_metadata`]).
+///
+/// With "Keep other metadata" off, the document information keys Ghostscript keeps from the
+/// input are set to empty strings, after the input (Ghostscript takes them as it opens it, and
+/// the last value of a key wins), and no XMP is written (`-dOmitXMP`). The producer is always
+/// Ghostscript, and the dates are those of the run. Ghostscript still writes the
+/// `%%Invocation:` comment with these arguments: it has no option to leave it out.
 pub(crate) fn ghostscript_args(quality: Quality, policy: MetadataPolicy) -> Vec<String> {
     let mut args: Vec<String> = [
         "gs",
@@ -277,6 +284,9 @@ pub(crate) fn ghostscript_args(quality: Quality, policy: MetadataPolicy) -> Vec<
         "-dPassThroughJPXImages={}",
         !policy.remove_location
     ));
+    if !policy.keep_other {
+        args.push("-dOmitXMP=true".into());
+    }
     let settings = ImageSettings::of(quality);
     let downsample = settings.is_some();
     for kind in ["Color", "Gray", "Mono"] {
@@ -316,8 +326,17 @@ pub(crate) fn ghostscript_args(quality: Quality, policy: MetadataPolicy) -> Vec<
     }
     args.push("-f".into());
     args.push(INPUT_NAME.into());
+    if !policy.keep_other {
+        let blanks: String = DOCINFO_KEYS.map(|key| format!("/{key} () ")).concat();
+        args.push("-c".into());
+        args.push(format!("[ {blanks}/DOCINFO pdfmark"));
+    }
     args
 }
+
+/// The document information keys Ghostscript keeps from the input PDF (pdf/pdf_mark.c,
+/// `pdfi_pdfmark_write_docinfo`).
+const DOCINFO_KEYS: [&str; 5] = ["Title", "Author", "Subject", "Keywords", "Creator"];
 
 #[cfg(test)]
 mod tests {
@@ -379,6 +398,51 @@ mod tests {
                 assert!(!args.iter().any(|a| a.starts_with("-r")), "{args:?}");
                 // Never turns pages around: a scan stays as the user saw it.
                 assert_eq!(value(&args, "AutoRotatePages"), Some("/None"));
+            }
+        }
+    }
+
+    /// The PostScript code after the input, where the arguments have one.
+    fn code_after_input(args: &[String]) -> Option<&str> {
+        let input = args.iter().position(|a| a == INPUT_NAME)?;
+        let rest = &args[input + 1..];
+        assert!(rest.len() <= 2, "{args:?}");
+        (rest.first()? == "-c").then(|| rest[1].as_str())
+    }
+
+    #[test]
+    fn with_keep_other_off_the_document_information_and_xmp_go() {
+        for quality in PRESETS {
+            for remove_location in [true, false] {
+                let policy = MetadataPolicy {
+                    remove_location,
+                    keep_other: false,
+                };
+                let args = ghostscript_args(quality, policy);
+                assert_eq!(value(&args, "OmitXMP"), Some("true"), "{args:?}");
+                // After the input: Ghostscript takes the input's document information as it
+                // opens it, and the last value it gets for a key is the one it writes.
+                let code = code_after_input(&args).expect("code after the input");
+                assert_eq!(
+                    code,
+                    "[ /Title () /Author () /Subject () /Keywords () /Creator () /DOCINFO pdfmark"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn with_keep_other_on_the_document_information_and_xmp_stay() {
+        for quality in PRESETS {
+            for remove_location in [true, false] {
+                let policy = MetadataPolicy {
+                    remove_location,
+                    keep_other: true,
+                };
+                let args = ghostscript_args(quality, policy);
+                assert_eq!(value(&args, "OmitXMP"), None, "{args:?}");
+                assert_eq!(code_after_input(&args), None, "{args:?}");
+                assert!(!args.iter().any(|a| a.contains("DOCINFO")), "{args:?}");
             }
         }
     }

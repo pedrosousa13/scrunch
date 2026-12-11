@@ -5,7 +5,8 @@
 // - text.pdf: one page of text in Helvetica, already as small as a PDF gets.
 // - location.pdf: one page with photo.jpg, its JPEG carrying a GPS location in EXIF and in XMP,
 //   and document XMP and document information with a GPS location, as a phone's scan app could
-//   write it. Beside the photo, the same photo as an uncompressed image, so the PDF shrinks at
+//   write it; the document information also has a title, author, subject, keywords, creator and
+//   producer. Beside the photo, the same photo as an uncompressed image, so the PDF shrinks at
 //   every preset.
 // Usage, in app/Tests/ScrunchCoreTests/Fixtures (the fixtures are documented in Fixtures.swift):
 // swift ../../../../engine/tests/fixtures/make-pdf.swift ../../../../engine/tests/fixtures/photos
@@ -154,5 +155,9 @@ let raw = location.stream(
 let locationPages = pages(&location, [(withLocation(photoJPEG), "A photo with a location")], dpi: 72, extra: raw)
 let metadata = location.stream("/Type /Metadata /Subtype /XML", Data(locationXMP.utf8))
 let locationRoot = location.add("<< /Type /Catalog /Pages \(locationPages) /Metadata \(metadata) 0 R >>")
-let info = location.add("<< /Title (A photo with a location) /GPSPosition (38.7 N 9.1 W) >>")
+let info = location.add("""
+    << /Title (A photo with a location) /Author (Ana Lisboa) /Subject (Holiday scan) \
+    /Keywords (beach, Lisbon) /Creator (Acme Scan App) /Producer (Acme PDF Library) \
+    /GPSPosition (38.7 N 9.1 W) >>
+    """)
 try! location.bytes(trailer: "/Root \(locationRoot) 0 R /Info \(info) 0 R").write(to: out.appending(path: "location.pdf"))

@@ -111,11 +111,15 @@ it can.
   is not downsampled is copied as it is. There is no SSIMULACRA2 search for a PDF, and a result
   that is not smaller is never kept. On a two-page scan at 300 dpi (`scanned.pdf`, 597 KB),
   Balanced gives 300 KB and Smallest 144 KB; Lossless leaves it as it is.
-- **Metadata.** pdfwrite keeps only the title, author, subject, keywords and creator of the
-  document information and writes its own XMP from them, so a location elsewhere in either goes.
-  A JPEG it copies keeps its own metadata: the engine blanks what the policy removes where it is
-  (the same blanking an HDR JPEG gets), so the file's offsets hold. With Remove location on, a
-  JPEG 2000 image is written again rather than copied.
+- **Metadata.** pdfwrite keeps only the title, author, subject, keywords and creator of the document
+  information and writes its own XMP from them, so a location elsewhere in either goes. With "Keep
+  other metadata" off, the engine sets those five to empty strings after the input (a `/DOCINFO
+  pdfmark`) and writes no XMP (`-dOmitXMP`); the producer is always Ghostscript. pdfwrite always
+  writes a `%%Invocation:` comment with its arguments, the engine's own (the file names are fixed,
+  never the user's): Ghostscript 10.08 has no option to leave it out. A JPEG it copies keeps its own
+  metadata: the engine blanks what the policy removes where it is (the same blanking an HDR JPEG
+  gets), so the file's offsets hold. With Remove location on, a JPEG 2000 image is written again
+  rather than copied.
 - **Fuzzing.** `engine/fuzz/fuzz_targets/pdf_input.rs` feeds input behind a PDF header to the
   engine's PDF path; in fuzz builds Ghostscript itself is built with the fuzzer's coverage and
   AddressSanitizer. `scripts/fuzz.sh` runs it after `gif_input`, and the Rust tests replay its

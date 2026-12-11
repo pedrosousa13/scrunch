@@ -379,7 +379,7 @@ endobj
 << /Type /Catalog /Pages 6 0 R /Metadata 7 0 R >>
 endobj
 9 0 obj
-<< /Title (A photo with a location) /GPSPosition (38.7 N 9.1 W) >>
+<< /Title (A photo with a location) /Author (Ana Lisboa) /Subject (Holiday scan) /Keywords (beach, Lisbon) /Creator (Acme Scan App) /Producer (Acme PDF Library) /GPSPosition (38.7 N 9.1 W) >>
 endobj
 xref
 0 10
@@ -396,5 +396,5 @@ xref
 trailer
 << /Size 10 /Root 8 0 R /Info 9 0 R >>
 startxref
-197680
+197805
 %%EOF

@@ -102,6 +102,83 @@ import Testing
         }
     }
 
+    /// With "Keep other metadata" off, the result keeps none of the document information the
+    /// fixture has (its title, author, subject, keywords, creator and producer) and no document
+    /// XMP, with Remove location on or off. The page and its text stay.
+    @Test(arguments: [QualityPreset.lossless, .balanced], [true, false])
+    func withKeepOtherMetadataOffTheDocumentInformationAndXMPGo(_ quality: QualityPreset, removeLocation: Bool) async throws {
+        let original = Self.information(of: Fixture.pdf("location"))
+        #expect(original.filter { Self.fixtureInformation[$0.key] != nil } == Self.fixtureInformation)
+        #expect(Self.hasXMP(Fixture.pdf("location")))
+        try await withFolder { folder in
+            let (outcome, input, output) = try await shrink(
+                "location", quality: quality, metadata: MetadataPolicy(removeLocation: removeLocation, keepOther: false),
+                in: folder
+            )
+
+            #expect(outcome == .shrunk(size: try size(output)))
+            let shrunk = try Data(contentsOf: output)
+            let information = Self.information(of: shrunk)
+            for (key, value) in Self.fixtureInformation {
+                #expect(information[key] ?? "" != value, "\(key)")
+                if key != "Producer" { #expect(information[key] ?? "" == "", "\(key)") }
+            }
+            #expect(!Self.hasXMP(shrunk))
+            #expect(try pageTexts(output) == pageTexts(input))
+        }
+    }
+
+    /// With "Keep other metadata" on, the result keeps the fixture's title, author, subject,
+    /// keywords and creator, and has document XMP. Its producer is Ghostscript.
+    @Test func withKeepOtherMetadataOnTheDocumentInformationStays() async throws {
+        try await withFolder { folder in
+            let (outcome, _, output) = try await shrink(
+                "location", quality: .balanced, metadata: MetadataPolicy(removeLocation: true, keepOther: true), in: folder
+            )
+
+            #expect(outcome == .shrunk(size: try size(output)))
+            let shrunk = try Data(contentsOf: output)
+            var kept = Self.fixtureInformation
+            kept["Producer"] = nil
+            #expect(Self.information(of: shrunk).filter { kept[$0.key] != nil } == kept)
+            #expect(Self.hasXMP(shrunk))
+        }
+    }
+
+    /// The document information of `location.pdf` but its location.
+    private static let fixtureInformation = [
+        "Title": "A photo with a location", "Author": "Ana Lisboa", "Subject": "Holiday scan",
+        "Keywords": "beach, Lisbon", "Creator": "Acme Scan App", "Producer": "Acme PDF Library",
+    ]
+
+    /// The text strings of the document information of `pdf`, by key.
+    private static func information(of pdf: Data) -> [String: String] {
+        // The document stays while its dictionaries are read: they are its.
+        guard let provider = CGDataProvider(data: pdf as CFData), let document = CGPDFDocument(provider),
+              let info = document.info
+        else { return [:] }
+        final class Found { var values: [String: String] = [:] }
+        let found = Found()
+        defer { withExtendedLifetime(document) {} }
+        CGPDFDictionaryApplyBlock(info, { key, object, _ in
+            var string: CGPDFStringRef?
+            if CGPDFObjectGetValue(object, .string, &string), let string, let text = CGPDFStringCopyTextString(string) {
+                found.values[String(cString: key)] = text as String
+            }
+            return true
+        }, nil)
+        return found.values
+    }
+
+    /// Whether the catalog of `pdf` has document XMP.
+    private static func hasXMP(_ pdf: Data) -> Bool {
+        guard let provider = CGDataProvider(data: pdf as CFData), let document = CGPDFDocument(provider),
+              let catalog = document.catalog
+        else { return false }
+        var stream: CGPDFStreamRef?
+        return withExtendedLifetime(document) { CGPDFDictionaryGetStream(catalog, "Metadata", &stream) }
+    }
+
     /// The location values in `location.pdf`: its XMP's and its document information's.
     private static let locationValues = ["38,43.2057N", "9,8.9463W", "38.7 N 9.1 W"]
 
