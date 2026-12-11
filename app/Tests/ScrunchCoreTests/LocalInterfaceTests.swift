@@ -108,6 +108,25 @@ import Testing
         }
     }
 
+    /// No broker answers while the command line is off in Settings (#141): its launch agent is
+    /// not registered, so its Mach service is not there.
+    @Test func withNoBrokerTheCommandSaysToTurnOnTheCommandLineAndFails() async throws {
+        try await withTemporaryFolder { folder in
+            let file = folder.appending(path: "Photo.png")
+            try Fixture.compressible.write(to: file)
+            let nobody = XPCShrinkServiceConnection {
+                NSXPCConnection(machServiceName: "me.pedrosousa.scrunch.test.\(UUID().uuidString)")
+            }
+
+            let output = await CommandLineTool.run(["Photo.png"], currentDirectory: folder, connection: nobody)
+
+            let response = try JSONDecoder().decode(ShrinkResponse.self, from: Data(output.standardOutput.utf8))
+            #expect(response.error == "Scrunch cannot be reached; turn on \"Allow the scrunch command\" in Scrunch's Settings > Advanced, and allow Scrunch in System Settings > General > Login Items if it is off there")
+            #expect(output.status == 1)
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+        }
+    }
+
     @Test func aCallerCannotRegisterAsTheApp() async throws {
         let broker = Broker()
         let anyone = NSXPCListener.anonymous()

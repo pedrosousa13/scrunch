@@ -539,7 +539,7 @@ struct AboutPane: View {
 /// Settings > Advanced: Maximum size (#119), the metadata switches (#10), Shrink HDR images (#171),
 /// Pure-Rust JPEG encoder (#186), Pure-Rust PNG compression (#183), Own PNG quantizer (#184),
 /// Pure-Rust WebP encoder (#185), Keep file dates and tags (#110), Skip files Scrunch already
-/// shrank (#115), History limits (#24), the scrunch command's path (#141) and Export and Import
+/// shrank (#115), History limits (#24), the scrunch command (#141) and Export and Import
 /// Settings (#148); the other rows come in later issues. Pure-Rust JPEG encoder, Pure-Rust PNG
 /// compression and Pure-Rust WebP encoder show only in a Debug build (#211): their encoders do not
 /// yet match the default on both size and time, and a Release build gives the engine the default
@@ -649,6 +649,19 @@ struct AdvancedPane: View {
                 Text("History")
             }
             Section {
+                Toggle(isOn: Binding { model.commandLine.isOn } set: { model.setCommandLine($0) }) {
+                    Text("Allow the scrunch command")
+                    if model.commandLine.refused {
+                        Text("macOS didn't allow it. Try again, or check System Settings > General > Login Items.")
+                    } else if model.commandLine.needsApproval {
+                        Text("Allow Scrunch in System Settings > General > Login Items, so the command can reach it.")
+                    } else {
+                        Text("Shrinks files from Terminal with Scrunch. While on, Scrunch shows in Login Items.")
+                    }
+                }
+                // A new switch after each refusal, so it shows the real status again, also when a
+                // second refusal in a row changes nothing else.
+                .id(model.commandLine.refusals)
                 LabeledContent {
                     Button("Show in Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting([Self.commandLineTool])

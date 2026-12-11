@@ -3,7 +3,8 @@ import ScrunchDecoderProtocol
 
 /// Settings > Advanced > Export Settings… and Import Settings… (#148): every user-visible
 /// setting in `Settings`, as one JSON file with a format version, to move to another Mac.
-/// History, backups, the totals, onboarding and update checks stay on this Mac.
+/// History, backups, the totals, onboarding, update checks and the command line switch stay on
+/// this Mac.
 ///
 /// A folder (the output folder, watched folders) is kept by its path: a security-scoped bookmark
 /// works only on the Mac that made it. On import, the user grants each folder again.

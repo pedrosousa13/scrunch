@@ -30,9 +30,9 @@ public enum CommandLineArguments {
         Usage: scrunch [options] <file>...
 
         Shrinks PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF images and WAV, AIFF and FLAC sounds
-        with the Scrunch app, which must be running. Scrunch's settings apply, as for a file
-        dropped on its menu bar icon, except where an option below says otherwise, and each file
-        keeps its format. A file Scrunch already shrank is skipped unless --force, whatever
+        with the Scrunch app, which must be running, with "Allow the scrunch command" on in its
+        Settings > Advanced. Scrunch's settings apply, as for a file dropped on its menu bar
+        icon, except where an option below says otherwise, and each file keeps its format. A file Scrunch already shrank is skipped unless --force, whatever
         "Skip files Scrunch already shrank" says. Every file shrunk shows in Scrunch's History.
 
         Prints one JSON object: "files" lists each file given, in order, with its "status"

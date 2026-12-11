@@ -175,7 +175,8 @@ _Avoid_: Tag, flag, optimized marker
 
 **Local interface**:
 The one way another process of the user's shrinks files with the running app (#141): an XPC
-interface reached through the broker, a launch agent in the app's bundle. The caller opens each
+interface reached through the broker, a launch agent in the app's bundle, registered only while the
+user has "Allow the scrunch command" on in Settings > Advanced. The caller opens each
 file and passes its handle, so the app gets no access to a path. The **scrunch command** uses it;
 the MCP server (#146) and URL actions (#147) will too.
 _Avoid_: API, server, daemon

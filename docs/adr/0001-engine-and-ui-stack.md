@@ -288,8 +288,13 @@ This note changes the decision above. The text above stays as it was written.
   interface of the running app: the scrunch command now, and the MCP server (#146) and URL actions
   (#147) later, with the same request and response (`ScrunchServiceProtocol`). The app is
   sandboxed and cannot publish a Mach service itself. A launch agent in the bundle, the broker
-  (`Contents/Helpers/ScrunchBroker`), publishes two Mach services; the app registers it with
-  `SMAppService.agent`, so macOS lists it in System Settings > General > Login Items. The running
+  (`Contents/Helpers/ScrunchBroker`), publishes two Mach services. The app registers it with
+  `SMAppService.agent` only when the user turns on "Allow the scrunch command" in Settings >
+  Advanced, and unregisters it when the user turns that off; off is the default. So a user who
+  never turns it on gets no Login Items entry and no Background Items notification. While it is
+  on, macOS lists it in System Settings > General > Login Items, and each launch registers it
+  again if macOS lost it. With it off, a caller reaches no broker, and the scrunch command says
+  to turn it on. The running
   app hands the broker the endpoint of an anonymous listener, and a caller gets that endpoint from
   the broker, then talks to the app directly. With no app running, the caller gets no endpoint
   and says so. Only code signed as the app may register (`setConnectionCodeSigningRequirement`).

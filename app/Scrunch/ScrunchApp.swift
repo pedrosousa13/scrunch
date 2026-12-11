@@ -1,6 +1,5 @@
 import ScrunchCore
 import ScrunchServiceProtocol
-import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -288,6 +287,9 @@ final class AppModel {
     /// Settings > General: open Scrunch at login. Shows the real login item status, read again
     /// when the pane appears.
     let launchAtLogin: LaunchAtLoginSetting
+    /// Settings > Advanced: let the scrunch command reach Scrunch (#141). Off until the user turns
+    /// it on; on registers the broker's launch agent.
+    let commandLine = CommandLineSetting(agent: SystemBrokerAgent())
     /// Settings > Advanced: remove where a photo was taken. Applies from the next copy.
     var removeLocation: Bool {
         didSet { settings.removeLocation = removeLocation }
@@ -559,6 +561,7 @@ final class AppModel {
                     // A change in System Settings > General > Login Items shows when Scrunch
                     // comes back.
                     self?.launchAtLogin.refresh()
+                    self?.commandLine.refresh()
                 }
             }
         }
@@ -1044,14 +1047,26 @@ final class AppModel {
         }
     }
 
+    /// At launch: registers the broker's launch agent again while the command line is on (#141),
+    /// and serves the local interface if so.
+    func startLocalInterface() {
+        commandLine.start()
+        if commandLine.isOn { serveLocalInterface() }
+    }
+
+    /// Settings > Advanced: the command line switch (#141). On registers the broker's launch
+    /// agent, which macOS lists in System Settings > General > Login Items, and serves the local
+    /// interface; off unregisters the agent, so no caller reaches the app.
+    func setCommandLine(_ on: Bool) {
+        commandLine.set(on)
+        if commandLine.isOn { serveLocalInterface() }
+    }
+
     /// Serves the local interface (#141): the scrunch command's files take the drop's queue, at
     /// the drop's settings (`ShrinkRequestHandler`), and History shows them once each request
-    /// ends. Registers the broker's launch agent first, which macOS lists in System Settings >
-    /// General > Login Items; a user who turns it off there turns the command off.
-    func startLocalInterface() {
+    /// ends. Once started, it stays: with the broker unregistered, no caller reaches it.
+    private func serveLocalInterface() {
         guard localInterface == nil, let group = LocalInterface.appGroup() else { return }
-        let agent = SMAppService.agent(plistName: "ScrunchBroker.plist")
-        if agent.status == .notRegistered || agent.status == .notFound { try? agent.register() }
         let handler = ShrinkRequestHandler(shrinker: sentFileShrinker) { [settings] in
             .init(settings: settings, alwaysInPlace: true)
         }
