@@ -1,0 +1,251 @@
+import Foundation
+@testable import ScrunchCore
+import ScrunchDecoderProtocol
+import Synchronization
+import Testing
+
+/// PDF files sent to Scrunch (#134), by a drop or Shrink with Scrunch, take the path an image
+/// file takes: the helper shrinks the PDF through file handles, and a smaller result is written
+/// in place after a backup, or as a new file in the output folder; Undo puts the original back.
+@Suite struct PDFFileTests {
+    /// A PDF's header, then filler: the app reads only the signature.
+    private static let pdf = Data("%PDF-1.7\n".utf8) + Data(repeating: 7, count: 5_000)
+    private static let shrunk = Data("%PDF-1.7\n".utf8) + Data(repeating: 3, count: 2_000)
+
+    private struct Setup {
+        let folder: URL
+        let backups: BackupStore
+        let history: HistoryStore
+
+        init(_ folder: URL) {
+            self.folder = folder
+            backups = BackupStore(directory: folder.appending(path: "Store/Backups"))
+            history = HistoryStore(
+                directory: folder.appending(path: "Store/History"),
+                limits: HistoryLimits(retention: .sevenDays, maximumSize: 500_000_000), backups: backups,
+                copies: ShrunkCopyStore(directory: folder.appending(path: "Store/Copies"))
+            )
+        }
+
+        func shrinker(_ engine: any Engine) -> DroppedFileShrinker {
+            DroppedFileShrinker(engine: engine, backups: backups, history: history)
+        }
+
+        func file(_ name: String, _ data: Data) throws -> URL {
+            let file = folder.appending(path: name)
+            try data.write(to: file)
+            return file
+        }
+    }
+
+    private func options(_ destination: ShrunkFileDestination = .inPlace) -> DroppedFileShrinker.Options {
+        DroppedFileShrinker.Options(
+            quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
+            pureRustJPEG: false, keepFileAttributes: true, destination: destination
+        )
+    }
+
+    @Test func aDroppedPDFIsWrittenInPlaceAfterABackupAndUndoPutsItBack() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Scan.pdf", Self.pdf)
+            let before = try #require(inode(of: file))
+            let engine = PDFEngine(writes: Self.shrunk)
+
+            let result = await setup.shrinker(engine).enqueue([file], options: options()).value
+
+            #expect(try Data(contentsOf: file) == Self.shrunk)
+            #expect(inode(of: file) == before)
+            #expect(result.outcome == .replaced(before: Self.pdf.count, after: Self.shrunk.count))
+            #expect(result.userFileRuns.map(\.originalType) == [.pdf])
+            // The helper read the PDF through its handle and got the drop's settings.
+            let request = try #require(engine.requests.first)
+            #expect(request.input == Self.pdf)
+            #expect(request.quality == .balanced)
+            #expect(request.metadata == MetadataPolicy())
+            await setup.history.finishWrites()
+            let entry = try #require(await setup.history.pruneAndList().first)
+            #expect(entry.originalType == .pdf)
+            #expect(entry.optimizedSize == Self.shrunk.count)
+            #expect(entry.backup != nil)
+
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(files: [])) { false }
+
+            #expect(undo == .restoredInFile)
+            #expect(try Data(contentsOf: file) == Self.pdf)
+            #expect(inode(of: file) == before)
+        }
+    }
+
+    /// With an output folder (#109), the shrunk PDF is a new file there and the original stays.
+    @Test func aDroppedPDFGoesToTheOutputFolder() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Scan.pdf", Self.pdf)
+            let output = folder.appending(path: "Out", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+            let destination = ShrunkFileDestination.folder(bookmark: try SecurityScopedFileAccess().bookmark(for: output))
+            let engine = PDFEngine(writes: Self.shrunk)
+
+            let result = await setup.shrinker(engine).enqueue([file], options: options(destination)).value
+
+            #expect(try Data(contentsOf: file) == Self.pdf)
+            #expect(try Data(contentsOf: output.appending(path: "Scan.pdf")) == Self.shrunk)
+            #expect(result.userFileRuns.count == 1)
+            await setup.history.finishWrites()
+            let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(files: [])) { false }
+            #expect(undo == .restoredInFile)
+            #expect(folders(in: output).isEmpty)
+        }
+    }
+
+    /// Shrink with Scrunch (the Finder Service) sends files with Settings, as a drop does.
+    @Test func aPDFSentWithSettingsGetsThePresetAndPolicy() async throws {
+        let name = "scrunch-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = Settings(defaults: defaults)
+        settings.quality = .smallest
+        settings.removeLocation = true
+        settings.keepOtherMetadata = true
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Scan.pdf", Self.pdf)
+            let engine = PDFEngine(writes: Self.shrunk)
+
+            let result = await setup.shrinker(engine).enqueue([file], settings: settings).value
+
+            #expect(result.outcome == .replaced(before: Self.pdf.count, after: Self.shrunk.count))
+            #expect(engine.requests.first?.quality == .smallest)
+            #expect(engine.requests.first?.metadata == MetadataPolicy(removeLocation: true, keepOther: true))
+        }
+    }
+
+    /// A PDF the helper leaves as it is, or a result that is not smaller, is never written, and
+    /// nothing is backed up.
+    @Test(arguments: [PDFEngine.Answer.unchanged, .larger])
+    func aPDFThatDoesNotGetSmallerStaysAsItIs(_ answer: PDFEngine.Answer) async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Scan.pdf", Self.pdf)
+            let engine = PDFEngine(writes: Data(repeating: 1, count: Self.pdf.count + 1), answer: answer)
+
+            let result = await setup.shrinker(engine).enqueue([file], options: options()).value
+
+            #expect(result.outcome == .unchanged(size: Self.pdf.count, reason: .alreadyOptimal))
+            #expect(try Data(contentsOf: file) == Self.pdf)
+            #expect(result.userFileRuns.isEmpty)
+            #expect(folders(in: setup.backups.directory).isEmpty)
+        }
+    }
+
+    /// A helper that fails (a damaged PDF) leaves the file as it is, and the drop reports the
+    /// failure: nothing is backed up.
+    @Test func aPDFTheHelperCannotShrinkIsReportedAndLeftAsItIs() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Scan.pdf", Self.pdf)
+            let engine = PDFEngine(writes: Self.shrunk, answer: .fails)
+
+            let result = await setup.shrinker(engine).enqueue([file], options: options()).value
+
+            guard case .failed = result.outcome else {
+                Issue.record("expected a failure, got \(result.outcome)")
+                return
+            }
+            #expect(try Data(contentsOf: file) == Self.pdf)
+            #expect(folders(in: setup.backups.directory).isEmpty)
+        }
+    }
+
+    /// In a drop of a PDF and a file that is neither an image nor a PDF, the PDF shrinks and the
+    /// other file is left as it is.
+    @Test func aDroppedPDFAndTextFileEachGoTheirWay() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let pdf = try setup.file("Scan.pdf", Self.pdf)
+            let text = try setup.file("Notes.txt", Data("notes".utf8))
+            let engine = PDFEngine(writes: Self.shrunk)
+
+            let result = await setup.shrinker(engine).enqueue([text, pdf], options: options()).value
+
+            #expect(engine.requests.count == 1)
+            #expect(try Data(contentsOf: pdf) == Self.shrunk)
+            #expect(result.userFileRuns.count == 1)
+        }
+    }
+}
+
+/// Shrinks PDFs only: writes `writes` to the output and answers as `answer` says.
+final class PDFEngine: Engine, @unchecked Sendable {
+    enum Answer: Sendable {
+        /// The bytes are written, and reported as a smaller PDF.
+        case shrunk
+        /// Nothing is written: the PDF stays as it is.
+        case unchanged
+        /// The bytes are written and reported, though they are not smaller.
+        case larger
+        /// The helper fails, as on a damaged PDF.
+        case fails
+    }
+
+    struct Request: Sendable {
+        let input: Data
+        let quality: QualityPreset
+        let metadata: MetadataPolicy
+    }
+
+    private let writes: Data
+    private let answer: Answer
+    private let received = Mutex<[Request]>([])
+
+    init(writes: Data, answer: Answer = .shrunk) {
+        self.writes = writes
+        self.answer = answer
+    }
+
+    var requests: [Request] { received.withLock { $0 } }
+
+    func shrinkPDF(
+        input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> PDFOutcome {
+        let data = (try? input.readToEnd()) ?? Data()
+        received.withLock { $0.append(Request(input: data, quality: quality, metadata: metadata)) }
+        switch answer {
+        case .unchanged: return .unchanged(.alreadyOptimal)
+        case .fails: throw .rejected("cannot shrink the PDF: Ghostscript failed")
+        case .shrunk, .larger:
+            try? output.write(contentsOf: writes)
+            return .shrunk(size: writes.count)
+        }
+    }
+
+    func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
+        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+    ) async throws(EngineFailure) -> OptimizeOutcome {
+        throw .rejected("images are not this engine's")
+    }
+
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
+        throw .rejected("images are not this engine's")
+    }
+
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
+        ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+    ) async throws(EngineFailure) -> Data {
+        throw .rejected("images are not this engine's")
+    }
+
+    func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
+        throw .rejected("images are not this engine's")
+    }
+
+    func fit(
+        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
+        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+    ) async throws(EngineFailure) -> FitOutcome {
+        throw .rejected("images are not this engine's")
+    }
+}

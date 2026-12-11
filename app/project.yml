@@ -56,7 +56,8 @@ targets:
         SUEnableDownloaderService: true
         SUEnableInstallerLauncherService: true
         # "Shrink with Scrunch" (#107), in Finder's right-click menu and the Services menu when
-        # the selection holds a PNG or a JPEG; each new input format adds its type here. The
+        # the selection holds a PNG or a JPEG; each new input format adds its type here, a PDF
+        # (#134) too. The
         # files arrive on the Service's pasteboard, which gives the sandboxed app access to
         # them: no new entitlement. The key equivalent is ⌘⇧J (uppercase adds Shift); users
         # change it in System Settings > Keyboard > Keyboard Shortcuts > Services. An empty
@@ -70,7 +71,7 @@ targets:
               default: Shrink with $(SCRUNCH_DISPLAY_NAME)
             NSMessage: shrinkWithScrunch
             NSPortName: $(PRODUCT_BUNDLE_IDENTIFIER)
-            NSSendFileTypes: [public.png, public.jpeg, public.heic, public.heif, org.webmproject.webp, public.avif, public.tiff, com.compuserve.gif]
+            NSSendFileTypes: [public.png, public.jpeg, public.heic, public.heif, org.webmproject.webp, public.avif, public.tiff, com.compuserve.gif, com.adobe.pdf]
             NSKeyEquivalent:
               default: J
             NSRequiredContext: {}

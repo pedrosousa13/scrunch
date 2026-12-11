@@ -7,21 +7,30 @@ import UniformTypeIdentifiers
 enum CopiedFile {
     enum Read: Equatable {
         case image(Data, ImageType)
+        /// A PDF (#134): only its first bytes were read. The helper reads the rest through a file
+        /// handle.
+        case pdf
         case skipped(SkipReason)
     }
 
     static func read(_ url: URL, skipShrunkFiles: Bool = true) -> Read {
         if case let .skip(reason) = check(url, skipShrunkFiles: skipShrunkFiles) { return .skipped(reason) }
-        guard let data = contents(of: url) else { return .skipped(.fileNotAvailable) }
+        guard let head = contents(of: url, upTo: signatureLength) else { return .skipped(.fileNotAvailable) }
         // The format the bytes are in, which the engine keeps; the name's extension can be wrong.
-        guard let type = ImageType(signatureOf: data) else { return .skipped(.unsupportedImage) }
+        if ImageType(signatureOf: head) == .pdf { return .pdf }
+        guard let data = contents(of: url) else { return .skipped(.fileNotAvailable) }
+        guard let type = ImageType(signatureOf: data), !type.isPDF else { return .skipped(.unsupportedImage) }
         return .image(data, type)
     }
 
+    /// How many bytes tell a PDF from an image: as many as `ImageType(signatureOf:)` reads.
+    private static let signatureLength = 64
+
     /// Whether the file at `url` may be a PNG, a JPEG, a HEIC (#161), a WebP (#162), an AVIF
-    /// (#163), a TIFF (#164) or a GIF (#131) to read, from what the file system says about it,
-    /// without reading it: `.optimize`, or `.skip` with the reason (#73). A file with Scrunch's
-    /// mark that still matches (`ShrunkMark`) is skipped while `skipShrunkFiles` is on.
+    /// (#163), a TIFF (#164), a GIF (#131) or a PDF (#134) to read, from what the file system
+    /// says about it, without reading it: `.optimize`, or `.skip` with the reason (#73). A file
+    /// with Scrunch's mark that still matches (`ShrunkMark`) is skipped while `skipShrunkFiles`
+    /// is on.
     static func check(_ url: URL, skipShrunkFiles: Bool = true) -> ClipboardDecision {
         guard url.isFileURL else { return .skip(.fileNotAvailable) }
         let keys: Set<URLResourceKey> = [.contentTypeKey, .isSymbolicLinkKey, .ubiquitousItemDownloadingStatusKey]
@@ -40,16 +49,19 @@ enum CopiedFile {
     /// uncompressed RGBA. A larger PNG or JPEG cannot be an image the engine takes.
     static let maximumSize: off_t = 100_000_000 * 4
 
-    /// The bytes of the regular file at `url`; nil for a symbolic link, a folder, a pipe or a
-    /// device, a file over `maximumSize`, or a file that cannot be read.
-    private static func contents(of url: URL) -> Data? {
+    /// The bytes of the regular file at `url`, or its first `limit` bytes; nil for a symbolic
+    /// link, a folder, a pipe or a device, a whole file over `maximumSize`, or a file that cannot
+    /// be read.
+    private static func contents(of url: URL, upTo limit: Int? = nil) -> Data? {
         let descriptor = url.withUnsafeFileSystemRepresentation { path in
             path.map { open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) } ?? -1
         }
         guard descriptor >= 0 else { return nil }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         var info = stat()
-        guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size <= maximumSize else { return nil }
+        guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+        if let limit { return try? handle.read(upToCount: limit) ?? Data() }
+        guard info.st_size <= maximumSize else { return nil }
         return try? handle.readToEnd() ?? Data()
     }
 }
@@ -61,10 +73,12 @@ extension CopiedFile {
     /// skipped. Before each file after the first, `stop` may end the run with an
     /// outcome; a cancelled or changed-clipboard outcome, or a cancelled task, ends it too. One
     /// file reports as one copied image does: its sizes, HDR and Compare. `skipShrunkFiles` is
-    /// "Skip files Scrunch already shrank" (#115).
+    /// "Skip files Scrunch already shrank" (#115). A PDF (#134) goes to `pdf`, with no bytes
+    /// read; with no `pdf`, it is skipped as a file that is not an image.
     static func shrinkEach(
         _ urls: [URL], skipShrunkFiles: Bool = true, stop: () async -> ClipboardOutcome? = { nil },
-        shrink: (_ index: Int, _ data: Data, _ type: ImageType) async -> ClipboardOutcome
+        shrink: (_ index: Int, _ data: Data, _ type: ImageType) async -> ClipboardOutcome,
+        pdf: ((_ index: Int) async -> ClipboardOutcome)? = nil
     ) async -> ClipboardOutcome {
         var decisions: [ClipboardDecision]
         switch ClipboardPolicy.decideCopiedFiles(urls.map { check($0, skipShrunkFiles: skipShrunkFiles) }) {
@@ -82,6 +96,14 @@ extension CopiedFile {
                 decisions[index] = .skip(reason)
             case let .image(data, type):
                 let outcome = await shrink(index, data, type)
+                outcomes.append(outcome)
+                if outcome == .cancelled || outcome == .clipboardChanged || Task.isCancelled { break files }
+            case .pdf:
+                guard let pdf else {
+                    decisions[index] = .skip(.notImageFile)
+                    continue files
+                }
+                let outcome = await pdf(index)
                 outcomes.append(outcome)
                 if outcome == .cancelled || outcome == .clipboardChanged || Task.isCancelled { break files }
             }
