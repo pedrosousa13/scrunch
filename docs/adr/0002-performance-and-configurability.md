@@ -11,7 +11,8 @@ from their pasteboard, and General's switches are not in Advanced; amended (2026
 output folder the user chooses is kept as a bookmark; amended (2026-12-06): the watched folders are
 kept as bookmarks, the only paths watched folders store; amended (2026-12-09): a settings export
 the user starts may carry folder paths; amended (2026-12-09): History stores each result's quality
-score; amended (2026-12-10): an image over Maximum size gets no first tier
+score; amended (2026-12-10): an image over Maximum size gets no first tier; amended (2026-12-11):
+sound output formats and bitrates are fixed, and a sound gets no first tier
 
 ## Context
 
@@ -97,6 +98,12 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   engine does not resize (HDR, animated, multi-page or CMYK) gets the full search, with no
   first tier, and keeps its size. This replaces "Copied files and dropped files use the same two
   tiers" above for such images.
+- Amendment (2026-12-11): a **sound** (#139), a WAV, AIFF or FLAC file, gets no first tier, for
+  copied files, dropped files, Shrink with Scrunch and watched folders alike. As for a GIF (#131,
+  ADR-0001's 2026-12-10 amendment), there is no fast step: the conversion to MP3 or AAC is the
+  only result, and it is not on the clipboard within 150 ms. Budget: that conversion is the final
+  tier, with no time limit, in the decoder helper, and the user can cancel it (#172). It is kept
+  only when it is smaller.
 
 ### Configurability
 
@@ -107,6 +114,13 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   Shrink copied image files, Shrink with Scrunch in Finder (#107), Show result capsule, Show in
   menu bar and Show in Dock. Every other behavior is in the Advanced pane.
 - Agents never hard-code a policy that a user could want to change. Examples are quality targets, formats, per-app rules, history limits and time budgets. Put the value behind a setting with a default.
+- Amendment (2026-12-11): the maintainer decided (#139) that a sound's output format and
+  bitrate are fixed and have no setting. A WAV becomes an MP3 (LAME VBR, about V2 at Balanced and
+  V5 at Smallest), and an AIFF or a FLAC becomes an AAC file in M4A (256 kbps at Balanced,
+  160 kbps at Smallest). Settings > Formats does not apply to a sound. The issue's brief puts "a
+  bitrate setting" out of scope, and the maintainer confirmed the Lossless rule and these
+  bitrates on 2026-12-10. The preset still chooses the bitrate, and at Lossless a sound stays as
+  it is. This is an exception to the rule above that agents never hard-code a format.
 
 ### Privacy
 
