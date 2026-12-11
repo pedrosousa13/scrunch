@@ -299,6 +299,28 @@ actor CappingEngine: Engine {
         }
     }
 
+    /// A file that came as an open handle (#141) has no backup to restore: a capped image larger
+    /// in bytes than the original does not replace it.
+    @Test func aFileThatCameAsAHandleIsNotCappedWhenItWouldGetLarger() async throws {
+        try await withPrivateSettings { settings in
+            try await withTemporaryFolder { folder in
+                settings.maximumSize = .pixels2560
+                let file = folder.appending(path: "Shot.png")
+                try Self.original.write(to: file)
+                let engine = CappingEngine(size: Self.screenshot, largerResults: true)
+                let shrinker = DroppedFileShrinker(engine: engine, backups: BackupStore(directory: folder.appending(path: "Backups")))
+                let handle = try FileHandle(forUpdating: file)
+
+                let outcomes = await shrinker.enqueue(
+                    [DroppedFileShrinker.OpenFile(input: handle, output: handle)], options: .init(settings: settings)
+                ).value
+
+                #expect(outcomes == [.unchanged(size: Self.original.count, reason: .alreadyOptimal)])
+                #expect(try Data(contentsOf: file) == Self.original)
+            }
+        }
+    }
+
     @Test func aDroppedFileSavedInAnotherFormatIsCappedEvenWhenItGetsLarger() async throws {
         try await withPrivateSettings { settings in
             try await withTemporaryFolder { folder in

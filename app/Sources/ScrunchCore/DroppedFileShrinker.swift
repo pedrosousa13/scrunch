@@ -406,7 +406,8 @@ public final class DroppedFileShrinker: Sendable {
     /// smaller than the original is written, once. An HDR image whose only change is blanked
     /// metadata is not written, as over several copied files (#73); one that gets smaller and
     /// stays HDR is (#171). A file over Maximum size (#119) is capped in the final tier, with no
-    /// first tier (`MaximumSizeLimit`); `capped` is the written result when it is the capped image.
+    /// first tier (`MaximumSizeLimit`), and written even when not smaller, except into an open file
+    /// (#141); `capped` is the written result when it is the capped image.
     private func shrink(
         _ input: Data, _ type: ImageType, options: Options, into placement: Placement, run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?, capped: Data?) {
@@ -443,9 +444,12 @@ public final class DroppedFileShrinker: Sendable {
             (await ShrinkTiers.outcome(of: fullSearch), false)
         }
         var hdr: HistoryEntry.HDR?
+        // The capped image is written even when it is not smaller: the limit comes first. Not into
+        // an open file (#141), which has no backup to put the original back from.
+        let capFirst: Bool
+        if case .userFile = placement { capFirst = capped } else { capFirst = false }
         switch final {
-        // The capped image is written even when it is not smaller: the limit comes first.
-        case let .changed(optimized, _, score) where capped || optimized.count < (best?.data.count ?? input.count):
+        case let .changed(optimized, _, score) where capFirst || optimized.count < (best?.data.count ?? input.count):
             best = (optimized, score)
         case let .hdrShrunk(optimized, score) where optimized.count < (best?.data.count ?? input.count):
             best = (optimized, score)
