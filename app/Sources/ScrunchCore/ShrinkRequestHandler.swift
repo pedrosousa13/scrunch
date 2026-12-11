@@ -19,7 +19,7 @@ public struct ShrinkRequestHandler: ShrinkRequestHandling {
     private let options: @Sendable () -> DroppedFileShrinker.Options
 
     /// - Parameter options: the options of a drop, read for each request;
-    ///   `DroppedFileShrinker.Options(settings:)` in the app.
+    ///   `DroppedFileShrinker.Options(settings:alwaysInPlace:)` in the app.
     public init(shrinker: DroppedFileShrinker, options: @escaping @Sendable () -> DroppedFileShrinker.Options) {
         self.shrinker = shrinker
         self.options = options
@@ -29,7 +29,8 @@ public struct ShrinkRequestHandler: ShrinkRequestHandling {
         var options = options()
         if let preset = request.preset { options.quality = preset }
         options.outputFormat = .sameAsOriginal
-        options.destination = .inPlace
+        // A handle takes no dates or tags from the app (`DroppedFileShrinker.write`).
+        options.keepFileAttributes = false
         var results = [ShrinkFileResult](repeating: .failed("no file handle for this file"), count: request.files.count)
         let open = request.files.enumerated().compactMap { index, file -> (Int, DroppedFileShrinker.OpenFile)? in
             guard handles.indices.contains(file.input), handles.indices.contains(file.output) else { return nil }

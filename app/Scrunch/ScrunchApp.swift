@@ -1052,7 +1052,9 @@ final class AppModel {
         guard localInterface == nil, let group = LocalInterface.appGroup() else { return }
         let agent = SMAppService.agent(plistName: "ScrunchBroker.plist")
         if agent.status == .notRegistered || agent.status == .notFound { try? agent.register() }
-        let handler = ShrinkRequestHandler(shrinker: sentFileShrinker) { [settings] in .init(settings: settings) }
+        let handler = ShrinkRequestHandler(shrinker: sentFileShrinker) { [settings] in
+            .init(settings: settings, alwaysInPlace: true)
+        }
         let host = LocalInterfaceHost(handler: RefreshingHistory(handler: handler) { [weak self] in
             await self?.refreshHistory()
         }) {

@@ -106,8 +106,6 @@ public final class DroppedFileShrinker: Sendable {
             self.input = input
             self.output = output
         }
-
-        var isInPlace: Bool { input === output }
     }
 
     private let engine: any Engine
