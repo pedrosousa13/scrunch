@@ -130,6 +130,36 @@ import Testing
         }
     }
 
+    /// The result is written whole before the file is cut to its length, so a write that stops
+    /// short never leaves the file empty, and fails.
+    @Test func aShortWriteFailsAndTheFileIsNotCut() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try Setup(folder).file("Photo.png", Data("0123456789".utf8))
+            let handle = try updating(file)
+            let stopsShort: (Int32, UnsafeRawPointer?, Int, off_t) -> Int = { descriptor, bytes, count, offset in
+                pwrite(descriptor, bytes, count - 1, offset)
+            }
+
+            #expect(throws: (any Error).self) {
+                try DroppedFileShrinker.write(
+                    Data("abcd".utf8), into: .init(input: handle, output: handle), pwrite: stopsShort
+                )
+            }
+            #expect(try Data(contentsOf: file) == Data("abc3456789".utf8))
+        }
+    }
+
+    @Test func aWholeWriteCutsTheFileToTheResult() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try Setup(folder).file("Photo.png", Data("0123456789".utf8))
+            let handle = try updating(file)
+
+            try DroppedFileShrinker.write(Data("abcd".utf8), into: .init(input: handle, output: handle))
+
+            #expect(try Data(contentsOf: file) == Data("abcd".utf8))
+        }
+    }
+
     @Test func eachFileGetsItsOwnResultInOrder() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)

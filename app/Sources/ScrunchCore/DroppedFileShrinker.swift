@@ -342,13 +342,20 @@ public final class DroppedFileShrinker: Sendable {
         return .image(data, type)
     }
 
-    /// Writes `data` into `file`'s output from its start, and cuts it there. The sandbox does not
-    /// let the app set an extended attribute or a date through a handle: the **Shrunk mark** is
-    /// the caller's to write, and "Keep file dates and tags" does not apply. A file written in
-    /// place keeps its Finder **Tags** and creation date anyway, as the same file.
-    private static func write(_ data: Data, into file: OpenFile) throws {
-        try file.output.truncate(atOffset: 0)
-        try file.output.write(contentsOf: data)
+    /// Writes `data` into `file`'s output from its start, whole, then cuts the output at its end:
+    /// a write that stops short throws and leaves the output its length, never empty. The sandbox
+    /// does not let the app set an extended attribute or a date through a handle: the **Shrunk
+    /// mark** is the caller's to write, and "Keep file dates and tags" does not apply. A file
+    /// written in place keeps its Finder **Tags** and creation date anyway, as the same file.
+    /// `pwrite`: a test's seam for a short write.
+    static func write(
+        _ data: Data, into file: OpenFile,
+        pwrite: (Int32, UnsafeRawPointer?, Int, off_t) -> Int = { Darwin.pwrite($0, $1, $2, $3) }
+    ) throws {
+        let descriptor = file.output.fileDescriptor
+        let written = data.withUnsafeBytes { pwrite(descriptor, $0.baseAddress, $0.count, 0) }
+        guard written == data.count else { throw CocoaError(.fileWriteUnknown) }
+        try file.output.truncate(atOffset: UInt64(data.count))
     }
 
     /// The output folder a run writes in (#109), and its bookmark, for Restore to delete a copy.
