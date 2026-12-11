@@ -19,6 +19,9 @@ public protocol BackupFileAccess: Sendable {
     func withAccess<T>(to file: URL, _ body: () throws -> T) rethrows -> T
     /// Writes `data` into `file` in place, keeping the file (same inode). Called with access.
     func write(_ data: Data, into file: URL) throws
+    /// Writes the bytes of the file at `source` into `file` in place, keeping the file (same
+    /// inode), a part at a time: a video (#125) is never read whole. Called with access.
+    func write(contentsOf source: URL, into file: URL) throws
     /// Runs `body` with access to `sibling`, a file in the folder of `file` under its name with
     /// another extension (#159), which the sandbox allows as a related item of `file`: the
     /// app's Info.plist declares the image types as related items (`NSIsRelatedItemType`).
@@ -36,6 +39,17 @@ public extension BackupFileAccess {
         defer { try? handle.close() }
         try handle.truncate(atOffset: 0)
         try handle.write(contentsOf: data)
+    }
+
+    func write(contentsOf source: URL, into file: URL) throws {
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: 0)
+        while let chunk = try input.read(upToCount: 4 << 20), !chunk.isEmpty {
+            try handle.write(contentsOf: chunk)
+        }
     }
 
     func withAccess<T>(toSibling sibling: URL, of file: URL, _ body: () throws -> T) throws -> T {
@@ -142,14 +156,15 @@ public final class BackupStore: Sendable {
         /// Deleting a new file in the output folder (#109) failed: it stays. The original was
         /// never changed.
         case copyNotDeleted
-        /// The file is moved, deleted or out of reach: here are its original bytes, for a new file.
-        case fileGone(original: Data)
+        /// The file is moved, deleted or out of reach: here is the backup's copy of its original,
+        /// for a new file. A file, not its bytes: a video's (#125) are never read whole.
+        case fileGone(original: URL)
         /// The file changed since Scrunch wrote it, or how Scrunch left it is not known: it is
-        /// left as it is. Here are its original bytes, for a new file.
-        case fileChanged(original: Data)
-        /// Writing into the file failed, maybe part way, so it may be damaged: here are its
-        /// original bytes, for a new file. The backup stays.
-        case writeFailed(original: Data)
+        /// left as it is. Here is the backup's copy of its original, for a new file.
+        case fileChanged(original: URL)
+        /// Writing into the file failed, maybe part way, so it may be damaged: here is the
+        /// backup's copy of its original, for a new file. The backup stays.
+        case writeFailed(original: URL)
         /// No such backup.
         case backupMissing
     }
@@ -325,7 +340,8 @@ public final class BackupStore: Sendable {
     /// original's modification date back.
     public func restore(_ id: ID, keepFileAttributes: Bool) -> RestoreResult {
         if FileManager.default.fileExists(atPath: copyMarkerFile(id).path(percentEncoded: false)) { return deleteCopy(id) }
-        guard let original = try? Data(contentsOf: originalFile(id)) else { return .backupMissing }
+        let original = originalFile(id)
+        guard FileManager.default.isReadableFile(atPath: original.path(percentEncoded: false)) else { return .backupMissing }
         if FileManager.default.fileExists(atPath: convertedFile(id).path(percentEncoded: false)) {
             return restoreConverted(id, original: original, keepFileAttributes: keepFileAttributes)
         }
@@ -348,7 +364,7 @@ public final class BackupStore: Sendable {
                 if let saved = FileAttributes.capture(originalFile(id))?.modificationDate { attributes?.modificationDate = saved }
             }
             do {
-                try access.write(original, into: file)
+                try access.write(contentsOf: original, into: file)
                 attributes?.apply(to: file)
                 // A restored original is not a file Scrunch shrank (#115).
                 ShrunkMark.unmark(file)
@@ -475,7 +491,7 @@ public final class BackupStore: Sendable {
     /// original cannot be written, `.writeFailed`; nothing is removed. With `keepFileAttributes`
     /// (#110), the original gets the new file's Finder **Tags** and dates, and its own
     /// modification date back.
-    private func restoreConverted(_ id: ID, original: Data, keepFileAttributes: Bool) -> RestoreResult {
+    private func restoreConverted(_ id: ID, original: URL, keepFileAttributes: Bool) -> RestoreResult {
         guard let bookmark = try? Data(contentsOf: convertedFile(id)), let converted = access.resolve(bookmark),
               let name = (try? Data(contentsOf: nameFile(id))).map({ String(decoding: $0, as: UTF8.self) }) else {
             return .fileGone(original: original)
@@ -495,7 +511,7 @@ public final class BackupStore: Sendable {
             }
             do {
                 try access.withAccess(toSibling: file, of: converted) {
-                    try original.write(to: file, options: .withoutOverwriting)
+                    try Data(contentsOf: original).write(to: file, options: .withoutOverwriting)
                     attributes?.apply(to: file)
                     // After the dates, which it records: a watched folder sees the original come
                     // back under its name, and must not convert it again.

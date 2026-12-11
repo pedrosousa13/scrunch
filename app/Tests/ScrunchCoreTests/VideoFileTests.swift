@@ -21,13 +21,14 @@ import Testing
         let backups: BackupStore
         let history: HistoryStore
 
-        init(_ folder: URL) {
+        /// `copies` is where an original goes as a new file; by default a folder in `folder`.
+        init(_ folder: URL, copies: URL? = nil) {
             self.folder = folder
             backups = BackupStore(directory: folder.appending(path: "Store/Backups"))
             history = HistoryStore(
                 directory: folder.appending(path: "Store/History"),
                 limits: HistoryLimits(retention: .sevenDays, maximumSize: 500_000_000), backups: backups,
-                copies: ShrunkCopyStore(directory: folder.appending(path: "Store/Copies"))
+                copies: ShrunkCopyStore(directory: copies ?? folder.appending(path: "Store/Copies"))
             )
         }
 
@@ -159,6 +160,50 @@ import Testing
             #expect(engine.requests.count == 1)
             #expect(try Data(contentsOf: video) == Self.shrunk)
             #expect(result.userFileRuns.count == 1)
+        }
+    }
+
+    /// Undo of a video whose file changed since Scrunch wrote it leaves the file as it is and
+    /// puts the original on the clipboard as a new file, "Original.mov": its URL, not its bytes.
+    @Test func undoOfAChangedVideoPutsTheOriginalOnTheClipboardAsANewFile() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Clip.mov", Self.movie)
+            let result = await setup.shrinker(VideoEngine(writes: Self.shrunk)).enqueue([file], options: options()).value
+            let edited = Data(repeating: 5, count: 1_000)
+            try edited.write(to: file)
+            let pasteboard = FakePasteboard(files: [])
+
+            let undo = await setup.history.undo(result.userFileRuns, to: pasteboard) { false }
+
+            #expect(undo == .fileChanged)
+            #expect(try Data(contentsOf: file) == edited)
+            let types = await pasteboard.types
+            #expect(types == [[FakePasteboard.fileURLType, ClipboardPolicy.markerType]])
+            let copy = try #require(await pasteboard.files.first)
+            #expect(copy.lastPathComponent == "Original.mov")
+            #expect(try Data(contentsOf: copy) == Self.movie)
+        }
+    }
+
+    /// When the original cannot be saved as a new file, a video's bytes never go on the
+    /// clipboard: nothing is written, and Undo says the original could not be restored.
+    @Test func aVideoThatCannotBeSavedAsANewFileIsNotPutOnTheClipboard() async throws {
+        try await withTemporaryFolder { folder in
+            // A file where the copies' folder should be: no copy can be saved.
+            let blocked = folder.appending(path: "Blocked")
+            try Data().write(to: blocked)
+            let setup = Setup(folder, copies: blocked)
+            let file = try setup.file("Clip.mov", Self.movie)
+            let result = await setup.shrinker(VideoEngine(writes: Self.shrunk)).enqueue([file], options: options()).value
+            try Data(repeating: 5, count: 1_000).write(to: file)
+            let pasteboard = FakePasteboard(files: [])
+
+            let undo = await setup.history.undo(result.userFileRuns, to: pasteboard) { false }
+
+            #expect(undo == .restoredFiles(inFile: 0, onClipboard: 0, lost: 1))
+            #expect(await pasteboard.writeCount == 0)
+            #expect(await pasteboard.contents?.isEmpty ?? true)
         }
     }
 
