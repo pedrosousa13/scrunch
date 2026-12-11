@@ -9,7 +9,7 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#08080a">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Scrunch">
+<meta property="og:title" content="Scrunch: smaller files, right from the menu bar">
 <meta property="og:description" content="Smaller files, right from the menu bar. A free menu bar app for Mac.">
 <meta property="og:url" content="https://scrunch.pedrosousa.me/">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -113,8 +113,10 @@ a{color:inherit}
 
 /* sections */
 section.band{padding-block:clamp(96px,13vw,168px)}
+section.band.flush{padding-top:0}
 h2{font:700 clamp(34px,5vw,60px)/1.02 var(--display);letter-spacing:-.04em;margin:0;text-wrap:balance}
 h2 .m{color:var(--ink-3)}
+h3{font:600 20px/1.2 var(--display);letter-spacing:-.02em;margin:0 0 8px}
 .intro{margin:20px 0 0;max-width:30em;color:var(--ink-2);font-size:clamp(17px,1.5vw,19px);text-wrap:pretty}
 .split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(40px,6vw,96px);align-items:center}
 
@@ -124,9 +126,10 @@ h2 .m{color:var(--ink-3)}
 .scene .bar svg{stroke:var(--menu-ink)}
 .scene .g{width:22px;height:22px;border-radius:6px;background:rgba(127,127,127,.25)}
 .scene .g svg{height:16px}
-.menu{position:absolute;top:34px;right:min(120px,12%);width:292px;padding:5px;border-radius:13px;background:var(--menu);color:var(--menu-ink);font:13px/1.25 var(--ui);
+.menu,.pop{padding:5px;border-radius:13px;background:var(--menu);color:var(--menu-ink);font:13px/1.25 var(--ui);
   backdrop-filter:blur(30px) saturate(1.8);-webkit-backdrop-filter:blur(30px) saturate(1.8);
   box-shadow:inset 0 0 0 .5px var(--menu-line),0 20px 50px -12px rgba(0,0,0,.45)}
+.menu{position:absolute;top:34px;right:min(120px,12%);width:292px}
 .mi{display:flex;justify-content:space-between;align-items:center;min-height:24px;padding:2px 10px;border-radius:7px}
 .mi.hl{background:var(--menu-hl);color:#fff}
 .mi.hl .k{color:rgba(255,255,255,.85)}
@@ -160,8 +163,7 @@ h2 .m{color:var(--ink-3)}
 /* ways in and formats */
 .ways{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-top:clamp(40px,5vw,64px)}
 .way{padding:24px 24px 26px;border-radius:20px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--line)}
-.way .k{display:inline-block;font:500 12.5px/1 var(--mono);color:var(--ink-3);margin-bottom:18px}
-h3{font:600 20px/1.2 var(--display);letter-spacing:-.02em;margin:0 0 8px}
+.way .via{display:inline-block;font:500 12.5px/1 var(--mono);color:var(--ink-3);margin-bottom:18px}
 .way p,.spec p{margin:0;color:var(--ink-2);font-size:15.5px;text-wrap:pretty}
 .fmts{display:flex;flex-wrap:wrap;align-items:center;gap:10px 28px;margin-top:28px}
 .fmts div{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
@@ -171,9 +173,7 @@ h3{font:600 20px/1.2 var(--display);letter-spacing:-.02em;margin:0 0 8px}
 
 /* capsule menus */
 .pops{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start}
-.pop{min-width:9.5em;padding:5px;border-radius:13px;background:var(--menu);color:var(--menu-ink);font:13px/1.25 var(--ui);
-  backdrop-filter:blur(30px) saturate(1.8);-webkit-backdrop-filter:blur(30px) saturate(1.8);
-  box-shadow:inset 0 0 0 .5px var(--menu-line),0 20px 50px -12px rgba(0,0,0,.35)}
+.pop{min-width:9.5em}
 .minus{width:2.15em;padding:0;font-weight:600}
 
 /* settings */
@@ -287,10 +287,10 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
       <h2 id="w-h">Copy it, drop it, <span class="m">or let a folder do it.</span></h2>
       <p class="intro">Scrunch works where your files already are. Each way in uses the same presets.</p>
       <div class="ways">
-        <div class="way"><span class="k">⌘C</span><h3>The clipboard</h3><p>Copy an image or an image file, HEIC and AVIF too. A smaller copy replaces it in under a second.</p></div>
-        <div class="way"><span class="k">Drop</span><h3>Dropped files</h3><p>Drop files on the menu bar icon. Scrunch shrinks each one and says how much it saved.</p></div>
-        <div class="way"><span class="k">⌘⇧J</span><h3>Shrink with Scrunch</h3><p>Select files in Finder and pick Shrink with Scrunch from the right-click menu or the Services menu.</p></div>
-        <div class="way"><span class="k">Settings › General</span><h3>Watched folders</h3><p>Add a folder, and each new file saved to it is shrunk once it is fully written.</p></div>
+        <div class="way"><span class="via">⌘C</span><h3>The clipboard</h3><p>Copy an image, HEIC and AVIF too, or an image or sound file in Finder. A smaller copy takes its place.</p></div>
+        <div class="way"><span class="via">Drop</span><h3>Dropped files</h3><p>Drop files on the menu bar icon. Or shake the pointer or press Option as you drag, and a drop zone shows up right there.</p></div>
+        <div class="way"><span class="via">⌘⇧J</span><h3>Shrink with Scrunch</h3><p>Select files in Finder and pick Shrink with Scrunch from the right-click menu or the Services menu.</p></div>
+        <div class="way"><span class="via">Settings › General</span><h3>Watched folders</h3><p>Add a folder, and new images and sounds saved straight into it are shrunk once they are fully written.</p></div>
       </div>
       <div class="fmts">
         <div><b>Images</b><span class="chip">PNG</span><span class="chip">JPEG</span><span class="chip">HEIC</span><span class="chip">AVIF</span><span class="chip">WebP</span><span class="chip">TIFF</span><span class="chip">GIF <i>animated too</i></span></div>
@@ -299,7 +299,7 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
     </div>
   </section>
 
-  <section class="band" id="menu" aria-labelledby="m-h" style="padding-top:0">
+  <section class="band flush" id="menu" aria-labelledby="m-h">
     <div class="wrap split">
       <div>
         <h2 id="m-h">The whole app is one menu.</h2>
@@ -331,11 +331,11 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
     </div>
   </section>
 
-  <section class="band" aria-labelledby="s-h" style="padding-top:0">
+  <section class="band flush" aria-labelledby="s-h">
     <div class="wrap split">
       <div>
         <h2 id="s-h">It says what it did, then goes away.</h2>
-        <p class="intro">A capsule drops under the menu bar for two seconds. Images from password managers are left alone, and so are files Scrunch already shrank.</p>
+        <p class="intro">A capsule drops under the menu bar for two seconds. Images from password managers are left alone, and by default so are files Scrunch already shrank.</p>
       </div>
       <div class="statesbox" aria-hidden="true">
         <div class="states tnum">
@@ -343,16 +343,17 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
           <div class="row"><span class="cap2" style="padding-right:1em"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="9" fill="#34c759"/><path d="M6 10.4l2.6 2.6L14.2 7.4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><b>Already optimal</b><span class="old">512 KB, no change</span></span></div>
           <div class="row"><span class="cap2 q">Skipped: password manager</span></div>
           <div class="row"><span class="cap2 q">Skipped: already shrunk</span></div>
+          <div class="row"><span class="cap2 q">Skipped: HDR image</span></div>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="band" aria-labelledby="c-h" style="padding-top:0">
+  <section class="band flush" aria-labelledby="c-h">
     <div class="wrap split">
       <div>
-        <h2 id="c-h">Not quite right? <span class="m">Change it from the capsule.</span></h2>
-        <p class="intro">Compare shows the result next to the original, with a quality score. The minus button makes it smaller in pixels. Fit under, Crop and Convert start again from the original, and Undo puts it back.</p>
+        <h2 id="c-h">Not quite right? <span class="m">Change the image from the capsule.</span></h2>
+        <p class="intro">For an image, Compare shows the result next to the original, with a quality score. The minus button makes it smaller in pixels, Fit under brings it under a size, Crop cuts it to a ratio and Convert changes its format. Undo puts the original back.</p>
       </div>
       <div class="statesbox" aria-hidden="true">
         <div class="states tnum">
@@ -367,16 +368,19 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
     </div>
   </section>
 
-  <section class="band" id="settings" aria-labelledby="o-h" style="padding-top:0">
+  <section class="band flush" id="settings" aria-labelledby="o-h">
     <div class="wrap">
       <h2 id="o-h">Set it once.</h2>
       <p class="intro">Pick how far Scrunch may go and where shrunk files are saved. It remembers the rest.</p>
       <div class="specs">
         <div class="spec"><h3>Presets</h3><p>Lossless keeps every pixel. Balanced looks nearly the same. Smallest goes further.</p></div>
-        <div class="spec"><h3>Output format</h3><p>Each preset keeps a file's format or saves it as WebP, AVIF, JPEG or PNG.</p></div>
+        <div class="spec"><h3>Output format</h3><p>Each preset keeps a file's format or saves it as WebP, AVIF, JPEG or PNG. For files you drop, send or watch, not the clipboard.</p></div>
         <div class="spec"><h3>Save shrunk files</h3><p>In place, with a Backup of the original. Or as new files in an Output folder.</p></div>
-        <div class="spec"><h3>Maximum size</h3><p>Cap the longest side of every image at 1280, 1920, 2560 or 3840 pixels.</p></div>
-        <div class="spec"><h3>Already shrunk</h3><p>Files Scrunch already shrank are skipped, so nothing is shrunk twice.</p></div>
+        <div class="spec"><h3>Maximum size</h3><p>Cap the longest side of images at 1280, 1920, 2560 or 3840 pixels. Off until you pick one.</p></div>
+        <div class="spec"><h3>Already shrunk</h3><p>Skip files Scrunch already shrank is on from the start, so nothing is shrunk twice.</p></div>
+        <div class="spec"><h3>HDR images</h3><p>A JPEG or PNG with HDR gets smaller and stays HDR. Others are left as they are. Scrunch never drops HDR without saying so.</p></div>
+        <div class="spec"><h3>Per-app rules</h3><p>Shrink copies from an app, skip them, or give them another preset. Password managers are always skipped.</p></div>
+        <div class="spec"><h3>When you paste</h3><p>Each app gets the best format it accepts, made from the original as you paste.</p></div>
         <div class="spec"><h3>Export and import</h3><p>Save your settings to a file and load them on another Mac.</p></div>
       </div>
     </div>
@@ -386,10 +390,11 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
     <div class="wrap">
       <h2 id="p-h" class="big">Nothing leaves the Mac. <span class="m">No account, no analytics, no cloud.</span></h2>
       <p class="intro">Files are decoded in a sandboxed helper that cannot reach the network. Update checks are the only traffic, and they are off until you say yes.</p>
+      <p class="intro">Remove location is on from the start, so a shrunk photo or sound does not say where it was made. Keep other metadata decides the rest, and Keep file dates and tags keeps a file's dates and Finder tags.</p>
     </div>
   </section>
 
-  <section class="band inst" id="install" aria-labelledby="i-h" style="padding-top:0">
+  <section class="band inst flush" id="install" aria-labelledby="i-h">
     <div class="wrap">
       <svg class="icon" aria-hidden="true"><use href="#icon"/></svg>
       <h2 id="i-h">Install Scrunch</h2>
