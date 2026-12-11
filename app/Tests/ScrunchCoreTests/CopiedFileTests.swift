@@ -640,6 +640,32 @@ import Testing
         }
     }
 
+    /// A copied WAV file (#139) is shrunk by the decoder helper into an MP3 copy under the MP3
+    /// extension, and a copied FLAC into an AAC copy (M4A); the copied file stays as it is.
+    @Test(arguments: [("Song.wav", Fixture.songWAV, "Song.mp3", ImageType.mp3), ("Song.flac", Fixture.songFLAC, "Song.m4a", .m4a)])
+    func aCopiedSoundIsShrunkIntoAnMP3OrAACCopy(_ name: String, _ data: Data, _ copyName: String, _ type: ImageType) async throws {
+        try await withTemporaryFolder { folder in
+            let file = try write(data, named: name, in: folder)
+            let pasteboard = FakePasteboard(files: [file])
+            let optimizer = ClipboardOptimizer(
+                pasteboard: pasteboard, engine: InProcessHelper().engine(), clock: TestClock(), metadata: MetadataPolicy(),
+                copies: ShrunkCopyStore(directory: folder.appending(path: "Copies"))
+            )
+
+            let outcome = await automatic(optimizer)
+
+            let copy = try #require(await pasteboard.writtenFile)
+            #expect(copy.lastPathComponent == copyName)
+            let written = try Data(contentsOf: copy)
+            #expect(written.count < data.count)
+            #expect(outcome == .replaced(
+                before: data.count, after: written.count, formats: FormatChange(from: ImageType(signatureOf: data)!, to: type)
+            ))
+            #expect(await pasteboard.imageType == type)
+            #expect(try Data(contentsOf: file) == data)
+        }
+    }
+
     /// A copied TIFF file (#164) is shrunk by the decoder helper into a TIFF copy. Its format
     /// comes from its bytes (its header), whatever its name says.
     @Test(arguments: ["photo.tiff", "photo.TIF", "mislabeled.png", "mislabeled.jpg"])
