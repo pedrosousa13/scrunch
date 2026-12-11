@@ -61,6 +61,20 @@ enum Fixture {
     /// ../../../../engine/fuzz/corpus/untrusted_input`. Part of this repository.
     static let animatedGIF = load("animated", "gif")
 
+    /// 1 s of a 440 Hz tone with pink noise, 44.1 kHz stereo, 16-bit (#139), with RIFF INFO tags:
+    /// title "Test Tone", artist "Scrunch", album "Fixtures", track 3. 177 KB. Made with the other
+    /// sounds by `engine/tests/fixtures/make-audio.sh`, run as `../../../../engine/tests/fixtures/
+    /// make-audio.sh .` in `Fixtures`. Part of this repository.
+    static let songWAV = load("song", "wav")
+    /// `songWAV`'s sound and tags in an AIFF, with an ID3 chunk that holds them and a 256x256 JPEG
+    /// cover saved at ffmpeg's top quality. 187 KB.
+    static let songAIFF = load("song", "aiff")
+    /// `songWAV`'s sound in a FLAC, with its tags and LOCATION=Lisbon as Vorbis comments, and the
+    /// same cover as a FLAC picture. 71 KB.
+    static let songFLAC = load("song", "flac")
+    /// 1 s of silence in a FLAC with no tags and no padding, 264 bytes: no AAC file is smaller.
+    static let silenceFLAC = load("silence", "flac")
+
     /// Two 16x12 pages from `photoHEIC` in one TIFF (#164), made with `photoTIFF`.
     static let multipageTIFF = load("multipage", "tiff")
 
