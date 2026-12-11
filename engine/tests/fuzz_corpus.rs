@@ -2,7 +2,7 @@
 //! The corpus has valid images too, so every encoder runs.
 use scrunch_engine::{
     ImageFormat, MetadataPolicy, OptimizeOptions, Quality, convert, decode, optimize,
-    optimize_fast, search_foreign_from_bytes,
+    optimize_fast, search_foreign_from_bytes, shrink_pdf,
 };
 
 #[test]
@@ -102,4 +102,40 @@ fn scrunch_engine_fuzz_gif(data: &[u8]) -> bool {
     }
     let _ = optimize_fast(input.to_vec(), MetadataPolicy::default(), false);
     changed
+}
+
+/// The PDF corpus (#134) through the engine's PDF path, at every preset and with both policies:
+/// every input returns, an error or an outcome, and never crashes. Ghostscript is C, so a crash
+/// would end the test process rather than fail this test.
+#[test]
+fn every_pdf_fuzz_corpus_input_returns() {
+    use std::os::fd::AsRawFd;
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/fuzz/corpus/pdf_input");
+    let scratch = std::env::temp_dir().join(format!("scrunch-pdf-corpus-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).unwrap();
+    let mut count = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let input = std::fs::File::open(&path).unwrap();
+        for quality in [Quality::Lossless, Quality::Balanced, Quality::Smallest] {
+            for remove_location in [true, false] {
+                let output_path = scratch.join("out.pdf");
+                let output = std::fs::File::options()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .open(&output_path)
+                    .unwrap();
+                let policy = MetadataPolicy {
+                    remove_location,
+                    keep_other: !remove_location,
+                };
+                let _ = shrink_pdf(input.as_raw_fd(), output.as_raw_fd(), quality, policy);
+            }
+        }
+        count += 1;
+    }
+    std::fs::remove_dir_all(&scratch).unwrap();
+    assert!(count >= 4, "corpus has only {count} inputs");
 }
