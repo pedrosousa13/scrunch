@@ -62,8 +62,9 @@ _Avoid_: Wide-range image
 
 **User file**:
 A file of the user's that Scrunch writes a shrunk image over, in place: from a drop, Shrink with
-Scrunch (the Finder Service) or a watched folder, with "Save shrunk files" in place. A file copied
-to the clipboard is not a user file: Scrunch never writes over it.
+Scrunch (the Finder Service) or a watched folder, with "Save shrunk files" in place, or from the
+**scrunch command** with no `--output`. A file copied to the clipboard is not a user file: Scrunch
+never writes over it.
 _Avoid_: Source file, input file
 
 **Shrink with Scrunch**:
@@ -81,7 +82,8 @@ unchanged; otherwise it puts the original on the clipboard as a new file. A back
 History entry. A file saved in place in another format (#159) is a new file beside its original,
 under the same name with the new extension; the original goes to the backup and is removed. Its
 backup keeps the original's name, and Restore puts the original back under it and removes the
-new file.
+new file. A file the **scrunch command** shrinks gets no backup: the app has only a handle to it,
+so Restore cannot put its original back.
 _Avoid_: Undo copy, snapshot
 
 **Downscale**:

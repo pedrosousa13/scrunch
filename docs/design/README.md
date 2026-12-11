@@ -552,9 +552,9 @@ General say when and where Scrunch works; every other behavior is a setting in A
 - **Advanced.** Visual target (80), Maximum size (Off), Remove location (on), Keep other
   metadata (off), Shrink HDR images (on), Pure-Rust JPEG encoder (off), Pure-Rust PNG
   compression (off), Own PNG quantizer (off), Pure-Rust WebP encoder (off), Keep file dates and
-  tags (on), Skip files Scrunch already shrank (on), Keep history, Maximum stored, Check for
-  updates (off), Export Settings… and Import Settings…. Technical names, such as SSIMULACRA2,
-  appear only here.
+  tags (on), Skip files Scrunch already shrank (on), Keep history, Maximum stored, scrunch
+  command, Check for updates (off), Export Settings… and Import Settings…. Technical names, such
+  as SSIMULACRA2, appear only here.
   - Maximum size (#119), in its own Size section, first: a popup with Off (the default), 1280 px,
     1920 px, 2560 px and 3840 px, and the caption "Resizes larger images so their longest side
     fits, keeping their shape." An image Scrunch shrinks (a copy, a copied file, a drop, Shrink
@@ -604,6 +604,8 @@ General say when and where Scrunch works; every other behavior is a setting in A
     a file shrinks again. Restore removes the mark.
   - Keep history: 1 day, 7 days (default), 30 days, Until I clear it, Off. One control for History and Restore (#24).
   - Maximum stored: 100 MB, 500 MB (default), 1 GB, 5 GB. The oldest entries go first.
+  - scrunch command (#141), in its own Command line section after History: the path of the
+    **scrunch command** in the app's bundle, which the user can select, and Show in Finder.
   - Export and Import (#148), last: "All settings", with Export Settings… and Import
     Settings…: "One file, to move your settings to another Mac. History, backups and totals stay
     here." Export opens a save panel and writes one `.scrunchsettings` file: JSON with a format
