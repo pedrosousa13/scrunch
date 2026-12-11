@@ -97,9 +97,9 @@ public enum EngineFailure: Error, Equatable, Sendable {
 /// The image engine as the app sees it. The app's implementation is `XPCEngine`, so untrusted
 /// bytes are only ever parsed in the sandboxed decoder helper, never in the app process.
 public protocol Engine: Sendable {
-    /// Shrinks a PNG, JPEG, HEIC, WebP, AVIF or TIFF as far as `quality` allows within `budget`,
-    /// keeping its format and the metadata `metadata` keeps: a copied image (#114) or a file.
-    /// With no budget the full search runs to its end (#172).
+    /// Shrinks a PNG, JPEG, HEIC, WebP, AVIF, TIFF or GIF as far as `quality` allows within
+    /// `budget`, keeping its format and the metadata `metadata` keeps: a copied image (#114) or a
+    /// file. With no budget the full search runs to its end (#172).
     /// With `shrinkHDR` off ("Shrink HDR images", #171), an HDR JPEG only has its metadata
     /// blanked in place, as before #171: never `hdrShrunk`. With `pureRustPNG` on ("Pure-Rust PNG
     /// compression", #183), oxipng deflates with zenflate in place of libdeflate, here and in

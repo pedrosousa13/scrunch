@@ -175,10 +175,11 @@ public enum DecoderHelper {
 }
 
 /// The image formats Scrunch works with, by pasteboard type identifier.
-/// PNG, JPEG, HEIC (#161), WebP (#162), AVIF (#163) and TIFF (#164) are read; WebP and AVIF are
-/// also what a shrunk file becomes with an output format chosen in Settings > Formats (#159).
-/// HEIC, WebP, AVIF and TIFF are read from files only, never from a clipboard image (#114).
-/// MP4 and MOV videos (#125) are read from files only too, and shrink in their own container.
+/// PNG, JPEG, HEIC (#161), WebP (#162), AVIF (#163), TIFF (#164) and GIF (#131) are read; WebP and
+/// AVIF are also what a shrunk file becomes with an output format chosen in Settings > Formats
+/// (#159). HEIC, WebP, AVIF, TIFF and GIF are read from files only, never from a clipboard image
+/// (#114). MP4 and MOV videos (#125) are read from files only too, and shrink in their own
+/// container.
 public enum ImageType: String, CaseIterable, Codable, Sendable {
     case png = "public.png"
     case jpeg = "public.jpeg"
@@ -186,6 +187,7 @@ public enum ImageType: String, CaseIterable, Codable, Sendable {
     case avif = "public.avif"
     case heic = "public.heic"
     case tiff = "public.tiff"
+    case gif = "com.compuserve.gif"
     case mp4 = "public.mpeg-4"
     case mov = "com.apple.quicktime-movie"
 
@@ -195,7 +197,7 @@ public enum ImageType: String, CaseIterable, Codable, Sendable {
 
 extension ImageType {
     /// The format Scrunch reads that `data` is in, from its first bytes: PNG, JPEG, HEIC, WebP,
-    /// AVIF, TIFF, MP4 or MOV. Nil for anything else. It reads only the signature, never the
+    /// AVIF, TIFF, GIF, MP4 or MOV. Nil for anything else. It reads only the signature, never the
     /// image or the video: the helper decodes it.
     public init?(signatureOf data: Data) {
         let bytes = [UInt8](data.prefix(Self.signatureBytes))
@@ -212,6 +214,8 @@ extension ImageType {
             self = .avif
         } else if Self.tiffHeaders.contains(where: bytes.starts(with:)) {
             self = .tiff
+        } else if Self.gifSignatures.contains(where: bytes.starts(with:)) {
+            self = .gif
         } else if let video = Self.videoType(bytes) {
             self = video
         } else {
@@ -248,6 +252,10 @@ extension ImageType {
     private static let tiffHeaders: [[UInt8]] = [
         [0x49, 0x49, 0x2A, 0x00], [0x4D, 0x4D, 0x00, 0x2A], [0x49, 0x49, 0x2B, 0x00], [0x4D, 0x4D, 0x00, 0x2B],
     ]
+
+    /// A GIF's first 6 bytes: "GIF" and its version, 87a or 89a. The blocks behind them are the
+    /// helper's to check.
+    private static let gifSignatures: [[UInt8]] = [Array("GIF87a".utf8), Array("GIF89a".utf8)]
 
     /// The HEVC brands of a HEIF file type box (ISO/IEC 23008-12): a HEIC image, or an image
     /// sequence (an animated HEIC).

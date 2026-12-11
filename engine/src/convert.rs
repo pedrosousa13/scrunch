@@ -120,6 +120,8 @@ pub fn convert(
                 None => Ok(output),
             }
         }
+        // A GIF is never made from another format (#131).
+        ImageFormat::Gif => Err(cannot("GIF is not an output format")),
     }
 }
 

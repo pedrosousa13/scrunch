@@ -11,8 +11,10 @@ public enum OutputFormat: String, CaseIterable, Sendable {
     case jpeg
     case png
 
-    /// The type a shrunk file of type `original` is saved as.
+    /// The type a shrunk file of type `original` is saved as. A GIF (#131) stays a GIF whatever
+    /// the choice: another format would lose its frames or its look.
     public func type(for original: ImageType) -> ImageType {
+        if original == .gif { return .gif }
         switch self {
         case .sameAsOriginal: return original
         case .webp: return .webp
@@ -55,12 +57,13 @@ public struct FormatChange: Equatable, Sendable {
 
 extension ImageType {
     /// Whether the decoder helper decodes this format, as Compare needs: PNG, JPEG, HEIC (#161)
-    /// and TIFF (#164). WebP and AVIF are output only (#159), and MP4 and MOV (#125) are not
-    /// images.
+    /// and TIFF (#164). WebP and AVIF are output only (#159). A GIF (#131) is shrunk frame by
+    /// frame in the engine, which decodes no single image of it to compare. MP4 and MOV (#125)
+    /// are not images.
     public var isDecodable: Bool {
         switch self {
         case .png, .jpeg, .heic, .tiff: true
-        case .webp, .avif, .mp4, .mov: false
+        case .webp, .avif, .gif, .mp4, .mov: false
         }
     }
 

@@ -76,7 +76,8 @@ enum ImageIOInput {
     }
 
     /// The input format `data` is in when ImageIO reads it, HEIC, WebP, AVIF or TIFF, by its
-    /// signature: the one place each request decides. Nil for any other, which the engine reads.
+    /// signature: the one place each request decides. Nil for any other, which the engine reads:
+    /// PNG, JPEG and GIF (#131).
     static func format(of data: Data) -> Format? {
         switch ImageType(signatureOf: data) {
         case .heic: .heic
@@ -84,7 +85,7 @@ enum ImageIOInput {
         case .avif: .avif
         case .tiff: .tiff
         // A video (#125) never comes as bytes: the engine refuses it.
-        case .png, .jpeg, .mp4, .mov, nil: nil
+        case .png, .jpeg, .gif, .mp4, .mov, nil: nil
         }
     }
 

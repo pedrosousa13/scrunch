@@ -212,6 +212,28 @@ This note changes the decision above. The text above stays as it was written.
 
 ## Amendment (2026-12-10)
 
+- **GIF input (#131).** GIF files, animated or not, are decoded by the gif crate (pure Rust, in
+  the table above) in the engine, inside the sandboxed helper; the engine also writes them. The
+  app reads only the signature in the first 6 bytes ("GIF87a" or "GIF89a",
+  `ImageType(signatureOf:)`) and never decodes a GIF. The engine reads the block structure through
+  the trailer first, so a GIF cut short is refused, and so is one with a pixel whose index is
+  outside its palette, which viewers show differently. A GIF stays a GIF with every frame, its
+  delay, the loop count and transparency. At Lossless the engine keeps the smaller of two
+  pixel-identical rewrites: the same frames, each with only the palette entries it uses, and the
+  frames rebuilt from how each one shows, each covering only what changed, the unchanged pixels
+  transparent, with one global palette when the colors fit. Balanced and Smallest add the rebuilt
+  frames in one palette from libimagequant (already a dependency, GPL-3.0-or-later) of fewer and
+  fewer colors, while up to 8 sampled frames meet the preset's SSIMULACRA2 target. gifski was not
+  needed: no new encoder crate. The output is kept only when it is smaller. The metadata policy
+  applies to comment and application extensions; the loop count (NETSCAPE2.0, ANIMEXTS1.0) and an
+  ICC profile (ICCRGBG1) always stay, and plain text extensions, which no browser draws, are
+  dropped. A GIF has no fast step, so the first tier gives no result. It is never converted to
+  another format, whatever Settings > Formats chooses, and its capsule has no downscale, crop,
+  Convert or Fit under. The decoded frames may have at most 200 M pixels in all; the rebuilt and
+  lossy candidates hold every frame on the canvas, at most 100 M pixels in all, and a longer
+  animation gets only the rewrite that keeps its frames. A second fuzz target,
+  `engine/fuzz/fuzz_targets/gif_input.rs`, feeds input behind a GIF signature to every preset;
+  `scripts/fuzz.sh` runs it after `untrusted_input`.
 - **zenjpeg's lossless JPEG rewrite (#200).** With the "Pure-Rust JPEG encoder" setting on,
   zenjpeg (pure Rust, its `decoder` feature) reads untrusted JPEG input in place of mozjpeg's
   libjpeg, to rewrite its DCT coefficients as progressive scans without decoding the pixels

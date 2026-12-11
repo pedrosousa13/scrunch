@@ -254,7 +254,9 @@ public final class DroppedFileShrinker: Sendable {
             if let run {
                 runs.append(run)
                 // Only the first file's original is kept: several files have nothing to downscale.
-                if runs.count == 1, case .replaced(_, _, _, nil, _) = outcome {
+                // A GIF (#131) has none either: a downscale, crop, conversion or Fit under would
+                // flatten it.
+                if runs.count == 1, type != .gif, case .replaced(_, _, _, nil, _) = outcome {
                     source = DownscaleSource(original: data, type: type, preset: options.quality, capped: capped)
                 }
             }

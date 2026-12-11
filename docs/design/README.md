@@ -234,8 +234,9 @@ capsule"). That setting does not cover Restored (#87).
   no second drop, and its 2 seconds start again, so the user can press again. The button is off
   while a press runs. Undo puts the original back, after any number of presses; Recent, History
   and Compare show the new result. The button shows only for one result: not for copied files,
-  several files, or an HDR image. A file saved in another format (#159) keeps that format, as
-  after Convert.
+  several files, an HDR image or a GIF (#131), which stays a GIF with every frame: the capsule of a
+  GIF has no minus button, Crop, Convert or Fit under, and no Compare. A file saved in another
+  format (#159) keeps that format, as after Convert.
 - **Fit under (#121).** Fit under shows where the minus button shows, after Undo and Compare:
   "Fit under", a capsule button that opens a menu of 1 MB, 8 MB, 10 MB and 25 MB, in the units
   the capsule shows sizes in (1 MB is 1,000,000 bytes). While the menu is open, the capsule
@@ -303,34 +304,35 @@ capsule"). That setting does not cover Restored (#87).
   browser) is shrunk on the clipboard and stays in its format. Apps that ask for PNG or JPEG still
   get one, made from the original. When an app copies a HEIC with a PNG or JPEG of the same
   image, Scrunch shrinks the PNG or JPEG. An HDR HEIC or AVIF shows "Skipped: HDR image".
-- **Copied file (#65).** A PNG, JPEG, HEIC, WebP, AVIF or TIFF file copied in Finder is shrunk into
-  a new copy, in a Scrunch folder in the app's caches. The clipboard gets one item: a file URL to
-  the copy, with the original file name, the image data and Scrunch's marker. Pasting into Finder
+- **Copied file (#65).** A PNG, JPEG, HEIC, WebP, AVIF, TIFF or GIF file copied in Finder is shrunk
+  into a new copy, in a Scrunch folder in the app's caches. The clipboard gets one item: a file URL
+  to the copy, with the original file name, the image data and Scrunch's marker. Pasting into Finder
   makes a file; pasting into an image target gives the image. The original file never changes. The
   capsule, Recent, History and the totals show the result as for a copied image, and Undo puts the
   file URL to the original back. An already optimal file shows "Already optimal" and leaves the
   clipboard as it is. A copy is deleted once the clipboard changes to something that does not refer
   to it, and at launch; copies are not deleted by age. These copied files are skipped, each with its
   reason: "Skipped: folder", "Skipped: not an image", "Skipped: unsupported format" for an image
-  that is not a PNG, JPEG, HEIC, WebP, AVIF or TIFF, and "Skipped: file not available" for a file
-  Scrunch cannot read (an iCloud file that is not downloaded, no permission, a symbolic link, or a
-  file too large to be an image Scrunch takes). With "Shrink copied image files" off, a copied file
-  shows "Skipped: copied file", as before.
-- **Several copied files (#73).** Each PNG, JPEG, HEIC, WebP, AVIF or TIFF file is shrunk into a new
-  copy, one after another, each with its own full search. The clipboard keeps one item per file, in
-  the same order: a shrunk file's item holds its copy as above, and every other file (a PDF, a
-  folder, an unsupported image, a file Scrunch cannot read) keeps its item as it was. The capsule
-  shows the total: "Shrunk 3 of 5", "**3.7 MB** saved", then Undo. No Compare; each shrunk file is
-  its own entry in Recent and History, and each counts in the totals. Undo puts every original file
-  URL back. A file that does not get smaller, an HDR image whose metadata would be removed included,
-  keeps its item as it was and counts nowhere. An HDR image that gets smaller (#171) is shrunk as
-  any other file. When no file gets smaller, the capsule shows "Already optimal" with the files'
-  total size (or "Skipped: HDR image" when they are HDR images) and the clipboard stays as it is.
-  When no file is a PNG or a JPEG, the copy is skipped with the reason the files share, or "Skipped:
-  no PNG or JPEG files" when their reasons differ. A new copy during the run stops it.
+  that is not a PNG, JPEG, HEIC, WebP, AVIF, TIFF or GIF, and "Skipped: file not available" for a
+  file Scrunch cannot read (an iCloud file that is not downloaded, no permission, a symbolic link,
+  or a file too large to be an image Scrunch takes). With "Shrink copied image files" off, a copied
+  file shows "Skipped: copied file", as before.
+- **Several copied files (#73).** Each PNG, JPEG, HEIC, WebP, AVIF, TIFF or GIF file is shrunk into
+  a new copy, one after another, each with its own full search. The clipboard keeps one item per
+  file, in the same order: a shrunk file's item holds its copy as above, and every other file (a
+  PDF, a folder, an unsupported image, a file Scrunch cannot read) keeps its item as it was. The
+  capsule shows the total: "Shrunk 3 of 5", "**3.7 MB** saved", then Undo. No Compare; each shrunk
+  file is its own entry in Recent and History, and each counts in the totals. Undo puts every
+  original file URL back. A file that does not get smaller, an HDR image whose metadata would be
+  removed included, keeps its item as it was and counts nowhere. An HDR image that gets smaller
+  (#171) is shrunk as any other file. When no file gets smaller, the capsule shows "Already optimal"
+  with the files' total size (or "Skipped: HDR image" when they are HDR images) and the clipboard
+  stays as it is. When no file is a PNG or a JPEG, the copy is skipped with the reason the files
+  share, or "Skipped: no PNG or JPEG files" when their reasons differ. A new copy during the run
+  stops it.
 - **Dropped files (#103).** Files dropped on the menu bar icon are shrunk in place: each PNG, JPEG,
-  HEIC, WebP, AVIF or TIFF file gets the same decision and the same two tiers as a copied file, and
-  every other item is skipped with its reason, as above. A file is written once, with only the
+  HEIC, WebP, AVIF, TIFF or GIF file gets the same decision and the same two tiers as a copied file,
+  and every other item is skipped with its reason, as above. A file is written once, with only the
   smaller final result; there is no first-result write. A file that does not get smaller stays as it
   is, with its modification date. An HDR image is written only when it gets smaller. Before Scrunch
   writes a file, it keeps a backup of the original (#105). For one file, the capsule is Shrunk, with
@@ -338,12 +340,12 @@ capsule"). That setting does not cover Restored (#87).
   "**3.7 MB** saved", then Undo; no Compare. Undo puts every original back in its file. The
   originals it cannot put back go on the clipboard together, as new files, and the capsule says how
   many went each way: "3 restored, 2 on the clipboard". An original whose backup is gone, or that
-  the clipboard did not take because it changed during the write, could not be restored (#169):
-  "2 restored, 1 could not be restored", or "3 restored, 2 on the clipboard, 1 could not be
-  restored", with a warning symbol. A count of 0 is left out; when no file is back in place and
-  none is lost, "2 originals on the clipboard as new files". When every file is lost, the capsule
-  is the one for one file. A drop during another drop waits for it;
-  paused automatic mode does not stop a drop, because it is the user's own action.
+  the clipboard did not take because it changed during the write, could not be restored (#169): "2
+  restored, 1 could not be restored", or "3 restored, 2 on the clipboard, 1 could not be restored",
+  with a warning symbol. A count of 0 is left out; when no file is back in place and none is lost,
+  "2 originals on the clipboard as new files". When every file is lost, the capsule is the one for
+  one file. A drop during another drop waits for it; paused automatic mode does not stop a drop,
+  because it is the user's own action.
 - **Restored (#79).** Restore Original, from the menu, Undo, History, Recent or Compare, says
   what it did, in the same form as Skipped: a check symbol and "Original on the clipboard". When
   a History entry's original is gone, a warning symbol and "Original is gone: nothing copied";
@@ -495,27 +497,25 @@ General say when and where Scrunch works; every other behavior is a setting in A
   zone (on, #104): "Drop images on it to shrink them, as on the menu bar icon." Option shows the
   drop zone while dragging (on, #104): "Press Option while dragging images to show the drop zone
   at the pointer." Shrink with Scrunch in Finder (on, #107): "Right-click PNG, JPEG, HEIC, WebP,
-  AVIF or TIFF files, or press ⌘⇧J, to shrink them. Change the shortcut, or hide the menu item, in
-  System Settings > Keyboard > Keyboard Shortcuts > Services." In the Debug build the label says
+  AVIF, TIFF or GIF files, or press ⌘⇧J, to shrink them. Change the shortcut, or hide the menu item,
+  in System Settings > Keyboard > Keyboard Shortcuts > Services." In the Debug build the label says
   "Shrink with Scrunch Debug in Finder". Save shrunk files (#109): "In place (original backed up)"
   (default) or "In a folder you choose…", which opens a folder picker; the folder's name shows below
   the choice with "Change…". When the folder cannot be found, or is in the Trash, a warning row
   "Output folder not found" says files are skipped, and the button reads "Choose…"; a drop or the
   Service then shows "Skipped: output folder not found". Watched folders (#108): "New PNG, JPEG,
-  HEIC, WebP, AVIF and TIFF images in these folders shrink in place, like a drop. Pause Automatic
-  Mode pauses them.", with "Add…", which opens a folder picker at the Desktop; the list is empty by
-  default, and the screenshot folder is watched only if the user adds it. Each folder is a row with
-  its name and "Remove".
-  When a folder cannot be found, its row is the warning row "Folder not found": "New images in it
-  are not shrunk. Remove it, or add the folder again." A new image in a watched folder takes the
-  drop's path and capsule once it has settled, and is saved in the preset's output format when one
-  is set (#159); a file Scrunch already shrank is skipped with no
+  HEIC, WebP, AVIF, TIFF and GIF images in these folders shrink in place, like a drop. Pause
+  Automatic Mode pauses them.", with "Add…", which opens a folder picker at the Desktop; the list is
+  empty by default, and the screenshot folder is watched only if the user adds it. Each folder is a
+  row with its name and "Remove". When a folder cannot be found, its row is the warning row "Folder
+  not found": "New images in it are not shrunk. Remove it, or add the folder again." A new image in
+  a watched folder takes the drop's path and capsule once it has settled, and is saved in the
+  preset's output format when one is set (#159); a file Scrunch already shrank is skipped with no
   capsule. So is a file Scrunch converted to another format (#159), and the original that Restore
-  puts back beside it, until the user changes that original. Show result capsule (on), for
-  shrink results only:
-  "Shows the result of each shrink. Restore Original always says what it did." Show in menu bar
-  (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset. Quit Scrunch, last,
-  so a user whose menu bar panel does not open can still quit (#77).
+  puts back beside it, until the user changes that original. Show result capsule (on), for shrink
+  results only: "Shows the result of each shrink. Restore Original always says what it did." Show in
+  menu bar (on). Show in Dock (off). Totals "Since you installed Scrunch" with Reset. Quit Scrunch,
+  last, so a user whose menu bar panel does not open can still quit (#77).
   - Next to Show in menu bar, say how to get back: "When the icon is hidden, open Scrunch again to
     see Settings." Opening the app again (Finder, Spotlight, Launchpad, `open -a`) opens Settings
     with any icons, menu bar only too, so a user whose panel does not open can still get in (#23,
