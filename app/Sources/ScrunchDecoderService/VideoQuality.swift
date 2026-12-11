@@ -27,8 +27,8 @@ public struct VideoQuality: Equatable, Sendable {
 
     /// The table the calibration benchmark produced.
     public static let calibrated = VideoQuality(
-        hevc: [.balanced: 0.95, .smallest: 0.80],
-        h264: [.balanced: 0.95, .smallest: 0.75]
+        hevc: [.balanced: 0.85, .smallest: 0.75],
+        h264: [.balanced: 0.85, .smallest: 0.70]
     )
 
     /// The quality `codec` encodes at for `preset`; nil at Lossless, and for a preset the table
@@ -37,13 +37,15 @@ public struct VideoQuality: Equatable, Sendable {
         preset == .lossless ? nil : (codec == .hevc ? hevc : h264)[preset]
     }
 
-    /// The SSIMULACRA2 score every sampled frame must reach at `preset`: the targets the engine
-    /// uses for images (`BALANCED_SCORE` and `SMALLEST_SCORE`, #152). Nil at Lossless.
+    /// The SSIMULACRA2 score every sampled frame must reach at `preset`, for video only: a
+    /// separate table from the engine's image targets (`BALANCED_SCORE` and `SMALLEST_SCORE`),
+    /// chosen with the calibration benchmark so that a typical 30 Mb/s recording shrinks at
+    /// Balanced (docs/benchmarks/2026-12-10-video-quality.md). Nil at Lossless.
     public static func target(for preset: QualityPreset) -> Double? {
         switch preset {
         case .lossless: nil
-        case .balanced: 90
-        case .smallest: 70
+        case .balanced: 80
+        case .smallest: 65
         }
     }
 }

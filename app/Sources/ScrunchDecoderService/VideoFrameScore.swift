@@ -3,7 +3,8 @@ import CoreGraphics
 import ScrunchEngine
 
 /// SSIMULACRA2 scores of a shrunk video's frames against the original's (#125), with the
-/// engine's metric, so a video meets the same targets as an image (#152).
+/// engine's metric, as an image is scored (#152); a video has its own targets
+/// (`VideoQuality.target(for:)`).
 ///
 /// The engine exports no plain score: `searchForeign` answers whether an image meets a target.
 /// Its "encoder" here returns the shrunk frame whatever the quality, so each answer is whether

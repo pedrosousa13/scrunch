@@ -11,19 +11,27 @@ import Testing
     /// The qualities tried, from the lowest: VideoToolbox's `AVVideoQualityKey` in steps of 0.05.
     static let grid = stride(from: 0.30, through: 1.0, by: 0.05).map { ($0 * 100).rounded() / 100 }
 
-    /// The table in the code is the one the benchmark wrote in its report.
+    /// The table in the code is the one the benchmark wrote in its report, and so are the video
+    /// targets it was made for.
     @Test func theTableIsTheBenchmarksOutput() throws {
         let report = URL(filePath: #filePath).resolvingSymlinksInPath().deletingLastPathComponent()
             .appending(path: "../../../docs/benchmarks/2026-12-10-video-quality.md")
         let rows = try String(contentsOf: report, encoding: .utf8).split(separator: "\n")
-            .filter { $0.hasPrefix("| hevc |") || $0.hasPrefix("| h264 |") }
+            .filter { $0.hasPrefix("| hevc |") || $0.hasPrefix("| h264 |") || $0.hasPrefix("| target |") }
             .map { $0.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) } }
         var reported = VideoQuality(hevc: [:], h264: [:])
+        var targets: [QualityPreset: Double] = [:]
         for row in rows {
             guard let preset = QualityPreset(rawValue: row[1]), let value = Double(row[2]) else { continue }
-            if row[0] == "hevc" { reported.hevc[preset] = value } else { reported.h264[preset] = value }
+            switch row[0] {
+            case "hevc": reported.hevc[preset] = value
+            case "h264": reported.h264[preset] = value
+            default: targets[preset] = value
+            }
         }
         #expect(reported == VideoQuality.calibrated)
+        #expect(targets[.balanced] == VideoQuality.target(for: .balanced))
+        #expect(targets[.smallest] == VideoQuality.target(for: .smallest))
     }
 
     /// Each lossy preset has a value from the grid for each codec, Smallest's no higher than
@@ -43,25 +51,32 @@ import Testing
     ///
     /// For each codec and lossy preset it finds, on each clip, the lowest quality on the grid
     /// whose sampled frames all meet the preset's target (a bisection: quality only rises with
-    /// the setting), and keeps the highest of those over the clips, so every clip passes.
+    /// the setting), and keeps the highest of those over the clips, so every clip passes. Then
+    /// it prints each clip's size at that quality, which decides whether the clip shrinks.
+    ///
+    /// SCRUNCH_VIDEO_CALIBRATION_TARGETS ("balanced:85,smallest:60") tries other targets than
+    /// `VideoQuality.target(for:)`, to choose them.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SCRUNCH_VIDEO_CALIBRATION"] == "1"))
     func calibrate() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "VideoCalibration-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         var clips: [URL] = []
-        for scene in 0..<3 {
+        // Three grainy clips, and a clean one (no grain), as a screen recording is.
+        for scene in 0..<4 {
             let clip = folder.appending(path: "clip-\(scene).mov")
             var options = VideoFixture.Options(audio: false)
-            options.scene = scene
+            options.scene = scene % 3
+            if scene == 3 { options.grain = 0 }
             try await VideoFixture.write(to: clip, options)
             clips.append(clip)
         }
+        let targets = try Self.targets()
         var table = VideoQuality(hevc: [:], h264: [:])
         var lines: [String] = []
         for codec in VideoQuality.Codec.allCases {
             for preset in [QualityPreset.balanced, .smallest] {
-                let target = try #require(VideoQuality.target(for: preset))
+                let target = try #require(targets[preset])
                 var needed = Self.grid[0]
                 for (index, clip) in clips.enumerated() {
                     let (quality, note) = try await lowestPassing(clip, codec: codec, target: target, in: folder)
@@ -70,10 +85,29 @@ import Testing
                 }
                 if codec == .hevc { table.hevc[preset] = needed } else { table.h264[preset] = needed }
                 lines.append("| \(codec.rawValue) | \(preset.rawValue) | \(needed) |")
+                for (index, clip) in clips.enumerated() {
+                    let note = try await trial(clip, codec: codec, quality: needed, target: target, in: folder).1
+                    lines.append("| \(codec.rawValue) | \(preset.rawValue) | clip \(index) at q \(needed) | \(note) |")
+                }
             }
         }
+        print("targets: \(targets)")
         print(lines.joined(separator: "\n"))
         print("hevc: \(table.hevc), h264: \(table.h264)")
+    }
+
+    /// The target of each lossy preset: `VideoQuality.target(for:)`, or the ones
+    /// SCRUNCH_VIDEO_CALIBRATION_TARGETS gives.
+    private static func targets() throws -> [QualityPreset: Double] {
+        var targets: [QualityPreset: Double] = [:]
+        for preset in [QualityPreset.balanced, .smallest] { targets[preset] = VideoQuality.target(for: preset) }
+        let given = ProcessInfo.processInfo.environment["SCRUNCH_VIDEO_CALIBRATION_TARGETS"] ?? ""
+        for pair in given.split(separator: ",") {
+            let parts = pair.split(separator: ":")
+            let preset = try #require(parts.count == 2 ? QualityPreset(rawValue: String(parts[0])) : nil)
+            targets[preset] = try #require(Double(parts[1]))
+        }
+        return targets
     }
 
     /// The lowest grid quality whose sampled frames of `clip` all meet `target`, and a note of
