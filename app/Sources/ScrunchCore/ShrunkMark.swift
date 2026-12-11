@@ -26,6 +26,26 @@ public enum ShrunkMark {
         has(name, file)
     }
 
+    /// Marks the open file as it is now: a file that came as a handle (#141), with no path.
+    public static func mark(_ handle: FileHandle) {
+        let descriptor = handle.fileDescriptor
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { return }
+        let value = Array(stamp(of: info).utf8)
+        _ = fsetxattr(descriptor, name, value, value.count, 0, 0)
+    }
+
+    /// Whether the open file has the mark and is still the size and modification date it records.
+    public static func isMarked(_ handle: FileHandle) -> Bool {
+        let descriptor = handle.fileDescriptor
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { return false }
+        var buffer = [UInt8](repeating: 0, count: 64)
+        let count = fgetxattr(descriptor, name, &buffer, buffer.count, 0, 0)
+        guard count > 0 else { return false }
+        return String(decoding: buffer[..<count], as: UTF8.self) == stamp(of: info)
+    }
+
     /// Notes that Restore put `file` back as it is now (`restoredName`).
     public static func markRestored(_ file: URL) {
         set(restoredName, on: file)
@@ -68,6 +88,10 @@ public enum ShrunkMark {
             path.map { stat($0, &info) == 0 } ?? false
         }
         guard found else { return nil }
-        return "\(info.st_size) \(info.st_mtimespec.tv_sec) \(info.st_mtimespec.tv_nsec)"
+        return stamp(of: info)
+    }
+
+    private static func stamp(of info: stat) -> String {
+        "\(info.st_size) \(info.st_mtimespec.tv_sec) \(info.st_mtimespec.tv_nsec)"
     }
 }
