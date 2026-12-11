@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 import ScrunchDecoderProtocol
-import ScrunchDecoderService
+@testable import ScrunchDecoderService
 import Testing
 
 /// The helper's video shrink (#125): AVFoundation reads the video from one file handle and
@@ -167,5 +167,36 @@ import Testing
             let metadata = try await AVURLAsset(url: output).load(.metadata)
             #expect(!metadata.contains { $0.identifier?.rawValue.lowercased().contains("location") == true })
         }
+    }
+
+    /// A metadata item with `identifier` and a text value.
+    private func item(_ identifier: AVMetadataIdentifier) -> AVMetadataItem {
+        let item = AVMutableMetadataItem()
+        item.identifier = identifier
+        item.value = "+48.8577+002.2950/" as NSString
+        return item
+    }
+
+    /// The location keys are the QuickTime metadata keys under "com.apple.quicktime.location.",
+    /// the user data "©xyz" (ISO 6709), the 3GPP location and the common location key.
+    @Test(arguments: [
+        AVMetadataIdentifier.commonIdentifierLocation, .quickTimeMetadataLocationISO6709, .quickTimeMetadataLocationName,
+        .quickTimeMetadataLocationBody, .quickTimeMetadataLocationNote, .quickTimeMetadataLocationRole,
+        .quickTimeMetadataLocationDate, .quickTimeMetadataLocationHorizontalAccuracyInMeters,
+        .quickTimeUserDataLocationISO6709, .identifier3GPUserDataLocation,
+        AVMetadataItem.identifier(forKey: "com.apple.quicktime.location.motion", keySpace: .quickTimeMetadata)!,
+    ])
+    func aLocationKeyIsALocation(_ identifier: AVMetadataIdentifier) {
+        #expect(Video.isLocation(item(identifier)))
+    }
+
+    /// A key that only has "xyz" or "location" in its name is not a location.
+    @Test(arguments: [
+        AVMetadataItem.identifier(forKey: "com.example.xyzzy", keySpace: .quickTimeMetadata)!,
+        AVMetadataItem.identifier(forKey: "com.example.relocation", keySpace: .quickTimeMetadata)!,
+        AVMetadataIdentifier.quickTimeMetadataTitle,
+    ])
+    func aKeyThatOnlyContainsXYZOrLocationIsNotALocation(_ identifier: AVMetadataIdentifier) {
+        #expect(!Video.isLocation(item(identifier)))
     }
 }

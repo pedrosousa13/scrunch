@@ -224,14 +224,18 @@ public enum Video {
         return items.filter { !isLocation($0) }
     }
 
-    /// Whether `item` may hold a location: the common location key, a QuickTime or user data
-    /// key that names one (ISO 6709, "©xyz", the location name, body, note or accuracy), or any
-    /// other key with "location" in it.
+    /// Whether `item` holds a location: the common location key, a QuickTime metadata key under
+    /// "com.apple.quicktime.location." (ISO 6709, the location name, body, note, role, date or
+    /// accuracy), the user data "©xyz" (ISO 6709) or the 3GPP location.
     static func isLocation(_ item: AVMetadataItem) -> Bool {
         if item.commonKey == .commonKeyLocation { return true }
-        let names = [item.identifier?.rawValue, (item.key as? String)].compactMap { $0?.lowercased() }
-        return names.contains { $0.contains("location") || $0.contains("xyz") || $0.contains("iso6709") }
+        if let identifier = item.identifier, locationIdentifiers.contains(identifier) { return true }
+        return item.keySpace == .quickTimeMetadata && (item.key as? String)?.hasPrefix("com.apple.quicktime.location.") == true
     }
+
+    private static let locationIdentifiers: Set<AVMetadataIdentifier> = [
+        .commonIdentifierLocation, .quickTimeUserDataLocationISO6709, .identifier3GPUserDataLocation,
+    ]
 
     /// The result as `VideoResult` describes it.
     private static func describe(_ asset: AVAsset, size: Int, scores: [Double]) async throws -> VideoResult {
