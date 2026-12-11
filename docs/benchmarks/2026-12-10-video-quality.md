@@ -16,7 +16,7 @@ uses the same targets.
 
 | | Preset | Target |
 |---|---|---|
-| target | balanced | 80 |
+| target | balanced | 75 |
 | target | smallest | 65 |
 
 How they were chosen (runs of 2026-12-11, `SCRUNCH_VIDEO_CALIBRATION_TARGETS`, see Method):
@@ -35,10 +35,10 @@ How they were chosen (runs of 2026-12-11, `SCRUNCH_VIDEO_CALIBRATION_TARGETS`, s
 | 60 | 0.75 | 25% to 29% | 31% |
 | 50 | 0.7 | 14% to 16% | 26% |
 
-- **Balanced 80** is the highest target at which every clip comes out smaller under HEVC. At 85
-  the grainy clips need 0.9 and grow by half; the clips' lowest score at 0.85 is 81.25, so a
-  target between 81.25 and 85 also needs 0.9. Below 80 HEVC still needs 0.85 (the qualities step
-  by 0.05), so a lower target only weakens the guarantee. 80 is also the image Balanced target.
+- **Balanced 75** is the highest target on the 5-point steps tried that is below the image
+  Balanced target of 80, as the maintainer's decision asks. HEVC needs 0.85 at 75 as at 80, so
+  it gives the same encode and the same sizes; only H.264, the fallback, drops from 0.85 to 0.8.
+  At 85 the grainy clips need 0.9 and grow by half.
 - **Smallest 65** is clearly below Balanced and its output is about a third of Balanced's (25% to
   31% of the original against 59% to 86%). 70 needs 0.8 and gives about twice the size of 65; 60
   gives the same quality as 65, so 65 keeps the stricter target.
@@ -76,39 +76,39 @@ Lowest passing quality per clip:
 
 | Codec | Preset | Clip | Lowest passing quality |
 |---|---|---|---|
-| hevc | balanced | clip 0 | q 0.85: 77% of the original, lowest score 82.1875 |
+| hevc | balanced | clip 0 | q 0.8: 48% of the original, lowest score 75.390625 |
 | hevc | balanced | clip 1 | q 0.85: 86% of the original, lowest score 81.25 |
-| hevc | balanced | clip 2 | q 0.85: 86% of the original, lowest score 81.875 |
-| hevc | balanced | clip 3 | q 0.7: 26% of the original, lowest score 82.1875 |
+| hevc | balanced | clip 2 | q 0.8: 52% of the original, lowest score 75.78125 |
+| hevc | balanced | clip 3 | q 0.6: 16% of the original, lowest score 76.171875 |
 | hevc | smallest | clip 0 | q 0.75: 25% of the original, lowest score 66.3671875 |
 | hevc | smallest | clip 1 | q 0.75: 29% of the original, lowest score 66.09375 |
 | hevc | smallest | clip 2 | q 0.75: 26% of the original, lowest score 68.28125 |
-| hevc | smallest | clip 3 | q 0.45: 9% of the original, lowest score 66.3671875 |
-| h264 | balanced | clip 0 | q 0.8: 60% of the original, lowest score 80.0 |
-| h264 | balanced | clip 1 | q 0.85: 92% of the original, lowest score 83.75 |
-| h264 | balanced | clip 2 | q 0.85: 93% of the original, lowest score 84.0625 |
-| h264 | balanced | clip 3 | q 0.7: 37% of the original, lowest score 82.5 |
+| hevc | smallest | clip 3 | q 0.45: 9% of the original, lowest score 66.9140625 |
+| h264 | balanced | clip 0 | q 0.8: 60% of the original, lowest score 79.6875 |
+| h264 | balanced | clip 1 | q 0.8: 66% of the original, lowest score 78.90625 |
+| h264 | balanced | clip 2 | q 0.8: 66% of the original, lowest score 79.6875 |
+| h264 | balanced | clip 3 | q 0.55: 21% of the original, lowest score 75.390625 |
 | h264 | smallest | clip 0 | q 0.7: 31% of the original, lowest score 68.5546875 |
 | h264 | smallest | clip 1 | q 0.7: 33% of the original, lowest score 68.28125 |
 | h264 | smallest | clip 2 | q 0.7: 32% of the original, lowest score 69.921875 |
-| h264 | smallest | clip 3 | q 0.45: 16% of the original, lowest score 65.8203125 |
+| h264 | smallest | clip 3 | q 0.45: 16% of the original, lowest score 66.09375 |
 
 Each clip at the table's quality:
 
 | Codec | Preset | Clip | Result |
 |---|---|---|---|
-| hevc | balanced | clip 0 at q 0.85 | 77% of the original, lowest score 82.1875 |
+| hevc | balanced | clip 0 at q 0.85 | 77% of the original, lowest score 82.03125 |
 | hevc | balanced | clip 1 at q 0.85 | 86% of the original, lowest score 81.25 |
-| hevc | balanced | clip 2 at q 0.85 | 86% of the original, lowest score 81.875 |
-| hevc | balanced | clip 3 at q 0.85 | 59% of the original, lowest score 87.8125 |
+| hevc | balanced | clip 2 at q 0.85 | 86% of the original, lowest score 82.03125 |
+| hevc | balanced | clip 3 at q 0.85 | 60% of the original, lowest score 87.890625 |
 | hevc | smallest | clip 0 at q 0.75 | 25% of the original, lowest score 66.3671875 |
 | hevc | smallest | clip 1 at q 0.75 | 29% of the original, lowest score 66.09375 |
 | hevc | smallest | clip 2 at q 0.75 | 26% of the original, lowest score 68.28125 |
-| hevc | smallest | clip 3 at q 0.75 | 31% of the original, lowest score 83.8671875 |
-| h264 | balanced | clip 0 at q 0.85 | 83% of the original, lowest score 84.6875 |
-| h264 | balanced | clip 1 at q 0.85 | 92% of the original, lowest score 83.75 |
-| h264 | balanced | clip 2 at q 0.85 | 93% of the original, lowest score 84.0625 |
-| h264 | balanced | clip 3 at q 0.85 | 72% of the original, lowest score 88.75 |
+| hevc | smallest | clip 3 at q 0.75 | 31% of the original, lowest score 84.140625 |
+| h264 | balanced | clip 0 at q 0.8 | 60% of the original, lowest score 79.6875 |
+| h264 | balanced | clip 1 at q 0.8 | 66% of the original, lowest score 78.90625 |
+| h264 | balanced | clip 2 at q 0.8 | 66% of the original, lowest score 79.6875 |
+| h264 | balanced | clip 3 at q 0.8 | 53% of the original, lowest score 85.15625 |
 | h264 | smallest | clip 0 at q 0.7 | 31% of the original, lowest score 68.5546875 |
 | h264 | smallest | clip 1 at q 0.7 | 33% of the original, lowest score 68.28125 |
 | h264 | smallest | clip 2 at q 0.7 | 32% of the original, lowest score 69.921875 |
@@ -120,13 +120,13 @@ The table:
 |---|---|---|
 | hevc | balanced | 0.85 |
 | hevc | smallest | 0.75 |
-| h264 | balanced | 0.85 |
+| h264 | balanced | 0.8 |
 | h264 | smallest | 0.7 |
 
 ## What it shows
 
-- **Balanced shrinks a typical recording.** At the video target of 80, HEVC at 0.85 makes 77% to
-  86% of a grainy 30 Mb/s H.264 and 59% of a clean one
+- **Balanced shrinks a typical recording.** At the video target of 75, HEVC at 0.85 makes 77% to
+  86% of a grainy 30 Mb/s H.264 and 60% of a clean one
   (`VideoShrinkTests.aTypical30MbpsH264ShrinksAtBalanced`). At the first run's target of 90 it
   needed 0.95 and made about twice the size, so such a video stayed as it was.
 - **Smallest shrinks to about a quarter to a third** (HEVC at 0.75: 25% to 31%).

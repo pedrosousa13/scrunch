@@ -41,7 +41,7 @@ import Testing
 
     /// A 1080p H.264 MOV at Balanced comes out as a smaller HEVC MOV with the same duration
     /// (within one frame), the same size in pixels and its audio, and its sampled frames meet
-    /// the video Balanced target of 80. The clip is clean and at 100 Mb/s, as a screen or camera
+    /// the video Balanced target of 75. The clip is clean and at 100 Mb/s, as a screen or camera
     /// recording at a high bit rate.
     @Test func aBalancedH264MOVComesOutSmallerAsHEVC() async throws {
         try await withFolder { folder in
@@ -67,7 +67,7 @@ import Testing
             #expect(result.height == 1080)
             #expect(result.hasAudio)
             #expect((1...3).contains(result.scores.count))
-            #expect(result.scores.allSatisfy { $0 >= 80 }, "scores \(result.scores)")
+            #expect(result.scores.allSatisfy { $0 >= 75 }, "scores \(result.scores)")
             let track = try #require(try await AVURLAsset(url: output).loadTracks(withMediaType: .video).first)
             let format = try #require(try await track.load(.formatDescriptions).first)
             #expect(CMFormatDescriptionGetMediaSubType(format) == kCMVideoCodecType_HEVC)
@@ -76,7 +76,7 @@ import Testing
 
     /// A typical recording, a grainy 1080p H.264 at 30 Mb/s, shrinks at Balanced: it comes out
     /// as a smaller HEVC with the same duration and size in pixels, and its sampled frames meet
-    /// the video Balanced target of 80 (docs/benchmarks/2026-12-10-video-quality.md).
+    /// the video Balanced target of 75 (docs/benchmarks/2026-12-10-video-quality.md).
     @Test func aTypical30MbpsH264ShrinksAtBalanced() async throws {
         try await withFolder { folder in
             let input = folder.appending(path: "clip.mov")
@@ -95,7 +95,7 @@ import Testing
             #expect(result.width == 1920)
             #expect(result.height == 1080)
             #expect((1...3).contains(result.scores.count))
-            #expect(result.scores.allSatisfy { $0 >= 80 }, "scores \(result.scores)")
+            #expect(result.scores.allSatisfy { $0 >= 75 }, "scores \(result.scores)")
         }
     }
 

@@ -28,7 +28,7 @@ public struct VideoQuality: Equatable, Sendable {
     /// The table the calibration benchmark produced.
     public static let calibrated = VideoQuality(
         hevc: [.balanced: 0.85, .smallest: 0.75],
-        h264: [.balanced: 0.85, .smallest: 0.70]
+        h264: [.balanced: 0.80, .smallest: 0.70]
     )
 
     /// The quality `codec` encodes at for `preset`; nil at Lossless, and for a preset the table
@@ -44,7 +44,7 @@ public struct VideoQuality: Equatable, Sendable {
     public static func target(for preset: QualityPreset) -> Double? {
         switch preset {
         case .lossless: nil
-        case .balanced: 80
+        case .balanced: 75
         case .smallest: 65
         }
     }
