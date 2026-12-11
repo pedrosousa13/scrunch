@@ -30,7 +30,7 @@ permissive license; GPL, LGPL and AGPL libraries are not allowed.
 | Resize | fast_image_resize | MIT/Apache |
 | Video | VideoToolbox HEVC/H.264, rav1e for AV1 | Apple / BSD |
 | GIF | gif with quantette, or conversion to MP4 / animated WebP (gifski is AGPL) | MIT |
-| PDF | lopdf, recompressing embedded images (Ghostscript is AGPL) | MIT |
+| PDF | lopdf, recompressing embedded images (Ghostscript is AGPL). Replaced by Ghostscript: see the 2026-12-11 amendment to [ADR-0003](0003-gpl-license.md) | MIT |
 | Audio | AVFoundation AAC, ebur128 for loudness | Apple / MIT |
 
 Privacy: the app has the App Sandbox and no network entitlement. There is no telemetry, no crash reporter and no in-app updater. Distribution is a notarized DMG and a Homebrew cask.

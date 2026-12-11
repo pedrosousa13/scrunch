@@ -63,7 +63,7 @@ check_zlib_notices() {
   done < <(sed -n '/crate.name "mozjpeg-sys"/,/{{\/if}}/p' "$dir/licenses.hbs" | grep '^Copyright')
 }
 
-# Ghostscript's license, which ADR-0003 allows (its 2026-12-10 amendment): AGPL version 3 or
+# Ghostscript's license, which ADR-0003 allows (its 2026-12-11 amendment): AGPL version 3 or
 # later, with the full AGPL text beside it. The JPEG XR folder, under a license that is not
 # AGPL compatible, is never built (engine/build.rs leaves it out).
 ghostpdl="$third_party/ghostpdl"

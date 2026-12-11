@@ -112,10 +112,11 @@ fn run_ghostscript(input: RawFd, output: RawFd, args: &[String]) -> Result<(), S
     if code >= 0 {
         return Ok(());
     }
-    let printed =
-        String::from_utf8_lossy(&errors[..errors.iter().position(|&b| b == 0).unwrap_or(0)])
-            .trim()
-            .to_string();
+    let printed = String::from_utf8_lossy(
+        &errors[..errors.iter().position(|&b| b == 0).unwrap_or(errors.len())],
+    )
+    .trim()
+    .to_string();
     let last: String = printed
         .lines()
         .rev()
