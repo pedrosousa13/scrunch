@@ -39,6 +39,10 @@ pub enum PdfOutcome {
 /// other metadata" off, those go too (`ghostscript_args`). A JPEG it copies keeps its own
 /// metadata, which is blanked where it is as the policy says (`blank_image_metadata`). When a
 /// JPEG cannot be read for that, nothing is written.
+///
+/// Ghostscript keeps a document's attachments as they are, and an attached photo can hold a
+/// location. So with Remove location on, a PDF with an attachment is left as it is: nothing is
+/// written, and the outcome is [`PdfOutcome::Unchanged`] (`has_attachment`).
 #[uniffi::export]
 pub fn shrink_pdf(
     input: i32,
@@ -62,6 +66,9 @@ pub fn shrink_pdf(
         .map_err(|e| invalid(e.to_string()))?
         .len();
     output_file.set_len(0).map_err(|e| invalid(e.to_string()))?;
+    if policy.remove_location && has_attachment(&input_file).map_err(|e| invalid(e.to_string()))? {
+        return Ok(PdfOutcome::Unchanged);
+    }
     run_ghostscript(input, output, &ghostscript_args(quality, policy)).map_err(invalid)?;
     let mut pdf = Vec::new();
     output_file
@@ -87,6 +94,34 @@ pub fn shrink_pdf(
     Ok(PdfOutcome::Shrunk {
         size: pdf.len() as u64,
     })
+}
+
+/// Whether the PDF in `file` has an attachment, which Ghostscript keeps as it is: the name
+/// `/EmbeddedFile` (of the document's attachments, `/EmbeddedFiles`, or of an attached file's
+/// stream) or `/FileAttachment` (an annotation with a file) is in its bytes. The file is read
+/// a megabyte at a time.
+fn has_attachment(file: &File) -> std::io::Result<bool> {
+    const NAMES: [&[u8]; 2] = [b"/EmbeddedFile", b"/FileAttachment"];
+    // Enough of the end of each read kept to find a name that two reads cut.
+    const KEPT: usize = b"/FileAttachment".len() - 1;
+    let mut buffer = vec![0; 1 << 20];
+    let (mut offset, mut kept) = (0, 0);
+    loop {
+        let read = file.read_at(&mut buffer[kept..], offset)?;
+        if read == 0 {
+            return Ok(false);
+        }
+        offset += read as u64;
+        let filled = kept + read;
+        if NAMES
+            .iter()
+            .any(|name| find_from(&buffer[..filled], name, 0).is_some())
+        {
+            return Ok(true);
+        }
+        kept = KEPT.min(filled);
+        buffer.copy_within(filled - kept..filled, 0);
+    }
 }
 
 /// Runs Ghostscript with `args` on the two descriptors; its error output on failure.
@@ -457,6 +492,144 @@ mod tests {
         pdf.extend(std::iter::repeat_n(b'x', 5000));
         pdf.extend(b") >>\nstream\n\xFF\xD8\xFF\xD9\nendstream\nendobj\n");
         assert!(blank_image_metadata(&mut pdf, MetadataPolicy::default()).is_err());
+    }
+
+    /// A PDF of one page with an uncompressed gray image, which pdfwrite always makes smaller,
+    /// with `attachment` attached to the document when there is one. Offsets are worked out, so
+    /// Ghostscript reads it with no repair.
+    fn pdf_with(attachment: Option<&[u8]>) -> Vec<u8> {
+        let pixels = vec![128u8; 200 * 200];
+        let mut objects: Vec<Vec<u8>> = Vec::new();
+        let names = if attachment.is_some() {
+            " /Names << /EmbeddedFiles << /Names [(photo.jpg) 5 0 R] >> >>"
+        } else {
+            ""
+        };
+        objects.push(format!("<< /Type /Catalog /Pages 2 0 R{names} >>").into_bytes());
+        objects.push(b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec());
+        objects.push(
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
+              /Resources << /XObject << /Im0 7 0 R >> >> >>"
+                .to_vec(),
+        );
+        let content = b"q 200 0 0 200 0 0 cm /Im0 Do Q";
+        let mut stream = format!("<< /Length {} >>\nstream\n", content.len()).into_bytes();
+        stream.extend(content);
+        stream.extend(b"\nendstream");
+        objects.push(stream);
+        let file = attachment.unwrap_or(b"");
+        objects.push(
+            b"<< /Type /Filespec /F (photo.jpg) /UF (photo.jpg) /EF << /F 6 0 R >> >>".to_vec(),
+        );
+        let mut embedded =
+            format!("<< /Type /EmbeddedFile /Length {} >>\nstream\n", file.len()).into_bytes();
+        embedded.extend(file);
+        embedded.extend(b"\nendstream");
+        objects.push(embedded);
+        let mut image = format!(
+            "<< /Type /XObject /Subtype /Image /Width 200 /Height 200 /ColorSpace /DeviceGray \
+             /BitsPerComponent 8 /Length {} >>\nstream\n",
+            pixels.len()
+        )
+        .into_bytes();
+        image.extend(&pixels);
+        image.extend(b"\nendstream");
+        objects.push(image);
+        if attachment.is_none() {
+            // The file spec and its stream stay out: nothing refers to them.
+            objects[4] = b"null".to_vec();
+            objects[5] = b"null".to_vec();
+        }
+        let mut pdf = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (index, object) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.extend(format!("{} 0 obj\n", index + 1).bytes());
+            pdf.extend(object);
+            pdf.extend(b"\nendobj\n");
+        }
+        let xref = pdf.len();
+        pdf.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).bytes());
+        for offset in offsets {
+            pdf.extend(format!("{offset:010} 00000 n \n").bytes());
+        }
+        pdf.extend(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                objects.len() + 1
+            )
+            .bytes(),
+        );
+        pdf
+    }
+
+    /// Runs [`shrink_pdf`] on `pdf` through files in a new folder: the outcome and the output.
+    fn shrink(pdf: &[u8], policy: MetadataPolicy) -> (Result<PdfOutcome, EngineError>, Vec<u8>) {
+        use std::os::fd::AsRawFd;
+        let folder = std::env::temp_dir().join(format!(
+            "scrunch-pdf-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("in.pdf"), pdf).unwrap();
+        let input = File::open(folder.join("in.pdf")).unwrap();
+        let output = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(folder.join("out.pdf"))
+            .unwrap();
+        let outcome = shrink_pdf(
+            input.as_raw_fd(),
+            output.as_raw_fd(),
+            Quality::Lossless,
+            policy,
+        );
+        let written = std::fs::read(folder.join("out.pdf")).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        (outcome, written)
+    }
+
+    /// Ghostscript keeps a document's attachments as they are, and a photo attached could hold
+    /// a location. With Remove location on, a PDF with one stays as it is: nothing is written.
+    /// With it off, the same PDF shrinks.
+    #[test]
+    fn with_remove_location_on_a_pdf_with_an_attachment_stays_as_it_is() {
+        let photo = b"\xFF\xD8\xFF\xE1 a photo with a GPS location \xFF\xD9";
+        let pdf = pdf_with(Some(photo));
+        let (outcome, written) = shrink(&pdf, MetadataPolicy::default());
+        assert_eq!(outcome.unwrap(), PdfOutcome::Unchanged);
+        assert!(written.is_empty());
+
+        let (outcome, written) = shrink(
+            &pdf,
+            MetadataPolicy {
+                remove_location: false,
+                keep_other: false,
+            },
+        );
+        assert_eq!(
+            outcome.unwrap(),
+            PdfOutcome::Shrunk {
+                size: written.len() as u64
+            }
+        );
+        // Ghostscript kept the attachment.
+        assert!(find_from(&written, b"/EmbeddedFile", 0).is_some());
+    }
+
+    /// The same PDF without the attachment shrinks with Remove location on.
+    #[test]
+    fn with_remove_location_on_a_pdf_without_an_attachment_shrinks() {
+        let (outcome, written) = shrink(&pdf_with(None), MetadataPolicy::default());
+        assert_eq!(
+            outcome.unwrap(),
+            PdfOutcome::Shrunk {
+                size: written.len() as u64
+            }
+        );
     }
 
     #[test]

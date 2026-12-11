@@ -119,7 +119,11 @@ it can.
   never the user's): Ghostscript 10.08 has no option to leave it out. A JPEG it copies keeps its own
   metadata: the engine blanks what the policy removes where it is (the same blanking an HDR JPEG
   gets), so the file's offsets hold. With Remove location on, a JPEG 2000 image is written again
-  rather than copied.
+  rather than copied. Ghostscript keeps a document's attachments (embedded files) as they are,
+  and an attached photo can hold a location that nothing here reads. So with Remove location on,
+  a PDF with an attachment (the name `/EmbeddedFile` or `/FileAttachment` in its bytes) is left
+  as it is, as a PDF that does not get smaller is: no attachment is dropped without the user
+  knowing, and none keeps a location. With Remove location off, attachments are kept.
 - **Fuzzing.** `engine/fuzz/fuzz_targets/pdf_input.rs` feeds input behind a PDF header to the
   engine's PDF path; in fuzz builds Ghostscript itself is built with the fuzzer's coverage and
   AddressSanitizer. `scripts/fuzz.sh` runs it after `gif_input`, and the Rust tests replay its
