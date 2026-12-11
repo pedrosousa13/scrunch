@@ -43,7 +43,7 @@ public enum CommandLineTool {
         case .success(.help):
             return Output(standardOutput: CommandLineArguments.help + "\n", status: 0)
         case let .failure(error):
-            return print(ShrinkResponse(error: "\(error.message); see scrunch --help"), status: 2)
+            return output(ShrinkResponse(error: "\(error.message); see scrunch --help"), status: 2)
         case let .success(.shrink(arguments)):
             shrink = arguments
         }
@@ -53,7 +53,7 @@ public enum CommandLineTool {
             var isFolder: ObjCBool = false
             guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &isFolder),
                 isFolder.boolValue
-            else { return print(ShrinkResponse(error: "the output folder is not a folder: \(output)"), status: 1) }
+            else { return Self.output(ShrinkResponse(error: "the output folder is not a folder: \(output)"), status: 1) }
             folder = url
         }
         var handles: [FileHandle] = []
@@ -82,11 +82,11 @@ public enum CommandLineTool {
             } catch {
                 removeNewFiles(opened.map(\.1))
                 let message = (error as? ShrinkServiceFailure)?.message ?? "\(error)"
-                return print(ShrinkResponse(error: message), status: 1)
+                return output(ShrinkResponse(error: message), status: 1)
             }
             guard response.error == nil, response.files.count == opened.count else {
                 removeNewFiles(opened.map(\.1))
-                return print(ShrinkResponse(error: response.error ?? "Scrunch answered for the wrong files"), status: 1)
+                return output(ShrinkResponse(error: response.error ?? "Scrunch answered for the wrong files"), status: 1)
             }
             for ((index, file), var result) in zip(opened, response.files) {
                 result.input = file.path
@@ -101,10 +101,10 @@ public enum CommandLineTool {
             }
         }
         let response = ShrinkResponse(files: results)
-        return print(response, status: response.failed ? 1 : 0)
+        return output(response, status: response.failed ? 1 : 0)
     }
 
-    private static func print(_ response: ShrinkResponse, status: Int32) -> Output {
+    private static func output(_ response: ShrinkResponse, status: Int32) -> Output {
         Output(standardOutput: String(decoding: response.json(), as: UTF8.self) + "\n", status: status)
     }
 
