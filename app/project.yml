@@ -254,6 +254,10 @@ targets:
     settings:
       base:
         PRODUCT_NAME: scrunch
+        # Not "scrunch": its scrunch.swiftmodule in the build products would replace the app's
+        # Scrunch.swiftmodule on a case-insensitive volume, and the integration tests' import
+        # of Scrunch would fail.
+        PRODUCT_MODULE_NAME: ScrunchCommand
         PRODUCT_BUNDLE_IDENTIFIER: me.pedrosousa.scrunch.command
         # The Info.plist goes in the binary, which has no bundle (LocalInterface.appGroup).
         CREATE_INFOPLIST_SECTION_IN_BINARY: YES
