@@ -1,0 +1,89 @@
+import Foundation
+import ScrunchServiceProtocol
+
+/// The running app's end of the local interface (#141): serves `ShrinkServiceXPC` on an anonymous
+/// listener, and keeps its endpoint registered with the broker, which callers ask for it. When
+/// the broker restarts, the endpoint is registered again; when it cannot be reached, it is tried
+/// again after `retryDelay`.
+public final class LocalInterfaceHost: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
+    private let listener = NSXPCListener.anonymous()
+    private let handler: any ShrinkRequestHandling
+    private let connectToBroker: @Sendable () -> NSXPCConnection
+    private let retryDelay: Duration
+    private let lock = NSLock()
+    private var broker: NSXPCConnection?
+
+    /// - Parameters:
+    ///   - connectToBroker: a new connection to the broker's app service; in the app,
+    ///     `NSXPCConnection(machServiceName: LocalInterface.appServiceName(...))`.
+    public init(
+        handler: any ShrinkRequestHandling, retryDelay: Duration = .seconds(60),
+        connectToBroker: @escaping @Sendable () -> NSXPCConnection
+    ) {
+        self.handler = handler
+        self.connectToBroker = connectToBroker
+        self.retryDelay = retryDelay
+        super.init()
+    }
+
+    /// Starts serving, and registers with the broker.
+    public func start() {
+        listener.delegate = self
+        listener.resume()
+        connect()
+    }
+
+    private func connect() {
+        let connection = connectToBroker()
+        connection.remoteObjectInterface = LocalInterface.brokerInterface()
+        // The broker exited and launchd starts it again on the next message: register again.
+        connection.interruptionHandler = { [weak self, weak connection] in
+            guard let self, let connection else { return }
+            register(on: connection)
+        }
+        // No broker: its launch agent is not registered, or the user turned it off.
+        connection.invalidationHandler = { [weak self] in
+            guard let self else { return }
+            Task { [weak self, retryDelay] in
+                try? await Task.sleep(for: retryDelay)
+                self?.connect()
+            }
+        }
+        lock.withLock { broker = connection }
+        connection.resume()
+        register(on: connection)
+    }
+
+    private func register(on connection: NSXPCConnection) {
+        let proxy = connection.remoteObjectProxyWithErrorHandler { _ in } as? any ServiceBrokerXPC
+        proxy?.register(listener.endpoint)
+    }
+
+    public func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        connection.exportedInterface = LocalInterface.shrinkServiceInterface()
+        connection.exportedObject = Service(handler: handler)
+        connection.resume()
+        return true
+    }
+
+    /// One caller's view of the app.
+    private final class Service: NSObject, ShrinkServiceXPC, @unchecked Sendable {
+        let handler: any ShrinkRequestHandling
+
+        init(handler: any ShrinkRequestHandling) {
+            self.handler = handler
+        }
+
+        func shrink(_ request: Data, handles: [FileHandle], reply: @escaping @Sendable (Data) -> Void) {
+            let handler = handler
+            Task {
+                let response = if let request = try? ShrinkRequest(wire: request) {
+                    await handler.handle(request, handles: handles)
+                } else {
+                    ShrinkResponse(error: "Scrunch could not read the request")
+                }
+                reply((try? response.wire()) ?? Data())
+            }
+        }
+    }
+}
