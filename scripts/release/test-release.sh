@@ -148,7 +148,7 @@ missing_tool_test() {
 }
 
 rm "$repo/dirt"
-for tool in xcodegen cargo hdiutil file; do
+for tool in xcodegen cargo autoconf hdiutil file; do
   missing_tool_test "$tool" 4.5.6 --local
 done
 missing_tool_test gh 4.5.6

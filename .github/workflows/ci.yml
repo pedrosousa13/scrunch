@@ -21,7 +21,8 @@ jobs:
       # Dependabot bumps them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The engine builds jpegli, highway and libjpeg-turbo from pinned submodules.
+          # The engine builds jpegli, highway, libjpeg-turbo and Ghostscript (ghostpdl) from
+          # pinned submodules.
           submodules: true
           persist-credentials: false
           # The merge commit and its parents, so the line-width check finds the PR's base.
@@ -52,6 +53,9 @@ jobs:
           echo "$RUNNER_TEMP/xcodegen/bin" >>"$GITHUB_PATH"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
           xcodebuild -version
+          # Ghostscript's configure script is made by autoconf (engine/build.rs).
+          command -v autoconf >/dev/null || brew install autoconf
+          autoconf --version | head -1
       - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
         with:
           tool: cargo-deny@0.22.2

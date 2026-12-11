@@ -83,7 +83,7 @@ if [[ -n "$tree_status" ]]; then
   fi
 fi
 
-tools=(xcodegen xcodebuild cargo cmake codesign xcrun hdiutil ditto spctl security shasum git
+tools=(xcodegen xcodebuild cargo cmake autoconf codesign xcrun hdiutil ditto spctl security shasum git
   file /usr/libexec/PlistBuddy /usr/bin/python3)
 [[ $local_only -eq 1 ]] || tools+=(gh)
 for tool in "${tools[@]}"; do
