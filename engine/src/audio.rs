@@ -796,3 +796,50 @@ impl Mp3Encoder {
         Ok(mp3)
     }
 }
+
+/// For the fuzz target and the corpus replay (#139): [`read_audio`] on `data` behind a WAV, AIFF
+/// or FLAC signature (the one it has, else one picked by its length) under both metadata
+/// settings, then the MP3 encoder at both presets on `data` read as float samples, one or two
+/// channels at a sample rate picked by its first byte, with the tags read when there were any.
+#[doc(hidden)]
+pub fn fuzz_audio(data: &[u8]) {
+    let signed = [b"RIFF", b"FORM", b"fLaC"]
+        .iter()
+        .any(|signature| data.starts_with(*signature));
+    let input = if signed {
+        data.to_vec()
+    } else {
+        let header: &[u8] = match data.len() % 3 {
+            0 => b"RIFF\0\0\0\0WAVE",
+            1 => b"FORM\0\0\0\0AIFF",
+            _ => b"fLaC",
+        };
+        [header, data].concat()
+    };
+    let mut tags = AudioTags::default();
+    for (remove_location, keep_other) in [(true, false), (false, true)] {
+        let policy = MetadataPolicy {
+            remove_location,
+            keep_other,
+        };
+        if let Ok(file) = read_audio(input.clone(), policy) {
+            tags = file.tags;
+        }
+    }
+    let channels = 1 + data.len() as u8 % 2;
+    let rate = [8_000, 11_025, 22_050, 32_000, 44_100, 48_000, 96_000]
+        [usize::from(data.first().copied().unwrap_or(0) % 7)];
+    let samples: Vec<f32> = data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&bytes| f32::from_le_bytes(bytes))
+        .collect();
+    let whole = samples.len() - samples.len() % usize::from(channels);
+    for quality in [Quality::Balanced, Quality::Smallest] {
+        if let Ok(encoder) = Mp3Encoder::new(channels, rate, quality) {
+            let _ = encoder.encode(samples[..whole].to_vec());
+            let _ = encoder.finish(tags.clone());
+        }
+    }
+}

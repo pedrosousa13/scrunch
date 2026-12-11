@@ -36,6 +36,8 @@ mod webp;
 
 use std::sync::Arc;
 
+#[doc(hidden)]
+pub use audio::fuzz_audio;
 pub use audio::{AudioFile, AudioTags, Mp3Encoder, read_audio};
 pub use budget::Cancellation;
 use budget::Deadline;
