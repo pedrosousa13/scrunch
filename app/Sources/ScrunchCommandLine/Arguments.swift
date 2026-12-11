@@ -32,8 +32,9 @@ public enum CommandLineArguments {
         Shrinks PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF images and WAV, AIFF and FLAC sounds
         with the Scrunch app, which must be running, with "Allow the scrunch command" on in its
         Settings > Advanced. Scrunch's settings apply, as for a file dropped on its menu bar
-        icon, except where an option below says otherwise, and each file keeps its format. A file Scrunch already shrank is skipped unless --force, whatever
-        "Skip files Scrunch already shrank" says. Every file shrunk shows in Scrunch's History.
+        icon, except where an option below says otherwise, and each file keeps its format. A
+        file Scrunch already shrank is skipped unless --force, whatever "Skip files Scrunch
+        already shrank" says. Every file shrunk shows in Scrunch's History.
 
         Prints one JSON object: "files" lists each file given, in order, with its "status"
         (shrunk, unchanged, skipped or failed), its "input" path and "inputSize" in bytes, and,
@@ -90,7 +91,9 @@ public enum CommandLineArguments {
                 shrink.preset = preset
                 presetGiven = true
             case "-o", "--output":
-                guard shrink.output == nil else { return .failure(UsageError(message: "--output given more than once")) }
+                guard shrink.output == nil else {
+                    return .failure(UsageError(message: "--output given more than once"))
+                }
                 guard let value = attached ?? remaining.popFirst() else {
                     return .failure(UsageError(message: "--output needs a value"))
                 }
