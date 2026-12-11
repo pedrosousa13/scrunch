@@ -426,10 +426,11 @@ public final class DroppedFileShrinker: Sendable {
         let temporary = FileManager.default.temporaryDirectory
             .appending(path: "scrunch-pdf-\(UUID().uuidString).pdf", directoryHint: .notDirectory)
         defer { try? FileManager.default.removeItem(at: temporary) }
-        let input: FileHandle
+        // Opened as an image file is: never through a symbolic link, and only a regular file.
+        guard let opened = CopiedFile.openRegularFile(file) else { return (.skipped(.fileNotAvailable), nil) }
+        let input = opened.handle
         let output: FileHandle
         do {
-            input = try FileHandle(forReadingFrom: file)
             guard FileManager.default.createFile(atPath: temporary.path(percentEncoded: false), contents: nil) else {
                 throw CocoaError(.fileWriteUnknown)
             }
@@ -437,8 +438,7 @@ public final class DroppedFileShrinker: Sendable {
         } catch {
             return (.skipped(.fileNotAvailable), nil)
         }
-        var info = stat()
-        let originalSize = fstat(input.fileDescriptor, &info) == 0 ? Int(info.st_size) : 0
+        let originalSize = Int(opened.info.st_size)
         let outcome: PDFOutcome
         do throws(EngineFailure) {
             defer {

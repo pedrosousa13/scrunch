@@ -190,6 +190,22 @@ import Testing
         }
     }
 
+    /// The PDF the helper reads is opened as an image file is: never through a symbolic link,
+    /// which could have taken the file's place since it was checked, and only a regular file.
+    @Test func aPDFIsOpenedOnlyAsARegularFileNeverThroughASymbolicLink() async throws {
+        try await withTemporaryFolder { folder in
+            let file = try Setup(folder).file("Scan.pdf", Self.pdf)
+            let link = folder.appending(path: "Link.pdf")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+
+            let opened = try #require(CopiedFile.openRegularFile(file))
+            #expect(try opened.handle.readToEnd() == Self.pdf)
+            #expect(Int(opened.info.st_size) == Self.pdf.count)
+            #expect(CopiedFile.openRegularFile(link) == nil)
+            #expect(CopiedFile.openRegularFile(folder) == nil)
+        }
+    }
+
     /// In a drop of a PDF and a file that is neither an image nor a PDF, the PDF shrinks and the
     /// other file is left as it is.
     @Test func aDroppedPDFAndTextFileEachGoTheirWay() async throws {

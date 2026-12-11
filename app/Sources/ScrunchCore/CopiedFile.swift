@@ -53,6 +53,15 @@ enum CopiedFile {
     /// link, a folder, a pipe or a device, a whole file over `maximumSize`, or a file that cannot
     /// be read.
     private static func contents(of url: URL, upTo limit: Int? = nil) -> Data? {
+        guard let file = openRegularFile(url) else { return nil }
+        if let limit { return try? file.handle.read(upToCount: limit) ?? Data() }
+        guard file.info.st_size <= maximumSize else { return nil }
+        return try? file.handle.readToEnd() ?? Data()
+    }
+
+    /// The regular file at `url` open for reading, with what `fstat` says of it; nil for a
+    /// symbolic link, a folder, a pipe or a device, or a file that cannot be opened.
+    static func openRegularFile(_ url: URL) -> (handle: FileHandle, info: stat)? {
         let descriptor = url.withUnsafeFileSystemRepresentation { path in
             path.map { open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) } ?? -1
         }
@@ -60,9 +69,7 @@ enum CopiedFile {
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         var info = stat()
         guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
-        if let limit { return try? handle.read(upToCount: limit) ?? Data() }
-        guard info.st_size <= maximumSize else { return nil }
-        return try? handle.readToEnd() ?? Data()
+        return (handle, info)
     }
 }
 
