@@ -133,7 +133,8 @@ fn run_ghostscript(input: RawFd, output: RawFd, args: &[String]) -> Result<(), S
 /// pdfwrite writes it ([`metadata::blank_metadata`]): the same bytes count, so every offset in
 /// the file still holds. Each JPEG is found by its stream: a dictionary with the DCTDecode
 /// filter and a direct length, whose data starts with a JPEG's start of image. An error when a
-/// DCTDecode stream does not look so: its metadata could not be blanked.
+/// DCTDecode stream does not look so, or when a stream's dictionary starts more than 4096 bytes
+/// before its data, so it is not known whether it is a JPEG: its metadata could not be blanked.
 pub(crate) fn blank_image_metadata(pdf: &mut [u8], policy: MetadataPolicy) -> Result<(), String> {
     let mut at = 0;
     while let Some(found) = find_from(pdf, b"stream", at) {
@@ -150,7 +151,7 @@ pub(crate) fn blank_image_metadata(pdf: &mut [u8], policy: MetadataPolicy) -> Re
         // The dictionary: back to the object's "obj" keyword, within a few kilobytes.
         let start = found.saturating_sub(4096);
         let Some(obj) = rfind(&pdf[start..found], b"obj") else {
-            continue;
+            return Err("a stream's dictionary in the PDF is too long to read".into());
         };
         let dictionary = &pdf[start + obj..found];
         if !metadata::contains(dictionary, b"/DCTDecode") {
@@ -445,6 +446,16 @@ mod tests {
                 assert!(!args.iter().any(|a| a.contains("DOCINFO")), "{args:?}");
             }
         }
+    }
+
+    /// A JPEG stream whose dictionary starts more than 4096 bytes before its data: its metadata
+    /// cannot be blanked, so nothing is written rather than the JPEG keep its location.
+    #[test]
+    fn a_jpeg_whose_dictionary_is_too_long_to_read_is_an_error() {
+        let mut pdf = b"%PDF-1.7\n1 0 obj\n<< /Filter /DCTDecode /Length 4 /Junk (".to_vec();
+        pdf.extend(std::iter::repeat_n(b'x', 5000));
+        pdf.extend(b") >>\nstream\n\xFF\xD8\xFF\xD9\nendstream\nendobj\n");
+        assert!(blank_image_metadata(&mut pdf, MetadataPolicy::default()).is_err());
     }
 
     #[test]
