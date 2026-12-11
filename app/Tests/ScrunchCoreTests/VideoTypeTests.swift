@@ -21,6 +21,17 @@ import Testing
         ("mp41", ["mp41"], .mp4),
         ("iso5", ["iso5", "dash"], .mp4),
         ("avc1", ["isom"], .mp4),
+        // Camera, iTunes, 3GPP, DASH and Flash MPEG-4 videos.
+        ("XAVC", ["XAVC", "mp42", "iso2"], .mp4),
+        ("M4V ", ["M4V ", "M4A ", "mp42", "isom"], .mp4),
+        ("M4VH", ["M4VH", "M4A ", "mp42", "isom"], .mp4),
+        ("M4VP", ["M4VP", "M4A ", "mp42", "isom"], .mp4),
+        ("3gp4", ["3gp4", "isom"], .mp4),
+        ("3gp5", ["3gp5", "isom"], .mp4),
+        ("3gp6", ["3gp6", "isom"], .mp4),
+        ("3g2a", ["3g2a"], .mp4),
+        ("dash", ["iso6", "dash"], .mp4),
+        ("f4v ", ["isom", "mp42", "m4v "], .mp4),
         // An MPEG-4 sound file is not a video.
         ("M4A ", ["M4A ", "mp42", "isom"], nil),
         // HEIF still images stay images.
@@ -31,9 +42,9 @@ import Testing
         #expect(ImageType(signatureOf: fileTypeBox(major, compatible) + Data(count: 100)) == expected)
     }
 
-    /// A QuickTime movie written before file type boxes starts with a movie, media data or
-    /// padding atom.
-    @Test(arguments: ["moov", "mdat", "wide"])
+    /// A QuickTime movie written before file type boxes starts with a movie, media data,
+    /// padding, free space or preview atom.
+    @Test(arguments: ["moov", "mdat", "wide", "free", "skip", "pnot"])
     func aQuickTimeMovieWithNoFileTypeBoxIsAMOV(_ atom: String) {
         let header = Data([0, 0, 0, 8]) + Data(atom.utf8)
 

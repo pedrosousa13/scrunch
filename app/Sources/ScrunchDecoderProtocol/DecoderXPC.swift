@@ -224,12 +224,18 @@ extension ImageType {
     }
 
     /// The major brands of an MPEG-4 video's file type box: the ISO base media brands and the
-    /// MP4 ones (ISO/IEC 14496-12 and 14496-14). "M4A " (sound) and the HEIF brands are not.
-    private static let mp4Brands: Set<String> = ["isom", "iso2", "iso3", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1"]
+    /// MP4 ones (ISO/IEC 14496-12 and 14496-14), and the MPEG-4 videos of cameras ("XAVC"),
+    /// iTunes ("M4V ", "M4VH", "M4VP"), 3GPP and 3GPP2, DASH and Flash ("f4v "). "M4A " (sound)
+    /// and the HEIF brands are not.
+    private static let mp4Brands: Set<String> = [
+        "isom", "iso2", "iso3", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1", "XAVC", "M4V ", "M4VH", "M4VP",
+        "3gp4", "3gp5", "3gp6", "3g2a", "dash", "f4v ",
+    ]
 
     /// The first atom of a QuickTime movie written before file type boxes: the movie, its media
-    /// data, or the padding atom QuickTime puts before the media data.
-    private static let quickTimeAtoms: Set<String> = ["moov", "mdat", "wide"]
+    /// data, the padding atom QuickTime puts before the media data, free space ("free",
+    /// "skip"), or the preview atom ("pnot").
+    private static let quickTimeAtoms: Set<String> = ["moov", "mdat", "wide", "free", "skip", "pnot"]
 
     /// MOV for a file type box whose major brand is QuickTime's ("qt  ") or a QuickTime movie with
     /// no file type box; MP4 for one whose major brand is an MPEG-4 brand. The boxes behind it
