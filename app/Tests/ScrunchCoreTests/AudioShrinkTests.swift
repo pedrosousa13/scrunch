@@ -159,6 +159,51 @@ import Testing
         }
     }
 
+    /// A one-channel AIFF of `seconds` of loud white noise at `sampleRate`, 16-bit, written by
+    /// AVFoundation: noise makes the AAC encoder spend all the bit rate it may.
+    private func monoNoiseAIFF(sampleRate: Double, seconds: Double = 1) throws -> Data {
+        let url = FileManager.default.temporaryDirectory.appending(path: "scrunch-mono-\(UUID().uuidString).aiff")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: true,
+        ]
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1))
+        let frames = AVAudioFrameCount(sampleRate * seconds)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+        buffer.frameLength = frames
+        var random = SystemRandomNumberGenerator()
+        for i in 0..<Int(frames) { buffer.floatChannelData![0][i] = Float.random(in: -0.5...0.5, using: &random) }
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: settings)
+            try file.write(from: buffer)
+        }
+        return try Data(contentsOf: url)
+    }
+
+    /// A one-channel sound gets the preset's whole AAC bit rate, as two channels do: 256 kbps at
+    /// Balanced, 160 kbps at Smallest, which the encoder takes for one channel at 44.1 kHz. At
+    /// 22.05 kHz the encoder takes at most 64 kbps for one channel, so it gets that.
+    @Test(arguments: [
+        (44100.0, QualityPreset.balanced, Float(256_000)), (44100, .smallest, 160_000), (22050, .balanced, 64000),
+    ])
+    func aOneChannelSoundGetsThePresetsWholeBitRate(
+        _ sampleRate: Double, _ quality: QualityPreset, _ target: Float
+    ) async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Mono.aiff", try monoNoiseAIFF(sampleRate: sampleRate))
+
+            _ = await drop([file], on: setup.shrinker(), quality: quality)
+
+            #expect(setup.names == ["Mono.m4a"])
+            let sound = try await Sound(folder.appending(path: "Mono.m4a"))
+            // Noise takes the whole rate, and over 1 s the encoder's average may pass it a little;
+            // half the rate would be under the lower bound.
+            #expect(sound.bitRate <= target * 1.15 && sound.bitRate >= target * 0.8, "\(sound.bitRate) bps")
+        }
+    }
+
     /// At Lossless every sound stays as it is: MP3 and AAC lose detail.
     @Test func atLosslessEverySoundIsLeftAsItIs() async throws {
         try await withTemporaryFolder { folder in

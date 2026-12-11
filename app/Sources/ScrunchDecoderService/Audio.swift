@@ -93,7 +93,7 @@ struct AudioInput {
         guard reader.canAdd(output) else { throw Failure(description: "the sound cannot be decoded") }
         reader.add(output)
         guard reader.startReading() else {
-            throw Failure(description: "the sound cannot be decoded: \(reader.error.map(String.init(describing:)) ?? "")")
+            throw Self.decodeFailure(reader)
         }
         defer { reader.cancelReading() }
         try body {
@@ -102,11 +102,16 @@ struct AudioInput {
             return buffer
         }
         guard reader.status == .completed else {
-            throw Failure(description: "the sound cannot be decoded: \(reader.error.map(String.init(describing:)) ?? "")")
+            throw Self.decodeFailure(reader)
         }
         if let frames, decoded != frames {
             throw Failure(description: "the sound is cut short: \(decoded) of \(frames) frames")
         }
+    }
+
+    /// The failure of `reader`, with its error.
+    private static func decodeFailure(_ reader: AVAssetReader) -> Failure {
+        Failure(description: "the sound cannot be decoded: \(reader.error.map(String.init(describing:)) ?? "")")
     }
 
     private static func floats(in buffer: CMSampleBuffer) throws -> [Float] {
@@ -125,14 +130,44 @@ struct AudioInput {
 /// (AVFoundation). Tags and cover art come along as the policy allows; the cover art is shrunk
 /// with the engine at the same preset.
 enum Audio {
-    /// The AAC bit rate for two channels: 256 kbps at Balanced, 160 kbps at Smallest, as a
-    /// long-term average, so a quiet sound gets less. One channel gets half.
+    /// The AAC bit rate for one or two channels: 256 kbps at Balanced, 160 kbps at Smallest, as
+    /// a long-term average, so a quiet sound gets less. At a low sample rate the encoder takes
+    /// less (`aacMaximumBitRate`).
     static func aacBitRate(_ quality: QualityPreset) -> Int? {
         switch quality {
         case .lossless: nil
         case .balanced: 256_000
         case .smallest: 160_000
         }
+    }
+
+    /// The highest AAC bit rate AVFoundation's encoder takes for `channels` at `sampleRate`, as
+    /// the encoder reports it, nil when it reports none. At 44.1 and 48 kHz it is 256 kbps for
+    /// one channel and 320 kbps for two, so the preset's rate fits; at 22.05 kHz it is 64 and
+    /// 128 kbps, and a higher rate makes the writer fail.
+    static func aacMaximumBitRate(channels: Int, sampleRate: Int) -> Int? {
+        let count = UInt32(channels)
+        var input = AudioStreamBasicDescription(
+            mSampleRate: Double(sampleRate), mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, mBytesPerPacket: 4 * count,
+            mFramesPerPacket: 1, mBytesPerFrame: 4 * count, mChannelsPerFrame: count, mBitsPerChannel: 32,
+            mReserved: 0
+        )
+        var output = AudioStreamBasicDescription(
+            mSampleRate: Double(sampleRate), mFormatID: kAudioFormatMPEG4AAC, mFormatFlags: 0, mBytesPerPacket: 0,
+            mFramesPerPacket: 1024, mBytesPerFrame: 0, mChannelsPerFrame: count, mBitsPerChannel: 0, mReserved: 0
+        )
+        var converter: AudioConverterRef?
+        guard AudioConverterNew(&input, &output, &converter) == noErr, let converter else { return nil }
+        defer { AudioConverterDispose(converter) }
+        var size: UInt32 = 0
+        guard AudioConverterGetPropertyInfo(converter, kAudioConverterApplicableEncodeBitRates, &size, nil) == noErr
+        else { return nil }
+        var ranges = [AudioValueRange](repeating: AudioValueRange(), count: Int(size) / MemoryLayout<AudioValueRange>.size)
+        guard AudioConverterGetProperty(converter, kAudioConverterApplicableEncodeBitRates, &size, &ranges) == noErr,
+              let maximum = ranges.map(\.mMaximum).max(), maximum > 0
+        else { return nil }
+        return Int(maximum)
     }
 
     /// `data`, a WAV, AIFF or FLAC file, in `target` (MP3 or M4A) at `quality`, with the tags and
@@ -172,13 +207,18 @@ enum Audio {
     }
 
     private static func aac(_ input: AudioInput, tags: AudioTags, quality: QualityPreset) throws -> Data {
-        guard let bitRate = aacBitRate(quality) else { throw AudioInput.Failure(description: "no AAC at Lossless") }
+        guard let presetRate = aacBitRate(quality) else { throw AudioInput.Failure(description: "no AAC at Lossless") }
+        let sampleRate = min(input.sampleRate, 48000)
+        // The encoder refuses a rate above its maximum for the channels and sample rate, such as
+        // 256 kbps for one channel at 22.05 kHz: such a sound gets that maximum.
+        let bitRate = aacMaximumBitRate(channels: input.channels, sampleRate: sampleRate).map { min(presetRate, $0) }
+            ?? presetRate
         let output = try TemporaryFile(Data(), fileExtension: "m4a")
         try FileManager.default.removeItem(at: output.url)
         let writer = try AVAssetWriter(outputURL: output.url, fileType: .m4a)
         let settings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: min(input.sampleRate, 48000),
-            AVNumberOfChannelsKey: input.channels, AVEncoderBitRateKey: bitRate * input.channels / 2,
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: input.channels, AVEncoderBitRateKey: bitRate,
             AVEncoderBitRateStrategyKey: AVAudioBitRateStrategy_LongTermAverage,
         ]
         let encoder = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
@@ -187,7 +227,7 @@ enum Audio {
         writer.add(encoder)
         writer.metadata = metadata(tags)
         guard writer.startWriting() else {
-            throw AudioInput.Failure(description: "AAC cannot be written: \(writer.error.map(String.init(describing:)) ?? "")")
+            throw Audio.writeFailure(writer)
         }
         writer.startSession(atSourceTime: .zero)
         try input.withReader { next in
@@ -197,9 +237,7 @@ enum Audio {
                     usleep(1000)
                 }
                 guard encoder.append(buffer) else {
-                    throw AudioInput.Failure(
-                        description: "AAC cannot be written: \(writer.error.map(String.init(describing:)) ?? "")"
-                    )
+                    throw Audio.writeFailure(writer)
                 }
             }
         }
@@ -208,9 +246,14 @@ enum Audio {
         writer.finishWriting { done.signal() }
         done.wait()
         guard writer.status == .completed else {
-            throw AudioInput.Failure(description: "AAC cannot be written: \(writer.error.map(String.init(describing:)) ?? "")")
+            throw Audio.writeFailure(writer)
         }
         return try Data(contentsOf: output.url)
+    }
+
+    /// The failure of `writer`, with its error.
+    private static func writeFailure(_ writer: AVAssetWriter) -> AudioInput.Failure {
+        AudioInput.Failure(description: "AAC cannot be written: \(writer.error.map(String.init(describing:)) ?? "")")
     }
 
     /// The iTunes metadata of an M4A with `tags`. The location goes in a free-form item named

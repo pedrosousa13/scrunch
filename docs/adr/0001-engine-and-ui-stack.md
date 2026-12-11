@@ -274,7 +274,9 @@ This note changes the decision above. The text above stays as it was written.
   (190 kbps) at Balanced and V5 (130 kbps) at Smallest, with an ID3v2.4 tag and LAME's Info tag
   frame, so players read the exact duration.
 - **AAC (#139).** `AVAssetWriter` encodes AAC at a long-term average of 256 kbps at Balanced and
-  160 kbps at Smallest (half for one channel), at the input's sample rate up to 48 kHz.
+  160 kbps at Smallest, for one channel or two, at the input's sample rate up to 48 kHz. Below
+  44.1 kHz the encoder takes less (64 kbps for one channel at 22.05 kHz): such a sound gets the
+  highest rate the encoder reports for it.
 - **Tags (#139).** Title, artist, album, track number and cover art always stay; date, genre and
   comment follow "Keep other metadata"; a LOCATION tag follows "Remove location". The cover art,
   a JPEG or a PNG, is shrunk by the engine at the run's preset and kept only when smaller.
