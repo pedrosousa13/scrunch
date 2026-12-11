@@ -14,13 +14,20 @@ cask "scrunch" do
   auto_updates true
 
   app "Scrunch.app"
+  # The scrunch command (#141), inside the app.
+  binary "#{appdir}/Scrunch.app/Contents/Helpers/scrunch"
 
-  uninstall quit: "me.pedrosousa.scrunch"
+  # The broker of the scrunch command is a launch agent that the app registers (#141).
+  uninstall launchctl: "89925R72N3.me.pedrosousa.scrunch.broker",
+            quit:      "me.pedrosousa.scrunch"
 
   zap trash: [
     "~/Library/Application Scripts/me.pedrosousa.scrunch",
+    "~/Library/Application Scripts/me.pedrosousa.scrunch.broker",
     "~/Library/Application Scripts/me.pedrosousa.scrunch.decoder",
     "~/Library/Containers/me.pedrosousa.scrunch",
+    "~/Library/Containers/me.pedrosousa.scrunch.broker",
     "~/Library/Containers/me.pedrosousa.scrunch.decoder",
+    "~/Library/Group Containers/89925R72N3.me.pedrosousa.scrunch",
   ]
 end
