@@ -3,7 +3,7 @@
 //! [`Mp3Encoder`], or encodes AAC with AVFoundation; this module reads the tags the output keeps
 //! and writes an MP3's ID3v2 tag.
 //!
-//! The input is untrusted. [`read_audio_tags`] walks the container's chunks or blocks only
+//! The input is untrusted. [`read_audio`] walks the container's chunks or blocks only
 //! within their stated sizes and refuses a file whose chunks or blocks are cut short, before
 //! AVFoundation reads it.
 
