@@ -1,4 +1,5 @@
 import ScrunchCore
+import ScrunchServiceProtocol
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -118,6 +119,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // only name the App Sandbox lets it register, so Info.plist's NSPortName is the bundle
         // ID too.
         NSApp.servicesProvider = shrinkService
+        // The scrunch command (#141). Not in a test host, which would register the broker of a
+        // build that is gone when the test ends.
+        if SingleInstance.takesPart(environment: ProcessInfo.processInfo.environment) {
+            model.startLocalInterface()
+        }
         model.watchDrags()
         // The open-application event is the current one while launching finishes.
         let atLogin = AppPresence.launchedAtLogin(NSAppleEventManager.shared().currentAppleEvent)
@@ -281,6 +287,9 @@ final class AppModel {
     /// Settings > General: open Scrunch at login. Shows the real login item status, read again
     /// when the pane appears.
     let launchAtLogin: LaunchAtLoginSetting
+    /// Settings > Advanced: let the scrunch command reach Scrunch (#141). Off until the user turns
+    /// it on; on registers the broker's launch agent.
+    let commandLine = CommandLineSetting(agent: SystemBrokerAgent())
     /// Settings > Advanced: remove where a photo was taken. Applies from the next copy.
     var removeLocation: Bool {
         didSet { settings.removeLocation = removeLocation }
@@ -550,6 +559,7 @@ final class AppModel {
                     // A change in System Settings > General > Login Items shows when Scrunch
                     // comes back.
                     self?.launchAtLogin.refresh()
+                    self?.commandLine.refresh()
                 }
             }
         }
@@ -1035,6 +1045,35 @@ final class AppModel {
         }
     }
 
+    /// At launch: registers the broker's launch agent again while the command line is on (#141),
+    /// and serves the local interface if so.
+    func startLocalInterface() {
+        commandLine.interface = makeLocalInterface()
+        commandLine.start()
+    }
+
+    /// Settings > Advanced: the command line switch (#141). On registers the broker's launch
+    /// agent, which macOS lists in System Settings > General > Login Items, and serves the local
+    /// interface; off unregisters the agent and stops it, so no caller reaches the app.
+    func setCommandLine(_ on: Bool) {
+        commandLine.set(on)
+    }
+
+    /// The local interface (#141): the scrunch command's files take the drop's queue, at the
+    /// drop's settings (`ShrinkRequestHandler`), and History shows them once each request ends.
+    /// The command line setting starts and stops it.
+    private func makeLocalInterface() -> LocalInterfaceHost? {
+        guard let group = LocalInterface.appGroup() else { return nil }
+        let handler = ShrinkRequestHandler(shrinker: sentFileShrinker) { [settings] in
+            .init(settings: settings, alwaysInPlace: true)
+        }
+        return LocalInterfaceHost(handler: RefreshingHistory(handler: handler) { [weak self] in
+            await self?.refreshHistory()
+        }) {
+            NSXPCConnection(machServiceName: LocalInterface.appServiceName(appGroup: group))
+        }
+    }
+
     /// A run from the hotkey, automatic mode or a drop started: the glyph fills, and a slow run
     /// shows Shrinking. Already filling during another run.
     private func runStarted() {
@@ -1441,4 +1480,16 @@ extension AppModel {
 extension UTType {
     /// An exported settings file (#148): JSON inside, declared in Info.plist.
     static let scrunchSettings = UTType(exportedAs: "me.pedrosousa.scrunch.settings", conformingTo: .json)
+}
+
+/// A request over the local interface (#141), then History refreshed, so the files it shrank show.
+private struct RefreshingHistory: ShrinkRequestHandling {
+    let handler: any ShrinkRequestHandling
+    let refresh: @Sendable () async -> Void
+
+    func handle(_ request: ShrinkRequest, handles: [FileHandle]) async -> ShrinkResponse {
+        let response = await handler.handle(request, handles: handles)
+        await refresh()
+        return response
+    }
 }

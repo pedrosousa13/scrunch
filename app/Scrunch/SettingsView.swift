@@ -539,11 +539,11 @@ struct AboutPane: View {
 /// Settings > Advanced: Maximum size (#119), the metadata switches (#10), Shrink HDR images (#171),
 /// Pure-Rust JPEG encoder (#186), Pure-Rust PNG compression (#183), Own PNG quantizer (#184),
 /// Pure-Rust WebP encoder (#185), Keep file dates and tags (#110), Skip files Scrunch already
-/// shrank (#115), History limits (#24) and Export and Import Settings (#148); the other rows come
-/// in later issues. Pure-Rust JPEG encoder, Pure-Rust PNG compression and Pure-Rust WebP encoder
-/// show only in a Debug build (#211): their encoders do not yet match the default on both size and
-/// time, and a Release build gives the engine the default whatever is stored
-/// (`Settings.encoderSwitches`). The JPEG and WebP sections go too.
+/// shrank (#115), History limits (#24), the scrunch command (#141) and Export and Import
+/// Settings (#148); the other rows come in later issues. Pure-Rust JPEG encoder, Pure-Rust PNG
+/// compression and Pure-Rust WebP encoder show only in a Debug build (#211): their encoders do not
+/// yet match the default on both size and time, and a Release build gives the engine the default
+/// whatever is stored (`Settings.encoderSwitches`). The JPEG and WebP sections go too.
 struct AdvancedPane: View {
     @Bindable var model: AppModel
     @Environment(\.openWindow) private var openWindow
@@ -649,6 +649,32 @@ struct AdvancedPane: View {
                 Text("History")
             }
             Section {
+                Toggle(isOn: Binding { model.commandLine.isOn } set: { model.setCommandLine($0) }) {
+                    Text("Allow the scrunch command")
+                    if model.commandLine.refused {
+                        Text("macOS didn't allow it. Try again, or check System Settings > General > Login Items.")
+                    } else if model.commandLine.needsApproval {
+                        Text("Allow Scrunch in System Settings > General > Login Items, so the command can reach it.")
+                    } else {
+                        Text("Shrinks files from Terminal with Scrunch. While on, Scrunch shows in Login Items.")
+                    }
+                }
+                // A new switch after each refusal, so it shows the real status again, also when a
+                // second refusal in a row changes nothing else.
+                .id(model.commandLine.refusals)
+                LabeledContent {
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([Self.commandLineTool])
+                    }
+                } label: {
+                    Text("scrunch command")
+                    Text(Self.commandLineTool.path(percentEncoded: false))
+                        .textSelection(.enabled)
+                }
+            } header: {
+                Text("Command line")
+            }
+            Section {
                 Toggle(isOn: Binding { model.updates.isOn } set: { model.updates.set($0) }) {
                     Text("Check for updates")
                     Text("About once a day, from scrunch.pedrosousa.me. Sends nothing about you or your images.")
@@ -673,6 +699,10 @@ struct AdvancedPane: View {
         .formStyle(.grouped)
         .navigationTitle("Advanced")
     }
+
+    /// The scrunch command in this app's bundle (#141), for a terminal: Homebrew links it onto
+    /// the PATH, and a user who installed the DMG links it themselves.
+    private static let commandLineTool = Bundle.main.bundleURL.appending(path: "Contents/Helpers/scrunch")
 }
 
 struct PresetCard: View {

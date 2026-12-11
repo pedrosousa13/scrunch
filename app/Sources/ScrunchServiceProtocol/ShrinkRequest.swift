@@ -1,0 +1,134 @@
+import Foundation
+import ScrunchDecoderProtocol
+
+/// What another process asks the app to shrink, over the local interface (#141, ADR-0001
+/// amendment 2026-12-11): the scrunch command now, and later the MCP server (#146) and URL actions
+/// (#147). The files travel as file handles next to the request, never as paths, so the app gets
+/// no new file access: the caller opens each file itself. The sandbox does not let the app read
+/// or write an extended attribute through a handle, so the caller checks and writes the **Shrunk
+/// mark** (`ShrunkMark`) itself, and decides whether a file with the mark shrinks again, as the
+/// scrunch command's --force does: the app shrinks every file it gets, whatever "Skip files
+/// Scrunch already shrank" says.
+public struct ShrinkRequest: Codable, Equatable, Sendable {
+    /// One file: indexes into the handles sent with the request. `input` is open for reading.
+    /// `output` is a new, empty file the caller made for the result, written only when the file
+    /// shrinks; never the same index as `input`, which the app refuses. To shrink in place, the
+    /// caller makes the new file beside the original and renames it over the original once the
+    /// app answers, as the scrunch command does: a run that fails partway leaves the original as
+    /// it was.
+    public struct File: Codable, Equatable, Sendable {
+        public var input: Int
+        public var output: Int
+
+        public init(input: Int, output: Int) {
+            self.input = input
+            self.output = output
+        }
+    }
+
+    /// The preset to shrink at; nil for the one chosen in Settings.
+    public var preset: QualityPreset?
+    public var files: [File]
+
+    public init(preset: QualityPreset?, files: [File]) {
+        self.preset = preset
+        self.files = files
+    }
+
+    /// The request as it travels to the app.
+    public func wire() throws -> Data {
+        try JSONEncoder().encode(self)
+    }
+
+    public init(wire: Data) throws {
+        self = try JSONDecoder().decode(Self.self, from: wire)
+    }
+}
+
+/// What the app did with each file of a `ShrinkRequest`, in request order, or why it could do
+/// nothing (`error`). The scrunch command prints it as JSON (`json()`), with each file's paths.
+public struct ShrinkResponse: Codable, Equatable, Sendable {
+    public var files: [ShrinkFileResult]
+    public var error: String?
+
+    public init(files: [ShrinkFileResult] = [], error: String? = nil) {
+        self.files = files
+        self.error = error
+    }
+
+    /// The run failed: it has an error, or a file failed. A file left as it was or skipped is no
+    /// failure.
+    public var failed: Bool {
+        error != nil || files.contains { $0.status == .failed }
+    }
+
+    /// The response as it travels back to the caller.
+    public func wire() throws -> Data {
+        try JSONEncoder().encode(self)
+    }
+
+    public init(wire: Data) throws {
+        self = try JSONDecoder().decode(Self.self, from: wire)
+    }
+
+    /// The JSON the scrunch command prints: keys sorted, indented, slashes as they are.
+    public func json() -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        // Plain strings and numbers only: encoding cannot fail.
+        return (try? encoder.encode(self)) ?? Data()
+    }
+}
+
+/// What happened to one file. The app fills in the status, sizes and reason; the caller, which
+/// knows the paths, fills in `input` and `output`.
+public struct ShrinkFileResult: Codable, Equatable, Sendable {
+    public enum Status: String, Codable, Sendable {
+        /// Written smaller, to the output.
+        case shrunk
+        /// Read and searched, but left as it was: nothing smaller, or an image Scrunch keeps as
+        /// it is, such as an HDR HEIC. `reason` says why.
+        case unchanged
+        /// Not shrunk, for `reason`, such as a file Scrunch already shrank.
+        case skipped
+        /// Something went wrong; `reason` says what.
+        case failed
+    }
+
+    public var status: Status
+    /// The path of the file given.
+    public var input: String?
+    /// The path of the file written; only when it shrank.
+    public var output: String?
+    public var inputSize: Int?
+    public var outputSize: Int?
+    public var reason: String?
+
+    public init(
+        status: Status, input: String? = nil, output: String? = nil, inputSize: Int? = nil, outputSize: Int? = nil,
+        reason: String? = nil
+    ) {
+        self.status = status
+        self.input = input
+        self.output = output
+        self.inputSize = inputSize
+        self.outputSize = outputSize
+        self.reason = reason
+    }
+
+    public static func shrunk(inputSize: Int, outputSize: Int) -> Self {
+        Self(status: .shrunk, inputSize: inputSize, outputSize: outputSize)
+    }
+
+    public static func unchanged(_ reason: String, inputSize: Int) -> Self {
+        Self(status: .unchanged, inputSize: inputSize, reason: reason)
+    }
+
+    public static func skipped(_ reason: String, inputSize: Int? = nil) -> Self {
+        Self(status: .skipped, inputSize: inputSize, reason: reason)
+    }
+
+    public static func failed(_ reason: String) -> Self {
+        Self(status: .failed, reason: reason)
+    }
+}

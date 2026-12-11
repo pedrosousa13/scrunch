@@ -1,0 +1,33 @@
+import Foundation
+import ScrunchCommandLine
+import ScrunchServiceProtocol
+
+// The scrunch command (#141), in Scrunch.app/Contents/Helpers. Homebrew's cask links it onto the
+// PATH; Settings > Advanced shows where it is. Its Info.plist, in the binary, names the build's
+// application group, so the Debug command reaches the Debug app.
+guard let group = LocalInterface.appGroup() else {
+    let response = ShrinkResponse(error: "this scrunch has no application group; use the one in Scrunch.app")
+    FileHandle.standardOutput.write(response.json() + Data("\n".utf8))
+    exit(1)
+}
+let name = LocalInterface.callerServiceName(appGroup: group)
+// Ctrl-C or kill while the app works: the new files go, and the exit status is the usual one,
+// 128 plus the signal. Dispatch runs the handler on a queue, outside the signal.
+let signals = [SIGINT, SIGTERM].map { number in
+    signal(number, SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+    source.setEventHandler {
+        NewFiles.shared.removeAll()
+        exit(128 + number)
+    }
+    source.resume()
+    return source
+}
+let output = await CommandLineTool.run(
+    Array(CommandLine.arguments.dropFirst()),
+    currentDirectory: URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory),
+    connection: XPCShrinkServiceConnection { NSXPCConnection(machServiceName: name) }
+)
+FileHandle.standardOutput.write(Data(output.standardOutput.utf8))
+withExtendedLifetime(signals) {}
+exit(output.status)

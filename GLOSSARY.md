@@ -62,8 +62,9 @@ _Avoid_: Wide-range image
 
 **User file**:
 A file of the user's that Scrunch writes a shrunk image over, in place: from a drop, Shrink with
-Scrunch (the Finder Service) or a watched folder, with "Save shrunk files" in place. A file copied
-to the clipboard is not a user file: Scrunch never writes over it.
+Scrunch (the Finder Service) or a watched folder, with "Save shrunk files" in place, or from the
+**scrunch command** with no `--output`. A file copied to the clipboard is not a user file: Scrunch
+never writes over it.
 _Avoid_: Source file, input file
 
 **Shrink with Scrunch**:
@@ -81,7 +82,8 @@ unchanged; otherwise it puts the original on the clipboard as a new file. A back
 History entry. A file saved in place in another format (#159) is a new file beside its original,
 under the same name with the new extension; the original goes to the backup and is removed. Its
 backup keeps the original's name, and Restore puts the original back under it and removes the
-new file.
+new file. A file the **scrunch command** shrinks gets no backup: the app has only a handle to it,
+so Restore cannot put its original back.
 _Avoid_: Undo copy, snapshot
 
 **Downscale**:
@@ -168,3 +170,21 @@ mark. An original that Restore puts back beside a converted file gets a separate
 attribute with the same record, so a watched folder does not convert it again; a drop still
 shrinks it. It is not **Metadata**.
 _Avoid_: Tag, flag, optimized marker
+
+### Other processes
+
+**Local interface**:
+The one way another process of the user's shrinks files with the running app (#141): an XPC
+interface reached through the broker, a launch agent in the app's bundle, registered only while the
+user has "Allow the scrunch command" on in Settings > Advanced. The caller opens each
+file and passes its handle, so the app gets no access to a path. The **scrunch command** uses it;
+the MCP server (#146) and URL actions (#147) will too.
+_Avoid_: API, server, daemon
+
+**scrunch command**:
+The command-line tool in `Scrunch.app/Contents/Helpers` (#141): `scrunch [--preset <name>]
+[--output <folder>] [--force] <file>...`. It shrinks each file through the **Local interface**, in
+place or as a new file in the folder, and prints one JSON object. It skips a file with a matching
+**Shrunk mark** unless `--force`. Homebrew links it onto the PATH; Settings > Advanced shows where
+it is.
+_Avoid_: CLI (in text for users), terminal tool

@@ -1,5 +1,6 @@
 import Foundation
 import ScrunchCore
+import ScrunchServiceProtocol
 import Testing
 
 /// #108: what a **Watched folder** runs, decided from its listing and a `TestClock`; no real

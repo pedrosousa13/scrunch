@@ -297,16 +297,17 @@ import Testing
         }
     }
 
-    /// History and backups are files, never in `UserDefaults`; the totals, onboarding and the
-    /// update check are, and stay on this Mac.
-    @MainActor @Test func statisticsOnboardingAndUpdateChecksAreNotExported() throws {
+    /// History and backups are files, never in `UserDefaults`; the totals, onboarding, the
+    /// update check and the command line switch (#141) are, and stay on this Mac.
+    @MainActor @Test func statisticsOnboardingUpdateChecksAndTheCommandLineAreNotExported() throws {
         try withPrivateDefaults { source, sourceName in
             try withPrivateDefaults { target, targetName in
                 Statistics(defaults: source).record(.replaced(before: 2_400_000, after: 380_000))
                 Onboarding(defaults: source, launchAtLogin: FakeLaunchAtLogin()).finish(openAtLogin: false)
                 UpdateCheckSetting(defaults: source, updater: FakeUpdater()).set(true)
+                CommandLineSetting(defaults: source, agent: FakeBrokerAgent()).set(true)
                 let stateKeys = Set(source.persistentDomain(forName: sourceName)?.keys.map { $0 } ?? [])
-                #expect(stateKeys.count == 5)
+                #expect(stateKeys.count == 6)
 
                 let file = exportFile(Settings(defaults: source))
                 try importFile(file, into: Settings(defaults: target))
@@ -320,6 +321,7 @@ import Testing
                 #expect(Statistics(defaults: target).imagesOptimized == 0)
                 #expect(Onboarding(defaults: target, launchAtLogin: FakeLaunchAtLogin()).shouldShow)
                 #expect(!UpdateCheckSetting(defaults: target, updater: FakeUpdater()).isOn)
+                #expect(!CommandLineSetting(defaults: target, agent: FakeBrokerAgent()).isOn)
             }
         }
     }

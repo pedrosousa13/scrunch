@@ -1,5 +1,6 @@
 import Foundation
 import ScrunchDecoderProtocol
+import ScrunchServiceProtocol
 import UniformTypeIdentifiers
 
 public enum ClipboardOutcome: Equatable, Sendable {

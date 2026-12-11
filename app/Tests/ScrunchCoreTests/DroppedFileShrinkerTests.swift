@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 @testable import ScrunchCore
+import ScrunchServiceProtocol
 import Synchronization
 import Testing
 

@@ -16,7 +16,8 @@ if ! [[ "$sha256" =~ ^[0-9a-f]{64}$ ]]; then
   exit 2
 fi
 
-# The app is sandboxed, so everything it and its decoder helper write is in their containers.
+# The app is sandboxed, so everything it, its decoder helper and its broker write is in their
+# containers.
 cat <<CASK
 cask "scrunch" do
   version "$version"
@@ -34,14 +35,21 @@ cask "scrunch" do
   auto_updates true
 
   app "Scrunch.app"
+  # The scrunch command (#141), inside the app.
+  binary "#{appdir}/Scrunch.app/Contents/Helpers/scrunch"
 
-  uninstall quit: "me.pedrosousa.scrunch"
+  # The broker of the scrunch command is a launch agent that the app registers (#141).
+  uninstall launchctl: "89925R72N3.me.pedrosousa.scrunch.broker",
+            quit:      "me.pedrosousa.scrunch"
 
   zap trash: [
     "~/Library/Application Scripts/me.pedrosousa.scrunch",
+    "~/Library/Application Scripts/me.pedrosousa.scrunch.broker",
     "~/Library/Application Scripts/me.pedrosousa.scrunch.decoder",
     "~/Library/Containers/me.pedrosousa.scrunch",
+    "~/Library/Containers/me.pedrosousa.scrunch.broker",
     "~/Library/Containers/me.pedrosousa.scrunch.decoder",
+    "~/Library/Group Containers/89925R72N3.me.pedrosousa.scrunch",
   ]
 end
 CASK

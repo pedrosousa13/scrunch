@@ -284,3 +284,44 @@ This note changes the decision above. The text above stays as it was written.
 - **Tags (#139).** Title, artist, album, track number and cover art always stay; date, genre and
   comment follow "Keep other metadata"; a LOCATION tag follows "Remove location". The cover art,
   a JPEG or a PNG, is shrunk by the engine at the run's preset and kept only when smaller.
+- **Local interface (#141).** Other processes of the user's shrink files through one XPC
+  interface of the running app: the scrunch command now, and the MCP server (#146) and URL actions
+  (#147) later, with the same request and response (`ScrunchServiceProtocol`). The app is
+  sandboxed and cannot publish a Mach service itself. A launch agent in the bundle, the broker
+  (`Contents/Helpers/ScrunchBroker`), publishes two Mach services. The app registers it with
+  `SMAppService.agent` only when the user turns on "Allow the scrunch command" in Settings >
+  Advanced, and unregisters it when the user turns that off; off is the default. So a user who
+  never turns it on gets no Login Items entry and no Background Items notification. While it is
+  on, macOS lists it in System Settings > General > Login Items, and each launch registers it
+  again if macOS lost it. With it off, a caller reaches no broker, and the scrunch command says
+  to turn it on. The running
+  app hands the broker the endpoint of an anonymous listener, and a caller gets that endpoint from
+  the broker, then talks to the app directly. With no app running, the caller gets no endpoint
+  and says so. Only code signed as the app may register (`setConnectionCodeSigningRequirement`).
+- **Application group (#141).** The app and the broker get one new entitlement,
+  `com.apple.security.application-groups`, with the one group `89925R72N3.<bundle id>`: the
+  broker's Mach services are named under it, the only names the sandboxed broker may publish and
+  the sandboxed app may look up. No group container is used. The broker has the App Sandbox and
+  this group and nothing else; the scrunch command has no entitlement.
+  `scripts/check-entitlements.sh` allows exactly this group on the app and the broker.
+- **Who may call (#141).** Any process of the same user may call the local interface. This is
+  the trust of a Finder Service, and it is accepted: such a process can already read and write
+  the files it would send. Callers are not authenticated beyond that.
+- **Files as handles (#141).** The caller opens each file itself and passes two file handles:
+  the file, open for reading, and a new, empty file for the result. The app never writes into the
+  file it reads, and refuses a request that asks it to. To shrink in place, the scrunch command
+  (which has no sandbox) makes the new file hidden beside the original, and renames it over the
+  original with `rename(2)` only when the app answers with a smaller result; otherwise it
+  deletes it. So a run that fails partway leaves the original as it was. The renamed file gets
+  the original's permissions and extended attributes, Finder Tags among them, but not its dates.
+  The app gets no access to any path, and no new file access. The sandbox does not let the app
+  read or set an extended attribute or a date through a handle, so the caller checks and writes
+  the **Shrunk mark**, and "Keep file dates and tags" does not apply. Nor can the app restore
+  the file: its History entry has no backup. The files are shrunk by the drop's code
+  (`DroppedFileShrinker`), queued behind drops, in their own format: Settings' output format
+  needs a new name, and a handle has none. Known gap: the app records the History entry when it
+  writes the new file, so when the command's final rename then fails, History shows a file as
+  shrunk that the command reports as failed.
+- **Distribution (#141).** The scrunch command ships in `Scrunch.app/Contents/Helpers`, not in
+  `Contents/MacOS`, where "scrunch" and "Scrunch" would clash on a case-insensitive volume. The
+  Homebrew cask links it with a `binary` stanza; Settings > Advanced shows its path.

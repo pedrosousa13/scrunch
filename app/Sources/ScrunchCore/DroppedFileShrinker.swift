@@ -1,5 +1,6 @@
 import Foundation
 import ScrunchDecoderProtocol
+import ScrunchServiceProtocol
 import Synchronization
 
 /// Shrinks the files dropped on the menu bar icon, in place (#103). Each dropped item gets the
@@ -71,6 +72,38 @@ public final class DroppedFileShrinker: Sendable {
             self.outputFormat = outputFormat
             self.pureRustWebP = pureRustWebP
             self.maximumSize = maximumSize
+        }
+
+        /// The options of a run of files the user sent, from Settings' preset, metadata policy,
+        /// "Shrink HDR images", "Pure-Rust PNG compression", "Own PNG quantizer", "Pure-Rust JPEG
+        /// encoder", "Keep file dates and tags", Save shrunk files, "Skip files Scrunch already
+        /// shrank", the preset's output format (#159), "Pure-Rust WebP encoder" and Maximum size
+        /// (#119), read now. The one place that makes `Options` from Settings, so every source
+        /// stays the same. `alwaysInPlace`: written in place, whatever Save shrunk files says.
+        public init(settings: Settings, alwaysInPlace: Bool = false) {
+            let encoders = settings.encoderSwitches()
+            self.init(
+                quality: settings.quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
+                pureRustPNG: encoders.pureRustPNG, ownPNGQuantizer: encoders.ownPNGQuantizer,
+                pureRustJPEG: encoders.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags,
+                destination: alwaysInPlace ? .inPlace : settings.destination, skipShrunkFiles: settings.skipShrunkFiles,
+                outputFormat: settings.outputFormat(for: settings.quality), pureRustWebP: encoders.pureRustWebP,
+                maximumSize: settings.maximumSize
+            )
+        }
+    }
+
+    /// A file the app has only open handles to, from another process over the local interface
+    /// (#141): no path, so no backup, no output folder and no **Shrunk mark**. `input` is open for
+    /// reading. The shrunk file is written into `output`, a new, empty file, only when it is
+    /// smaller.
+    public struct OpenFile: Sendable {
+        public let input: FileHandle
+        public let output: FileHandle
+
+        public init(input: FileHandle, output: FileHandle) {
+            self.input = input
+            self.output = output
         }
     }
 
@@ -198,24 +231,30 @@ public final class DroppedFileShrinker: Sendable {
     }
 
     /// Adds files the user sent, by a drop on the menu bar icon or the drop zone (#103, #104) or
-    /// Shrink with Scrunch (#107), at the settings all of them use: Settings' preset, metadata
-    /// policy, "Shrink HDR images", "Pure-Rust PNG compression", "Own PNG quantizer", "Pure-Rust
-    /// JPEG encoder", "Keep file dates and tags", Save shrunk files, "Skip files Scrunch already
-    /// shrank", the preset's output format (#159), "Pure-Rust WebP encoder" and Maximum size
-    /// (#119), read now. The one place that makes `Options` from Settings, so every source stays
-    /// the same. `alwaysInPlace`: the files of a **Watched folder** (#108) are written in place,
-    /// whatever Save shrunk files says.
+    /// Shrink with Scrunch (#107), at the settings all of them use (`Options(settings:)`).
+    /// `alwaysInPlace`: the files of a **Watched folder** (#108) are written in place, whatever
+    /// Save shrunk files says.
     @discardableResult
     public func enqueue(_ urls: [URL], settings: Settings, alwaysInPlace: Bool = false) -> Task<Result, Never> {
-        let encoders = settings.encoderSwitches()
-        return enqueue(urls, options: Options(
-            quality: settings.quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
-            pureRustPNG: encoders.pureRustPNG, ownPNGQuantizer: encoders.ownPNGQuantizer,
-            pureRustJPEG: encoders.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags,
-            destination: alwaysInPlace ? .inPlace : settings.destination, skipShrunkFiles: settings.skipShrunkFiles,
-            outputFormat: settings.outputFormat(for: settings.quality), pureRustWebP: encoders.pureRustWebP,
-            maximumSize: settings.maximumSize
-        ))
+        enqueue(urls, options: Options(settings: settings, alwaysInPlace: alwaysInPlace))
+    }
+
+    /// Adds files that came as open handles (#141) to the end of the queue, behind every drop,
+    /// and returns at once. Each file is shrunk as a dropped file is, in its own format, and
+    /// written into its output; the run's outcomes come back one per file, in order. Settings'
+    /// output format and output folder do not apply: a handle has no name to give a new format,
+    /// and no folder. Cancel Shrinking does not stop it. Every file written shows in History,
+    /// with no backup: the app cannot reach the file to restore it.
+    public func enqueue(_ files: [OpenFile], options: Options) -> Task<[ClipboardOutcome], Never> {
+        queue.withLock { queue in
+            let previous = queue.last
+            let run = Task {
+                await previous?.value
+                return await self.run(files, options: options)
+            }
+            queue.last = Task { _ = await run.value }
+            return run
+        }
     }
 
     /// The user's Cancel (#172): the file in progress is not written, and no later file of its
@@ -249,7 +288,7 @@ public final class DroppedFileShrinker: Sendable {
         var source: DownscaleSource?
         let outcome = await CopiedFile.shrinkEach(urls, skipShrunkFiles: options.skipShrunkFiles) { index, data, type in
             let (outcome, run, capped) = await shrink(
-                urls[index], data, type, options: options, into: folder, run: runID
+                data, type, options: options, into: .userFile(urls[index], folder: folder), run: runID
             )
             if let run {
                 runs.append(run)
@@ -269,10 +308,62 @@ public final class DroppedFileShrinker: Sendable {
         )
     }
 
+    private func run(_ files: [OpenFile], options: Options) async -> [ClipboardOutcome] {
+        let runID = HistoryStore.RunID()
+        defer { history?.endRunLater(runID) }
+        var outcomes: [ClipboardOutcome] = []
+        for file in files {
+            switch Self.read(file.input) {
+            case let .skipped(reason):
+                outcomes.append(.skipped(reason))
+            case let .image(data, type):
+                outcomes.append(await shrink(data, type, options: options, into: .open(file), run: runID).0)
+            }
+        }
+        return outcomes
+    }
+
+    /// The bytes of an open file and their format, as `CopiedFile.read` reads a file: only a
+    /// regular file, at most `CopiedFile.maximumSize`, in a format Scrunch reads. The **Shrunk
+    /// mark** is the caller's to check: the sandbox does not let the app read an extended
+    /// attribute through a handle.
+    private static func read(_ handle: FileHandle) -> CopiedFile.Read {
+        var info = stat()
+        guard fstat(handle.fileDescriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+            info.st_size <= CopiedFile.maximumSize
+        else { return .skipped(.fileNotAvailable) }
+        guard (try? handle.seek(toOffset: 0)) != nil, let data = try? handle.readToEnd() ?? Data() else {
+            return .skipped(.fileNotAvailable)
+        }
+        guard let type = ImageType(signatureOf: data) else { return .skipped(.unsupportedImage) }
+        return .image(data, type)
+    }
+
+    /// Writes `data` into `file`'s output, a new, empty file, whole: a write that stops short
+    /// throws, so the caller never takes part of a result for it. The sandbox does not let the app
+    /// set an extended attribute or a date through a handle: the **Shrunk mark** is the caller's
+    /// to write, and "Keep file dates and tags" does not apply. `pwrite`: a test's seam for a short
+    /// write.
+    static func write(
+        _ data: Data, into file: OpenFile,
+        pwrite: (Int32, UnsafeRawPointer?, Int, off_t) -> Int = { Darwin.pwrite($0, $1, $2, $3) }
+    ) throws {
+        let descriptor = file.output.fileDescriptor
+        let written = data.withUnsafeBytes { pwrite(descriptor, $0.baseAddress, $0.count, 0) }
+        guard written == data.count else { throw CocoaError(.fileWriteUnknown) }
+    }
+
     /// The output folder a run writes in (#109), and its bookmark, for Restore to delete a copy.
     private struct OutputTarget {
         let url: URL
         let bookmark: Data
+    }
+
+    /// Where a run writes a shrunk file: over a **User file** or into the output `folder`, or into
+    /// an open file's output (#141).
+    private enum Placement {
+        case userFile(URL, folder: OutputTarget?)
+        case open(OpenFile)
     }
 
     /// Writes `best` for `file`: over it after a backup, or, with a `folder`, as a new file there,
@@ -280,10 +371,20 @@ public final class DroppedFileShrinker: Sendable {
     /// original's Finder **Tags**, creation date and modification date; its Date Added stays its
     /// own, the day it came in the folder. With a `name` (#159), `best` is in another format: in
     /// place it goes beside `file` under that name, and `file` goes to the backup and is removed;
-    /// in the folder it goes under that name. Returns the backup.
+    /// in the folder it goes under that name. Returns the backup. An open file (#141) has none.
     private func place(
-        _ best: Data, for file: URL, named name: String?, into folder: OutputTarget?, keepFileAttributes: Bool
-    ) throws -> BackupStore.ID {
+        _ best: Data, named name: String?, into placement: Placement, keepFileAttributes: Bool
+    ) throws -> BackupStore.ID? {
+        let file: URL
+        let folder: OutputTarget?
+        switch placement {
+        case let .open(open):
+            try Self.write(best, into: open)
+            return nil
+        case let .userFile(url, target):
+            file = url
+            folder = target
+        }
         guard let folder else {
             if let name { return try backups.backUp(file, replacingWith: best, named: name, keepFileAttributes: keepFileAttributes) }
             return try backups.backUp(file, keepFileAttributes: keepFileAttributes) { try write(best, $0) }
@@ -307,16 +408,16 @@ public final class DroppedFileShrinker: Sendable {
     /// smaller than the original is written, once. An HDR image whose only change is blanked
     /// metadata is not written, as over several copied files (#73); one that gets smaller and
     /// stays HDR is (#171). A file over Maximum size (#119) is capped in the final tier, with no
-    /// first tier (`MaximumSizeLimit`); `capped` is the written result when it is the capped image.
+    /// first tier (`MaximumSizeLimit`), and written even when not smaller, except into an open file
+    /// (#141); `capped` is the written result when it is the capped image.
     private func shrink(
-        _ file: URL, _ input: Data, _ type: ImageType, options: Options, into folder: OutputTarget?,
-        run runID: HistoryStore.RunID
+        _ input: Data, _ type: ImageType, options: Options, into placement: Placement, run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?, capped: Data?) {
         // A sound (#139) has no size in pixels: Maximum size does not apply to it.
         let limit = type.isAudio ? nil : await MaximumSizeLimit.of(input, maximumSize: options.maximumSize, engine: engine)
         let target = options.outputFormat.type(for: type)
         if target != type {
-            return await convert(file, input, from: type, to: target, limit: limit, options: options, into: folder, run: runID)
+            return await convert(input, from: type, to: target, limit: limit, options: options, into: placement, run: runID)
         }
         let (quality, metadata) = (options.quality, options.metadata)
         // The smallest result so far, and the engine's score of it for Compare (#153).
@@ -345,9 +446,12 @@ public final class DroppedFileShrinker: Sendable {
             (await ShrinkTiers.outcome(of: fullSearch), false)
         }
         var hdr: HistoryEntry.HDR?
+        // The capped image is written even when it is not smaller: the limit comes first. Not into
+        // an open file (#141), which has no backup to put the original back from.
+        let capFirst: Bool
+        if case .userFile = placement { capFirst = capped } else { capFirst = false }
         switch final {
-        // The capped image is written even when it is not smaller: the limit comes first.
-        case let .changed(optimized, _, score) where capped || optimized.count < (best?.data.count ?? input.count):
+        case let .changed(optimized, _, score) where capFirst || optimized.count < (best?.data.count ?? input.count):
             best = (optimized, score)
         case let .hdrShrunk(optimized, score) where optimized.count < (best?.data.count ?? input.count):
             best = (optimized, score)
@@ -366,8 +470,7 @@ public final class DroppedFileShrinker: Sendable {
             }
         }
         let (outcome, run) = save(
-            best.data, of: input, type, as: type, for: file, score: best.score, hdr: hdr, options: options, into: folder,
-            run: runID
+            best.data, of: input, type, as: type, score: best.score, hdr: hdr, options: options, into: placement, run: runID
         )
         return (outcome, run, capped ? best.data : nil)
     }
@@ -381,8 +484,8 @@ public final class DroppedFileShrinker: Sendable {
     /// then converted, and written even when it is not smaller; that capped image comes back with
     /// the outcome, for the capsule's controls to start from (#122).
     private func convert(
-        _ file: URL, _ input: Data, from type: ImageType, to target: ImageType, limit: MaximumSizeLimit?, options: Options,
-        into folder: OutputTarget?, run runID: HistoryStore.RunID
+        _ input: Data, from type: ImageType, to target: ImageType, limit: MaximumSizeLimit?, options: Options,
+        into placement: Placement, run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?, capped: Data?) {
         if let refusal = target.conversionRefusal(at: options.quality) { return (.skipped(refusal), nil, nil) }
         let converted: Data
@@ -413,28 +516,31 @@ public final class DroppedFileShrinker: Sendable {
             return (.unchanged(size: input.count, reason: .alreadyOptimal), nil, nil)
         }
         let (outcome, run) = save(
-            converted, of: input, type, as: target, for: file, score: nil, hdr: nil, options: options, into: folder,
-            run: runID
+            converted, of: input, type, as: target, score: nil, hdr: nil, options: options, into: placement, run: runID
         )
         return (outcome, run, capped)
     }
 
-    /// Writes `best`, the shrunk `input` in `target`, for `file` (`place`), unless Cancel came
-    /// first, and records it in History with `score`, the engine's score of `best` (#153).
+    /// Writes `best`, the shrunk `input` in `target`, where `placement` says (`place`), unless
+    /// Cancel came first, and records it in History with `score`, the engine's score of `best`
+    /// (#153).
     private func save(
-        _ best: Data, of input: Data, _ type: ImageType, as target: ImageType, for file: URL, score: Double?,
-        hdr: HistoryEntry.HDR?,
-        options: Options, into folder: OutputTarget?, run runID: HistoryStore.RunID
+        _ best: Data, of input: Data, _ type: ImageType, as target: ImageType, score: Double?, hdr: HistoryEntry.HDR?,
+        options: Options, into placement: Placement, run runID: HistoryStore.RunID
     ) -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
-        let name = target == type
-            ? nil : "\((file.lastPathComponent as NSString).deletingPathExtension).\(target.fileExtension)"
-        let written = writing.withLock { _ -> Swift.Result<BackupStore.ID, any Error>? in
+        var name: String?
+        if target != type {
+            // Never: an open file is shrunk in its own format (`enqueue(_:options:)`).
+            guard case let .userFile(file, _) = placement else { return (.skipped(.convertedFileNotWritten), nil) }
+            name = "\((file.lastPathComponent as NSString).deletingPathExtension).\(target.fileExtension)"
+        }
+        let written = writing.withLock { _ -> Swift.Result<BackupStore.ID?, any Error>? in
             guard !Task.isCancelled else { return nil }
             return Swift.Result {
-                try place(best, for: file, named: name, into: folder, keepFileAttributes: options.keepFileAttributes)
+                try place(best, named: name, into: placement, keepFileAttributes: options.keepFileAttributes)
             }
         }
-        let backup: BackupStore.ID
+        let backup: BackupStore.ID?
         switch written {
         case nil: return (.cancelled, nil)
         case let .success(id)?: backup = id
@@ -448,7 +554,7 @@ public final class DroppedFileShrinker: Sendable {
         let formats = FormatChange(from: type, to: target)
         return (
             .replaced(before: input.count, after: best.count, historyEntry: entry, hdr: hdr, formats: formats),
-            HistoryStore.UserFileRun(backup: backup, originalType: type)
+            backup.map { HistoryStore.UserFileRun(backup: $0, originalType: type) }
         )
     }
 }

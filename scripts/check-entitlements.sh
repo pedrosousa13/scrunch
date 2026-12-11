@@ -8,8 +8,12 @@
 # read-write file access, so a file dropped on the menu bar icon can be shrunk in place (#103;
 # it also covers the open panel's read, #8), app-scoped bookmarks, so a backup can restore the
 # user file it came from (#105) and the output folder (#109) and the watched folders (#108) are
-# kept across launches, and the two Mach lookup exceptions <bundle id>-spks and -spki
-# that let the sandboxed app reach Sparkle's installer (ADR-0001, amendment 2026-12-01).
+# kept across launches, the two Mach lookup exceptions <bundle id>-spks and -spki
+# that let the sandboxed app reach Sparkle's installer (ADR-0001, amendment 2026-12-01), and the
+# one application group <team id>.<bundle id> that lets it reach the broker of the scrunch command
+# (#141, ADR-0001 amendment 2026-12-11).
+# The broker, Contents/Helpers/ScrunchBroker, has the App Sandbox and the app's application group,
+# and no other entitlement. The scrunch command beside it is checked as any other code below.
 # <bundle id> is the app's CFBundleIdentifier, or the literal $(PRODUCT_BUNDLE_IDENTIFIER) in
 # the source tree. Debug builds also carry get-task-allow, so it is allowed on the app except
 # in signed mode. No code in the app may have a com.apple.security.cs.* key: each one turns
@@ -42,9 +46,10 @@ list="$(mktemp)"
 trap 'rm -f "$plist" "$list"' EXIT
 
 # Prints the entitlement keys of an .entitlements file or a signed bundle, one per line; then
-# "true=<key>" for each key whose value is true, and "mach-lookup=<name>" for each Mach lookup
-# name. Keys hold no "=", so the extra lines cannot pass for keys. Fails when there is nothing
-# to read. Signed code with no entitlements prints nothing.
+# "true=<key>" for each key whose value is true, "mach-lookup=<name>" for each Mach lookup
+# name, and "app-group=<name>" for each application group. Keys hold no "=", so the extra lines
+# cannot pass for keys. Fails when there is nothing to read. Signed code with no entitlements
+# prints nothing.
 keys() {
   rm -f "$plist"
   if [[ -d "$1" || "$(file -b "$1")" == *Mach-O* ]]; then
@@ -63,7 +68,10 @@ for key, value in entitlements.items():
 names = entitlements.get(sys.argv[2])
 for name in names if isinstance(names, list) else []:
     print("mach-lookup=" + str(name))
-' "$plist" "$mach"
+names = entitlements.get(sys.argv[3])
+for name in names if isinstance(names, list) else []:
+    print("app-group=" + str(name))
+' "$plist" "$mach" "$groups"
 }
 
 # check <target> <offending key regex> [allowed key...]: the App Sandbox must be on, and no key
@@ -94,9 +102,26 @@ check() {
   fi
 }
 
-# app_check <target> <bundle id>: the app's entitlements must be exactly the allowlist.
+# groups_check <target> <keys output> <pattern>: the application groups must be exactly one,
+# matching the extended regex <pattern>. Prints it on success.
+groups_check() {
+  local target="$1" all="$2" pattern="$3" names
+  names="$(sed -n 's/^app-group=//p' <<<"$all")"
+  if ! grep -qxF "$groups" <<<"$all"; then
+    echo "FAIL: $target: $groups is missing" >&2
+    return 1
+  fi
+  if [[ "$(grep -c . <<<"$names")" -ne 1 ]] || ! grep -qxE -- "$pattern" <<<"$names"; then
+    echo "FAIL: $target: $groups must be exactly one group matching $pattern, not: ${names//$'\n'/, }" >&2
+    return 1
+  fi
+  echo "$names"
+}
+
+# app_check <target> <bundle id> <group pattern>: the app's entitlements must be exactly the
+# allowlist. Sets app_group to its application group.
 app_check() {
-  local target="$1" id="$2" all ok=1 key name allowed=("$sandbox" "$user_selected" "$bookmarks" "$mach")
+  local target="$1" id="$2" pattern="$3" all ok=1 key name allowed=("$sandbox" "$user_selected" "$bookmarks" "$mach" "$groups")
   [[ $release -eq 1 ]] || allowed+=("$get_task_allow")
   if ! all="$(keys "$target" 2>/dev/null)"; then
     echo "FAIL: $target: missing, unsigned or unreadable entitlements"
@@ -141,6 +166,41 @@ app_check() {
       fi
     done
   fi
+  app_group="$(groups_check "$target" "$all" "$pattern" 2>&1)" || { echo "$app_group"; app_group=""; ok=0; }
+  if [[ $ok -eq 1 ]]; then
+    echo "entitlements ok: $target"
+  else
+    fail=1
+  fi
+}
+
+# broker_check <target>: the broker has the App Sandbox and the app's application group, and no
+# other key.
+broker_check() {
+  local target="$1" all ok=1 names
+  if ! all="$(keys "$target" 2>/dev/null)"; then
+    echo "FAIL: $target: missing, unsigned or unreadable entitlements"
+    fail=1
+    return
+  fi
+  if ! grep -qxF "true=$sandbox" <<<"$all"; then
+    echo "FAIL: $target: com.apple.security.app-sandbox is not true"
+    ok=0
+  fi
+  while read -r key; do
+    if [[ -n "$key" ]]; then
+      echo "FAIL: $target: $key must not be present"
+      ok=0
+    fi
+  done < <(grep -v = <<<"$all" | grep -v -x -F -e "$sandbox" -e "$groups" || true)
+  names="$(sed -n 's/^app-group=//p' <<<"$all")"
+  if ! grep -qxF "$groups" <<<"$all"; then
+    echo "FAIL: $target: $groups is missing"
+    ok=0
+  elif [[ -z "$app_group" || "$names" != "$app_group" ]]; then
+    echo "FAIL: $target: $groups must be exactly one group, the app's ${app_group:-(none)}, not: ${names//$'\n'/, }"
+    ok=0
+  fi
   if [[ $ok -eq 1 ]]; then
     echo "entitlements ok: $target"
   else
@@ -171,6 +231,8 @@ user_selected=com.apple.security.files.user-selected.read-write
 bookmarks=com.apple.security.files.bookmarks.app-scope
 mach=com.apple.security.temporary-exception.mach-lookup.global-name
 get_task_allow=com.apple.security.get-task-allow
+groups=com.apple.security.application-groups
+app_group=""
 # Keys no bundle or executable but the app's own allowlist may have.
 forbidden='^com\.apple\.security\.network\.|^com\.apple\.security\.cs\.'
 [[ $release -eq 0 ]] || forbidden+='|^com\.apple\.security\.get-task-allow$'
@@ -180,20 +242,23 @@ helper_offending='^.'
 downloader_allowed=("$sandbox" com.apple.security.network.client)
 
 if [[ ${#args[@]} -eq 0 ]]; then
-  # shellcheck disable=SC2016 # the literal placeholder, as written in the source file
-  app_check app/Scrunch/Scrunch.entitlements '$(PRODUCT_BUNDLE_IDENTIFIER)'
+  # shellcheck disable=SC2016 # the literal placeholders, as written in the source files
+  app_check app/Scrunch/Scrunch.entitlements '$(PRODUCT_BUNDLE_IDENTIFIER)' '\$\(SCRUNCH_APP_GROUP\)'
+  broker_check app/Broker/Broker.entitlements
   check app/Decoder/Decoder.entitlements "$helper_offending" "$sandbox"
   check app/Sparkle/Downloader.entitlements "$helper_offending" "${downloader_allowed[@]}"
 else
   app="${args[0]}"
   downloader="$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc"
   if id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null)"; then
-    app_check "$app" "$id"
+    # On macOS an application group starts with the team ID.
+    app_check "$app" "$id" "[A-Z0-9]{10}\\.${id//./\\.}"
   else
     echo "FAIL: $app: no CFBundleIdentifier in Contents/Info.plist"
     fail=1
   fi
   check "$app/Contents/XPCServices/ScrunchDecoder.xpc" "$helper_offending" "$sandbox"
+  broker_check "$app/Contents/Helpers/ScrunchBroker"
   if [[ -d "$downloader" ]]; then
     check "$downloader" "$helper_offending" "${downloader_allowed[@]}"
   else
@@ -201,16 +266,17 @@ else
     fail=1
   fi
   # Every other bundle and every Mach-O that release.sh signs (signed_code: frameworks, dylibs,
-  # Sparkle's Autoupdate): no network or cs.* key, and in signed mode no get-task-allow. A main
-  # executable is checked with its bundle. The app, the helper and the downloader are checked
-  # above.
+  # Sparkle's Autoupdate, the scrunch command): no network or cs.* key, and in signed mode no
+  # get-task-allow. A main executable is checked with its bundle. The app, the helper, the broker
+  # and the downloader are checked above.
   if ! signed_code "$app" >"$list"; then
     echo "FAIL: $app: cannot list the code in it"
     fail=1
   fi
   while IFS= read -r -d '' path; do
     case "$path" in
-      "$app" | "$downloader" | "$downloader"/* | "$app/Contents/XPCServices/ScrunchDecoder.xpc") continue ;;
+      "$app" | "$downloader" | "$downloader"/* | "$app/Contents/XPCServices/ScrunchDecoder.xpc" | \
+        "$app/Contents/Helpers/ScrunchBroker") continue ;;
     esac
     forbidden "$path"
   done <"$list"

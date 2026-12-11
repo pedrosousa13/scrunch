@@ -11,6 +11,10 @@ let package = Package(
         .library(name: "ScrunchDecoderProtocol", targets: ["ScrunchDecoderProtocol"]),
         .library(name: "ScrunchDecoderService", targets: ["ScrunchDecoderService"]),
         .library(name: "ScrunchEngine", targets: ["ScrunchEngine"]),
+        // The local interface other processes shrink files through (#141): the scrunch command
+        // and, later, the MCP server (#146) and URL actions (#147).
+        .library(name: "ScrunchServiceProtocol", targets: ["ScrunchServiceProtocol"]),
+        .library(name: "ScrunchCommandLine", targets: ["ScrunchCommandLine"]),
     ],
     targets: [
         // Built by scripts/build-engine.sh; not committed.
@@ -24,10 +28,15 @@ let package = Package(
         ),
         .target(name: "ScrunchDecoderProtocol"),
         .target(name: "ScrunchDecoderService", dependencies: ["ScrunchDecoderProtocol", "ScrunchEngine"]),
-        .target(name: "ScrunchCore", dependencies: ["ScrunchDecoderProtocol"]),
+        .target(name: "ScrunchServiceProtocol", dependencies: ["ScrunchDecoderProtocol"]),
+        .target(name: "ScrunchCommandLine", dependencies: ["ScrunchServiceProtocol"]),
+        .target(name: "ScrunchCore", dependencies: ["ScrunchDecoderProtocol", "ScrunchServiceProtocol"]),
         .testTarget(
             name: "ScrunchCoreTests",
-            dependencies: ["ScrunchCore", "ScrunchDecoderProtocol", "ScrunchDecoderService", "ScrunchEngine"],
+            dependencies: [
+                "ScrunchCore", "ScrunchDecoderProtocol", "ScrunchDecoderService", "ScrunchEngine", "ScrunchServiceProtocol",
+                "ScrunchCommandLine",
+            ],
             resources: [.copy("Fixtures")]
         ),
     ]

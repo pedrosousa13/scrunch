@@ -1,0 +1,261 @@
+import Foundation
+import ScrunchServiceProtocol
+
+/// The way to the running app's local interface (#141): `XPCShrinkServiceConnection`, or a fake in
+/// a test.
+public protocol ShrinkServiceConnection: Sendable {
+    /// Sends `request` with its file handles and waits for the app's answer. Throws a
+    /// `ShrinkServiceFailure` when the app cannot be reached or the connection breaks.
+    func shrink(_ request: ShrinkRequest, handles: [FileHandle]) async throws -> ShrinkResponse
+}
+
+/// Why the app's answer did not come, in words for the JSON's "error".
+public struct ShrinkServiceFailure: Error, Equatable, Sendable {
+    public let message: String
+
+    public init(message: String) {
+        self.message = message
+    }
+}
+
+/// The new files a run made and has not yet given as results (#141): the hidden files beside the
+/// originals, and the files in the output folder. The command's SIGINT and SIGTERM handler
+/// removes them, so Ctrl-C or kill leaves no `.name.scrunch-XXXXXX` behind. Thread safe.
+public final class NewFiles: @unchecked Sendable {
+    /// The command's own.
+    public static let shared = NewFiles()
+    private let lock = NSLock()
+    private var paths: Set<String> = []
+
+    public init() {}
+
+    func add(_ path: String) {
+        lock.withLock { _ = paths.insert(path) }
+    }
+
+    /// `path` is a result now, or deleted: a signal leaves it.
+    func remove(_ path: String) {
+        lock.withLock { _ = paths.remove(path) }
+    }
+
+    /// Deletes each new file not yet a result.
+    public func removeAll() {
+        let all = lock.withLock {
+            defer { paths = [] }
+            return paths
+        }
+        for path in all {
+            unlink(path)
+        }
+    }
+}
+
+/// The scrunch command (#141): reads its arguments, opens each file itself, sends the handles to
+/// the app, and prints one JSON object. The app gets no access to any path.
+public enum CommandLineTool {
+    public struct Output: Equatable, Sendable {
+        public let standardOutput: String
+        /// 0: done; 1: a file failed, or the app could not be reached; 2: wrong arguments.
+        public let status: Int32
+    }
+
+    /// One file given: its path, and where its result goes once it is open.
+    private struct Opened {
+        let path: String
+        /// Where the result ends up: `path` in place, or a new file in the output folder.
+        let output: String
+        /// In place: the new hidden file beside the original that the app writes the result
+        /// into, renamed over the original (`replace`) once it is smaller. The original itself
+        /// is never written, so a run that fails partway leaves it as it was.
+        let temporary: String?
+        let file: ShrinkRequest.File
+
+        /// The new file the app wrote the result into.
+        var written: String { temporary ?? output }
+    }
+
+    /// - Parameter newFiles: where the run keeps its new files until they are results, for the
+    ///   signal handler.
+    public static func run(
+        _ arguments: [String], currentDirectory: URL, connection: any ShrinkServiceConnection,
+        newFiles: NewFiles = .shared
+    ) async -> Output {
+        let shrink: CommandLineArguments.Shrink
+        switch CommandLineArguments.parse(arguments) {
+        case .success(.help):
+            return Output(standardOutput: CommandLineArguments.help + "\n", status: 0)
+        case let .failure(error):
+            return output(ShrinkResponse(error: "\(error.message); see scrunch --help"), status: 2)
+        case let .success(.shrink(arguments)):
+            shrink = arguments
+        }
+        var folder: URL?
+        if let output = shrink.output {
+            let url = URL(filePath: output, relativeTo: currentDirectory).standardizedFileURL
+            var isFolder: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &isFolder),
+                isFolder.boolValue
+            else { return Self.output(ShrinkResponse(error: "the output folder is not a folder: \(output)"), status: 1) }
+            folder = url
+        }
+        var handles: [FileHandle] = []
+        var results: [ShrinkFileResult] = []
+        var opened: [(index: Int, Opened)] = []
+        for path in shrink.files {
+            let path = URL(filePath: path, relativeTo: currentDirectory).standardizedFileURL.path(percentEncoded: false)
+            results.append(ShrinkFileResult(status: .failed, input: path))
+            // The sandbox does not let the app read the mark through a handle.
+            if !shrink.force, ShrunkMark.isMarked(URL(filePath: path)) {
+                var info = stat()
+                let size = stat(path, &info) == 0 ? Int(info.st_size) : nil
+                results[results.count - 1] = ShrinkFileResult(status: .skipped, input: path, inputSize: size, reason: "already shrunk")
+                continue
+            }
+            switch open(path, into: folder, handles: &handles, newFiles: newFiles) {
+            case let .success(file): opened.append((results.count - 1, file))
+            case let .failure(failure): results[results.count - 1].reason = failure.reason
+            }
+        }
+        if !opened.isEmpty {
+            let request = ShrinkRequest(preset: shrink.preset, files: opened.map(\.1.file))
+            let response: ShrinkResponse
+            do {
+                response = try await connection.shrink(request, handles: handles)
+            } catch {
+                removeNewFiles(opened.map(\.1), newFiles)
+                let message = (error as? ShrinkServiceFailure)?.message ?? "\(error)"
+                return output(ShrinkResponse(error: message), status: 1)
+            }
+            guard response.error == nil, response.files.count == opened.count else {
+                removeNewFiles(opened.map(\.1), newFiles)
+                return output(ShrinkResponse(error: response.error ?? "Scrunch answered for the wrong files"), status: 1)
+            }
+            for ((index, file), var result) in zip(opened, response.files) {
+                result.input = file.path
+                if result.status == .shrunk {
+                    result = finish(file, result, newFiles)
+                } else {
+                    removeNewFiles([file], newFiles)
+                }
+                results[index] = result
+            }
+        }
+        let response = ShrinkResponse(files: results)
+        return output(response, status: response.failed ? 1 : 0)
+    }
+
+    private static func output(_ response: ShrinkResponse, status: Int32) -> Output {
+        Output(standardOutput: String(decoding: response.json(), as: UTF8.self) + "\n", status: status)
+    }
+
+    /// A shrunk file's result, once its new file is checked: in place, renamed over the
+    /// original (`replace`). The file written gets the **Shrunk mark**: the app cannot write it
+    /// (`ShrinkRequest`).
+    private static func finish(_ file: Opened, _ shrunk: ShrinkFileResult, _ newFiles: NewFiles) -> ShrinkFileResult {
+        var result = shrunk
+        if let temporary = file.temporary {
+            // Never a result that is not smaller over the original, whatever the answer says.
+            var original = stat()
+            var written = stat()
+            guard stat(file.path, &original) == 0, stat(temporary, &written) == 0, written.st_size < original.st_size else {
+                removeNewFiles([file], newFiles)
+                return ShrinkFileResult(status: .unchanged, input: file.path, inputSize: shrunk.inputSize, reason: "not smaller")
+            }
+            if let failure = replace(file.path, with: temporary) {
+                removeNewFiles([file], newFiles)
+                return ShrinkFileResult(status: .failed, input: file.path, inputSize: shrunk.inputSize, reason: failure.reason)
+            }
+        }
+        newFiles.remove(file.written)
+        result.output = file.output
+        ShrunkMark.mark(URL(filePath: file.output))
+        return result
+    }
+
+    /// Renames `temporary` over `path`, at once: a file that follows a symbolic link is replaced
+    /// where the link points. It keeps the original's permissions and extended attributes, such
+    /// as Finder **Tags**, but not its dates. The reason when it cannot.
+    private static func replace(_ path: String, with temporary: String) -> Failure? {
+        guard let target = realpath(path, nil) else { return Failure("could not find the file: \(String(cString: strerror(errno)))") }
+        defer { free(target) }
+        // Best effort: a file that cannot take them still shrinks.
+        _ = copyfile(target, temporary, nil, copyfile_flags_t(COPYFILE_SECURITY | COPYFILE_XATTR))
+        guard rename(temporary, target) == 0 else {
+            return Failure("could not replace the file: \(String(cString: strerror(errno)))")
+        }
+        return nil
+    }
+
+    /// Opens `path` for reading, with a new, empty file for the result: in `folder`, or, in
+    /// place, a hidden one beside the original (`Opened.temporary`). Each handle goes in
+    /// `handles`, and the new file in `newFiles`; the reason when the file cannot be opened.
+    private static func open(
+        _ path: String, into folder: URL?, handles: inout [FileHandle], newFiles: NewFiles
+    ) -> Result<Opened, Failure> {
+        let input = Darwin.open(path, O_RDONLY | O_CLOEXEC)
+        guard input >= 0 else { return .failure(Failure("could not open the file: \(String(cString: strerror(errno)))")) }
+        handles.append(FileHandle(fileDescriptor: input, closeOnDealloc: true))
+        let inputIndex = handles.count - 1
+        let made = if let folder {
+            newFile(named: (path as NSString).lastPathComponent, in: folder)
+        } else {
+            temporaryFile(beside: path)
+        }
+        switch made {
+        case let .success((output, descriptor)):
+            newFiles.add(output)
+            handles.append(FileHandle(fileDescriptor: descriptor, closeOnDealloc: true))
+            let file = ShrinkRequest.File(input: inputIndex, output: handles.count - 1)
+            return .success(folder == nil
+                ? Opened(path: path, output: path, temporary: output, file: file)
+                : Opened(path: path, output: output, temporary: nil, file: file))
+        case let .failure(failure):
+            handles.removeLast()
+            return .failure(failure)
+        }
+    }
+
+    /// Makes a new, empty, hidden file in the folder of the file `path` leads to, so a rename can
+    /// put it over that file at once. Never replaces a file.
+    private static func temporaryFile(beside path: String) -> Result<(String, Int32), Failure> {
+        guard let target = realpath(path, nil) else { return .failure(Failure("could not find the file: \(String(cString: strerror(errno)))")) }
+        defer { free(target) }
+        let real = String(cString: target)
+        let folder = (real as NSString).deletingLastPathComponent
+        var template = Array("\(folder)/.\((real as NSString).lastPathComponent).scrunch-XXXXXX".utf8CString)
+        let descriptor = mkostemp(&template, O_CLOEXEC)
+        guard descriptor >= 0 else {
+            return .failure(Failure("could not make the new file beside the original: \(String(cString: strerror(errno)))"))
+        }
+        return .success((String(cString: template), descriptor))
+    }
+
+    /// Makes a new, empty file in `folder` under `name`, or, when that is taken, with " 2", " 3"
+    /// and so on before the extension, as the app's output folder does. Never replaces a file.
+    private static func newFile(named name: String, in folder: URL) -> Result<(String, Int32), Failure> {
+        let stem = (name as NSString).deletingPathExtension
+        let suffix = (name as NSString).pathExtension
+        for number in 1...10_000 {
+            let base = number == 1 ? stem : "\(stem) \(number)"
+            let path = folder.appending(path: suffix.isEmpty ? base : "\(base).\(suffix)").path(percentEncoded: false)
+            let descriptor = Darwin.open(path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o666)
+            if descriptor >= 0 { return .success((path, descriptor)) }
+            if errno != EEXIST { break }
+        }
+        return .failure(Failure("could not make the new file in the output folder: \(String(cString: strerror(errno)))"))
+    }
+
+    /// Deletes the new files made for `files`, which got no result: in the output folder, or
+    /// beside the original.
+    private static func removeNewFiles(_ files: [Opened], _ newFiles: NewFiles) {
+        for file in files {
+            unlink(file.written)
+            newFiles.remove(file.written)
+        }
+    }
+
+    private struct Failure: Error {
+        let reason: String
+        init(_ reason: String) { self.reason = reason }
+    }
+}
