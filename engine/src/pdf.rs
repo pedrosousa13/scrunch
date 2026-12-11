@@ -197,8 +197,9 @@ fn run_ghostscript(input: RawFd, output: RawFd, args: &[String]) -> Result<(), S
 /// pdfwrite writes it ([`metadata::blank_metadata`]): the same bytes count, so every offset in
 /// the file still holds. Each JPEG is found by its stream: a dictionary with the DCTDecode
 /// filter and a direct length, whose data starts with a JPEG's start of image. An error when a
-/// DCTDecode stream does not look so, or when a stream's dictionary starts more than 4096 bytes
-/// before its data, so it is not known whether it is a JPEG: its metadata could not be blanked.
+/// DCTDecode stream does not look so, or when where a stream's dictionary starts is not known
+/// for sure ([`dictionary_start`]): then it is not known whether it is a JPEG, and its metadata
+/// could not be blanked. That holds for any stream, as its dictionary is what tells.
 pub(crate) fn blank_image_metadata(pdf: &mut [u8], policy: MetadataPolicy) -> Result<(), String> {
     let mut at = 0;
     while let Some(found) = find_from(pdf, b"stream", at) {
@@ -212,12 +213,10 @@ pub(crate) fn blank_image_metadata(pdf: &mut [u8], policy: MetadataPolicy) -> Re
         if !pdf[..found].trim_ascii_end().ends_with(b">>") {
             continue;
         }
-        // The dictionary: back to the object's "obj" keyword, within a few kilobytes.
-        let start = found.saturating_sub(4096);
-        let Some(obj) = rfind(&pdf[start..found], b"obj") else {
-            return Err("a stream's dictionary in the PDF is too long to read".into());
+        let Some(start) = dictionary_start(pdf, found) else {
+            return Err("a stream's dictionary in the PDF cannot be read".into());
         };
-        let dictionary = &pdf[start + obj..found];
+        let dictionary = &pdf[start..found];
         if !metadata::contains(dictionary, b"/DCTDecode") {
             continue;
         }
@@ -237,6 +236,133 @@ pub(crate) fn blank_image_metadata(pdf: &mut [u8], policy: MetadataPolicy) -> Re
         at = end;
     }
     Ok(())
+}
+
+/// Where the dictionary of the stream whose `stream` keyword is at `end` starts: right after
+/// the nearest object's start (`<number> <number> obj`, first on its line) within 4096 bytes
+/// before `end` from which a dictionary reads to `end` ([`dictionary_read`]). None when there is
+/// none, or when that dictionary has a comment or a backslash outside its strings: so read, it
+/// could be the end of a string in a longer dictionary, with the object's start written in it.
+fn dictionary_start(pdf: &[u8], end: usize) -> Option<usize> {
+    let window = end.saturating_sub(4096);
+    let mut before = end;
+    while let Some(obj) = rfind(&pdf[window..before], b"obj").map(|i| window + i) {
+        before = obj;
+        if !is_object_start(pdf, obj) {
+            continue;
+        }
+        match dictionary_read(pdf, obj + b"obj".len(), end) {
+            Some(true) => return Some(obj + b"obj".len()),
+            Some(false) => return None,
+            None => {}
+        }
+    }
+    None
+}
+
+/// Whether the `obj` at `at` in `pdf` is a keyword that starts an object: two numbers before
+/// it, first on their line, and whitespace or a dictionary after it.
+fn is_object_start(pdf: &[u8], at: usize) -> bool {
+    if !matches!(
+        pdf.get(at + b"obj".len()),
+        None | Some(b'<') | Some(b' ' | b'\t' | b'\n' | b'\r')
+    ) {
+        return false;
+    }
+    let mut i = at;
+    for _ in 0..2 {
+        let spaces = pdf[..i]
+            .iter()
+            .rev()
+            .take_while(|b| is_whitespace(**b))
+            .count();
+        let digits = pdf[..i - spaces]
+            .iter()
+            .rev()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        if spaces == 0 || digits == 0 {
+            return false;
+        }
+        i -= spaces + digits;
+    }
+    pdf[..i]
+        .iter()
+        .rev()
+        .take_while(|b| !matches!(b, b'\n' | b'\r'))
+        .all(|b| matches!(b, b' ' | b'\t'))
+}
+
+/// Whether `b` is whitespace in a PDF.
+fn is_whitespace(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'\0')
+}
+
+/// How a dictionary reads from `at` in `pdf`, token by token: None when none starts there or it
+/// does not end, with only whitespace after it, at `end`; otherwise whether it has no comment
+/// and no backslash outside its strings. A `)` outside a string ends nothing: None.
+fn dictionary_read(pdf: &[u8], mut at: usize, end: usize) -> Option<bool> {
+    let bytes = &pdf[..end];
+    let delimiter = |b: u8| is_whitespace(b) || b"()<>[]{}/%".contains(&b);
+    let (mut depth, mut clean) = (0usize, true);
+    loop {
+        let b = *bytes.get(at)?;
+        if is_whitespace(b) {
+            at += 1;
+        } else if depth == 0 && !bytes[at..].starts_with(b"<<") {
+            return None;
+        } else if b == b'%' {
+            clean = false;
+            at += bytes[at..]
+                .iter()
+                .take_while(|b| !matches!(b, b'\n' | b'\r'))
+                .count();
+        } else if b == b'(' {
+            let mut nesting = 0;
+            loop {
+                match *bytes.get(at)? {
+                    b'\\' => at += 1,
+                    b'(' => nesting += 1,
+                    b')' => nesting -= 1,
+                    _ => {}
+                }
+                at += 1;
+                if nesting == 0 {
+                    break;
+                }
+            }
+        } else if bytes[at..].starts_with(b"<<") || b == b'[' {
+            depth += 1;
+            at += if b == b'[' { 1 } else { 2 };
+        } else if bytes[at..].starts_with(b">>") || b == b']' {
+            depth = depth.checked_sub(1)?;
+            at += if b == b']' { 1 } else { 2 };
+            if depth == 0 {
+                return (b == b'>' && bytes[at..].iter().all(|&b| is_whitespace(b)))
+                    .then_some(clean);
+            }
+        } else if b == b'<' {
+            let length = bytes[at + 1..].iter().position(|&b| b == b'>')?;
+            let hex = &bytes[at + 1..at + 1 + length];
+            if !hex
+                .iter()
+                .all(|&b| b.is_ascii_hexdigit() || is_whitespace(b))
+            {
+                return None;
+            }
+            at += length + 2;
+        } else if matches!(b, b')' | b'>' | b'{' | b'}') {
+            return None;
+        } else {
+            // A name or another token: up to the next delimiter.
+            let length = 1 + bytes[at + 1..]
+                .iter()
+                .take_while(|&&b| !delimiter(b))
+                .count();
+            clean &= !bytes[at..at + length].contains(&b'\\');
+            at += length;
+        }
+    }
 }
 
 /// Where `needle` first is in `bytes` from `from` on.
@@ -520,6 +646,55 @@ mod tests {
         pdf.extend(std::iter::repeat_n(b'x', 5000));
         pdf.extend(b") >>\nstream\n\xFF\xD8\xFF\xD9\nendstream\nendobj\n");
         assert!(blank_image_metadata(&mut pdf, MetadataPolicy::default()).is_err());
+    }
+
+    /// A long JPEG stream's dictionary, with `tail` at its end, more than 4096 bytes after the
+    /// `/DCTDecode` at its start.
+    fn long_jpeg_dictionary(tail: &[u8]) -> Vec<u8> {
+        let mut pdf = b"%PDF-1.7\n1 0 obj\n<< /Filter /DCTDecode /Length 4 /Junk (".to_vec();
+        pdf.extend(std::iter::repeat_n(b'x', 5000));
+        pdf.extend(tail);
+        pdf.extend(b" >>\nstream\n\xFF\xD8\xFF\xD9\nendstream\nendobj\n");
+        pdf
+    }
+
+    /// An "obj" in the last 4096 bytes of a long JPEG dictionary that does not start an object:
+    /// in a name, in a string, or an object's start written in a string. Where the dictionary
+    /// starts is not known, so neither is whether it is a JPEG: an error.
+    #[test]
+    fn an_obj_that_does_not_start_the_dictionary_is_not_taken_for_its_start() {
+        for tail in [
+            &b") /Subobj 1"[..],
+            b" an obj here)",
+            b"\n2 0 obj\n<< /T\\(x)",
+        ] {
+            let mut pdf = long_jpeg_dictionary(tail);
+            let blanked = blank_image_metadata(&mut pdf, MetadataPolicy::default());
+            assert!(blanked.is_err(), "{}", String::from_utf8_lossy(tail));
+        }
+    }
+
+    /// A short dictionary with an object's start written in a string is still read from the
+    /// object's real start: a JPEG stream is one, another stream is not.
+    #[test]
+    fn a_dictionary_with_an_obj_in_a_string_is_read_from_its_start() {
+        let stream = |filter: &str, data: &[u8]| {
+            let mut pdf = format!(
+                "%PDF-1.7\n1 0 obj\n<< {filter} /Length 2 /S (2 0 obj << /A 1 >>) >>\nstream\n"
+            )
+            .into_bytes();
+            pdf.extend(data);
+            pdf.extend(b"\nendstream\nendobj\n");
+            pdf
+        };
+        let policy = MetadataPolicy::default();
+        let not_jpeg = blank_image_metadata(&mut stream("/Filter /DCTDecode", b"ab"), policy);
+        assert_eq!(
+            not_jpeg,
+            Err("a JPEG image in the PDF is not a JPEG".into())
+        );
+        let flate = blank_image_metadata(&mut stream("/Filter /FlateDecode", b"ab"), policy);
+        assert_eq!(flate, Ok(()));
     }
 
     /// A PDF of one page with an uncompressed gray image, which pdfwrite always makes smaller,
