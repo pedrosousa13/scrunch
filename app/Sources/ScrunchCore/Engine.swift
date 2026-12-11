@@ -7,6 +7,8 @@ public typealias QualityPreset = ScrunchDecoderProtocol.QualityPreset
 public typealias UnchangedReason = ScrunchDecoderProtocol.UnchangedReason
 /// What images keep of their metadata; see `ScrunchDecoderProtocol.MetadataPolicy`.
 public typealias MetadataPolicy = ScrunchDecoderProtocol.MetadataPolicy
+/// What shrinking a PDF gave (#134); see `ScrunchDecoderProtocol.PDFOutcome`.
+public typealias PDFOutcome = ScrunchDecoderProtocol.PDFOutcome
 
 /// What optimizing one image gave.
 public enum OptimizeOutcome: Equatable, Sendable {
@@ -150,6 +152,13 @@ public protocol Engine: Sendable {
     ) async throws(EngineFailure) -> DownscaledImage
     /// The size an image shows at, by its orientation (#118): a crop is in this size.
     func shownSize(of image: Data) async throws(EngineFailure) -> PixelSize
+    /// Shrinks the PDF that `input` reads into `output`, an empty file open for reading and
+    /// writing, at `quality` and with the metadata `metadata` keeps (#134). The helper reads and
+    /// writes through the handles: no PDF bytes cross XPC. `output` holds the result only when
+    /// the outcome is `.shrunk`. No time limit but a hang guard.
+    func shrinkPDF(
+        input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> PDFOutcome
 }
 
 public extension Engine {
@@ -159,6 +168,13 @@ public extension Engine {
         metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
     ) async throws(EngineFailure) -> DownscaledImage {
         throw .rejected("this engine does not downscale")
+    }
+
+    /// By default, no PDF: for engines that only shrink images.
+    func shrinkPDF(
+        input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> PDFOutcome {
+        throw .rejected("this engine does not shrink PDFs")
     }
 
     /// By default, no size: for engines that only shrink.

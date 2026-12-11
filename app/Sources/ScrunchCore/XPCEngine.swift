@@ -38,6 +38,8 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     private let limits: Limits
     /// For an `optimize` (#172) or a `convert` (#159) with no budget: hang guards.
     private let searchLimits: Limits
+    /// For a PDF shrink (#134): a hang guard.
+    private let pdfLimits = Limits(timeout: DecoderHelper.pdfTimeout, watchdog: DecoderHelper.pdfWatchdogTimeout)
     private let makeConnection: @Sendable () -> NSXPCConnection
     private let lock = NSLock()
     private var current: NSXPCConnection?
@@ -250,6 +252,21 @@ public final class XPCEngine: Engine, @unchecked Sendable {
                     finish(.success(PixelSize(width: width, height: height)))
                 } else {
                     finish(.failure(.rejected(error ?? "the decoder sent no size")))
+                }
+            }
+        }
+    }
+
+    public func shrinkPDF(
+        input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> PDFOutcome {
+        let request = PDFRequest(input: input, output: output, quality: quality, metadata: metadata)
+        return try await call(limits: pdfLimits) { helper, finish in
+            helper.shrinkPDF(request) { reply, error in
+                if let reply {
+                    finish(.success(reply.outcome))
+                } else {
+                    finish(.failure(.rejected(error ?? "the decoder sent no PDF")))
                 }
             }
         }

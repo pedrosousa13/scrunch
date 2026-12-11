@@ -258,8 +258,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             case .webp: target = .webP
             case .avif: target = .avif
             // HEIC, TIFF and GIF are not output formats (#161, #164, #131): Settings > Formats
-            // offers none of them.
-            case .heic, .tiff, .gif, nil:
+            // offers none of them. A PDF (#134) is not an image.
+            case .heic, .tiff, .gif, .pdf, nil:
                 reply(nil, nil, "unknown image format \(format)")
                 return
             }
@@ -381,6 +381,24 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         }
     }
 
+    public func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) {
+        watched(for: DecoderHelper.pdfWatchdogTimeout) {
+            do {
+                let outcome = try ScrunchEngine.shrinkPdf(
+                    input: request.input.fileDescriptor, output: request.output.fileDescriptor,
+                    quality: request.quality.engineQuality,
+                    policy: Self.metadata(removeLocation: request.metadata.removeLocation, keepOther: request.metadata.keepOther)
+                )
+                switch outcome {
+                case let .shrunk(size): reply(PDFReply(.shrunk(size: Int(size))), nil)
+                case .unchanged: reply(PDFReply(.unchanged(.alreadyOptimal)), nil)
+                }
+            } catch {
+                reply(nil, Self.message(error))
+            }
+        }
+    }
+
     #if DEBUG
     public func crashForTesting(reply: @escaping @Sendable () -> Void) {
         fatalError("crash requested for testing")
@@ -429,6 +447,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         case let EngineError.InvalidPng(reason): return "not a valid PNG: \(reason)"
         case let EngineError.InvalidJpeg(reason): return "not a valid JPEG: \(reason)"
         case let EngineError.InvalidGif(reason): return "not a valid GIF: \(reason)"
+        case let EngineError.InvalidPdf(reason): return "cannot shrink the PDF: \(reason)"
         case EngineError.UnsupportedFormat: return "not an image format Scrunch decodes"
         case let EngineError.ImageTooLarge(width, height): return "image is \(width)×\(height), too large"
         case let EngineError.CannotConvert(reason): return "cannot convert: \(reason)"

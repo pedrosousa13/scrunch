@@ -92,6 +92,11 @@ import Foundation
     /// Replies with the width and height the image shows at, by its orientation (#118), read
     /// from its headers; or with an error alone.
     func shownSize(_ image: Data, reply: @escaping @Sendable (Int, Int, String?) -> Void)
+    /// Shrinks a PDF (#134) from `request`'s input file handle into its output file handle, with
+    /// Ghostscript, at its preset and with what its metadata policy keeps. No PDF bytes cross XPC:
+    /// the helper reads and writes through the handles. Replies with the outcome, or with an error
+    /// alone. It has no time limit but `DecoderHelper.pdfWatchdogTimeout`.
+    func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void)
     #if DEBUG
     // Test hooks, never compiled into release builds.
     /// Makes the helper crash, to test that the app recovers.
@@ -157,6 +162,11 @@ public enum DecoderHelper {
     /// The helper's watchdog for an `optimize` request with no budget: as `watchdogTimeout`,
     /// past `searchTimeout`, so the app reports the timeout first.
     public static let searchWatchdogTimeout: Duration = searchTimeout + .seconds(1)
+    /// How long the app waits for the reply to a PDF shrink (#134) before it fails the request.
+    /// Not a time limit: a hang guard, for a document of thousands of scanned pages.
+    public static let pdfTimeout: Duration = .seconds(30 * 60)
+    /// The helper's watchdog for a PDF shrink: as `watchdogTimeout`, past `pdfTimeout`.
+    public static let pdfWatchdogTimeout: Duration = pdfTimeout + .seconds(1)
     /// How long the app sends no request before it asks the helper to exit, to free the memory
     /// the helper keeps after a run (#75). The first copy after that pays the helper's launch:
     /// see ADR-0002's amendment of 2026-12-04.
@@ -167,7 +177,7 @@ public enum DecoderHelper {
 /// PNG, JPEG, HEIC (#161), WebP (#162), AVIF (#163), TIFF (#164) and GIF (#131) are read; WebP and
 /// AVIF are also what a shrunk file becomes with an output format chosen in Settings > Formats
 /// (#159). HEIC, WebP, AVIF, TIFF and GIF are read from files only, never from a clipboard image
-/// (#114).
+/// (#114). PDF files (#134) are read from files only too, and stay PDFs.
 public enum ImageType: String, CaseIterable, Codable, Sendable {
     case png = "public.png"
     case jpeg = "public.jpeg"
@@ -176,12 +186,16 @@ public enum ImageType: String, CaseIterable, Codable, Sendable {
     case heic = "public.heic"
     case tiff = "public.tiff"
     case gif = "com.compuserve.gif"
+    case pdf = "com.adobe.pdf"
+
+    /// A PDF (#134): the helper shrinks it from a file handle, never from bytes.
+    public var isPDF: Bool { self == .pdf }
 }
 
 extension ImageType {
     /// The format Scrunch reads that `data` is in, from its first bytes: PNG, JPEG, HEIC, WebP,
-    /// AVIF, TIFF or GIF. Nil for anything else. It reads only the signature, never the image: the
-    /// helper decodes it.
+    /// AVIF, TIFF, GIF or PDF. Nil for anything else. It reads only the signature, never the image
+    /// or the document: the helper decodes it.
     public init?(signatureOf data: Data) {
         let bytes = [UInt8](data.prefix(Self.signatureBytes))
         if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
@@ -199,6 +213,9 @@ extension ImageType {
             self = .tiff
         } else if Self.gifSignatures.contains(where: bytes.starts(with:)) {
             self = .gif
+        } else if bytes.starts(with: Array("%PDF-".utf8)) {
+            // The PDF header; the version after it and the file behind it are the helper's to read.
+            self = .pdf
         } else {
             return nil
         }

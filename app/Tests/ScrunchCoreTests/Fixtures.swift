@@ -61,6 +61,18 @@ enum Fixture {
     /// ../../../../engine/fuzz/corpus/untrusted_input`. Part of this repository.
     static let animatedGIF = load("animated", "gif")
 
+    /// The PDF fixtures (#134), by name, written byte by byte by
+    /// `engine/tests/fixtures/make-pdf.swift`, run in `Fixtures`: `swift
+    /// ../../../../engine/tests/fixtures/make-pdf.swift ../../../../engine/tests/fixtures/photos
+    /// photo.jpg .`. Part of this repository.
+    /// - `scanned`: two pages, each a photo scanned at 300 dpi (`sky.jpg`, then `beach.jpg`) with
+    ///   invisible text over it, as OCR software writes it. 597 KB.
+    /// - `text`: one page of text in Helvetica, smaller than Ghostscript writes it. 591 bytes.
+    /// - `location`: one page with `photoJPEG`, its JPEG carrying a GPS location in EXIF and in
+    ///   XMP, under the same photo as an uncompressed image; document XMP and document
+    ///   information with a location. 198 KB.
+    static func pdf(_ name: String) -> Data { load(name, "pdf") }
+
     /// Two 16x12 pages from `photoHEIC` in one TIFF (#164), made with `photoTIFF`.
     static let multipageTIFF = load("multipage", "tiff")
 

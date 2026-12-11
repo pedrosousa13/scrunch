@@ -58,11 +58,12 @@ public struct FormatChange: Equatable, Sendable {
 extension ImageType {
     /// Whether the decoder helper decodes this format, as Compare needs: PNG, JPEG, HEIC (#161)
     /// and TIFF (#164). WebP and AVIF are output only (#159). A GIF (#131) is shrunk frame by
-    /// frame in the engine, which decodes no single image of it to compare.
+    /// frame in the engine, which decodes no single image of it to compare. A PDF (#134) is not
+    /// an image.
     public var isDecodable: Bool {
         switch self {
         case .png, .jpeg, .heic, .tiff: true
-        case .webp, .avif, .gif: false
+        case .webp, .avif, .gif, .pdf: false
         }
     }
 

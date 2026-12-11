@@ -85,6 +85,7 @@ extension ImageType {
         case .heic: return "HEIC"
         case .tiff: return "TIFF"
         case .gif: return "GIF"
+        case .pdf: return "PDF"
         }
     }
 
@@ -98,6 +99,7 @@ extension ImageType {
         case .heic: return "heic"
         case .tiff: return "tiff"
         case .gif: return "gif"
+        case .pdf: return "pdf"
         }
     }
 }
