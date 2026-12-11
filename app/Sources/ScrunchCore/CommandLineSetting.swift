@@ -16,13 +16,15 @@ public final class CommandLineSetting {
     /// On, but the user turned Scrunch off in System Settings > General > Login Items: the
     /// command cannot reach Scrunch until they allow it there.
     public private(set) var needsApproval = false
-    /// macOS refused the last turn on: the switch stayed off. Shows a hint.
+    /// macOS refused the last turn on or off: the switch stayed as it was. Shows a hint.
     public private(set) var refused = false
-    /// How many turns on macOS has refused. Each refusal changes it, also when `isOn` and
+    /// How many turns on or off macOS has refused. Each refusal changes it, also when `isOn` and
     /// `refused` stay the same, so the view can put the switch the user flipped back.
     public private(set) var refusals = 0
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let agent: any BrokerAgent
+    /// The app's local interface: served while the switch is on, stopped while it is off.
+    @ObservationIgnored public var interface: (any LocalInterfaceServing)?
 
     public init(defaults: UserDefaults = .standard, agent: any BrokerAgent) {
         self.defaults = defaults
@@ -31,32 +33,39 @@ public final class CommandLineSetting {
     }
 
     /// At launch: registers the launch agent again while the switch is on, when macOS does not
-    /// have it. Not in a test host, which would register the agent of a build that is gone when
-    /// the test ends.
+    /// have it, and serves the local interface.
     public func start() {
-        if isOn { try? ensureRegistered() }
+        if isOn {
+            try? ensureRegistered()
+            interface?.start()
+        }
         refresh()
     }
 
     /// Reads the launch agent's status again, when Settings > Advanced appears or Scrunch comes
-    /// back, and clears the hint.
+    /// back, and clears the hint. When the user has just allowed Scrunch in Login Items, the local
+    /// interface registers with the broker again at once.
     public func refresh() {
+        let allowed = needsApproval && agent.status == .enabled
         needsApproval = isOn && agent.status == .requiresApproval
         refused = false
+        if isOn && allowed { interface?.start() }
     }
 
-    /// The switch in Settings. When macOS refuses the launch agent, the switch stays off,
-    /// `refused` is set and `refusals` goes up.
+    /// The switch in Settings: on serves the local interface, off stops it. When macOS refuses to
+    /// register or unregister the launch agent, the switch stays as it was, `refused` is set and
+    /// `refusals` goes up.
     public func set(_ on: Bool) {
         do {
             if on {
                 try ensureRegistered()
             } else {
-                try? agent.unregister()
+                try agent.unregister()
             }
             defaults.set(on, forKey: Self.key)
             isOn = on
             refresh()
+            if on { interface?.start() } else { interface?.stop() }
         } catch {
             refused = true
             refusals += 1
@@ -69,6 +78,14 @@ public final class CommandLineSetting {
         guard agent.status == .notRegistered || agent.status == .notFound else { return }
         try agent.register()
     }
+}
+
+/// The app's end of the local interface (`LocalInterfaceHost`): what the switch starts and stops.
+public protocol LocalInterfaceServing: AnyObject, Sendable {
+    /// Serves, and registers with the broker at once, also when it was serving already.
+    func start()
+    /// Leaves the broker.
+    func stop()
 }
 
 /// The broker's launch agent. The app's one wraps `SMAppService.agent`.

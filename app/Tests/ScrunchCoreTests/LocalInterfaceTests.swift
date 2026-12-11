@@ -127,6 +127,28 @@ import Testing
         }
     }
 
+    /// The command line turned off and on again (#141): the app is reachable again at once, not
+    /// after the retry delay.
+    @Test func aHostStoppedAndStartedAgainRegistersAtOnce() async throws {
+        try await withTemporaryFolder { folder in
+            let broker = Broker()
+            let (host, _) = app(registeringWith: broker, in: folder)
+            host.start()
+            try await broker.waitForApp()
+
+            host.stop()
+            let start = ContinuousClock.now
+            while await broker.hasApp() {
+                try #require(ContinuousClock.now - start < InProcessHelper.hangGuard, "the app never left the broker")
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            host.start()
+
+            try await broker.waitForApp()
+            withExtendedLifetime(host) {}
+        }
+    }
+
     @Test func aCallerCannotRegisterAsTheApp() async throws {
         let broker = Broker()
         let anyone = NSXPCListener.anonymous()

@@ -4,14 +4,17 @@ import ScrunchServiceProtocol
 /// The running app's end of the local interface (#141): serves `ShrinkServiceXPC` on an anonymous
 /// listener, and keeps its endpoint registered with the broker, which callers ask for it. When
 /// the broker restarts, the endpoint is registered again; when it cannot be reached, it is tried
-/// again after `retryDelay`.
-public final class LocalInterfaceHost: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
+/// again after `retryDelay`, until `stop()`.
+public final class LocalInterfaceHost: NSObject, NSXPCListenerDelegate, LocalInterfaceServing, @unchecked Sendable {
     private let listener = NSXPCListener.anonymous()
     private let handler: any ShrinkRequestHandling
     private let connectToBroker: @Sendable () -> NSXPCConnection
     private let retryDelay: Duration
     private let lock = NSLock()
+    private var listening = false
     private var broker: NSXPCConnection?
+    /// Goes up at each `start()` and `stop()`: a connection or retry of an older one gives up.
+    private var generation = 0
 
     /// - Parameters:
     ///   - connectToBroker: a new connection to the broker's app service; in the app,
@@ -26,14 +29,33 @@ public final class LocalInterfaceHost: NSObject, NSXPCListenerDelegate, @uncheck
         super.init()
     }
 
-    /// Starts serving, and registers with the broker.
+    /// Starts serving, and registers with the broker at once. Called again, it drops the broker
+    /// connection it has, and any retry, and connects afresh.
     public func start() {
-        listener.delegate = self
-        listener.resume()
-        connect()
+        let (resume, current, old) = lock.withLock {
+            defer { listening = true }
+            generation += 1
+            return (!listening, generation, broker.take())
+        }
+        old?.invalidate()
+        if resume {
+            listener.delegate = self
+            listener.resume()
+        }
+        connect(current)
     }
 
-    private func connect() {
+    /// Leaves the broker, which forgets the app, and stops trying to reach it. The listener stays,
+    /// but no caller gets its endpoint.
+    public func stop() {
+        let old = lock.withLock {
+            generation += 1
+            return broker.take()
+        }
+        old?.invalidate()
+    }
+
+    private func connect(_ current: Int) {
         let connection = connectToBroker()
         connection.remoteObjectInterface = LocalInterface.brokerInterface()
         // The broker exited and launchd starts it again on the next message: register again.
@@ -41,17 +63,26 @@ public final class LocalInterfaceHost: NSObject, NSXPCListenerDelegate, @uncheck
             guard let self, let connection else { return }
             register(on: connection)
         }
-        // No broker: its launch agent is not registered, or the user turned it off.
-        connection.invalidationHandler = { [weak self] in
-            guard let self else { return }
-            Task { [weak self, retryDelay] in
+        // No broker: its launch agent is not registered, or the user turned it off in Login Items.
+        connection.invalidationHandler = { [weak self, retryDelay] in
+            Task { [weak self] in
                 try? await Task.sleep(for: retryDelay)
-                self?.connect()
+                guard let self, isCurrent(current) else { return }
+                connect(current)
             }
         }
-        lock.withLock { broker = connection }
+        let stale = lock.withLock {
+            guard generation == current else { return true }
+            broker = connection
+            return false
+        }
+        guard !stale else { return }
         connection.resume()
         register(on: connection)
+    }
+
+    private func isCurrent(_ current: Int) -> Bool {
+        lock.withLock { generation == current }
     }
 
     private func register(on connection: NSXPCConnection) {
