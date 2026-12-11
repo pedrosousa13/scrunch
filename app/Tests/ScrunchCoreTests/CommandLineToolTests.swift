@@ -1,0 +1,205 @@
+import Foundation
+import ScrunchCommandLine
+import ScrunchServiceProtocol
+import Synchronization
+import Testing
+
+/// The scrunch command around its connection to the app (#141): it opens the files, sends their
+/// handles, prints JSON with each file's paths, and exits non-zero when a file fails or the app
+/// cannot be reached.
+@Suite struct CommandLineToolTests {
+    /// Stands in for the app: answers with `answer`, or fails with `failure`, and keeps what it got.
+    private final class FakeConnection: ShrinkServiceConnection, @unchecked Sendable {
+        private let answer: @Sendable (ShrinkRequest, [FileHandle]) throws -> ShrinkResponse
+        let received = Mutex<(request: ShrinkRequest, handles: [FileHandle])?>(nil)
+
+        init(_ answer: @escaping @Sendable (ShrinkRequest, [FileHandle]) throws -> ShrinkResponse) {
+            self.answer = answer
+        }
+
+        func shrink(_ request: ShrinkRequest, handles: [FileHandle]) async throws -> ShrinkResponse {
+            received.withLock { $0 = (request, handles) }
+            return try answer(request, handles)
+        }
+    }
+
+    /// The app as it answers a file that shrinks: `shrunk` written into the output.
+    private static func shrinking(to shrunk: Data, from size: Int) -> FakeConnection {
+        FakeConnection { request, handles in
+            ShrinkResponse(files: try request.files.map { file in
+                let output = handles[file.output]
+                try output.truncate(atOffset: 0)
+                try output.write(contentsOf: shrunk)
+                return .shrunk(inputSize: size, outputSize: shrunk.count)
+            })
+        }
+    }
+
+    private func run(_ arguments: [String], in folder: URL, _ connection: FakeConnection) async -> CommandLineTool.Output {
+        await CommandLineTool.run(arguments, currentDirectory: folder, connection: connection)
+    }
+
+    private func json(_ output: CommandLineTool.Output) throws -> ShrinkResponse {
+        try JSONDecoder().decode(ShrinkResponse.self, from: Data(output.standardOutput.utf8))
+    }
+
+    private func file(_ name: String, in folder: URL, _ data: Data = Data("original".utf8)) throws -> URL {
+        let file = folder.appending(path: name)
+        try data.write(to: file)
+        return file
+    }
+
+    @Test func whenTheAppCannotBeReachedItPrintsAJSONErrorAndFails() async throws {
+        try await withTemporaryFolder { folder throws in
+            _ = try file("a.png", in: folder)
+            let connection = FakeConnection { _, _ in throw ShrinkServiceFailure(message: "Scrunch is not running") }
+
+            let output = await run(["a.png"], in: folder, connection)
+
+            #expect(try json(output) == ShrinkResponse(error: "Scrunch is not running"))
+            #expect(output.status == 1)
+        }
+    }
+
+    @Test func whenTheConnectionBreaksTheNewFilesInTheOutputFolderGo() async throws {
+        try await withTemporaryFolder { folder throws in
+            _ = try file("a.png", in: folder)
+            let out = folder.appending(path: "out")
+            try FileManager.default.createDirectory(at: out, withIntermediateDirectories: false)
+            let connection = FakeConnection { _, _ in throw ShrinkServiceFailure(message: "the connection to Scrunch broke") }
+
+            let output = await run(["-o", "out", "a.png"], in: folder, connection)
+
+            #expect(try json(output) == ShrinkResponse(error: "the connection to Scrunch broke"))
+            #expect(output.status == 1)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: out.path(percentEncoded: false)).isEmpty)
+        }
+    }
+
+    @Test func aFileShrunkInPlaceIsSentOpenForWritingAndPrintedWithItsPaths() async throws {
+        try await withTemporaryFolder { folder throws in
+            let input = try file("a.png", in: folder)
+            let connection = Self.shrinking(to: Data("tiny".utf8), from: 8)
+
+            let output = await run(["--preset", "smallest", "--force", "a.png"], in: folder, connection)
+
+            let request = try #require(connection.received.withLock { $0?.request })
+            #expect(request == ShrinkRequest(preset: .smallest, force: true, files: [.init(input: 0, output: 0)]))
+            let path = input.path(percentEncoded: false)
+            #expect(try json(output) == ShrinkResponse(files: [
+                ShrinkFileResult(status: .shrunk, input: path, output: path, inputSize: 8, outputSize: 4),
+            ]))
+            #expect(output.status == 0)
+            #expect(try Data(contentsOf: input) == Data("tiny".utf8))
+        }
+    }
+
+    @Test func aFileShrunkIntoTheOutputFolderIsANewFileUnderItsName() async throws {
+        try await withTemporaryFolder { folder throws in
+            let input = try file("a.png", in: folder)
+            let out = folder.appending(path: "out")
+            try FileManager.default.createDirectory(at: out, withIntermediateDirectories: false)
+            let connection = Self.shrinking(to: Data("tiny".utf8), from: 8)
+
+            let output = await run(["--output", out.path(percentEncoded: false), "a.png"], in: folder, connection)
+
+            #expect(connection.received.withLock { $0?.request.files } == [.init(input: 0, output: 1)])
+            let written = out.appending(path: "a.png")
+            #expect(try json(output).files.first?.output == written.path(percentEncoded: false))
+            #expect(try Data(contentsOf: written) == Data("tiny".utf8))
+            #expect(try Data(contentsOf: input) == Data("original".utf8))
+            #expect(output.status == 0)
+        }
+    }
+
+    @Test func aNameTakenInTheOutputFolderGetsANumber() async throws {
+        try await withTemporaryFolder { folder throws in
+            _ = try file("a.png", in: folder)
+            let out = folder.appending(path: "out")
+            try FileManager.default.createDirectory(at: out, withIntermediateDirectories: false)
+            let taken = try file("a.png", in: out, Data("taken".utf8))
+
+            let output = await run(["-o", "out", "a.png"], in: folder, Self.shrinking(to: Data("tiny".utf8), from: 8))
+
+            #expect(try json(output).files.first?.output == out.appending(path: "a 2.png").path(percentEncoded: false))
+            #expect(try Data(contentsOf: taken) == Data("taken".utf8))
+        }
+    }
+
+    @Test func aFileThatDoesNotShrinkLeavesNoNewFileInTheOutputFolder() async throws {
+        try await withTemporaryFolder { folder throws in
+            _ = try file("a.png", in: folder)
+            let out = folder.appending(path: "out")
+            try FileManager.default.createDirectory(at: out, withIntermediateDirectories: false)
+            let connection = FakeConnection { _, _ in ShrinkResponse(files: [.unchanged("already optimal", inputSize: 8)]) }
+
+            let output = await run(["-o", "out", "a.png"], in: folder, connection)
+
+            #expect(try json(output).files.first?.output == nil)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: out.path(percentEncoded: false)).isEmpty)
+            #expect(output.status == 0)
+        }
+    }
+
+    @Test func aFileThatFailsMakesTheRunFail() async throws {
+        try await withTemporaryFolder { folder throws in
+            _ = try file("a.png", in: folder)
+            _ = try file("b.png", in: folder)
+            let connection = FakeConnection { _, _ in
+                ShrinkResponse(files: [.shrunk(inputSize: 8, outputSize: 4), .failed("could not write the file")])
+            }
+
+            let output = await run(["a.png", "b.png"], in: folder, connection)
+
+            #expect(try json(output).files.map(\.status) == [.shrunk, .failed])
+            #expect(output.status == 1)
+        }
+    }
+
+    @Test func aFileThatCannotBeOpenedFailsWithoutTheOthers() async throws {
+        try await withTemporaryFolder { folder throws in
+            _ = try file("a.png", in: folder)
+            let connection = Self.shrinking(to: Data("tiny".utf8), from: 8)
+
+            let output = await run(["missing.png", "a.png"], in: folder, connection)
+
+            let files = try json(output).files
+            #expect(files.map(\.status) == [.failed, .shrunk])
+            #expect(files.first?.input == folder.appending(path: "missing.png").path(percentEncoded: false))
+            #expect(files.first?.reason == "could not open the file: No such file or directory")
+            #expect(connection.received.withLock { $0?.request.files } == [.init(input: 0, output: 0)])
+            #expect(output.status == 1)
+        }
+    }
+
+    @Test func anOutputFolderThatIsNotThereIsAnError() async throws {
+        try await withTemporaryFolder { folder throws in
+            _ = try file("a.png", in: folder)
+            let connection = Self.shrinking(to: Data("tiny".utf8), from: 8)
+
+            let output = await run(["-o", "nowhere", "a.png"], in: folder, connection)
+
+            #expect(try json(output) == ShrinkResponse(error: "the output folder is not a folder: nowhere"))
+            #expect(output.status == 1)
+            #expect(connection.received.withLock { $0 == nil })
+        }
+    }
+
+    @Test func wrongArgumentsPrintAJSONErrorAndExitWithTwo() async throws {
+        try await withTemporaryFolder { folder throws in
+            let output = await run(["--fast"], in: folder, Self.shrinking(to: Data(), from: 0))
+
+            #expect(try json(output) == ShrinkResponse(error: "unknown option: --fast; see scrunch --help"))
+            #expect(output.status == 2)
+        }
+    }
+
+    @Test func helpPrintsTheHelp() async throws {
+        try await withTemporaryFolder { folder throws in
+            let output = await run(["--help"], in: folder, Self.shrinking(to: Data(), from: 0))
+
+            #expect(output.standardOutput == CommandLineArguments.help + "\n")
+            #expect(output.status == 0)
+        }
+    }
+}
