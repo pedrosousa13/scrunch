@@ -70,6 +70,56 @@ import Testing
         #expect(kept.tags.location == "Lisbon")
     }
 
+    /// `songWAV` with its RIFF size and its data chunk's size set as a recording or streaming tool
+    /// leaves them: nil keeps the true size.
+    static func songWAV(riffSize: UInt32?, dataSize: UInt32?) throws -> Data {
+        var data = Fixture.songWAV
+        func set(_ size: UInt32, at offset: Int) {
+            withUnsafeBytes(of: size.littleEndian) { data.replaceSubrange(offset..<offset + 4, with: $0) }
+        }
+        if let riffSize { set(riffSize, at: 4) }
+        // The data chunk is the last: its header is the last "data" in the file before the samples.
+        let header = try #require(data.range(of: Data("data".utf8), options: [], in: 12..<data.count))
+        #expect(data.count - header.upperBound - 4 == 44100 * 4, "the data chunk is the last")
+        if let dataSize { set(dataSize, at: header.upperBound) }
+        return data
+    }
+
+    /// A WAV whose RIFF size is 0xFFFFFFFF or larger than the file, or whose data chunk's size is
+    /// 0xFFFFFFFF, as recording and streaming tools write it, decodes to all its samples.
+    @Test(arguments: [
+        (UInt32?(0xFFFF_FFFF), UInt32?.none), (UInt32(Fixture.songWAV.count) + 1000, nil), (nil, 0xFFFF_FFFF),
+        (0xFFFF_FFFF, 0xFFFF_FFFF),
+    ])
+    func aWAVWithPlaceholderSizesDecodes(_ riffSize: UInt32?, _ dataSize: UInt32?) async throws {
+        let input = try await Self.decode(try Self.songWAV(riffSize: riffSize, dataSize: dataSize))
+
+        #expect(input.channels == 2)
+        #expect(input.samples.count == 44100 * 2)
+        #expect(input.tags.title == "Test Tone")
+    }
+
+    /// A WAV whose last chunk has an odd size and no pad byte, with a RIFF size that counts the
+    /// pad, decodes to all its samples.
+    @Test func aWAVWhoseLastChunkHasNoPadByteDecodes() async throws {
+        var data = Fixture.songWAV + Data("junk".utf8) + Data([3, 0, 0, 0]) + Data("abc".utf8)
+        withUnsafeBytes(of: UInt32(data.count - 8 + 1).littleEndian) { data.replaceSubrange(4..<8, with: $0) }
+
+        let input = try await Self.decode(data)
+
+        #expect(input.samples.count == 44100 * 2)
+    }
+
+    /// The engine reads a WAV whose RIFF or data size is 0 to the end of the file, but
+    /// AVFoundation refuses to decode it (macOS 27): the helper fails such a sound, with an error.
+    @Test(arguments: [(UInt32?(0), UInt32?.none), (nil, 0), (0, 0)])
+    func aWAVWithASizeOf0IsRefusedByAVFoundation(_ riffSize: UInt32?, _ dataSize: UInt32?) async throws {
+        let data = try Self.songWAV(riffSize: riffSize, dataSize: dataSize)
+        #expect(try readAudio(input: data, policy: Self.defaultPolicy).frames == 44100)
+
+        await #expect(throws: (any Error).self) { try await Self.decode(data) }
+    }
+
     /// A sound cut short is refused: in its chunks or blocks before AVFoundation reads it, and in
     /// its frames when AVFoundation decodes fewer than the file says. So is a file that is not a
     /// sound.

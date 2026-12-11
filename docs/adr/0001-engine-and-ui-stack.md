@@ -259,7 +259,11 @@ This note changes the decision above. The text above stays as it was written.
   AAC. The app reads only the signature in the first 12 bytes ("RIFF", a size, "WAVE"; "FORM", a
   size, "AIFF" or "AIFC"; "fLaC"; `ImageType(signatureOf:)`) and never decodes a sound. In the
   decoder helper, the engine first checks the file's chunks (WAV, AIFF) or metadata blocks (FLAC)
-  and refuses one that is cut short, and reads its tags and cover art (`read_audio`). AVFoundation
+  and refuses one that is cut short, and reads its tags and cover art (`read_audio`). A WAV's
+  sizes may be as recording and streaming tools leave them: a RIFF size of 0, 0xFFFFFFFF or past
+  the end, and a data size of 0 or 0xFFFFFFFF, are read to the end of the file, and the last chunk
+  may lack its pad byte. AVFoundation refuses a WAV whose RIFF or data size is 0, so such a file
+  fails in the helper. A WAV over 4 GB (RF64) is not read. AVFoundation
   (`AVURLAsset`, `AVAssetReader`) then decodes the sound in the helper only, from a temporary file
   in the helper's own container, to 32-bit float samples, at most two channels; a sound that
   decodes to fewer frames than it says it holds is refused. `scripts/check-decode-sources.sh` and

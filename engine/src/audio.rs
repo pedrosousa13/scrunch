@@ -116,7 +116,13 @@ type Chunk<'a> = ([u8; 4], &'a [u8]);
 
 /// The chunks of a RIFF (little-endian sizes) or IFF (big-endian sizes) file after its 12-byte
 /// header, each as its id and body. A chunk with an odd size is followed by a pad byte. Fails
-/// when a chunk is cut short, or when the outer size does not cover them.
+/// when a chunk is cut short, or, for an IFF, when the outer size does not cover them.
+///
+/// A RIFF (WAV) is read as recording and streaming tools write it: they write the sizes before
+/// they know them, and may not fix them. Its outer size counts up to the end of the file when it
+/// is larger, 0 or 0xFFFFFFFF; a `data` chunk whose size is 0 or 0xFFFFFFFF runs to the end of
+/// the file; and the last chunk may have an odd size and no pad byte. Any other chunk that runs
+/// past the end is still cut short. A file over 4 GB (RF64) is not read.
 fn chunks(input: &[u8], big_endian: bool) -> Result<Vec<Chunk<'_>>, EngineError> {
     let read = |bytes: &[u8]| {
         let bytes: [u8; 4] = bytes.try_into().expect("4 bytes");
@@ -127,10 +133,11 @@ fn chunks(input: &[u8], big_endian: bool) -> Result<Vec<Chunk<'_>>, EngineError>
         }
     };
     let declared = read(&input[4..8]) as usize;
-    let end = declared
-        .checked_add(8)
-        .filter(|&end| end <= input.len())
-        .ok_or_else(|| invalid("the file is cut short"))?;
+    let end = match declared.checked_add(8).filter(|&end| end <= input.len()) {
+        Some(end) if big_endian || declared != 0 => end,
+        _ if !big_endian => input.len(),
+        _ => return Err(invalid("the file is cut short")),
+    };
     let mut found = Vec::new();
     let mut at = 12;
     while at < end {
@@ -138,8 +145,13 @@ fn chunks(input: &[u8], big_endian: bool) -> Result<Vec<Chunk<'_>>, EngineError>
             return Err(invalid("a chunk header is cut short"));
         }
         let id: [u8; 4] = input[at..at + 4].try_into().expect("4 bytes");
-        let size = read(&input[at + 4..at + 8]) as usize;
+        let size = read(&input[at + 4..at + 8]);
         let body = at + 8;
+        if !big_endian && &id == b"data" && (size == 0 || size == u32::MAX) {
+            found.push((id, &input[body..]));
+            break;
+        }
+        let size = size as usize;
         let body_end = body
             .checked_add(size)
             .filter(|&body_end| body_end <= end)
