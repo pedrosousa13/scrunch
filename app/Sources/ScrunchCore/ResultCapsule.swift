@@ -513,6 +513,7 @@ extension SkipReason {
         case .hasTransparency: return "has transparency"
         case .convertedFileNotWritten: return "new file not written"
         case .lossyFormatAtLossless: return "lossy format at Lossless"
+        case .losslessPreset: return "lossless preset"
         case let .ignoredSourceApp(name): return "\(name) rule"
         }
     }

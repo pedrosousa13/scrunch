@@ -259,7 +259,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             case .avif: target = .avif
             // HEIC, TIFF and GIF are not output formats (#161, #164, #131): Settings > Formats
             // offers none of them.
-            case .heic, .tiff, .gif, nil:
+            case .heic, .tiff, .gif, .wav, .aiff, .flac, .mp3, .m4a, nil:
                 reply(nil, nil, "unknown image format \(format)")
                 return
             }

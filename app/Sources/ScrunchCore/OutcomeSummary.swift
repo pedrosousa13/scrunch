@@ -53,6 +53,7 @@ extension SkipReason {
         case .hasTransparency: return "the image has transparency, which JPEG cannot keep"
         case .convertedFileNotWritten: return "the file in the new format could not be written beside the original"
         case .lossyFormatAtLossless: return "the output format loses detail, which Lossless does not allow"
+        case .losslessPreset: return "MP3 and AAC lose detail, which the Lossless preset does not allow"
         case let .ignoredSourceApp(name): return "\(name) rule"
         }
     }

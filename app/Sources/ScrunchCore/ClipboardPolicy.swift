@@ -100,6 +100,9 @@ public enum SkipReason: Equatable, Sendable {
     /// The Lossless preset's output format (#159) is JPEG or AVIF, which lose detail: the file is
     /// left as it is, never written lossy at Lossless.
     case lossyFormatAtLossless
+    /// A sound file (#139) at the Lossless preset: MP3 and AAC lose detail, so it is left as it
+    /// is.
+    case losslessPreset
     /// A skip rule for the source app; carries the app name from the rule.
     case ignoredSourceApp(String)
 
