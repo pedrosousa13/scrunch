@@ -1,4 +1,5 @@
 import AppIntents
+import os
 import ScrunchCore
 import ScrunchServiceProtocol
 import SwiftUI
@@ -83,6 +84,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The Shortcuts actions (#142), before any of them runs.
         let runner = model.shortcutsRunner()
         AppDependencyManager.shared.add(dependency: runner)
+        // URL actions (#147). Here, so a URL that launches Scrunch is handled too. Scrunch's own
+        // handler takes the event from SwiftUI, which would open a window for the URL.
+        NSAppleEventManager.shared().setEventHandler(
+            self, andSelector: #selector(openURL(_:withReplyEvent:)),
+            forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL)
+        )
         guard SingleInstance.takesPart(environment: ProcessInfo.processInfo.environment) else { return }
         let own = Self.runningApp(.current)
         let center = DistributedNotificationCenter.default()
@@ -111,6 +118,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         }
     }
+
+    /// Runs the URL action of a `scrunch://` URL another app or a script opened (#147).
+    @objc private func openURL(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
+        guard let string = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
+              let url = URL(string: string)
+        else {
+            Self.urlLog.notice("Ignored an open-URL event with no URL")
+            return
+        }
+        urlActions.open(url)
+    }
+
+    private static let urlLog = Logger(subsystem: "me.pedrosousa.scrunch", category: "url-actions")
+    /// The menu's commands: Optimize Clipboard, Pause Automatic Mode and Settings….
+    private lazy var urlActions = URLActionDispatcher(
+        scheme: URLAction.scheme() ?? "scrunch",
+        shrinkClipboard: { [model] in model.optimizeClipboard() },
+        setAutomaticMode: { [model] in model.automaticMode = $0 },
+        showSettings: { [model] in model.showSettings() },
+        // The URL may name a file of the user's: private in the log.
+        ignored: { Self.urlLog.notice("Ignored \($0.absoluteString, privacy: .private): not a URL action") }
+    )
 
     private static func runningApp(_ app: NSRunningApplication) -> RunningApp {
         RunningApp(bundleID: app.bundleIdentifier, pid: app.processIdentifier, launchDate: app.launchDate)

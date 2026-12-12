@@ -13,6 +13,13 @@ public enum URLAction: String, CaseIterable, Sendable {
     /// `scrunch://settings`: opens Settings.
     case settings
 
+    /// The URL scheme `bundle`'s Info.plist declares: `scrunch`, or `scrunch-debug` in the Debug
+    /// build (#7).
+    public static func scheme(in bundle: Bundle = .main) -> String? {
+        let types = bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
+        return (types?.first?["CFBundleURLSchemes"] as? [String])?.first
+    }
+
     /// The action `url` names, or nil when it names none. `scheme` is the app's URL scheme. The
     /// scheme and the action are read in any case, as URL schemes and hosts are. A URL with
     /// anything past the action, such as a path (even `/`), a query or a fragment, names none.
