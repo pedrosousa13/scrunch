@@ -559,8 +559,8 @@ output format in its row (#108, #144); every other behavior is a setting in Adva
   metadata (off), Shrink HDR images (on), Pure-Rust JPEG encoder (off), Pure-Rust PNG
   compression (off), Own PNG quantizer (off), Pure-Rust WebP encoder (off), Keep file dates and
   tags (on), Skip files Scrunch already shrank (on), Keep history, Maximum stored, Allow the
-  scrunch command (off), scrunch command, Check for updates (off), Export Settings… and Import
-  Settings…. Technical names, such as SSIMULACRA2, appear only here.
+  scrunch command (off), Allow AI agents (MCP) (off), scrunch command, Check for updates (off),
+  Export Settings… and Import Settings…. Technical names, such as SSIMULACRA2, appear only here.
   - Maximum size (#119), in its own Size section, first: a popup with Off (the default), 1280 px,
     1920 px, 2560 px and 3840 px, and the caption "Resizes larger images so their longest side
     fits, keeping their shape." An image Scrunch shrinks (a copy, a copied file, a drop, Shrink
@@ -619,8 +619,12 @@ output format in its row (#108, #144); every other behavior is a setting in Adva
     Scrunch in System Settings > General > Login Items, so the command can reach it."; when macOS
     refuses the change, the switch goes back and reads "macOS didn't allow it. Try again, or
     check System Settings > General > Login Items." While the switch is off, the command prints
-    an error that says to turn it on. Below it, scrunch command: the path of the **scrunch
-    command** in the app's bundle, which the user can select, and Show in Finder.
+    an error that says to turn it on. Below it, "Allow AI agents (MCP)" (#146, off), with the
+    caption "Lets AI agents shrink, convert and resize files and read these settings, through
+    scrunch mcp. Needs the scrunch command. No network." It is dimmed while the scrunch command
+    is off. While it is off, each tool call of the **MCP server** is an error that names it. The
+    choice stays on this Mac. Below it, scrunch command: the path of the **scrunch command** in
+    the app's bundle, which the user can select, and Show in Finder.
   - Export and Import (#148), last: "All settings", with Export Settings… and Import
     Settings…: "One file, to move your settings to another Mac. History, backups and totals stay
     here." Export opens a save panel and writes one `.scrunchsettings` file: JSON with a format

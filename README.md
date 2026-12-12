@@ -15,6 +15,34 @@ Or download `Scrunch-<version>.dmg` from [Releases](https://github.com/pedrosous
 
 Scrunch can update itself with [Sparkle](https://sparkle-project.org). Update checks are off until you turn them on: Scrunch asks once at first launch, and Settings > Advanced changes it. "Check for Updates…" in the menu checks once. Every update is signed with an EdDSA key. Checking for updates is the only network traffic Scrunch makes.
 
+## AI agents (MCP)
+
+`scrunch mcp` is a local [MCP](https://modelcontextprotocol.io) server for AI agents. It talks only
+over its standard input and output and opens no network connection. Its tools are `shrink`,
+`convert` and `resize`, which take file paths and return the new files' paths and sizes, and
+`get_settings`, which is read only.
+
+To use it, turn on "Allow the scrunch command" and "Allow AI agents (MCP)" in Scrunch's Settings >
+Advanced. Both are off by default. While "Allow AI agents (MCP)" is off, each tool call returns an
+error. Scrunch must be running.
+
+Then add the server to your MCP client. For example, in a client that reads an `mcpServers` JSON
+file, such as Claude Desktop or Cursor:
+
+```json
+{
+  "mcpServers": {
+    "scrunch": {
+      "command": "/Applications/Scrunch.app/Contents/Helpers/scrunch",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+With Homebrew, `scrunch` is on the PATH, and `"command": "scrunch"` also works in a client that
+searches the PATH. In Claude Code: `claude mcp add scrunch -- scrunch mcp`.
+
 ## Benchmarks
 
 [2026-11-28: Scrunch, competitor A and competitor B](docs/benchmarks/2026-11-28.md) on the three

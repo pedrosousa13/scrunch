@@ -79,9 +79,10 @@ public struct ShrinkRequestHandler: ShrinkRequestHandling {
     }
 
     /// Converts or resizes `files` (#146) as Convert Files and Resize Images do (#142): each
-    /// file's bytes go through the Shortcuts actions' run (`DroppedFileShrinker.enqueue(_:options:)`),
-    /// and each new file is written into its output. Images only; one the action does not take
-    /// is skipped, with the reason. The result of each file, by its index in `files`.
+    /// file's bytes go through the Shortcuts actions' run
+    /// (`DroppedFileShrinker.enqueue(_:options:)`), and each new file is written into its output.
+    /// Images only; one the action does not take is skipped, with the reason. The result of each
+    /// file, by its index in `files`.
     private func convertOrResize(
         _ files: [DroppedFileShrinker.OpenFile], _ request: ShrinkRequest, _ options: DroppedFileShrinker.Options
     ) async -> [Int: ShrinkFileResult] {

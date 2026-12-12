@@ -325,3 +325,29 @@ This note changes the decision above. The text above stays as it was written.
 - **Distribution (#141).** The scrunch command ships in `Scrunch.app/Contents/Helpers`, not in
   `Contents/MacOS`, where "scrunch" and "Scrunch" would clash on a case-insensitive volume. The
   Homebrew cask links it with a `binary` stanza; Settings > Advanced shows its path.
+
+## Amendment (2026-12-12)
+
+- **MCP server (#146).** `scrunch mcp` runs the scrunch command as a Model Context Protocol
+  server, for AI agents: newline-delimited JSON-RPC 2.0 on its standard input and output, which
+  the agent's client starts as a child process. It opens no socket and listens on no network
+  port; HTTP and SSE transports are out of scope. It is a minimal hand-written implementation
+  (`ScrunchCommandLine/MCPServer.swift`: `initialize`, `ping`, `tools/list`, `tools/call`), so
+  no dependency was added. Its tools `shrink`, `convert` and `resize` reuse the scrunch command's
+  run: the command opens each file and sends handles, as with "Files as handles (#141)" above,
+  so the same file access rules apply. A convert writes a new file under the format's extension,
+  beside the original or in the output folder, and never over the original; a resize is written
+  in place or in the output folder. In the app, a convert or resize goes through the Shortcuts
+  actions' run (#142) on the handle's bytes. `get_settings` returns the preset, Maximum size, the
+  **Metadata policy** and "Shrink HDR images", read only: nothing writes a setting over the local
+  interface.
+- **Allow AI agents (#146).** A request from the MCP server says so (`ShrinkRequest.client`),
+  and the app answers it, and the request for its settings, only while "Allow AI agents (MCP)"
+  is on in Settings > Advanced; off is the default. The app checks it, not the command: the
+  command cannot read the sandboxed app's settings, and a caller cannot skip a check made on the
+  other side. The MCP server asks for the settings before each tool call, so with the switch off
+  every call is an error that names the switch, and no file is opened. The broker runs only while
+  "Allow the scrunch command" is on, so the AI agents switch needs it, and is dimmed without it.
+  Any process of the user's can still call the local interface as the scrunch command does, as
+  "Who may call (#141)" above accepts; the switch keeps agents that use MCP out, not code that
+  runs as the user.
