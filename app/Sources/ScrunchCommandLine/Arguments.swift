@@ -1,4 +1,5 @@
 import ScrunchDecoderProtocol
+import ScrunchServiceProtocol
 
 /// The scrunch command's arguments (#141), read with no side effect.
 public enum CommandLineArguments {
@@ -15,12 +16,21 @@ public enum CommandLineArguments {
         public var preset: QualityPreset?
         public var output: String?
         public var force: Bool
+        /// The MCP server's convert (#146): each image as a new file in this format.
+        public var format: ShrinkRequest.Format?
+        /// The MCP server's resize (#146).
+        public var resize: ShrinkRequest.Resize?
 
-        public init(files: [String], preset: QualityPreset?, output: String?, force: Bool) {
+        public init(
+            files: [String], preset: QualityPreset?, output: String?, force: Bool, format: ShrinkRequest.Format? = nil,
+            resize: ShrinkRequest.Resize? = nil
+        ) {
             self.files = files
             self.preset = preset
             self.output = output
             self.force = force
+            self.format = format
+            self.resize = resize
         }
     }
 

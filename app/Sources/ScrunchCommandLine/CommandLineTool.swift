@@ -122,19 +122,22 @@ public enum CommandLineTool {
             let path = URL(filePath: path, relativeTo: currentDirectory).standardizedFileURL.path(percentEncoded: false)
             results.append(ShrinkFileResult(status: .failed, input: path))
             // The sandbox does not let the app read the mark through a handle.
-            if !shrink.force, ShrunkMark.isMarked(URL(filePath: path)) {
+            // A convert or resize (#146) is asked for whatever the file went through before.
+            if shrink.format == nil, shrink.resize == nil, !shrink.force, ShrunkMark.isMarked(URL(filePath: path)) {
                 var info = stat()
                 let size = stat(path, &info) == 0 ? Int(info.st_size) : nil
                 results[results.count - 1] = ShrinkFileResult(status: .skipped, input: path, inputSize: size, reason: "already shrunk")
                 continue
             }
-            switch open(path, into: folder, handles: &handles, newFiles: newFiles) {
+            switch open(path, into: folder, as: shrink.format, handles: &handles, newFiles: newFiles) {
             case let .success(file): opened.append((results.count - 1, file))
             case let .failure(failure): results[results.count - 1].reason = failure.reason
             }
         }
         if !opened.isEmpty {
-            let request = ShrinkRequest(preset: shrink.preset, files: opened.map(\.1.file), client: client)
+            let request = ShrinkRequest(
+                preset: shrink.preset, files: opened.map(\.1.file), client: client, format: shrink.format, resize: shrink.resize
+            )
             let response: ShrinkResponse
             do {
                 response = try await connection.shrink(request, handles: handles)
@@ -148,7 +151,7 @@ public enum CommandLineTool {
             }
             for ((index, file), var result) in zip(opened, response.files) {
                 result.input = file.path
-                if result.status == .shrunk {
+                if [.shrunk, .converted, .resized].contains(result.status) {
                     result = finish(file, result, newFiles)
                 } else {
                     removeNewFiles([file], newFiles)
@@ -169,10 +172,13 @@ public enum CommandLineTool {
     private static func finish(_ file: Opened, _ shrunk: ShrinkFileResult, _ newFiles: NewFiles) -> ShrinkFileResult {
         var result = shrunk
         if let temporary = file.temporary {
-            // Never a result that is not smaller over the original, whatever the answer says.
+            // Never a shrink that is not smaller over the original, whatever the answer says. A
+            // resize (#146) was asked for, whatever its size.
             var original = stat()
             var written = stat()
-            guard stat(file.path, &original) == 0, stat(temporary, &written) == 0, written.st_size < original.st_size else {
+            guard stat(file.path, &original) == 0, stat(temporary, &written) == 0,
+                shrunk.status != .shrunk || written.st_size < original.st_size
+            else {
                 removeNewFiles([file], newFiles)
                 return ShrinkFileResult(status: .unchanged, input: file.path, inputSize: shrunk.inputSize, reason: "not smaller")
             }
@@ -202,17 +208,22 @@ public enum CommandLineTool {
     }
 
     /// Opens `path` for reading, with a new, empty file for the result: in `folder`, or, in
-    /// place, a hidden one beside the original (`Opened.temporary`). Each handle goes in
-    /// `handles`, and the new file in `newFiles`; the reason when the file cannot be opened.
+    /// place, a hidden one beside the original (`Opened.temporary`). Converted to a `format`
+    /// (#146), the new file takes the format's extension, and goes beside the original when there
+    /// is no `folder`: it is never renamed over it. Each handle goes in `handles`, and the new
+    /// file in `newFiles`; the reason when the file cannot be opened.
     private static func open(
-        _ path: String, into folder: URL?, handles: inout [FileHandle], newFiles: NewFiles
+        _ path: String, into folder: URL?, as format: ShrinkRequest.Format?, handles: inout [FileHandle],
+        newFiles: NewFiles
     ) -> Result<Opened, Failure> {
         let input = Darwin.open(path, O_RDONLY | O_CLOEXEC)
         guard input >= 0 else { return .failure(Failure("could not open the file: \(String(cString: strerror(errno)))")) }
         handles.append(FileHandle(fileDescriptor: input, closeOnDealloc: true))
         let inputIndex = handles.count - 1
+        let name = (path as NSString).lastPathComponent
+        let folder = format == nil ? folder : folder ?? URL(filePath: (path as NSString).deletingLastPathComponent)
         let made = if let folder {
-            newFile(named: (path as NSString).lastPathComponent, in: folder)
+            newFile(named: format.map { "\((name as NSString).deletingPathExtension).\($0.fileExtension)" } ?? name, in: folder)
         } else {
             temporaryFile(beside: path)
         }

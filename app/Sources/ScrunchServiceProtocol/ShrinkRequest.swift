@@ -33,16 +33,51 @@ public struct ShrinkRequest: Codable, Equatable, Sendable {
         case agent
     }
 
+    /// The formats an image converts to (#146), as Convert Files offers them (#142).
+    public enum Format: String, Codable, CaseIterable, Sendable {
+        case webp
+        case avif
+        case jpeg
+        case png
+
+        /// The extension of a file in this format.
+        public var fileExtension: String {
+            switch self {
+            case .webp: "webp"
+            case .avif: "avif"
+            case .jpeg: "jpg"
+            case .png: "png"
+            }
+        }
+    }
+
+    /// The size each image is resized to (#146), as Resize Images offers it (#142).
+    public enum Resize: Codable, Equatable, Sendable {
+        /// Its longest side, in pixels. An image at or under it is skipped.
+        case longestSide(Int)
+        /// A share of its width and height, in percent.
+        case percent(Int)
+    }
+
     /// The preset to shrink at; nil for the one chosen in Settings.
     public var preset: QualityPreset?
     public var files: [File]
     /// Nil for the scrunch command.
     public var client: Client?
+    /// Convert each image to this format, even when larger, in place of a shrink. The caller
+    /// gives a new file under the format's extension: the result never goes over the original.
+    public var format: Format?
+    /// Resize each image to this size, in place of a shrink, even when not smaller.
+    public var resize: Resize?
 
-    public init(preset: QualityPreset?, files: [File], client: Client? = nil) {
+    public init(
+        preset: QualityPreset?, files: [File], client: Client? = nil, format: Format? = nil, resize: Resize? = nil
+    ) {
         self.preset = preset
         self.files = files
         self.client = client
+        self.format = format
+        self.resize = resize
     }
 
     /// The request as it travels to the app.
@@ -96,6 +131,10 @@ public struct ShrinkFileResult: Codable, Equatable, Sendable {
     public enum Status: String, Codable, Sendable {
         /// Written smaller, to the output.
         case shrunk
+        /// Converted to the request's format (#146), and written to the output, even when larger.
+        case converted
+        /// Resized to the request's size (#146), and written to the output.
+        case resized
         /// Read and searched, but left as it was: nothing smaller, or an image Scrunch keeps as
         /// it is, such as an HDR HEIC. `reason` says why.
         case unchanged

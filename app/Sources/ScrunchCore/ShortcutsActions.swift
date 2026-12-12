@@ -80,8 +80,9 @@ public struct ShortcutsRunner: Sendable {
         }
     }
 
-    /// Why an action did not take a file.
-    private static func reason(_ refusal: DroppedFileShrinker.Refusal) -> String {
+    /// Why an action did not take a file; also why a convert or resize over the local interface
+    /// (#146) did not.
+    static func reason(_ refusal: DroppedFileShrinker.Refusal) -> String {
         switch refusal {
         case .notAnImage: "not an image"
         case let .notConvertible(format): "cannot be converted to \(format.name)"

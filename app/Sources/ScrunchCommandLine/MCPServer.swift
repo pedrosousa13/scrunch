@@ -82,7 +82,7 @@ public struct MCPServer: Sendable {
             return Self.toolResult(Self.json(settings))
         default:
             let shrink: CommandLineArguments.Shrink
-            switch Self.shrink(arguments) {
+            switch Self.shrink(name, arguments) {
             case let .success(arguments): shrink = arguments
             case let .failure(error): return Self.toolError(error.message)
             }
@@ -97,8 +97,10 @@ public struct MCPServer: Sendable {
     /// No broker: the command line is off, so the MCP server cannot reach Scrunch either.
     static let noBroker = "Scrunch cannot be reached; turn on \"Allow the scrunch command\" and \"Allow AI agents (MCP)\" in Scrunch's Settings > Advanced, and allow Scrunch in System Settings > General > Login Items if it is off there"
 
-    /// A tool's arguments as the scrunch command's.
-    private static func shrink(_ arguments: [String: Any]) -> Result<CommandLineArguments.Shrink, CommandLineArguments.UsageError> {
+    /// The arguments of the tool `name` as the scrunch command's.
+    private static func shrink(
+        _ name: String, _ arguments: [String: Any]
+    ) -> Result<CommandLineArguments.Shrink, CommandLineArguments.UsageError> {
         guard let files = arguments["files"] as? [String], !files.isEmpty else {
             return .failure(.init(message: "files must be a list of one or more paths"))
         }
@@ -111,8 +113,26 @@ public struct MCPServer: Sendable {
         }
         let output = arguments["output"] as? String
         guard arguments["output"] == nil || output != nil else { return .failure(.init(message: "output must be a path")) }
-        let force = arguments["force"] as? Bool ?? false
-        return .success(CommandLineArguments.Shrink(files: files, preset: preset, output: output, force: force))
+        var shrink = CommandLineArguments.Shrink(files: files, preset: preset, output: output, force: arguments["force"] as? Bool ?? false)
+        switch name {
+        case "convert":
+            guard let value = arguments["format"] as? String, let format = ShrinkRequest.Format(rawValue: value) else {
+                return .failure(.init(message: "format must be webp, avif, jpeg or png"))
+            }
+            shrink.format = format
+        case "resize":
+            guard let size = arguments["size"] as? Int, (1...100_000).contains(size) else {
+                return .failure(.init(message: "size must be a whole number from 1 to 100000"))
+            }
+            switch arguments["unit"] as? String ?? "pixels" {
+            case "pixels": shrink.resize = .longestSide(size)
+            case "percent": shrink.resize = .percent(size)
+            default: return .failure(.init(message: "unit must be pixels or percent"))
+            }
+        default:
+            break
+        }
+        return .success(shrink)
     }
 
     private static func toolResult(_ text: String) -> [String: Any] {

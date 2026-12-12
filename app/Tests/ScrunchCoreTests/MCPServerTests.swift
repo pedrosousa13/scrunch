@@ -45,6 +45,16 @@ import Testing
         }
     }
 
+    /// The app as it answers a convert or a resize: `new` written into each output, as `status`.
+    private static func app(writing new: Data, as status: ShrinkFileResult.Status) -> FakeConnection {
+        FakeConnection(agents: true) { request, handles in
+            ShrinkResponse(files: try request.files.map { file in
+                try handles[file.output].write(contentsOf: new)
+                return ShrinkFileResult(status: status, inputSize: 8, outputSize: new.count)
+            })
+        }
+    }
+
     /// A `tools/call` of `tool` with `arguments`, as one line.
     private static func call(_ tool: String, _ arguments: [String: Any]) throws -> String {
         let message: [String: Any] = [
@@ -139,6 +149,63 @@ import Testing
             let request = try #require(app.requests.withLock { $0.first })
             #expect(request.client == .agent)
             #expect(request.preset == .smallest)
+        }
+    }
+
+    @Test func convertWritesANewFileUnderTheFormatsExtensionBesideTheOriginal() async throws {
+        try await withTemporaryFolder { folder in
+            let file = folder.appending(path: "a.png")
+            try Data("original".utf8).write(to: file)
+            let app = Self.app(writing: Data("a larger webp".utf8), as: .converted)
+
+            let response = try await respond(server(app, in: folder), try Self.call("convert", ["files": ["a.png"], "format": "webp"]))
+
+            let (isError, text) = try toolResult(response)
+            let converted = try JSONDecoder().decode(ShrinkResponse.self, from: Data(text.utf8))
+            let output = folder.appending(path: "a.webp")
+            #expect(!isError)
+            #expect(converted.files == [ShrinkFileResult(
+                status: .converted, input: file.path(percentEncoded: false), output: output.path(percentEncoded: false),
+                inputSize: 8, outputSize: 13
+            )])
+            #expect(try Data(contentsOf: file) == Data("original".utf8))
+            #expect(try Data(contentsOf: output) == Data("a larger webp".utf8))
+            let request = try #require(app.requests.withLock { $0.first })
+            #expect(request.format == .webp)
+            #expect(request.client == .agent)
+        }
+    }
+
+    @Test func resizeReplacesTheOriginalInPlaceAndSendsTheSize() async throws {
+        try await withTemporaryFolder { folder in
+            let file = folder.appending(path: "a.png")
+            try Data("original".utf8).write(to: file)
+            let app = Self.app(writing: Data("resized".utf8), as: .resized)
+
+            let response = try await respond(
+                server(app, in: folder), try Self.call("resize", ["files": ["a.png"], "size": 50, "unit": "percent"])
+            )
+
+            let (isError, text) = try toolResult(response)
+            let resized = try JSONDecoder().decode(ShrinkResponse.self, from: Data(text.utf8))
+            #expect(!isError)
+            #expect(resized.files.map(\.status) == [.resized])
+            #expect(try Data(contentsOf: file) == Data("resized".utf8))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)) == ["a.png"])
+            #expect(app.requests.withLock { $0.first?.resize } == .percent(50))
+        }
+    }
+
+    @Test func aWrongArgumentIsAToolErrorThatSaysWhich() async throws {
+        let calls: [(String, [String: Any], String)] = [
+            ("shrink", [:], "files"), ("convert", ["files": ["a.png"], "format": "bmp"], "format"),
+            ("resize", ["files": ["a.png"]], "size"), ("shrink", ["files": ["a.png"], "preset": "tiny"], "preset"),
+        ]
+        for (tool, arguments, named) in calls {
+            let (isError, text) = try toolResult(try await respond(server(), try Self.call(tool, arguments)))
+
+            #expect(isError)
+            #expect(text.contains(named), "\(tool): \(text)")
         }
     }
 

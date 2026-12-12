@@ -65,11 +65,68 @@ public struct ShrinkRequestHandler: ShrinkRequestHandling {
             }
             return (index, DroppedFileShrinker.OpenFile(input: handles[file.input], output: handles[file.output]))
         }
+        if request.format != nil || request.resize != nil {
+            for (index, result) in await convertOrResize(open.map(\.1), request, options) {
+                results[open[index].0] = result
+            }
+            return ShrinkResponse(files: results)
+        }
         let outcomes = await shrinker.enqueue(open.map(\.1), options: options).value
         for ((index, file), outcome) in zip(open, outcomes) {
             results[index] = Self.result(of: outcome, input: file.input)
         }
         return ShrinkResponse(files: results)
+    }
+
+    /// Converts or resizes `files` (#146) as Convert Files and Resize Images do (#142): each
+    /// file's bytes go through the Shortcuts actions' run (`DroppedFileShrinker.enqueue(_:options:)`),
+    /// and each new file is written into its output. Images only; one the action does not take
+    /// is skipped, with the reason. The result of each file, by its index in `files`.
+    private func convertOrResize(
+        _ files: [DroppedFileShrinker.OpenFile], _ request: ShrinkRequest, _ options: DroppedFileShrinker.Options
+    ) async -> [Int: ShrinkFileResult] {
+        var options = options
+        if let format = request.format {
+            options.outputFormat = OutputFormat(format)
+            options.keepsLargerConversion = true
+        }
+        options.resize = request.resize.map(ResizeSize.init)
+        var results: [Int: ShrinkFileResult] = [:]
+        var read: [(index: Int, data: Data)] = []
+        for (index, file) in files.enumerated() {
+            if let data = Self.bytes(of: file.input) {
+                read.append((index, data))
+            } else {
+                results[index] = .skipped("the file could not be read")
+            }
+        }
+        let returned = await shrinker.enqueue(read.map(\.data), options: options).value
+        for ((index, data), outcome) in zip(read, returned) {
+            switch outcome {
+            case let .file(new):
+                do {
+                    try DroppedFileShrinker.write(new.data, into: files[index])
+                    let status: ShrinkFileResult.Status = request.format == nil ? .resized : .converted
+                    results[index] = ShrinkFileResult(status: status, inputSize: data.count, outputSize: new.data.count)
+                } catch {
+                    results[index] = .failed("could not write the new file")
+                }
+            case let .unchanged(outcome):
+                results[index] = Self.result(of: outcome, input: files[index].input)
+            case let .refused(refusal):
+                results[index] = .skipped(ShortcutsRunner.reason(refusal), inputSize: data.count)
+            }
+        }
+        return results
+    }
+
+    /// The bytes of an open regular file, at most `CopiedFile.maximumSize`; nil when it is not one.
+    private static func bytes(of handle: FileHandle) -> Data? {
+        var info = stat()
+        guard fstat(handle.fileDescriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+            info.st_size <= CopiedFile.maximumSize, (try? handle.seek(toOffset: 0)) != nil
+        else { return nil }
+        return try? handle.readToEnd() ?? Data()
     }
 
     /// One file's outcome as the caller reads it.
@@ -89,6 +146,28 @@ public struct ShrinkRequestHandler: ShrinkRequestHandling {
         case .filesReplaced, .hdrMetadataRemoved, .hdrFlattened, .noImage, .cancelled, .filesCancelled,
             .clipboardChanged, .accessDenied:
             return .failed(outcome.summary)
+        }
+    }
+}
+
+extension OutputFormat {
+    /// The output format of a request's format (#146).
+    init(_ format: ShrinkRequest.Format) {
+        switch format {
+        case .webp: self = .webp
+        case .avif: self = .avif
+        case .jpeg: self = .jpeg
+        case .png: self = .png
+        }
+    }
+}
+
+extension ResizeSize {
+    /// The size of a request's resize (#146).
+    init(_ resize: ShrinkRequest.Resize) {
+        switch resize {
+        case let .longestSide(side): self = .longestSide(side)
+        case let .percent(percent): self = .percent(percent)
         }
     }
 }
