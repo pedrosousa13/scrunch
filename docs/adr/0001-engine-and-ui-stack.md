@@ -343,7 +343,9 @@ This note changes the decision above. The text above stays as it was written.
   interface.
 - **Allow AI agents (#146).** A request from the MCP server says so (`ShrinkRequest.client`),
   and the app answers it, and the request for its settings, only while "Allow AI agents (MCP)"
-  is on in Settings > Advanced; off is the default. The app checks it, not the command: the
+  is on in Settings > Advanced; off is the default. Convert and resize are for agents only: the
+  app refuses a request with a format or a resize unless it says it comes from an agent, so the
+  switch gates them also for a caller that does not say so. The app checks it, not the command: the
   command cannot read the sandboxed app's settings, and a caller cannot skip a check made on the
   other side. The MCP server asks for the settings before each tool call, so with the switch off
   every call is an error that names the switch, and no file is opened. The broker runs only while

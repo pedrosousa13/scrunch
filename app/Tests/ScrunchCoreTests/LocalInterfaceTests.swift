@@ -245,6 +245,41 @@ import Testing
         }
     }
 
+    /// Convert and resize are for AI agents only, through the MCP server (#146): the app refuses
+    /// a request that asks for either without saying it comes from an agent, whatever "Allow AI
+    /// agents (MCP)" says, and one from an agent while the switch is off.
+    @Test(arguments: [
+        (ShrinkRequest.Format?.some(.webp), ShrinkRequest.Resize?.none, ShrinkRequest.Client?.none, true),
+        (nil, .longestSide(64), nil, true),
+        (.webp, nil, nil, false),
+        (.webp, nil, .agent, false),
+        (nil, .percent(50), .agent, false),
+    ])
+    func theAppRefusesAConvertOrResizeUnlessAnAllowedAgentAsks(
+        format: ShrinkRequest.Format?, resize: ShrinkRequest.Resize?, client: ShrinkRequest.Client?, agents: Bool
+    ) async throws {
+        try await withTemporaryFolder { folder in
+            let broker = Broker()
+            let (host, _) = app(registeringWith: broker, in: folder, agents: agents)
+            host.start()
+            defer { withExtendedLifetime(host) {} }
+            try await broker.waitForApp()
+            let file = folder.appending(path: "Photo.jpg")
+            try Fixture.photoJPEG.write(to: file)
+            let input = try FileHandle(forReadingFrom: file)
+            let output = try FileHandle(forWritingTo: folder.appending(path: "new.jpg").creatingEmptyFile())
+            let request = ShrinkRequest(
+                preset: nil, files: [.init(input: 0, output: 1)], client: client, format: format, resize: resize
+            )
+
+            let response = try await broker.callerConnection.shrink(request, handles: [input, output])
+
+            let refusal = client == .agent ? LocalInterface.agentsOff : LocalInterface.agentsOnly
+            #expect(response == ShrinkResponse(error: refusal))
+            #expect(try Data(contentsOf: folder.appending(path: "new.jpg")).isEmpty)
+        }
+    }
+
     @Test func anAgentConvertsAnImageToANewFileThroughTheMCPServer() async throws {
         try await withTemporaryFolder { folder in
             let file = folder.appending(path: "Photo.jpg")

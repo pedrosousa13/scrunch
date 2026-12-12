@@ -32,6 +32,9 @@ public enum LocalInterface {
     public static let appRequirementKey = "ScrunchAppRequirement"
     /// The app's answer to a request from an AI agent (#146) while "Allow AI agents (MCP)" is off.
     public static let agentsOff = "AI agents are off in Scrunch; turn on \"Allow AI agents (MCP)\" in Scrunch's Settings > Advanced"
+    /// The app's answer to a convert or resize (#146) that does not come from an AI agent: only
+    /// the MCP server converts and resizes.
+    public static let agentsOnly = "Scrunch converts and resizes files only for AI agents, through scrunch mcp"
 
     /// The application group in `bundle`'s Info.plist.
     public static func appGroup(in bundle: Bundle = .main) -> String? {

@@ -16,7 +16,8 @@ public protocol ShrinkRequestHandling: Sendable {
 /// any drop, at Settings' options but for the request's preset. Each file keeps its format, and
 /// Settings' output folder does not apply: the caller chose where each file goes when it opened
 /// the handles. A request from an AI agent (#146), and a request for the settings, is answered
-/// only while "Allow AI agents (MCP)" is on (`AgentsSetting`).
+/// only while "Allow AI agents (MCP)" is on (`AgentsSetting`); a convert or resize only when it
+/// is also from an agent.
 public struct ShrinkRequestHandler: ShrinkRequestHandling {
     private let shrinker: DroppedFileShrinker
     private let allowsAgents: @Sendable () -> Bool
@@ -49,6 +50,9 @@ public struct ShrinkRequestHandler: ShrinkRequestHandling {
     }
 
     public func handle(_ request: ShrinkRequest, handles: [FileHandle]) async -> ShrinkResponse {
+        // Convert and resize are for the MCP server only (#146), so the switch gates them too.
+        let convertsOrResizes = request.format != nil || request.resize != nil
+        if convertsOrResizes, request.client != .agent { return ShrinkResponse(error: LocalInterface.agentsOnly) }
         if request.client == .agent, !allowsAgents() { return ShrinkResponse(error: LocalInterface.agentsOff) }
         var options = options()
         if let preset = request.preset { options.quality = preset }

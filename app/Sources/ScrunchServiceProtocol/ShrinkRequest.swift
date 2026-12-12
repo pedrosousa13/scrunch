@@ -66,6 +66,7 @@ public struct ShrinkRequest: Codable, Equatable, Sendable {
     public var client: Client?
     /// Convert each image to this format, even when larger, in place of a shrink. The caller
     /// gives a new file under the format's extension: the result never goes over the original.
+    /// The app refuses a format or a resize from a client other than `.agent`.
     public var format: Format?
     /// Resize each image to this size, in place of a shrink, even when not smaller.
     public var resize: Resize?
