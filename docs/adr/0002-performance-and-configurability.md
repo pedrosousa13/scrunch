@@ -12,7 +12,8 @@ output folder the user chooses is kept as a bookmark; amended (2026-12-06): the 
 kept as bookmarks, the only paths watched folders store; amended (2026-12-09): a settings export
 the user starts may carry folder paths; amended (2026-12-09): History stores each result's quality
 score; amended (2026-12-10): an image over Maximum size gets no first tier; amended (2026-12-11):
-sound output formats and bitrates are fixed, and a sound gets no first tier
+sound output formats and bitrates are fixed, and a sound gets no first tier; amended (2026-12-12):
+watched folders, with each folder's preset and output format, are in General
 
 ## Context
 
@@ -113,6 +114,10 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   when and where Scrunch works: Launch at login, Automatic mode, the Optimize Clipboard hotkey,
   Shrink copied image files, Shrink with Scrunch in Finder (#107), Show result capsule, Show in
   menu bar and Show in Dock. Every other behavior is in the Advanced pane.
+- Amendment (2026-12-12): Settings > General > Watched folders is also in General. The maintainer
+  put the list there (#108), and decided (#144) that each folder's preset and output format popups
+  are in its row in that list, not in Advanced. They say what Scrunch does with new files in that
+  folder, so they stay beside the folder.
 - Agents never hard-code a policy that a user could want to change. Examples are quality targets, formats, per-app rules, history limits and time budgets. Put the value behind a setting with a default.
 - Amendment (2026-12-11): the maintainer decided (#139) that a sound's output format and
   bitrate are fixed and have no setting. A WAV becomes an MP3 (LAME VBR, about V2 at Balanced and

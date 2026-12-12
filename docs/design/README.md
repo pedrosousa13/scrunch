@@ -495,7 +495,8 @@ A window that lists past results, newest first. Open it from the menu ("History�
 
 A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped rows. Six panes in
 this order: General, Quality, Formats, Apps, Advanced, About. Presets come first. The switches in
-General say when and where Scrunch works; every other behavior is a setting in Advanced
+General say when and where Scrunch works, and Watched folders keeps each folder's preset and
+output format in its row (#108, #144); every other behavior is a setting in Advanced
 ([ADR-0002](../adr/0002-performance-and-configurability.md), #17).
 
 - **General.** Launch at login (on). Automatic mode (on). Optimize Clipboard hotkey recorder (⌃⇧C)

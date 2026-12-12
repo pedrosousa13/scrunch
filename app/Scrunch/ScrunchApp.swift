@@ -255,8 +255,9 @@ final class AppModel {
         var id: Data { bookmark }
     }
     private(set) var watchedFolderRows: [WatchedFolderRow] = []
-    /// The watched folders found, by path, for the preset and format of each new file (#144).
-    @ObservationIgnored private var watchedFolderByPath: [String: WatchedFolder] = [:]
+    /// The watched folders found, at their locations, for the preset and format of each new file
+    /// (#144).
+    @ObservationIgnored private var watchedFolderLocations: [(url: URL, folder: WatchedFolder)] = []
     /// Settings > General: shake while dragging to show the drop zone (#104). Applies at once.
     var shakeToShowDropZone: Bool {
         didSet {
@@ -846,8 +847,11 @@ final class AppModel {
     /// next new file in it.
     func setWatchedFolder(_ bookmark: Data, preset: QualityPreset?, format: OutputFormat?) {
         guard let index = watchedFolders.firstIndex(where: { $0.bookmark == bookmark }) else { return }
-        watchedFolders[index].preset = preset
-        watchedFolders[index].format = format
+        // One change, so the list is saved and watched again once.
+        var folder = watchedFolders[index]
+        folder.preset = preset
+        folder.format = format
+        watchedFolders[index] = folder
     }
 
     /// Finds the watched folders again from their bookmarks and watches the ones found: at
@@ -867,9 +871,8 @@ final class AppModel {
             savingRefreshedBookmark = false
         }
         folderWatcher.watch(found.compactMap { $0?.url }, retryingFailed: retryingFailed)
-        watchedFolderByPath = [:]
-        for (folder, location) in zip(folders, found) {
-            if let url = location?.url { watchedFolderByPath[Self.folderPath(url)] = folder }
+        watchedFolderLocations = zip(folders, found).compactMap { folder, location in
+            location.map { ($0.url, folder) }
         }
         watchedFolderRows = zip(folders, found).map { record, folder in
             let watchable = folder.map { !folderWatcher.isUnwatchable($0.url) } ?? false
@@ -1072,26 +1075,13 @@ final class AppModel {
     /// New files of the watched folders (#108), each run at its folder's preset and output format
     /// (#144), in place. A file whose folder is no longer in the list follows Settings.
     func shrinkWatchedFiles(_ urls: [URL]) {
-        var byFolder: [(folder: WatchedFolder, files: [URL])] = []
-        for url in urls {
-            let folder = watchedFolderByPath[Self.folderPath(url.deletingLastPathComponent())]
-                ?? WatchedFolder(bookmark: Data())
-            if let index = byFolder.firstIndex(where: { $0.folder == folder }) {
-                byFolder[index].files.append(url)
-            } else {
-                byFolder.append((folder, [url]))
-            }
-        }
-        for (folder, files) in byFolder {
+        for (folder, files) in WatchedFolder.group(urls, in: watchedFolderLocations) {
             runStarted()
-            finishWhenDone(sentFileShrinker.enqueue(files, settings: settings, watchedFolder: folder))
+            finishWhenDone(
+                folder.map { sentFileShrinker.enqueue(files, settings: settings, watchedFolder: $0) }
+                    ?? sentFileShrinker.enqueue(files, settings: settings, alwaysInPlace: true)
+            )
         }
-    }
-
-    /// The key a watched folder is found by: its standardized path, the same with or without a
-    /// trailing slash.
-    private static func folderPath(_ url: URL) -> String {
-        (url.standardizedFileURL.path(percentEncoded: false) as NSString).standardizingPath
     }
 
     /// The Shortcuts actions' runner (#142): their files take the drop's queue, at the drop's
