@@ -43,8 +43,12 @@ the same selectors:
 @protocol ShrinkServiceXPC
 - (void)shrink:(NSData *)request handles:(NSArray<NSFileHandle *> *)handles
          reply:(void (^)(NSData *))reply;
+- (void)settingsWithReply:(void (^)(NSData *))reply;
 @end
 ```
+
+`settings(reply:)` (Objective-C: `settingsWithReply:`) is for the MCP server. Scrunch answers it
+with the settings only while "Allow AI agents (MCP)" is on; otherwise the reply has only `error`.
 
 The `handles` argument holds `NSFileHandle` objects: allow that class on the interface, as
 `LocalInterface.shrinkServiceInterface()` does.
