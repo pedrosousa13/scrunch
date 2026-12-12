@@ -119,7 +119,7 @@ public struct ShrinkRequestHandler: ShrinkRequestHandling {
             case let .unchanged(outcome):
                 results[index] = Self.result(of: outcome, input: files[index].input)
             case let .refused(refusal):
-                results[index] = .skipped(ShortcutsRunner.reason(refusal), inputSize: data.count)
+                results[index] = .skipped(refusal.text, inputSize: data.count)
             }
         }
         return results

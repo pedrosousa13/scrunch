@@ -151,6 +151,17 @@ public final class DroppedFileShrinker: Sendable {
         /// Resize Images: the engine does not resize it (an HDR, animated, multi-page or CMYK
         /// image).
         case notResizable
+
+        /// Why the file was not taken, for the action's summary and for a convert or resize over
+        /// the local interface (#146).
+        var text: String {
+            switch self {
+            case .notAnImage: "not an image"
+            case let .notConvertible(format): "cannot be converted to \(format.name)"
+            case .withinSize: "already at or under that size"
+            case .notResizable: "cannot be resized"
+            }
+        }
     }
 
     private let engine: any Engine

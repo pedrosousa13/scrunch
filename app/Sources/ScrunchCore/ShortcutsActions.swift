@@ -57,7 +57,7 @@ public struct ShortcutsRunner: Sendable {
                 output.append(IntentFile(data: new.data, filename: name, type: UTType(new.type.rawValue)))
                 continue
             case let .unchanged(outcome): reason = Self.reason(outcome)
-            case let .refused(refusal): reason = Self.reason(refusal)
+            case let .refused(refusal): reason = refusal.text
             }
             output.append(file)
             skipped.append("\(file.filename) (\(reason))")
@@ -77,17 +77,6 @@ public struct ShortcutsRunner: Sendable {
         case let .skipped(reason): reason.summary
         case let .failed(reason): "could not shrink: \(reason)"
         default: outcome.summary
-        }
-    }
-
-    /// Why an action did not take a file; also why a convert or resize over the local interface
-    /// (#146) did not.
-    static func reason(_ refusal: DroppedFileShrinker.Refusal) -> String {
-        switch refusal {
-        case .notAnImage: "not an image"
-        case let .notConvertible(format): "cannot be converted to \(format.name)"
-        case .withinSize: "already at or under that size"
-        case .notResizable: "cannot be resized"
         }
     }
 }
