@@ -172,6 +172,98 @@ import Testing
         }
     }
 
+    /// The actions take images only: a sound (#139) comes back as it was, not as an MP3 or M4A,
+    /// and the result lists it as skipped, with the reason.
+    @Test(arguments: ["Shrink", "Convert", "Resize"])
+    func aSoundComesBackUnchangedAndIsListedAsSkipped(action: String) async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let files = [try setup.file("Song.wav", Fixture.songWAV), try setup.file("Song.aiff", Fixture.songAIFF)]
+            let result = try await Self.perform(action, on: files, setup: setup)
+
+            #expect(result.files.map(\.filename) == ["Song.wav", "Song.aiff"])
+            #expect(result.files.map(\.data) == [Fixture.songWAV, Fixture.songAIFF])
+            #expect(result.dialog.contains("Skipped 2: Song.wav (not an image), Song.aiff (not an image)."))
+            #expect(await setup.entries().isEmpty)
+        }
+    }
+
+    /// Convert Files returns only files in the chosen format: a GIF (#131) stays a GIF, as the
+    /// capsule offers it no Convert, so it comes back as it was and is listed as skipped.
+    @Test func convertFilesSkipsAGIF() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let files = [try setup.file("Moving.gif", Fixture.animatedGIF)]
+            let result = try await Self.perform("Convert", on: files, setup: setup)
+
+            #expect(result.files.map(\.filename) == ["Moving.gif"])
+            #expect(result.files.first?.data == Fixture.animatedGIF)
+            #expect(result.dialog.contains("Converted 0 files. Skipped 1: Moving.gif (cannot be converted to WebP)."))
+        }
+    }
+
+    /// Resize Images returns only images it resized: one already at or under the size, at 100%,
+    /// or that the engine does not resize (animated) comes back as it was, listed as skipped.
+    @Test(arguments: [
+        ("Photo.jpg", 256, ShortcutsResizeUnit.pixels, "already at or under that size"),
+        ("Photo.jpg", 1000, .pixels, "already at or under that size"),
+        ("Photo.jpg", 100, .percent, "already at or under that size"),
+        ("Moving.gif", 50, .percent, "cannot be resized"),
+    ])
+    func resizeImagesSkipsAnImageItDoesNotResize(name: String, size: Int, unit: ShortcutsResizeUnit, reason: String)
+        async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let original = name.hasSuffix(".gif") ? Fixture.animatedGIF : Fixture.photoJPEG
+            var intent = ResizeImagesIntent()
+            (intent.runner, intent.files, intent.size, intent.unit) = (setup.runner, [try setup.file(name, original)], size, unit)
+
+            let result = try await intent.perform()
+
+            #expect(result.value?.first?.data == original)
+            #expect(Self.dialog(of: result).contains("Resized 0 files. Skipped 1: \(name) (\(reason))."))
+            #expect(await setup.entries().isEmpty)
+        }
+    }
+
+    /// Shrink Files never returns a larger file, even when its options convert: only Convert
+    /// Files keeps a larger file, for the format the user picked.
+    @Test func shrinkingNeverReturnsALargerFile() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Dot.png", Fixture.minimal)
+
+            let run = await setup.runner.run([file], done: "Shrank") { $0.outputFormat = .avif }
+
+            #expect(run.files.first?.data == Fixture.minimal)
+            #expect(run.summary.hasPrefix("Shrank 0 files. Skipped 1: Dot.png"))
+        }
+    }
+
+    /// Runs `action` on `files` (Convert: to WebP; Resize: to 50%), and returns its files and
+    /// dialog.
+    private static func perform(
+        _ action: String, on files: [IntentFile], setup: Setup
+    ) async throws -> (files: [IntentFile], dialog: String) {
+        switch action {
+        case "Shrink":
+            var intent = ShrinkFilesIntent()
+            (intent.runner, intent.files) = (setup.runner, files)
+            let result = try await intent.perform()
+            return (result.value ?? [], dialog(of: result))
+        case "Convert":
+            var intent = ConvertFilesIntent()
+            (intent.runner, intent.files, intent.format) = (setup.runner, files, .webp)
+            let result = try await intent.perform()
+            return (result.value ?? [], dialog(of: result))
+        default:
+            var intent = ResizeImagesIntent()
+            (intent.runner, intent.files, intent.size, intent.unit) = (setup.runner, files, 50, .percent)
+            let result = try await intent.perform()
+            return (result.value ?? [], dialog(of: result))
+        }
+    }
+
     /// The text Shortcuts shows for `result`: IntentDialog has no public accessor, but its
     /// description holds the text.
     private static func dialog(of result: some ProvidesDialog) -> String { String(describing: result) }

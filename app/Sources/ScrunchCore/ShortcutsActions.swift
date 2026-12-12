@@ -34,8 +34,9 @@ public struct ShortcutsRunner: Sendable {
     }
 
     /// Shrinks `files` at Settings' options, each in its own format, changed by `change`. A file
-    /// that is not made smaller, resized or converted comes back as it was, and the summary lists
-    /// it as skipped, with the reason. `done` is the summary's verb: "Shrank".
+    /// that is not an image, or is not made smaller, resized or converted, comes back as it was,
+    /// and the summary lists it as skipped, with the reason. `done` is the summary's verb:
+    /// "Shrank".
     func run(
         _ files: [IntentFile], done: String, change: (inout DroppedFileShrinker.Options) -> Void = { _ in }
     ) async -> Run {
@@ -48,14 +49,18 @@ public struct ShortcutsRunner: Sendable {
         var output: [IntentFile] = []
         var skipped: [String] = []
         for (index, (file, result)) in zip(files, results).enumerated() {
-            guard let new = result.file else {
-                output.append(file)
-                skipped.append("\(file.filename) (\(Self.reason(result.outcome)))")
+            let reason: String
+            switch result {
+            case let .file(new):
+                // A file in its own format keeps its name, whatever its extension.
+                let name = ImageType(signatureOf: inputs[index]) == new.type ? file.filename : new.type.renaming(file.filename)
+                output.append(IntentFile(data: new.data, filename: name, type: UTType(new.type.rawValue)))
                 continue
+            case let .unchanged(outcome): reason = Self.reason(outcome)
+            case let .refused(refusal): reason = Self.reason(refusal)
             }
-            // A file in its own format keeps its name, whatever its extension.
-            let name = ImageType(signatureOf: inputs[index]) == new.type ? file.filename : Self.name(of: file, as: new.type)
-            output.append(IntentFile(data: new.data, filename: name, type: UTType(new.type.rawValue)))
+            output.append(file)
+            skipped.append("\(file.filename) (\(reason))")
         }
         let written = files.count - skipped.count
         var summary = "\(done) \(written) \(written == 1 ? "file" : "files")."
@@ -75,9 +80,14 @@ public struct ShortcutsRunner: Sendable {
         }
     }
 
-    /// `file`'s name with `type`'s extension.
-    private static func name(of file: IntentFile, as type: ImageType) -> String {
-        "\((file.filename as NSString).deletingPathExtension).\(type.fileExtension)"
+    /// Why an action did not take a file.
+    private static func reason(_ refusal: DroppedFileShrinker.Refusal) -> String {
+        switch refusal {
+        case .notAnImage: "not an image"
+        case let .notConvertible(format): "cannot be converted to \(format.name)"
+        case .withinSize: "already at or under that size"
+        case .notResizable: "cannot be resized"
+        }
     }
 }
 
@@ -86,7 +96,7 @@ public struct ShortcutsRunner: Sendable {
 public struct ShrinkFilesIntent: AppIntent {
     public static let title: LocalizedStringResource = "Shrink Files"
     public static let description = IntentDescription(
-        "Shrinks images and sounds as Scrunch does, and returns the smaller files. The original files are not changed."
+        "Shrinks images as Scrunch does, and returns the smaller files. The original files are not changed."
     )
 
     @Parameter(title: "Files")
@@ -136,7 +146,10 @@ public struct ConvertFilesIntent: AppIntent {
     public init() {}
 
     public func perform() async throws -> some IntentResult & ReturnsValue<[IntentFile]> & ProvidesDialog {
-        let run = await runner.run(files, done: "Converted") { $0.outputFormat = format.outputFormat }
+        let run = await runner.run(files, done: "Converted") { options in
+            options.outputFormat = format.outputFormat
+            options.keepsLargerConversion = true
+        }
         return .result(value: run.files, dialog: IntentDialog(stringLiteral: run.summary))
     }
 }

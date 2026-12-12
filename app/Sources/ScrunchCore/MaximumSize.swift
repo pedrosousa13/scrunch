@@ -91,8 +91,8 @@ struct MaximumSizeLimit: Sendable {
     }
 
     /// `image` with its longest side at the limit, optimized at `quality`; nil when the engine
-    /// refuses to resize it.
-    private func downscale(
+    /// refuses to resize it. Resize Images (#142) runs it alone.
+    func downscale(
         _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool,
         pureRustJPEG: Bool, engine: any Engine
     ) async throws(EngineFailure) -> DownscaledImage? {

@@ -56,6 +56,9 @@ public final class DroppedFileShrinker: Sendable {
         public var maximumSize: MaximumSize?
         /// Resize Images (#142): the size each image gets, in place of Maximum size. Nil: none.
         public var resize: ResizeSize?
+        /// Convert Files (#142): a file converted to the output format is kept even when it is
+        /// larger: the user picked the format. Off, a conversion is kept only when smaller.
+        public var keepsLargerConversion = false
 
         public init(
             quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
@@ -115,11 +118,27 @@ public final class DroppedFileShrinker: Sendable {
         public let type: ImageType
     }
 
-    /// What one file a Shortcuts action (#142) sent came to: its outcome, and the new file when
-    /// one was made.
-    public struct Returned: Sendable {
-        public let outcome: ClipboardOutcome
-        public let file: NewFile?
+    /// What one file a Shortcuts action (#142) sent came to.
+    public enum Returned: Sendable {
+        /// The new file.
+        case file(NewFile)
+        /// Shrunk, but left as it was: the outcome says why.
+        case unchanged(ClipboardOutcome)
+        /// Not a file the action takes: left as it was.
+        case refused(Refusal)
+    }
+
+    /// Why a Shortcuts action (#142) did not take a file.
+    public enum Refusal: Equatable, Sendable {
+        /// A sound (#139): the actions take images only.
+        case notAnImage
+        /// Convert Files: the file does not come out in `format`; a GIF (#131) stays a GIF.
+        case notConvertible(to: ImageType)
+        /// Resize Images: the image is already at or under the size asked.
+        case withinSize
+        /// Resize Images: the engine does not resize it (an HDR, animated, multi-page or CMYK
+        /// image).
+        case notResizable
     }
 
     private let engine: any Engine
@@ -261,30 +280,29 @@ public final class DroppedFileShrinker: Sendable {
     /// and no folder. Cancel Shrinking does not stop it. Every file written shows in History,
     /// with no backup: the app cannot reach the file to restore it.
     public func enqueue(_ files: [OpenFile], options: Options) -> Task<[ClipboardOutcome], Never> {
-        queue.withLock { queue in
-            let previous = queue.last
-            let run = Task {
-                await previous?.value
-                return await self.run(files, options: options)
-            }
-            queue.last = Task { _ = await run.value }
-            return run
-        }
+        enqueueLast { await self.run(files, options: options) }
     }
 
     /// Adds files that came as bytes from a Shortcuts action (#142) to the end of the queue,
-    /// behind every drop, and returns at once. Each file is shrunk as a dropped file is, at
-    /// `options`, but nothing is written: each result comes back as a new file, so the file the
-    /// bytes came from is never touched. A capped image (#119) and a file converted to the output
-    /// format come back even when not smaller: the user asked for the size or the format.
-    /// Settings' output folder does not apply. Cancel Shrinking does not stop it. Every new file
-    /// shows in History, with no backup: there is nothing to restore.
-    public func enqueue(_ images: [Data], options: Options) -> Task<[Returned], Never> {
+    /// behind every drop, and returns at once. Images only: a sound (#139) is refused. Each image
+    /// is shrunk as a dropped file is, at `options`, but nothing is written: each result comes
+    /// back as a new file, so the file the bytes came from is never touched. With an output
+    /// format, an image that would not come out in it (a GIF) is refused. With a `resize`, each
+    /// image is resized only (`MaximumSizeLimit`), and comes back even when not smaller; one at
+    /// or under the size, or that the engine does not resize, is refused. Settings' output folder
+    /// does not apply. Cancel Shrinking does not stop it. Every new file shows in History, with
+    /// no backup: there is nothing to restore.
+    public func enqueue(_ files: [Data], options: Options) -> Task<[Returned], Never> {
+        enqueueLast { await self.run(files, options: options) }
+    }
+
+    /// Runs `body` once every earlier run of the queue has ended, and returns its task at once.
+    private func enqueueLast<T: Sendable>(_ body: @escaping @Sendable () async -> T) -> Task<T, Never> {
         queue.withLock { queue in
             let previous = queue.last
             let run = Task {
                 await previous?.value
-                return await self.run(images, options: options)
+                return await body()
             }
             queue.last = Task { _ = await run.value }
             return run
@@ -357,28 +375,52 @@ public final class DroppedFileShrinker: Sendable {
         return outcomes
     }
 
-    private func run(_ images: [Data], options: Options) async -> [Returned] {
+    private func run(_ files: [Data], options: Options) async -> [Returned] {
         let runID = HistoryStore.RunID()
         defer { history?.endRunLater(runID) }
         var returned: [Returned] = []
-        for data in images {
-            guard data.count <= CopiedFile.maximumSize else {
-                returned.append(Returned(outcome: .skipped(.fileNotAvailable), file: nil))
-                continue
-            }
-            guard let type = ImageType(signatureOf: data) else {
-                returned.append(Returned(outcome: .skipped(.unsupportedImage), file: nil))
-                continue
-            }
-            let bytes = ReturnedBytes()
-            let outcome = await shrink(data, type, options: options, into: .returned(bytes), run: runID).0
-            var file: NewFile?
-            if case let .replaced(_, _, _, _, formats) = outcome, let written = bytes.data.withLock({ $0 }) {
-                file = NewFile(data: written, type: formats?.to ?? type)
-            }
-            returned.append(Returned(outcome: outcome, file: file))
+        for data in files {
+            returned.append(await returning(data, options: options, run: runID))
         }
         return returned
+    }
+
+    /// What one file a Shortcuts action sent comes to (`enqueue(_:options:)`).
+    private func returning(_ data: Data, options: Options, run runID: HistoryStore.RunID) async -> Returned {
+        guard data.count <= CopiedFile.maximumSize else { return .unchanged(.skipped(.fileNotAvailable)) }
+        guard let type = ImageType(signatureOf: data) else { return .unchanged(.skipped(.unsupportedImage)) }
+        guard !type.isAudio else { return .refused(.notAnImage) }
+        if let format = options.outputFormat.imageType, options.outputFormat.type(for: type) != format {
+            return .refused(.notConvertible(to: format))
+        }
+        let bytes = ReturnedBytes()
+        let outcome: ClipboardOutcome
+        if let resize = options.resize {
+            guard let limit = await MaximumSizeLimit.of(data, maximumSize: nil, resize: resize, engine: engine) else {
+                return .refused(.withinSize)
+            }
+            let resized: DownscaledImage?
+            do throws(EngineFailure) {
+                resized = try await limit.downscale(
+                    data, quality: options.quality, metadata: options.metadata, pureRustPNG: options.pureRustPNG,
+                    ownPNGQuantizer: options.ownPNGQuantizer, pureRustJPEG: options.pureRustJPEG, engine: engine
+                )
+            } catch {
+                return .unchanged(error == .cancelled ? .cancelled : .failed(reason: error.reason))
+            }
+            guard let resized else { return .refused(.notResizable) }
+            // Kept even when not smaller: the user asked for the size.
+            outcome = save(
+                resized.data, of: data, type, as: type, score: nil, hdr: nil, options: options, into: .returned(bytes),
+                run: runID
+            ).0
+        } else {
+            outcome = await shrink(data, type, options: options, into: .returned(bytes), run: runID).0
+        }
+        guard case let .replaced(_, _, _, _, formats) = outcome, let written = bytes.data.withLock({ $0 }) else {
+            return .unchanged(outcome)
+        }
+        return .file(NewFile(data: written, type: formats?.to ?? type))
     }
 
     /// The bytes of an open file and their format, as `CopiedFile.read` reads a file: only a
@@ -481,9 +523,7 @@ public final class DroppedFileShrinker: Sendable {
         _ input: Data, _ type: ImageType, options: Options, into placement: Placement, run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?, capped: Data?) {
         // A sound (#139) has no size in pixels: Maximum size does not apply to it.
-        let limit = type.isAudio ? nil : await MaximumSizeLimit.of(
-            input, maximumSize: options.maximumSize, resize: options.resize, engine: engine
-        )
+        let limit = type.isAudio ? nil : await MaximumSizeLimit.of(input, maximumSize: options.maximumSize, engine: engine)
         let target = options.outputFormat.type(for: type)
         if target != type {
             return await convert(input, from: type, to: target, limit: limit, options: options, into: placement, run: runID)
@@ -518,7 +558,7 @@ public final class DroppedFileShrinker: Sendable {
         // The capped image is written even when it is not smaller: the limit comes first. Not into
         // an open file (#141), which has no backup to put the original back from.
         let capFirst: Bool
-        if case .open = placement { capFirst = false } else { capFirst = capped }
+        if case .userFile = placement { capFirst = capped } else { capFirst = false }
         switch final {
         case let .changed(optimized, _, score) where capFirst || optimized.count < (best?.data.count ?? input.count):
             best = (optimized, score)
@@ -581,10 +621,8 @@ public final class DroppedFileShrinker: Sendable {
         }
         if Task.isCancelled { return (.cancelled, nil, nil) }
         // The capped image is written even when it is not smaller: the limit comes first. So is a
-        // file a Shortcuts action converts (#142): the user picked the format.
-        var keepsLarger = capped != nil
-        if case .returned = placement { keepsLarger = true }
-        guard keepsLarger || converted.count < input.count else {
+        // file Convert Files converts (#142): the user picked the format.
+        guard capped != nil || options.keepsLargerConversion || converted.count < input.count else {
             return (.unchanged(size: input.count, reason: .alreadyOptimal), nil, nil)
         }
         let (outcome, run) = save(
@@ -604,7 +642,7 @@ public final class DroppedFileShrinker: Sendable {
         if target != type {
             switch placement {
             case let .userFile(file, _):
-                name = "\((file.lastPathComponent as NSString).deletingPathExtension).\(target.fileExtension)"
+                name = target.renaming(file.lastPathComponent)
             // A Shortcuts action (#142) names its new file itself.
             case .returned: break
             // Never: an open file is shrunk in its own format (`enqueue(_:options:)`).
