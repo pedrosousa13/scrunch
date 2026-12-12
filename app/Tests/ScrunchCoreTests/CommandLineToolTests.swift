@@ -21,6 +21,10 @@ import Testing
             received.withLock { $0 = (request, handles) }
             return try answer(request, handles)
         }
+
+        func settings() async throws -> SettingsResponse {
+            SettingsResponse(error: "the scrunch command reads no settings")
+        }
     }
 
     /// The app as it answers a file that shrinks: `shrunk` written into the output.

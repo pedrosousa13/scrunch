@@ -20,6 +20,32 @@ public struct XPCShrinkServiceConnection: ShrinkServiceConnection {
 
     public func shrink(_ request: ShrinkRequest, handles: [FileHandle]) async throws -> ShrinkResponse {
         let wire = try request.wire()
+        let answer = try await callApp { proxy, done in
+            proxy.shrink(wire, handles: handles) { done(.success($0)) }
+        }
+        do {
+            return try ShrinkResponse(wire: answer)
+        } catch {
+            throw ShrinkServiceFailure(message: "Scrunch's answer could not be read")
+        }
+    }
+
+    public func settings() async throws -> SettingsResponse {
+        let answer = try await callApp { proxy, done in
+            proxy.settings { done(.success($0)) }
+        }
+        do {
+            return try SettingsResponse(wire: answer)
+        } catch {
+            throw ShrinkServiceFailure(message: "Scrunch's answer could not be read")
+        }
+    }
+
+    /// Gets the running app's endpoint from the broker, then calls `body` on the app and waits
+    /// for its one reply.
+    private func callApp(
+        _ body: (any ShrinkServiceXPC, @escaping @Sendable (Result<Data, ShrinkServiceFailure>) -> Void) -> Void
+    ) async throws -> Data {
         let broker = connectToBroker()
         defer { broker.invalidate() }
         broker.remoteObjectInterface = LocalInterface.brokerInterface()
@@ -32,14 +58,7 @@ public struct XPCShrinkServiceConnection: ShrinkServiceConnection {
         defer { app.invalidate() }
         app.remoteObjectInterface = LocalInterface.shrinkServiceInterface()
         app.resume()
-        let answer = try await call(app, failure: Self.broke) { (proxy: any ShrinkServiceXPC, done) in
-            proxy.shrink(wire, handles: handles) { done(.success($0)) }
-        }
-        do {
-            return try ShrinkResponse(wire: answer)
-        } catch {
-            throw ShrinkServiceFailure(message: "Scrunch's answer could not be read")
-        }
+        return try await call(app, failure: Self.broke, body)
     }
 
     /// Calls `body` on `connection`'s proxy and waits for its one reply; a connection error ends

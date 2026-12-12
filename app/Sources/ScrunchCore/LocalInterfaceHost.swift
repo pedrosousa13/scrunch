@@ -116,5 +116,10 @@ public final class LocalInterfaceHost: NSObject, NSXPCListenerDelegate, LocalInt
                 reply((try? response.wire()) ?? Data())
             }
         }
+
+        func settings(reply: @escaping @Sendable (Data) -> Void) {
+            let handler = handler
+            Task { reply((try? await handler.settings().wire()) ?? Data()) }
+        }
     }
 }

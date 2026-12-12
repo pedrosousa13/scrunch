@@ -1,10 +1,13 @@
 import ScrunchDecoderProtocol
+import ScrunchServiceProtocol
 
 /// The scrunch command's arguments (#141), read with no side effect.
 public enum CommandLineArguments {
     public enum Command: Equatable, Sendable {
         case help
         case shrink(Shrink)
+        /// `scrunch mcp` (#146): the MCP server, over standard input and output.
+        case mcp
     }
 
     /// Shrink `files` at `preset` (nil: Settings' preset), in place or into the `output` folder.
@@ -13,12 +16,21 @@ public enum CommandLineArguments {
         public var preset: QualityPreset?
         public var output: String?
         public var force: Bool
+        /// The MCP server's convert (#146): each image as a new file in this format.
+        public var format: ShrinkRequest.Format?
+        /// The MCP server's resize (#146).
+        public var resize: ShrinkRequest.Resize?
 
-        public init(files: [String], preset: QualityPreset?, output: String?, force: Bool) {
+        public init(
+            files: [String], preset: QualityPreset?, output: String?, force: Bool, format: ShrinkRequest.Format? = nil,
+            resize: ShrinkRequest.Resize? = nil
+        ) {
             self.files = files
             self.preset = preset
             self.output = output
             self.force = force
+            self.format = format
+            self.resize = resize
         }
     }
 
@@ -28,6 +40,7 @@ public enum CommandLineArguments {
 
     public static let help = """
         Usage: scrunch [options] <file>...
+               scrunch mcp
 
         Shrinks PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF images and WAV, AIFF and FLAC sounds
         with the Scrunch app, which must be running, with "Allow the scrunch command" on in its
@@ -57,6 +70,11 @@ public enum CommandLineArguments {
           -f, --force            Shrink files that Scrunch already shrank, which are skipped
                                  otherwise.
           -h, --help             Show this help.
+
+        scrunch mcp runs an MCP server for AI agents over standard input and output, with no
+        network. Its tools shrink, convert and resize files and read Scrunch's settings, only
+        while "Allow AI agents (MCP)" is on in Scrunch's Settings > Advanced. To shrink a file
+        named mcp, give it after --.
         """
 
     public static func parse(_ arguments: [String]) -> Result<Command, UsageError> {
@@ -66,6 +84,9 @@ public enum CommandLineArguments {
         // Help wins, wherever it is, even next to a wrong argument.
         if arguments.prefix(while: { $0 != "--" }).contains(where: { $0 == "-h" || $0 == "--help" }) {
             return .success(.help)
+        }
+        if arguments.first == "mcp" {
+            return arguments.count == 1 ? .success(.mcp) : .failure(UsageError(message: "mcp takes no arguments"))
         }
         while let argument = remaining.popFirst() {
             if argument == "--" {

@@ -178,8 +178,8 @@ _Avoid_: Tag, flag, optimized marker
 The one way another process of the user's shrinks files with the running app (#141): an XPC
 interface reached through the broker, a launch agent in the app's bundle, registered only while the
 user has "Allow the scrunch command" on in Settings > Advanced. The caller opens each
-file and passes its handle, so the app gets no access to a path. The **scrunch command** uses it;
-the MCP server (#146) and URL actions (#147) will too.
+file and passes its handle, so the app gets no access to a path. The **scrunch command** and the
+**MCP server** use it; URL actions (#147) will too.
 _Avoid_: API, server, daemon
 
 **scrunch command**:
@@ -189,6 +189,15 @@ place or as a new file in the folder, and prints one JSON object. It skips a fil
 **Shrunk mark** unless `--force`. Homebrew links it onto the PATH; Settings > Advanced shows where
 it is.
 _Avoid_: CLI (in text for users), terminal tool
+
+**MCP server**:
+`scrunch mcp` (#146): the **scrunch command** run as a Model Context Protocol server for AI
+agents, over its standard input and output only, with no network listener. Its tools `shrink`,
+`convert` and `resize` take paths and the command's options and return the command's JSON, and
+`get_settings` returns the settings that apply, read only. It goes through the **Local
+interface**, as requests from an agent, which the app answers only while "Allow AI agents (MCP)"
+is on in Settings > Advanced; off by default, and it needs "Allow the scrunch command".
+_Avoid_: AI API, agent server, plugin
 
 **Shortcuts actions**:
 Shrink Files, Convert Files and Resize Images (#142): App Intents that the Shortcuts app and

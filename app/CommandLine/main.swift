@@ -23,11 +23,17 @@ let signals = [SIGINT, SIGTERM].map { number in
     source.resume()
     return source
 }
-let output = await CommandLineTool.run(
-    Array(CommandLine.arguments.dropFirst()),
-    currentDirectory: URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory),
-    connection: XPCShrinkServiceConnection { NSXPCConnection(machServiceName: name) }
-)
+let arguments = Array(CommandLine.arguments.dropFirst())
+let currentDirectory = URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory)
+let connection = XPCShrinkServiceConnection { NSXPCConnection(machServiceName: name) }
+// scrunch mcp (#146): the MCP server, until the client closes standard input.
+if case .success(.mcp) = CommandLineArguments.parse(arguments) {
+    await MCPServer(connection: connection, currentDirectory: currentDirectory)
+        .serve(input: .standardInput, output: .standardOutput)
+    withExtendedLifetime(signals) {}
+    exit(0)
+}
+let output = await CommandLineTool.run(arguments, currentDirectory: currentDirectory, connection: connection)
 FileHandle.standardOutput.write(Data(output.standardOutput.utf8))
 withExtendedLifetime(signals) {}
 exit(output.status)

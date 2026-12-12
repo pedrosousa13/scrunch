@@ -1,4 +1,6 @@
 import Foundation
+import ImageIO
+import ScrunchDecoderProtocol
 import ScrunchCommandLine
 @testable import ScrunchCore
 import ScrunchServiceProtocol
@@ -53,7 +55,8 @@ import Testing
         }
     }
 
-    private func app(registeringWith broker: Broker, in folder: URL) -> (LocalInterfaceHost, HistoryStore) {
+    /// - Parameter agents: whether "Allow AI agents (MCP)" is on in the app's Settings (#146).
+    private func app(registeringWith broker: Broker, in folder: URL, agents: Bool = false) -> (LocalInterfaceHost, HistoryStore) {
         let backups = BackupStore(directory: folder.appending(path: "Store/Backups"))
         let history = HistoryStore(
             directory: folder.appending(path: "Store/History"),
@@ -61,7 +64,7 @@ import Testing
             copies: ShrunkCopyStore(directory: folder.appending(path: "Store/Copies"))
         )
         let shrinker = DroppedFileShrinker(engine: LocalEngine(), backups: backups, history: history)
-        let handler = ShrinkRequestHandler(shrinker: shrinker) {
+        let handler = ShrinkRequestHandler(shrinker: shrinker, allowsAgents: { agents }) {
             DroppedFileShrinker.Options(
                 quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
                 pureRustJPEG: false, keepFileAttributes: false, destination: .inPlace
@@ -166,5 +169,156 @@ import Testing
             proxy.endpoint { continuation.resume(returning: $0 != nil) }
         }
         #expect(!registered)
+    }
+
+    /// An MCP `tools/call` (#146) through the MCP server, the broker and the running app: its
+    /// result's text, and whether it is an error.
+    private func mcp(
+        _ tool: String, _ arguments: [String: Any], in folder: URL, agents: Bool
+    ) async throws -> (isError: Bool, text: String) {
+        let broker = Broker()
+        let (host, _) = app(registeringWith: broker, in: folder, agents: agents)
+        host.start()
+        defer { withExtendedLifetime(host) {} }
+        try await broker.waitForApp()
+        let server = MCPServer(connection: broker.callerConnection, currentDirectory: folder, newFiles: NewFiles())
+        let message: [String: Any] = [
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": ["name": tool, "arguments": arguments],
+        ]
+        let line = try #require(await server.respond(to: String(decoding: try JSONSerialization.data(withJSONObject: message), as: UTF8.self)))
+        let response = try #require(try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+        let result = try #require(response["result"] as? [String: Any], "no result: \(line)")
+        let text = try #require((result["content"] as? [[String: Any]])?.first?["text"] as? String)
+        return (result["isError"] as? Bool ?? false, text)
+    }
+
+    @Test func anAgentShrinksAFileThroughTheMCPServerWhileAgentsAreAllowed() async throws {
+        try await withTemporaryFolder { folder in
+            let file = folder.appending(path: "Photo.png")
+            try Fixture.compressible.write(to: file)
+
+            let (isError, text) = try await mcp("shrink", ["files": ["Photo.png"]], in: folder, agents: true)
+
+            let response = try JSONDecoder().decode(ShrinkResponse.self, from: Data(text.utf8))
+            let written = try Data(contentsOf: file)
+            #expect(!isError)
+            #expect(response.files.map(\.status) == [.shrunk])
+            #expect(response.files.first?.outputSize == written.count)
+            #expect(written.count < Fixture.compressible.count)
+        }
+    }
+
+    @Test func whileAgentsAreNotAllowedTheMCPServersShrinkIsAnErrorAndTheFileStaysAsItWas() async throws {
+        try await withTemporaryFolder { folder in
+            let file = folder.appending(path: "Photo.png")
+            try Fixture.compressible.write(to: file)
+
+            let (isError, text) = try await mcp("shrink", ["files": ["Photo.png"]], in: folder, agents: false)
+
+            #expect(isError)
+            #expect(text == LocalInterface.agentsOff)
+            #expect(text.contains("Allow AI agents (MCP)"))
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+        }
+    }
+
+    /// The app refuses a shrink from an agent while agents are not allowed, also from a caller
+    /// that does not ask for the settings first.
+    @Test func whileAgentsAreNotAllowedTheAppRefusesARequestFromAnAgent() async throws {
+        try await withTemporaryFolder { folder in
+            let broker = Broker()
+            let (host, _) = app(registeringWith: broker, in: folder, agents: false)
+            host.start()
+            defer { withExtendedLifetime(host) {} }
+            try await broker.waitForApp()
+            let file = folder.appending(path: "Photo.png")
+            try Fixture.compressible.write(to: file)
+            let input = try FileHandle(forReadingFrom: file)
+            let output = try FileHandle(forWritingTo: folder.appending(path: "new.png").creatingEmptyFile())
+
+            let response = try await broker.callerConnection.shrink(
+                ShrinkRequest(preset: nil, files: [.init(input: 0, output: 1)], client: .agent), handles: [input, output]
+            )
+
+            #expect(response == ShrinkResponse(error: LocalInterface.agentsOff))
+            #expect(try Data(contentsOf: folder.appending(path: "new.png")).isEmpty)
+        }
+    }
+
+    /// Convert and resize are for AI agents only, through the MCP server (#146): the app refuses
+    /// a request that asks for either without saying it comes from an agent, whatever "Allow AI
+    /// agents (MCP)" says, and one from an agent while the switch is off.
+    @Test(arguments: [
+        (ShrinkRequest.Format?.some(.webp), ShrinkRequest.Resize?.none, ShrinkRequest.Client?.none, true),
+        (nil, .longestSide(64), nil, true),
+        (.webp, nil, nil, false),
+        (.webp, nil, .agent, false),
+        (nil, .percent(50), .agent, false),
+    ])
+    func theAppRefusesAConvertOrResizeUnlessAnAllowedAgentAsks(
+        format: ShrinkRequest.Format?, resize: ShrinkRequest.Resize?, client: ShrinkRequest.Client?, agents: Bool
+    ) async throws {
+        try await withTemporaryFolder { folder in
+            let broker = Broker()
+            let (host, _) = app(registeringWith: broker, in: folder, agents: agents)
+            host.start()
+            defer { withExtendedLifetime(host) {} }
+            try await broker.waitForApp()
+            let file = folder.appending(path: "Photo.jpg")
+            try Fixture.photoJPEG.write(to: file)
+            let input = try FileHandle(forReadingFrom: file)
+            let output = try FileHandle(forWritingTo: folder.appending(path: "new.jpg").creatingEmptyFile())
+            let request = ShrinkRequest(
+                preset: nil, files: [.init(input: 0, output: 1)], client: client, format: format, resize: resize
+            )
+
+            let response = try await broker.callerConnection.shrink(request, handles: [input, output])
+
+            let refusal = client == .agent ? LocalInterface.agentsOff : LocalInterface.agentsOnly
+            #expect(response == ShrinkResponse(error: refusal))
+            #expect(try Data(contentsOf: folder.appending(path: "new.jpg")).isEmpty)
+        }
+    }
+
+    @Test func anAgentConvertsAnImageToANewFileThroughTheMCPServer() async throws {
+        try await withTemporaryFolder { folder in
+            let file = folder.appending(path: "Photo.jpg")
+            try Fixture.photoJPEG.write(to: file)
+
+            let (isError, text) = try await mcp("convert", ["files": ["Photo.jpg"], "format": "webp"], in: folder, agents: true)
+
+            let response = try JSONDecoder().decode(ShrinkResponse.self, from: Data(text.utf8))
+            let converted = try Data(contentsOf: folder.appending(path: "Photo.webp"))
+            #expect(!isError, "\(text)")
+            #expect(response.files.map(\.status) == [.converted])
+            #expect(ImageType(signatureOf: converted) == .webp)
+            #expect(response.files.first?.outputSize == converted.count)
+            #expect(try Data(contentsOf: file) == Fixture.photoJPEG)
+        }
+    }
+
+    @Test func anAgentResizesAnImageInPlaceThroughTheMCPServer() async throws {
+        try await withTemporaryFolder { folder in
+            let file = folder.appending(path: "Photo.jpg")
+            try Fixture.photoJPEG.write(to: file)
+
+            let (isError, text) = try await mcp("resize", ["files": ["Photo.jpg"], "size": 64], in: folder, agents: true)
+
+            let response = try JSONDecoder().decode(ShrinkResponse.self, from: Data(text.utf8))
+            let resized = try #require(CGImageSourceCreateWithData(try Data(contentsOf: file) as CFData, nil))
+            let properties = try #require(CGImageSourceCopyPropertiesAtIndex(resized, 0, nil) as? [CFString: Any])
+            #expect(!isError, "\(text)")
+            #expect(response.files.map(\.status) == [.resized])
+            #expect(properties[kCGImagePropertyPixelWidth] as? Int == 64)
+            #expect(properties[kCGImagePropertyPixelHeight] as? Int == 48)
+        }
+    }
+}
+
+extension URL {
+    /// Makes an empty file here, and returns this URL.
+    fileprivate func creatingEmptyFile() throws -> URL {
+        try Data().write(to: self)
+        return self
     }
 }

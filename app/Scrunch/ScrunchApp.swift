@@ -300,6 +300,13 @@ final class AppModel {
     /// Settings > Advanced: let the scrunch command reach Scrunch (#141). Off until the user turns
     /// it on; on registers the broker's launch agent.
     let commandLine = CommandLineSetting(agent: SystemBrokerAgent())
+    /// Settings > Advanced: let AI agents use Scrunch through `scrunch mcp` (#146). Off until the
+    /// user turns it on. The local interface reads it for each request.
+    let agents = AgentsSetting()
+    /// `agents`, for the switch in Settings.
+    var allowAgents: Bool {
+        didSet { agents.isOn = allowAgents }
+    }
     /// Settings > Advanced: remove where a photo was taken. Applies from the next copy.
     var removeLocation: Bool {
         didSet { settings.removeLocation = removeLocation }
@@ -488,6 +495,7 @@ final class AppModel {
         icons = PresenceController(settings: settings) { [application] policy in
             application.setActivationPolicy(policy)
         }
+        allowAgents = agents.isOn
         removeLocation = settings.removeLocation
         keepOtherMetadata = settings.keepOtherMetadata
         shrinkHDRImages = settings.shrinkHDRImages
@@ -1113,7 +1121,7 @@ final class AppModel {
     /// The command line setting starts and stops it.
     private func makeLocalInterface() -> LocalInterfaceHost? {
         guard let group = LocalInterface.appGroup() else { return nil }
-        let handler = ShrinkRequestHandler(shrinker: sentFileShrinker) { [settings] in
+        let handler = ShrinkRequestHandler(shrinker: sentFileShrinker, allowsAgents: { [agents] in agents.isOn }) { [settings] in
             .init(settings: settings, alwaysInPlace: true)
         }
         return LocalInterfaceHost(handler: RefreshingHistory(handler: handler) { [weak self] in
@@ -1540,5 +1548,9 @@ private struct RefreshingHistory: ShrinkRequestHandling {
         let response = await handler.handle(request, handles: handles)
         await refresh()
         return response
+    }
+
+    func settings() async -> SettingsResponse {
+        await handler.settings()
     }
 }

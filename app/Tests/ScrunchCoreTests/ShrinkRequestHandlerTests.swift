@@ -20,7 +20,7 @@ import Testing
                 copies: ShrunkCopyStore(directory: folder.appending(path: "Store/Copies"))
             )
             let shrinker = DroppedFileShrinker(engine: LocalEngine(), backups: backups, history: history)
-            handler = ShrinkRequestHandler(shrinker: shrinker) { options }
+            handler = ShrinkRequestHandler(shrinker: shrinker, allowsAgents: { false }) { options }
         }
 
         /// Settings as a drop would have them, with an output folder that a handle run ignores.
