@@ -25,7 +25,7 @@ public struct ShrinkRequestHandler: ShrinkRequestHandling {
 
     /// - Parameters:
     ///   - allowsAgents: whether "Allow AI agents (MCP)" is on, read for each request;
-    ///     `AgentsSetting().isOn` in the app.
+    ///     `AgentsSetting.isOn` in the app.
     ///   - options: the options of a drop, read for each request;
     ///     `DroppedFileShrinker.Options(settings:alwaysInPlace:)` in the app.
     public init(

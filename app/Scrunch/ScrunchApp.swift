@@ -302,8 +302,10 @@ final class AppModel {
     let commandLine = CommandLineSetting(agent: SystemBrokerAgent())
     /// Settings > Advanced: let AI agents use Scrunch through `scrunch mcp` (#146). Off until the
     /// user turns it on. The local interface reads it for each request.
+    let agents = AgentsSetting()
+    /// `agents`, for the switch in Settings.
     var allowAgents: Bool {
-        didSet { AgentsSetting().isOn = allowAgents }
+        didSet { agents.isOn = allowAgents }
     }
     /// Settings > Advanced: remove where a photo was taken. Applies from the next copy.
     var removeLocation: Bool {
@@ -493,7 +495,7 @@ final class AppModel {
         icons = PresenceController(settings: settings) { [application] policy in
             application.setActivationPolicy(policy)
         }
-        allowAgents = AgentsSetting().isOn
+        allowAgents = agents.isOn
         removeLocation = settings.removeLocation
         keepOtherMetadata = settings.keepOtherMetadata
         shrinkHDRImages = settings.shrinkHDRImages
@@ -1119,7 +1121,7 @@ final class AppModel {
     /// The command line setting starts and stops it.
     private func makeLocalInterface() -> LocalInterfaceHost? {
         guard let group = LocalInterface.appGroup() else { return nil }
-        let handler = ShrinkRequestHandler(shrinker: sentFileShrinker, allowsAgents: { AgentsSetting().isOn }) { [settings] in
+        let handler = ShrinkRequestHandler(shrinker: sentFileShrinker, allowsAgents: { [agents] in agents.isOn }) { [settings] in
             .init(settings: settings, alwaysInPlace: true)
         }
         return LocalInterfaceHost(handler: RefreshingHistory(handler: handler) { [weak self] in
