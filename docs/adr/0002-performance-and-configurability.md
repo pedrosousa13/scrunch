@@ -114,7 +114,7 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   when and where Scrunch works: Launch at login, Automatic mode, the Optimize Clipboard hotkey,
   Shrink copied image files, Shrink with Scrunch in Finder (#107), Show result capsule, Show in
   menu bar and Show in Dock. Every other behavior is in the Advanced pane.
-- Amendment (2026-12-12): Settings > General > Watched folders is also in General. The maintainer
+- Amendment (2026-12-12): Watched folders is also in General. The maintainer
   put the list there (#108), and decided (#144) that each folder's preset and output format popups
   are in its row in that list, not in Advanced. They say what Scrunch does with new files in that
   folder, so they stay beside the folder.
