@@ -9,8 +9,9 @@ import ScrunchServiceProtocol
 /// agents (MCP)" is on.
 public struct MCPServer: Sendable {
     /// The protocol versions this server speaks, newest first. A client that asks for another
-    /// gets the newest, and may disconnect.
-    static let protocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+    /// gets the newest, and may disconnect. Not 2025-03-26: it asks for JSON-RPC batches, which
+    /// the server does not take.
+    static let protocolVersions = ["2025-11-25", "2025-06-18", "2024-11-05"]
 
     private let connection: any ShrinkServiceConnection
     private let currentDirectory: URL
@@ -39,16 +40,22 @@ public struct MCPServer: Sendable {
         }
     }
 
-    /// The answer to one line from the client, as one line; nil for a notification, which gets
-    /// none.
+    /// The answer to one line from the client, as one line; nil for a notification, or for a
+    /// response, which get none.
     public func respond(to line: String) async -> String? {
         guard let message = try? JSONSerialization.jsonObject(with: Data(line.utf8)) else {
             return Self.line(Self.error(id: NSNull(), code: -32700, "Parse error"))
         }
-        guard let request = message as? [String: Any], request["jsonrpc"] as? String == "2.0",
-            let method = request["method"] as? String
+        let object = message as? [String: Any]
+        // A response, to a request this server never sends.
+        if let object, object["method"] == nil, object["id"] != nil, object["result"] != nil || object["error"] != nil {
+            return nil
+        }
+        // MCP takes a string or a number as a request's id, never null.
+        guard let request = object, request["jsonrpc"] as? String == "2.0", let method = request["method"] as? String,
+            request["id"].map({ $0 is String || $0 is NSNumber }) ?? true
         else {
-            let id = (message as? [String: Any])?["id"] ?? NSNull()
+            let id = object?["id"].flatMap { $0 is String || $0 is NSNumber ? $0 : nil } ?? NSNull()
             return Self.line(Self.error(id: id, code: -32600, "Invalid Request"))
         }
         // A notification has no id, and gets no answer.

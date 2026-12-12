@@ -130,6 +130,32 @@ import Testing
         #expect((response["error"] as? [String: Any])?["code"] as? Int == -32700)
     }
 
+    /// A message from the client with an id but no method is a response to a request of the
+    /// server's, which sends none: it gets no answer.
+    @Test(arguments: [#"{"jsonrpc":"2.0","id":5,"result":{}}"#, #"{"jsonrpc":"2.0","id":5,"error":{"code":1,"message":"x"}}"#])
+    func aResponseFromTheClientGetsNoAnswer(line: String) async throws {
+        #expect(await server().respond(to: line) == nil)
+    }
+
+    /// MCP does not allow null as a request's id.
+    @Test func aNullIdIsAnInvalidRequest() async throws {
+        let response = try await respond(server(), #"{"jsonrpc":"2.0","id":null,"method":"ping"}"#)
+
+        #expect(response["id"] is NSNull)
+        #expect((response["error"] as? [String: Any])?["code"] as? Int == -32600)
+        #expect(response["result"] == nil)
+    }
+
+    /// 2025-03-26 asks for JSON-RPC batches, which the server does not take: a client that asks
+    /// for it gets the newest version.
+    @Test func aClientThatAsksForTheVersionWithBatchesGetsTheNewestVersion() async throws {
+        let line = Self.initialize.replacingOccurrences(of: "2025-06-18", with: "2025-03-26")
+
+        let response = try await respond(server(), line)
+
+        #expect((response["result"] as? [String: Any])?["protocolVersion"] as? String == "2025-11-25")
+    }
+
     @Test func shrinkWithAgentsOnShrinksTheFilesAndReturnsTheirPathsAndSizes() async throws {
         try await withTemporaryFolder { folder in
             let file = folder.appending(path: "a.png")
