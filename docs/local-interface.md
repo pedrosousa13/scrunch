@@ -110,6 +110,8 @@ result for each file, in request order:
 
 - `status`: `shrunk` (the output holds a smaller file), `unchanged` (nothing smaller was found, or
   Scrunch keeps this image as it is), `skipped` (Scrunch does not shrink this file) or `failed`.
+  A request from the MCP server can also get `converted` or `resized` (the output holds the
+  converted or resized file). Treat a status you do not know as `failed`: do not use the output.
 - `reason`: why a file was not shrunk.
 - `inputSize`, `outputSize`: in bytes.
 - `error`: present when Scrunch did nothing with the request, with the reason.
