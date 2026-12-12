@@ -19,6 +19,11 @@ public struct ShrinkServiceFailure: Error, Equatable, Sendable {
     public init(message: String) {
         self.message = message
     }
+
+    /// The message of `error`: its own for a failure, else its description.
+    static func message(of error: any Error) -> String {
+        (error as? Self)?.message ?? "\(error)"
+    }
 }
 
 /// The new files a run made and has not yet given as results (#141): the hidden files beside the
@@ -143,7 +148,7 @@ public enum CommandLineTool {
                 response = try await connection.shrink(request, handles: handles)
             } catch {
                 removeNewFiles(opened.map(\.1), newFiles)
-                return ShrinkResponse(error: (error as? ShrinkServiceFailure)?.message ?? "\(error)")
+                return ShrinkResponse(error: ShrinkServiceFailure.message(of: error))
             }
             guard response.error == nil, response.files.count == opened.count else {
                 removeNewFiles(opened.map(\.1), newFiles)

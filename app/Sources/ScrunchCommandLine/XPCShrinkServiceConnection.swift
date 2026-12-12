@@ -15,7 +15,7 @@ public struct XPCShrinkServiceConnection: ShrinkServiceConnection {
     public static let notRunning = "Scrunch is not running; open it and try again"
     /// No broker: the command line is off in Settings, so its launch agent is not registered, or
     /// the user turned Scrunch off in Login Items.
-    public static let noBroker = "Scrunch cannot be reached; turn on \"Allow the scrunch command\" in Scrunch's Settings > Advanced, and allow Scrunch in System Settings > General > Login Items if it is off there"
+    static let noBroker = "Scrunch cannot be reached; turn on \"Allow the scrunch command\" in Scrunch's Settings > Advanced, and allow Scrunch in System Settings > General > Login Items if it is off there"
     static let broke = "the connection to Scrunch broke before it answered"
 
     public func shrink(_ request: ShrinkRequest, handles: [FileHandle]) async throws -> ShrinkResponse {

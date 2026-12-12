@@ -74,11 +74,11 @@ public struct MCPServer: Sendable {
         case "tools/list":
             return Self.line(Self.result(id: id, ["tools": MCPTools.list]))
         case "tools/call":
-            guard let name = params["name"] as? String, MCPTools.names.contains(name) else {
+            guard let name = params["name"] as? String, let tool = MCPTools.Tool(rawValue: name) else {
                 return Self.line(Self.error(id: id, code: -32602, "Unknown tool: \(params["name"] ?? "")"))
             }
             let arguments = params["arguments"] as? [String: Any] ?? [:]
-            return Self.line(Self.result(id: id, await call(name, arguments)))
+            return Self.line(Self.result(id: id, await call(tool, arguments)))
         default:
             return Self.line(Self.error(id: id, code: -32601, "Method not found: \(method)"))
         }
@@ -87,39 +87,39 @@ public struct MCPServer: Sendable {
     /// A tool's result: its text, and whether it is an error. The app is asked for its settings
     /// first, so a tool does nothing, not even open a file, while AI agents are off; the app also
     /// refuses each request from an agent then.
-    private func call(_ name: String, _ arguments: [String: Any]) async -> [String: Any] {
+    private func call(_ tool: MCPTools.Tool, _ arguments: [String: Any]) async -> [String: Any] {
         let settings: SettingsResponse.Settings
         do {
             let response = try await connection.settings()
-            guard let given = response.settings else { return Self.toolError(response.error ?? LocalInterface.agentsOff) }
+            guard let given = response.settings else {
+                return Self.toolResult(response.error ?? LocalInterface.agentsOff, isError: true)
+            }
             settings = given
         } catch {
-            let message = (error as? ShrinkServiceFailure)?.message ?? "\(error)"
-            return Self.toolError(message == XPCShrinkServiceConnection.noBroker ? Self.noBroker : message)
+            let message = ShrinkServiceFailure.message(of: error)
+            return Self.toolResult(message == XPCShrinkServiceConnection.noBroker ? Self.noBroker : message, isError: true)
         }
-        switch name {
-        case "get_settings":
-            return Self.toolResult(Self.json(settings))
-        default:
-            let shrink: CommandLineArguments.Shrink
-            switch Self.shrink(name, arguments) {
-            case let .success(arguments): shrink = arguments
-            case let .failure(error): return Self.toolError(error.message)
-            }
-            let response = await CommandLineTool.shrink(
-                shrink, client: .agent, currentDirectory: currentDirectory, connection: connection, newFiles: newFiles
-            )
-            if let error = response.error { return Self.toolError(error) }
-            return Self.toolResult(Self.json(response))
+        if tool == .getSettings { return Self.toolResult(Self.json(settings)) }
+        let shrink: CommandLineArguments.Shrink
+        switch Self.request(for: tool, arguments: arguments) {
+        case let .success(arguments): shrink = arguments
+        case let .failure(error): return Self.toolResult(error.message, isError: true)
         }
+        let response = await CommandLineTool.shrink(
+            shrink, client: .agent, currentDirectory: currentDirectory, connection: connection, newFiles: newFiles
+        )
+        if let error = response.error { return Self.toolResult(error, isError: true) }
+        return Self.toolResult(Self.json(response))
     }
 
     /// No broker: the command line is off, so the MCP server cannot reach Scrunch either.
-    static let noBroker = "Scrunch cannot be reached; turn on \"Allow the scrunch command\" and \"Allow AI agents (MCP)\" in Scrunch's Settings > Advanced, and allow Scrunch in System Settings > General > Login Items if it is off there"
+    static let noBroker = XPCShrinkServiceConnection.noBroker.replacingOccurrences(
+        of: "\"Allow the scrunch command\"", with: "\"Allow the scrunch command\" and \"Allow AI agents (MCP)\""
+    )
 
-    /// The arguments of the tool `name` as the scrunch command's.
-    private static func shrink(
-        _ name: String, _ arguments: [String: Any]
+    /// The arguments of `tool` as the scrunch command's: what to ask the app for.
+    private static func request(
+        for tool: MCPTools.Tool, arguments: [String: Any]
     ) -> Result<CommandLineArguments.Shrink, CommandLineArguments.UsageError> {
         guard let files = arguments["files"] as? [String], !files.isEmpty else {
             return .failure(.init(message: "files must be a list of one or more paths"))
@@ -127,20 +127,20 @@ public struct MCPServer: Sendable {
         var preset: QualityPreset?
         if let value = arguments["preset"] {
             guard let name = value as? String, let given = QualityPreset(rawValue: name) else {
-                return .failure(.init(message: "unknown preset: \(value) (lossless, balanced or smallest)"))
+                return .failure(.init(message: "unknown preset: \(value) (\(MCPTools.either(QualityPreset.allCases)))"))
             }
             preset = given
         }
         let output = arguments["output"] as? String
         guard arguments["output"] == nil || output != nil else { return .failure(.init(message: "output must be a path")) }
         var shrink = CommandLineArguments.Shrink(files: files, preset: preset, output: output, force: arguments["force"] as? Bool ?? false)
-        switch name {
-        case "convert":
+        switch tool {
+        case .convert:
             guard let value = arguments["format"] as? String, let format = ShrinkRequest.Format(rawValue: value) else {
-                return .failure(.init(message: "format must be webp, avif, jpeg or png"))
+                return .failure(.init(message: "format must be \(MCPTools.either(ShrinkRequest.Format.allCases))"))
             }
             shrink.format = format
-        case "resize":
+        case .resize:
             guard let size = arguments["size"] as? Int, (1...100_000).contains(size) else {
                 return .failure(.init(message: "size must be a whole number from 1 to 100000"))
             }
@@ -149,18 +149,14 @@ public struct MCPServer: Sendable {
             case "percent": shrink.resize = .percent(size)
             default: return .failure(.init(message: "unit must be pixels or percent"))
             }
-        default:
+        case .shrink, .getSettings:
             break
         }
         return .success(shrink)
     }
 
-    private static func toolResult(_ text: String) -> [String: Any] {
-        ["content": [["type": "text", "text": text]], "isError": false]
-    }
-
-    private static func toolError(_ text: String) -> [String: Any] {
-        ["content": [["type": "text", "text": text]], "isError": true]
+    private static func toolResult(_ text: String, isError: Bool = false) -> [String: Any] {
+        ["content": [["type": "text", "text": text]], "isError": isError]
     }
 
     /// `value` as the scrunch command prints JSON: keys sorted, indented, slashes as they are.
@@ -192,14 +188,25 @@ public struct MCPServer: Sendable {
 
 /// The MCP server's tools (#146), as `tools/list` gives them.
 enum MCPTools {
-    static let names: Set = ["shrink", "convert", "resize", "get_settings"]
+    enum Tool: String {
+        case shrink
+        case convert
+        case resize
+        case getSettings = "get_settings"
+    }
+
+    /// The raw values of `cases`, as "a, b or c".
+    static func either<Case: RawRepresentable<String>>(_ cases: [Case]) -> String {
+        let names = cases.map(\.rawValue)
+        return names.dropLast().joined(separator: ", ") + " or " + (names.last ?? "")
+    }
 
     private static var files: [String: Any] { [
         "type": "array", "items": ["type": "string"], "minItems": 1,
         "description": "The files' paths: absolute, or relative to the folder the server runs in.",
     ] }
     private static var preset: [String: Any] { [
-        "type": "string", "enum": ["lossless", "balanced", "smallest"],
+        "type": "string", "enum": QualityPreset.allCases.map(\.rawValue),
         "description": "The quality preset. Default: the preset in Scrunch's settings.",
     ] }
     private static var output: [String: Any] { [
@@ -213,7 +220,7 @@ enum MCPTools {
 
     static var list: [[String: Any]] { [
         [
-            "name": "shrink",
+            "name": Tool.shrink.rawValue,
             "title": "Shrink files",
             "description": """
                 Shrinks PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF images and WAV, AIFF and FLAC sounds with Scrunch, \
@@ -227,7 +234,7 @@ enum MCPTools {
             ], required: ["files"]),
         ],
         [
-            "name": "convert",
+            "name": Tool.convert.rawValue,
             "title": "Convert images",
             "description": """
                 Converts images to WebP, AVIF, JPEG or PNG with Scrunch, at Scrunch's settings, even when the new \
@@ -238,11 +245,13 @@ enum MCPTools {
                 """,
             "inputSchema": schema([
                 "files": files, "preset": preset, "output": output,
-                "format": ["type": "string", "enum": ["webp", "avif", "jpeg", "png"], "description": "The new format."],
+                "format": [
+                    "type": "string", "enum": ShrinkRequest.Format.allCases.map(\.rawValue), "description": "The new format.",
+                ],
             ], required: ["files", "format"]),
         ],
         [
-            "name": "resize",
+            "name": Tool.resize.rawValue,
             "title": "Resize images",
             "description": """
                 Resizes images with Scrunch so their longest side is size pixels, or to size percent of their \
@@ -261,7 +270,7 @@ enum MCPTools {
             ], required: ["files", "size"]),
         ],
         [
-            "name": "get_settings",
+            "name": Tool.getSettings.rawValue,
             "title": "Get Scrunch's settings",
             "description": "Returns the Scrunch settings that apply to the other tools. Read only.",
             "inputSchema": schema([:], required: []),
