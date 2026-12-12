@@ -626,8 +626,9 @@ General say when and where Scrunch works; every other behavior is a setting in A
     version, and every setting in General, Quality, Formats, Apps and Advanced, except Launch at
     login and Check for updates. History, backups, the totals, onboarding and update-check state
     stay on this Mac. The output folder and watched folders are kept by path, never as
-    bookmarks, each watched folder with its preset and output format (#144). Import opens an open panel, then a confirmation, "Import these settings?", that
-    names each setting that changes, with Import and Cancel. On Import, each folder that exists
+    bookmarks, each watched folder with its preset and output format (#144). Import opens an
+    open panel, then a confirmation, "Import these settings?", that names each setting that
+    changes, with Import and Cancel. On Import, each folder that exists
     on this Mac opens a folder picker at it, prompt "Allow", as the sandbox needs; a folder that
     does not exist, or that the user does not allow, is skipped, and an alert names it. A
     skipped output folder saves in place. A file from a newer Scrunch, or a broken file, is
