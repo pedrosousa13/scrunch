@@ -31,7 +31,8 @@ public struct ShortcutsRunner: Sendable {
     }
 
     /// Shrinks `files` at Settings' options, each in its own format, changed by `change`. A file
-    /// that is not made smaller, resized or converted comes back as it was.
+    /// that is not made smaller, resized or converted comes back as it was, and the summary lists
+    /// it as skipped, with the reason. `done` is the summary's verb: "Shrank".
     func run(
         _ files: [IntentFile], done: String, change: (inout DroppedFileShrinker.Options) -> Void = { _ in }
     ) async -> Run {
@@ -41,15 +42,31 @@ public struct ShortcutsRunner: Sendable {
         let results = await shrinker.enqueue(files.map(\.data), options: options).value
         await afterRun()
         var output: [IntentFile] = []
+        var skipped: [String] = []
         for (file, result) in zip(files, results) {
             guard let new = result.file else {
                 output.append(file)
+                skipped.append("\(file.filename) (\(Self.reason(result.outcome)))")
                 continue
             }
             output.append(IntentFile(data: new.data, filename: Self.name(of: file, as: new.type), type: UTType(new.type.rawValue)))
         }
-        let written = results.filter { $0.file != nil }.count
-        return Run(files: output, summary: "\(done) \(written) \(written == 1 ? "file" : "files").")
+        let written = files.count - skipped.count
+        var summary = "\(done) \(written) \(written == 1 ? "file" : "files")."
+        if !skipped.isEmpty { summary += " Skipped \(skipped.count): \(skipped.joined(separator: ", "))." }
+        return Run(files: output, summary: summary)
+    }
+
+    /// Why a file came back as it was.
+    private static func reason(_ outcome: ClipboardOutcome) -> String {
+        switch outcome {
+        case let .unchanged(_, reason): reason.text
+        // Only a file over `CopiedFile.maximumSize`: the action has its bytes.
+        case .skipped(.fileNotAvailable): "too large"
+        case let .skipped(reason): reason.summary
+        case let .failed(reason): "could not shrink: \(reason)"
+        default: outcome.summary
+        }
     }
 
     /// `file`'s name, with `type`'s extension when its own is another format's.

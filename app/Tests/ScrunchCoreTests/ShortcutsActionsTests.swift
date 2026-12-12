@@ -152,4 +152,68 @@ import Testing
             #expect(properties?[kCGImagePropertyPixelHeight] as? Int == height)
         }
     }
+
+    /// A file Scrunch does not take comes back as it was, and the result lists it as skipped,
+    /// with the reason.
+    @Test func anUnsupportedFileComesBackUnchangedAndIsListedAsSkipped() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            var intent = ShrinkFilesIntent()
+            intent.runner = setup.runner
+            let notes = Data("Not an image".utf8)
+            intent.files = [try setup.file("Photo.png", Fixture.compressible), try setup.file("Notes.txt", notes)]
+
+            let result = try await intent.perform()
+
+            let files = try #require(result.value)
+            #expect(files.map(\.filename) == ["Photo.png", "Notes.txt"])
+            #expect(files.last?.data == notes)
+            #expect(Self.dialog(of: result).contains("Shrank 1 file. Skipped 1: Notes.txt (unsupported format)."))
+        }
+    }
+
+    /// The text Shortcuts shows for `result`: IntentDialog has no public accessor, but its
+    /// description holds the text.
+    private static func dialog(of result: some ProvidesDialog) -> String { String(describing: result) }
+
+    /// No action writes over the files it gets: their bytes are the same after it.
+    @Test(arguments: ["Shrink", "Convert", "Resize"])
+    func theOriginalFilesAreNotChanged(action: String) async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let files = [try setup.file("Photo.png", Fixture.compressible), try setup.file("Photo.jpg", Fixture.photoJPEG)]
+            let result: [IntentFile]?
+            switch action {
+            case "Shrink":
+                var intent = ShrinkFilesIntent()
+                (intent.runner, intent.files) = (setup.runner, files)
+                result = try await intent.perform().value
+            case "Convert":
+                var intent = ConvertFilesIntent()
+                (intent.runner, intent.files, intent.format) = (setup.runner, files, .webp)
+                result = try await intent.perform().value
+            default:
+                var intent = ResizeImagesIntent()
+                (intent.runner, intent.files, intent.size, intent.unit) = (setup.runner, files, 50, .percent)
+                result = try await intent.perform().value
+            }
+
+            #expect(result?.count == 2)
+            #expect(try Data(contentsOf: folder.appending(path: "Photo.png")) == Fixture.compressible)
+            #expect(try Data(contentsOf: folder.appending(path: "Photo.jpg")) == Fixture.photoJPEG)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)).sorted() == [
+                "Photo.jpg", "Photo.png", "Store",
+            ])
+        }
+    }
+
+    /// Shortcuts' presets are Scrunch's: a preset added to Scrunch shows in Shortcuts too.
+    @Test func thePresetsMirrorScrunchsPresets() {
+        #expect(ShortcutsPreset.allCases.map(\.preset) == QualityPreset.allCases)
+    }
+
+    /// Convert Files offers every output format but "Same as original".
+    @Test func theFormatsMirrorTheOutputFormats() {
+        #expect(ShortcutsFormat.allCases.map(\.outputFormat) == OutputFormat.allCases.filter { $0 != .sameAsOriginal })
+    }
 }
