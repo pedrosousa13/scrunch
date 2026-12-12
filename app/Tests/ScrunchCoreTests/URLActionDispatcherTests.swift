@@ -33,7 +33,7 @@ import Testing
         #expect(app.ignored.isEmpty)
     }
 
-    @Test func aURLWithAPathOrAnUnknownActionRunsNothingAndIsLogged() {
+    @Test func aURLWithAPathOrAnUnknownActionRunsNothingAndIsIgnored() {
         let app = App()
         let dispatcher = app.dispatcher()
         let urls = ["scrunch://shrink-clipboard?path=/Users/x/a.png", "scrunch://shrink-clipboard/Users/x/a.png", "scrunch://shrink"]
