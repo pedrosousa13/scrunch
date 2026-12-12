@@ -300,6 +300,11 @@ final class AppModel {
     /// Settings > Advanced: let the scrunch command reach Scrunch (#141). Off until the user turns
     /// it on; on registers the broker's launch agent.
     let commandLine = CommandLineSetting(agent: SystemBrokerAgent())
+    /// Settings > Advanced: let AI agents use Scrunch through `scrunch mcp` (#146). Off until the
+    /// user turns it on. The local interface reads it for each request.
+    var allowAgents: Bool {
+        didSet { AgentsSetting().isOn = allowAgents }
+    }
     /// Settings > Advanced: remove where a photo was taken. Applies from the next copy.
     var removeLocation: Bool {
         didSet { settings.removeLocation = removeLocation }
@@ -488,6 +493,7 @@ final class AppModel {
         icons = PresenceController(settings: settings) { [application] policy in
             application.setActivationPolicy(policy)
         }
+        allowAgents = AgentsSetting().isOn
         removeLocation = settings.removeLocation
         keepOtherMetadata = settings.keepOtherMetadata
         shrinkHDRImages = settings.shrinkHDRImages

@@ -696,6 +696,11 @@ struct AdvancedPane: View {
                 // A new switch after each refusal, so it shows the real status again, also when a
                 // second refusal in a row changes nothing else.
                 .id(model.commandLine.refusals)
+                Toggle(isOn: $model.allowAgents) {
+                    Text("Allow AI agents (MCP)")
+                    Text("Lets AI agents shrink, convert and resize files and read these settings, through scrunch mcp. Needs the scrunch command. No network.")
+                }
+                .disabled(!model.commandLine.isOn)
                 LabeledContent {
                     Button("Show in Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting([Self.commandLineTool])
