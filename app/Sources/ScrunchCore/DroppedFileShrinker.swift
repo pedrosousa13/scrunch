@@ -107,6 +107,19 @@ public final class DroppedFileShrinker: Sendable {
         }
     }
 
+    /// A new file a Shortcuts action (#142) gets back: `data`, in `type`.
+    public struct NewFile: Equatable, Sendable {
+        public let data: Data
+        public let type: ImageType
+    }
+
+    /// What one file a Shortcuts action (#142) sent came to: its outcome, and the new file when
+    /// one was made.
+    public struct Returned: Sendable {
+        public let outcome: ClipboardOutcome
+        public let file: NewFile?
+    }
+
     private let engine: any Engine
     private let backups: BackupStore
     private let access: any BackupFileAccess
@@ -257,6 +270,25 @@ public final class DroppedFileShrinker: Sendable {
         }
     }
 
+    /// Adds files that came as bytes from a Shortcuts action (#142) to the end of the queue,
+    /// behind every drop, and returns at once. Each file is shrunk as a dropped file is, at
+    /// `options`, but nothing is written: each result comes back as a new file, so the file the
+    /// bytes came from is never touched. A capped image (#119) and a file converted to the output
+    /// format come back even when not smaller: the user asked for the size or the format.
+    /// Settings' output folder does not apply. Cancel Shrinking does not stop it. Every new file
+    /// shows in History, with no backup: there is nothing to restore.
+    public func enqueue(_ images: [Data], options: Options) -> Task<[Returned], Never> {
+        queue.withLock { queue in
+            let previous = queue.last
+            let run = Task {
+                await previous?.value
+                return await self.run(images, options: options)
+            }
+            queue.last = Task { _ = await run.value }
+            return run
+        }
+    }
+
     /// The user's Cancel (#172): the file in progress is not written, and no later file of its
     /// drop or of a queued drop is shrunk. Files already written stay written, with their
     /// backups. A file being written when it comes is written whole first; once this returns,
@@ -323,6 +355,30 @@ public final class DroppedFileShrinker: Sendable {
         return outcomes
     }
 
+    private func run(_ images: [Data], options: Options) async -> [Returned] {
+        let runID = HistoryStore.RunID()
+        defer { history?.endRunLater(runID) }
+        var returned: [Returned] = []
+        for data in images {
+            guard data.count <= CopiedFile.maximumSize else {
+                returned.append(Returned(outcome: .skipped(.fileNotAvailable), file: nil))
+                continue
+            }
+            guard let type = ImageType(signatureOf: data) else {
+                returned.append(Returned(outcome: .skipped(.unsupportedImage), file: nil))
+                continue
+            }
+            let bytes = ReturnedBytes()
+            let outcome = await shrink(data, type, options: options, into: .returned(bytes), run: runID).0
+            var file: NewFile?
+            if case let .replaced(_, _, _, _, formats) = outcome, let written = bytes.data.withLock({ $0 }) {
+                file = NewFile(data: written, type: formats?.to ?? type)
+            }
+            returned.append(Returned(outcome: outcome, file: file))
+        }
+        return returned
+    }
+
     /// The bytes of an open file and their format, as `CopiedFile.read` reads a file: only a
     /// regular file, at most `CopiedFile.maximumSize`, in a format Scrunch reads. The **Shrunk
     /// mark** is the caller's to check: the sandbox does not let the app read an extended
@@ -359,11 +415,17 @@ public final class DroppedFileShrinker: Sendable {
         let bookmark: Data
     }
 
-    /// Where a run writes a shrunk file: over a **User file** or into the output `folder`, or into
-    /// an open file's output (#141).
+    /// Where a run writes a shrunk file: over a **User file** or into the output `folder`, into
+    /// an open file's output (#141), or nowhere, kept for a Shortcuts action to return (#142).
     private enum Placement {
         case userFile(URL, folder: OutputTarget?)
         case open(OpenFile)
+        case returned(ReturnedBytes)
+    }
+
+    /// The result a run keeps for a Shortcuts action (#142).
+    private final class ReturnedBytes: Sendable {
+        let data = Mutex<Data?>(nil)
     }
 
     /// Writes `best` for `file`: over it after a backup, or, with a `folder`, as a new file there,
@@ -380,6 +442,9 @@ public final class DroppedFileShrinker: Sendable {
         switch placement {
         case let .open(open):
             try Self.write(best, into: open)
+            return nil
+        case let .returned(bytes):
+            bytes.data.withLock { $0 = best }
             return nil
         case let .userFile(url, target):
             file = url
@@ -449,7 +514,7 @@ public final class DroppedFileShrinker: Sendable {
         // The capped image is written even when it is not smaller: the limit comes first. Not into
         // an open file (#141), which has no backup to put the original back from.
         let capFirst: Bool
-        if case .userFile = placement { capFirst = capped } else { capFirst = false }
+        if case .open = placement { capFirst = false } else { capFirst = capped }
         switch final {
         case let .changed(optimized, _, score) where capFirst || optimized.count < (best?.data.count ?? input.count):
             best = (optimized, score)
@@ -511,8 +576,11 @@ public final class DroppedFileShrinker: Sendable {
             }
         }
         if Task.isCancelled { return (.cancelled, nil, nil) }
-        // The capped image is written even when it is not smaller: the limit comes first.
-        guard capped != nil || converted.count < input.count else {
+        // The capped image is written even when it is not smaller: the limit comes first. So is a
+        // file a Shortcuts action converts (#142): the user picked the format.
+        var keepsLarger = capped != nil
+        if case .returned = placement { keepsLarger = true }
+        guard keepsLarger || converted.count < input.count else {
             return (.unchanged(size: input.count, reason: .alreadyOptimal), nil, nil)
         }
         let (outcome, run) = save(
@@ -530,9 +598,14 @@ public final class DroppedFileShrinker: Sendable {
     ) -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
         var name: String?
         if target != type {
+            switch placement {
+            case let .userFile(file, _):
+                name = "\((file.lastPathComponent as NSString).deletingPathExtension).\(target.fileExtension)"
+            // A Shortcuts action (#142) names its new file itself.
+            case .returned: break
             // Never: an open file is shrunk in its own format (`enqueue(_:options:)`).
-            guard case let .userFile(file, _) = placement else { return (.skipped(.convertedFileNotWritten), nil) }
-            name = "\((file.lastPathComponent as NSString).deletingPathExtension).\(target.fileExtension)"
+            case .open: return (.skipped(.convertedFileNotWritten), nil)
+            }
         }
         let written = writing.withLock { _ -> Swift.Result<BackupStore.ID?, any Error>? in
             guard !Task.isCancelled else { return nil }
