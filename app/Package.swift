@@ -12,7 +12,7 @@ let package = Package(
         .library(name: "ScrunchDecoderService", targets: ["ScrunchDecoderService"]),
         .library(name: "ScrunchEngine", targets: ["ScrunchEngine"]),
         // The local interface other processes shrink files through (#141): the scrunch command
-        // and, later, the MCP server (#146) and URL actions (#147).
+        // and the MCP server (#146), and other apps (docs/local-interface.md).
         .library(name: "ScrunchServiceProtocol", targets: ["ScrunchServiceProtocol"]),
         .library(name: "ScrunchCommandLine", targets: ["ScrunchCommandLine"]),
     ],

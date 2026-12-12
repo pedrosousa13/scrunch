@@ -111,6 +111,12 @@ targets:
             LSHandlerRank: None
             NSIsRelatedItemType: true
             LSItemContentTypes: [public.png, public.jpeg, org.webmproject.webp, public.avif, public.heic, public.heif, public.tiff]
+        # URL actions (#147): scrunch://shrink-clipboard, pause, resume and settings, with no
+        # file path. Debug has its own scheme, scrunch-debug, so a URL never reaches the other
+        # build (#7).
+        CFBundleURLTypes:
+          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER)
+            CFBundleURLSchemes: [$(SCRUNCH_URL_SCHEME)]
         # Export Settings… and Import Settings… (#148): the settings file, JSON inside.
         # The local interface's application group (#141): see SCRUNCH_APP_GROUP.
         ScrunchAppGroup: $(SCRUNCH_APP_GROUP)
@@ -151,6 +157,7 @@ targets:
         # The post-build script below signs inside the built product.
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         SCRUNCH_DISPLAY_NAME: Scrunch
+        SCRUNCH_URL_SCHEME: scrunch
         # Scrunch/Assets.xcassets, rendered by scripts/render-app-icon.sh (#52).
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # The marigold tint for native controls SwiftUI's .tint does not reach (#173). Its values
@@ -167,6 +174,7 @@ targets:
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: me.pedrosousa.scrunch.debug
           SCRUNCH_DISPLAY_NAME: Scrunch Debug
+          SCRUNCH_URL_SCHEME: scrunch-debug
     postBuildScripts:
       # Sparkle ships its downloader service signed ad hoc with an empty entitlements dict, so
       # outside the App Sandbox (checked on the 2.10.1 artifact with codesign -d --entitlements).

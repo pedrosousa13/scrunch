@@ -43,6 +43,26 @@ file, such as Claude Desktop or Cursor:
 With Homebrew, `scrunch` is on the PATH, and `"command": "scrunch"` also works in a client that
 searches the PATH. In Claude Code: `claude mcp add scrunch -- scrunch mcp`.
 
+## URL actions
+
+Other apps and scripts can open these URLs to control Scrunch, for example
+`open scrunch://pause` in Terminal. Each one does what the same menu command does, with no prompt:
+
+| URL | Does |
+| --- | --- |
+| `scrunch://shrink-clipboard` | Shrinks the image on the clipboard, as Optimize Clipboard does. Undo is in the result capsule. |
+| `scrunch://pause` | Pauses automatic mode. |
+| `scrunch://resume` | Resumes automatic mode. |
+| `scrunch://settings` | Opens Settings. |
+
+A URL cannot name a file: Scrunch ignores, and logs, a URL with a path, a query or an action it
+does not know.
+
+## Other apps
+
+An app or tool that shrinks files sends them to Scrunch through its local interface, the XPC
+interface the `scrunch` command uses: see [Shrink files from another app](docs/local-interface.md).
+
 ## Benchmarks
 
 [2026-11-28: Scrunch, competitor A and competitor B](docs/benchmarks/2026-11-28.md) on the three
