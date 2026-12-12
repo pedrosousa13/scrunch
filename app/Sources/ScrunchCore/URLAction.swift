@@ -25,3 +25,42 @@ public enum URLAction: String, CaseIterable, Sendable {
         self.init(rawValue: host.lowercased())
     }
 }
+
+/// Runs the URL action a `scrunch://` URL names (#147) with the command the menu uses for it,
+/// with no prompt: nothing leaves the Mac, and a shrunk clipboard has Undo. A URL that names no
+/// action, such as one with a file path, runs nothing and goes to `ignored`, to be logged.
+@MainActor
+public struct URLActionDispatcher {
+    private let scheme: String
+    private let shrinkClipboard: () -> Void
+    private let setAutomaticMode: (Bool) -> Void
+    private let showSettings: () -> Void
+    private let ignored: (URL) -> Void
+
+    /// - Parameters:
+    ///   - scheme: the app's URL scheme, from its Info.plist.
+    ///   - shrinkClipboard: Optimize Clipboard.
+    ///   - setAutomaticMode: Pause Automatic Mode, off (false) or on (true).
+    ///   - showSettings: Settings….
+    ///   - ignored: called with each URL that names no action.
+    public init(
+        scheme: String, shrinkClipboard: @escaping () -> Void, setAutomaticMode: @escaping (Bool) -> Void,
+        showSettings: @escaping () -> Void, ignored: @escaping (URL) -> Void
+    ) {
+        self.scheme = scheme
+        self.shrinkClipboard = shrinkClipboard
+        self.setAutomaticMode = setAutomaticMode
+        self.showSettings = showSettings
+        self.ignored = ignored
+    }
+
+    public func open(_ url: URL) {
+        switch URLAction(url: url, scheme: scheme) {
+        case .shrinkClipboard: shrinkClipboard()
+        case .pause: setAutomaticMode(false)
+        case .resume: setAutomaticMode(true)
+        case .settings: showSettings()
+        case nil: ignored(url)
+        }
+    }
+}
