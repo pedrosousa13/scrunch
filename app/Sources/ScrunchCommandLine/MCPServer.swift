@@ -26,6 +26,19 @@ public struct MCPServer: Sendable {
         self.newFiles = newFiles
     }
 
+    /// Answers each line of `input` on `output`, one at a time, until `input` ends. Opens no
+    /// socket: the client runs `scrunch mcp` and talks to it over its standard input and output.
+    public func serve(input: FileHandle, output: FileHandle) async {
+        do {
+            for try await line in input.bytes.lines {
+                guard let answer = await respond(to: line) else { continue }
+                try output.write(contentsOf: Data((answer + "\n").utf8))
+            }
+        } catch {
+            // Input or output closed: the client is gone.
+        }
+    }
+
     /// The answer to one line from the client, as one line; nil for a notification, which gets
     /// none.
     public func respond(to line: String) async -> String? {

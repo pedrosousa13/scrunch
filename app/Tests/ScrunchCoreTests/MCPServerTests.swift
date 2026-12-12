@@ -243,4 +243,33 @@ import Testing
 
         #expect((response["error"] as? [String: Any])?["code"] as? Int == -32602)
     }
+
+    /// The open sockets of this process.
+    private static func sockets() -> Int {
+        (0..<getdtablesize()).count { descriptor in
+            var info = stat()
+            return fstat(descriptor, &info) == 0 && (info.st_mode & S_IFMT) == S_IFSOCK
+        }
+    }
+
+    /// Over standard input and output (#146): one line in, one line out, until input ends, and
+    /// no socket opened.
+    @Test func itServesLinesFromInputToOutputAndOpensNoSocket() async throws {
+        let input = Pipe()
+        let output = Pipe()
+        let before = Self.sockets()
+        let lines = [Self.initialize, #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#]
+        input.fileHandleForWriting.write(Data((lines.joined(separator: "\n") + "\n").utf8))
+        try input.fileHandleForWriting.close()
+
+        await server().serve(input: input.fileHandleForReading, output: output.fileHandleForWriting)
+        let after = Self.sockets()
+        try output.fileHandleForWriting.close()
+
+        let written = String(decoding: try output.fileHandleForReading.readToEnd() ?? Data(), as: UTF8.self)
+        let responses = written.split(separator: "\n").map { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        #expect(written.hasSuffix("\n"))
+        #expect(responses.map { $0?["id"] as? Int } == [1, 2])
+        #expect(after == before)
+    }
 }

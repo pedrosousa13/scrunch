@@ -87,9 +87,9 @@ public enum CommandLineTool {
         switch CommandLineArguments.parse(arguments) {
         case .success(.help):
             return Output(standardOutput: CommandLineArguments.help + "\n", status: 0)
-        // main.swift serves MCP itself, before it gets here.
+        // The command serves MCP itself (`MCPServer`), and never gets here with it.
         case .success(.mcp):
-            return Output(standardOutput: CommandLineArguments.help + "\n", status: 0)
+            return output(ShrinkResponse(error: "scrunch mcp runs the MCP server, which shrinks no file itself"), status: 2)
         case let .failure(error):
             return output(ShrinkResponse(error: "\(error.message); see scrunch --help"), status: 2)
         case let .success(.shrink(arguments)):
