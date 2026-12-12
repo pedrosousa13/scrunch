@@ -1,5 +1,6 @@
 import AppIntents
 import Foundation
+import ImageIO
 @testable import ScrunchCore
 import Testing
 
@@ -120,6 +121,35 @@ import Testing
             let data = try #require(files.first?.data)
             #expect(ImageType(signatureOf: data) == .avif)
             #expect(data.count > Fixture.minimal.count)
+        }
+    }
+
+    /// The longest side comes out as asked, in pixels or as a share of the original's, the
+    /// aspect ratio kept, in the original's format.
+    @Test(arguments: [
+        ("Square.png", 32, ShortcutsResizeUnit.pixels, 32, 32), ("Square.png", 25, .percent, 16, 16),
+        ("Photo.jpg", 128, .pixels, 128, 96), ("Photo.jpg", 50, .percent, 128, 96),
+    ])
+    func resizeImagesReturnsTheImageAtTheSizeAsked(name: String, size: Int, unit: ShortcutsResizeUnit, width: Int, height: Int)
+        async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            var intent = ResizeImagesIntent()
+            intent.runner = setup.runner
+            let original = name.hasSuffix(".png") ? Fixture.compressible : Fixture.photoJPEG
+            intent.files = [try setup.file(name, original)]
+            intent.size = size
+            intent.unit = unit
+
+            let files = try #require(try await intent.perform().value)
+
+            #expect(files.first?.filename == name)
+            let data = try #require(files.first?.data)
+            #expect(ImageType(signatureOf: data) == ImageType(signatureOf: original))
+            let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+            #expect(properties?[kCGImagePropertyPixelWidth] as? Int == width)
+            #expect(properties?[kCGImagePropertyPixelHeight] as? Int == height)
         }
     }
 }

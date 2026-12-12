@@ -122,6 +122,56 @@ public struct ConvertFilesIntent: AppIntent {
     }
 }
 
+/// Resize Images (#142): resizes images so their longest side is a size in pixels, or to a share
+/// of their size, optimized at Settings' preset in their own format, as Maximum size does (#119),
+/// and returns the resized files. An image is never made larger.
+public struct ResizeImagesIntent: AppIntent {
+    public static let title: LocalizedStringResource = "Resize Images"
+    public static let description = IntentDescription(
+        "Resizes images with Scrunch to a longest side in pixels or a percentage of their size, and returns the new files. The original files are not changed."
+    )
+
+    @Parameter(title: "Files")
+    public var files: [IntentFile]
+
+    @Parameter(title: "Size", inclusiveRange: (1, 100_000))
+    public var size: Int
+
+    @Parameter(title: "Unit", default: .pixels)
+    public var unit: ShortcutsResizeUnit
+
+    /// Set by the app with `AppDependencyManager`; a test sets it here.
+    @Dependency var runner: ShortcutsRunner
+
+    public static var parameterSummary: some ParameterSummary {
+        Summary("Resize \(\.$files) to \(\.$size) \(\.$unit)")
+    }
+
+    public init() {}
+
+    public func perform() async throws -> some IntentResult & ReturnsValue<[IntentFile]> & ProvidesDialog {
+        let resize: ResizeSize = switch unit {
+        case .pixels: .longestSide(size)
+        case .percent: .percent(size)
+        }
+        let run = await runner.run(files, done: "Resized") { $0.resize = resize }
+        return .result(value: run.files, dialog: IntentDialog(stringLiteral: run.summary))
+    }
+}
+
+/// What Resize Images' size is in (#142).
+public enum ShortcutsResizeUnit: String, AppEnum {
+    /// The longest side, in pixels.
+    case pixels
+    /// A share of the width and height.
+    case percent
+
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = "Unit"
+    public static let caseDisplayRepresentations: [ShortcutsResizeUnit: DisplayRepresentation] = [
+        .pixels: "px (longest side)", .percent: "%",
+    ]
+}
+
 /// The quality presets, as Shortcuts shows them (#142): one case for each `QualityPreset`.
 public enum ShortcutsPreset: String, AppEnum {
     case lossless

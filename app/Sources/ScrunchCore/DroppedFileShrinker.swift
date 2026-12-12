@@ -54,6 +54,8 @@ public final class DroppedFileShrinker: Sendable {
         /// Maximum size (#119): a file over it is capped (`MaximumSizeLimit`). Nil, Off: every
         /// request is as before.
         public var maximumSize: MaximumSize?
+        /// Resize Images (#142): the size each image gets, in place of Maximum size. Nil: none.
+        public var resize: ResizeSize?
 
         public init(
             quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
@@ -479,7 +481,9 @@ public final class DroppedFileShrinker: Sendable {
         _ input: Data, _ type: ImageType, options: Options, into placement: Placement, run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?, capped: Data?) {
         // A sound (#139) has no size in pixels: Maximum size does not apply to it.
-        let limit = type.isAudio ? nil : await MaximumSizeLimit.of(input, maximumSize: options.maximumSize, engine: engine)
+        let limit = type.isAudio ? nil : await MaximumSizeLimit.of(
+            input, maximumSize: options.maximumSize, resize: options.resize, engine: engine
+        )
         let target = options.outputFormat.type(for: type)
         if target != type {
             return await convert(input, from: type, to: target, limit: limit, options: options, into: placement, run: runID)
