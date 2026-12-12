@@ -2,13 +2,13 @@ import Foundation
 import ScrunchDecoderProtocol
 
 /// What another process asks the app to shrink, over the local interface (#141, ADR-0001
-/// amendment 2026-12-11): the scrunch command now, and later the MCP server (#146) and URL actions
-/// (#147). The files travel as file handles next to the request, never as paths, so the app gets
-/// no new file access: the caller opens each file itself. The sandbox does not let the app read
-/// or write an extended attribute through a handle, so the caller checks and writes the **Shrunk
-/// mark** (`ShrunkMark`) itself, and decides whether a file with the mark shrinks again, as the
-/// scrunch command's --force does: the app shrinks every file it gets, whatever "Skip files
-/// Scrunch already shrank" says.
+/// amendment 2026-12-11): the scrunch command, the MCP server (#146) and other apps
+/// (docs/local-interface.md). The files travel as file handles next to the request, never as
+/// paths, so the app gets no new file access: the caller opens each file itself. The sandbox does
+/// not let the app read or write an extended attribute through a handle, so the caller checks and
+/// writes the **Shrunk mark** (`ShrunkMark`) itself, and decides whether a file with the mark
+/// shrinks again, as the scrunch command's --force does: the app shrinks every file it gets,
+/// whatever "Skip files Scrunch already shrank" says.
 public struct ShrinkRequest: Codable, Equatable, Sendable {
     /// One file: indexes into the handles sent with the request. `input` is open for reading.
     /// `output` is a new, empty file the caller made for the result, written only when the file

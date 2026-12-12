@@ -1,0 +1,120 @@
+# Shrink files from another app
+
+Another app or tool on the Mac can send files to the running Scrunch to shrink, through the same
+XPC interface that the `scrunch` command uses: the local interface. This page tells how to call it.
+For a script, the `scrunch` command is easier: run `scrunch --help`.
+
+`scrunch://` URLs cannot shrink a file. They carry no file path, because the sandboxed app cannot
+open a path that a URL names. See "URL actions" in the [README](../README.md#url-actions).
+
+## Before you start
+
+- Scrunch must be running.
+- The user must turn on "Allow the scrunch command" in Scrunch's Settings > Advanced. It is off by
+  default. While it is off, no process can connect.
+- Any process of the same user can call the interface. Scrunch does not check who the caller is.
+- Your process must be able to look up a global Mach service. An app in the App Sandbox cannot,
+  unless it has the entitlement `com.apple.security.temporary-exception.mach-lookup.global-name`
+  with the service name below.
+
+## How to connect
+
+Connecting takes two steps: first the broker, then the app.
+
+1. Connect to the broker, a launch agent in Scrunch's bundle, at the Mach service
+   `89925R72N3.me.pedrosousa.scrunch.shrink`. Ask it for the app's endpoint with
+   `endpoint(reply:)` (Objective-C: `endpointWithReply:`).
+2. If the endpoint is nil, Scrunch is not running. Otherwise, connect to the endpoint and send
+   `shrink(_:handles:reply:)` (Objective-C: `shrink:handles:reply:`).
+
+If the broker connection fails, "Allow the scrunch command" is off, or the user turned Scrunch off
+in System Settings > General > Login Items.
+
+The Swift protocols are in `app/Sources/ScrunchServiceProtocol/LocalInterface.swift`
+(`ServiceBrokerXPC` and `ShrinkServiceXPC`). The Swift package in `app/` has them in its product
+`ScrunchServiceProtocol`, with the request and response types. From another language, declare
+the same selectors:
+
+```objc
+@protocol ServiceBrokerXPC
+- (void)endpointWithReply:(void (^)(NSXPCListenerEndpoint *))reply;
+@end
+
+@protocol ShrinkServiceXPC
+- (void)shrink:(NSData *)request handles:(NSArray<NSFileHandle *> *)handles
+         reply:(void (^)(NSData *))reply;
+@end
+```
+
+The `handles` argument holds `NSFileHandle` objects: allow that class on the interface, as
+`LocalInterface.shrinkServiceInterface()` does.
+
+## Files are handles, not paths
+
+Scrunch never opens a path that a caller sends. For each file, your process opens two files and
+sends their handles:
+
+- **input:** the file to shrink, open for reading.
+- **output:** a new, empty file for the result, open for writing. It must not be the input file.
+  Scrunch refuses a request that gives the same handle for both.
+
+Scrunch writes the output only when the file shrinks. Then you decide what to do with it. To
+shrink in place, as the `scrunch` command does, make the output a hidden file beside the original.
+When Scrunch answers `shrunk`, rename the output over the original with `rename(2)`. Otherwise,
+delete the output. If a run fails partway, the original stays as it was.
+
+Each file keeps its format. Scrunch uses the settings the user chose: the **Metadata policy**,
+Maximum size and "Shrink HDR images". Settings' output format and output folder do not apply.
+Scrunch makes no **Backup** of the file.
+
+Scrunch cannot read or write extended attributes or file dates through a handle. If you want the
+**Shrunk mark**, the extended attribute `me.pedrosousa.scrunch.shrunk`, read and write it yourself
+(see `ShrunkMark` in `ScrunchServiceProtocol`). Scrunch shrinks every file it gets, even one with
+the mark.
+
+## The request
+
+The `request` argument is a `ShrinkRequest` encoded as JSON (UTF-8). `files` gives, for each file,
+the index of its input handle and its output handle in `handles`:
+
+```json
+{
+  "preset": "balanced",
+  "files": [
+    { "input": 0, "output": 1 },
+    { "input": 2, "output": 3 }
+  ]
+}
+```
+
+- `preset`: `lossless`, `balanced` or `smallest`. Leave it out to use the preset in Settings.
+- `client`, `format` and `resize` are only for the MCP server (`scrunch mcp`). Scrunch refuses a
+  request with `format` or `resize` from any other caller.
+
+## The response
+
+The reply is a `ShrinkResponse` encoded as JSON, sent once every file is done. `files` has one
+result for each file, in request order:
+
+```json
+{
+  "files": [
+    { "status": "shrunk", "inputSize": 482113, "outputSize": 201554 },
+    { "status": "unchanged", "inputSize": 12045, "reason": "already optimal" }
+  ]
+}
+```
+
+- `status`: `shrunk` (the output holds a smaller file), `unchanged` (nothing smaller was found, or
+  Scrunch keeps this image as it is), `skipped` (Scrunch does not shrink this file) or `failed`.
+- `reason`: why a file was not shrunk.
+- `inputSize`, `outputSize`: in bytes.
+- `error`: present when Scrunch did nothing with the request, with the reason.
+
+`input` and `output` are not set: the `scrunch` command fills them in with the paths it knows. A
+caller should ignore keys it does not know: later versions of Scrunch can add keys.
+
+## The Debug build
+
+A Debug build of Scrunch uses its own names, so it never reaches the installed app: the broker's
+Mach service is `89925R72N3.me.pedrosousa.scrunch.debug.shrink`.

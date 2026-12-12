@@ -353,3 +353,9 @@ This note changes the decision above. The text above stays as it was written.
   Any process of the user's can still call the local interface as the scrunch command does, as
   "Who may call (#141)" above accepts; the switch keeps agents that use MCP out, not code that
   runs as the user.
+- **URL actions (#147).** This replaces "and URL actions (#147) later" in "Local interface
+  (#141)": URL actions do not use the local interface. A URL cannot give the sandboxed app access
+  to a path it names, so `scrunch://` carries no file path: its actions shrink the clipboard,
+  pause or resume automatic mode and open Settings, each with the menu's command. Another app
+  that shrinks files uses the local interface as the scrunch command does; it is documented for
+  them in `docs/local-interface.md`, with its request and response types.

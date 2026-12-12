@@ -179,7 +179,7 @@ The one way another process of the user's shrinks files with the running app (#1
 interface reached through the broker, a launch agent in the app's bundle, registered only while the
 user has "Allow the scrunch command" on in Settings > Advanced. The caller opens each
 file and passes its handle, so the app gets no access to a path. The **scrunch command** and the
-**MCP server** use it; URL actions (#147) will too.
+**MCP server** use it, and so can another app (`docs/local-interface.md`). **URL actions** do not.
 _Avoid_: API, server, daemon
 
 **scrunch command**:
@@ -210,3 +210,13 @@ sound, a GIF to convert, an image already at or under the size asked or that the
 resize, or a file not changed, comes back as it was and is listed as skipped. Not the **Local
 interface**: they run in the app's own process.
 _Avoid_: Intents (in text for users), automations, recipes
+
+**URL actions**:
+The `scrunch://` URLs another app or a script opens to drive Scrunch (#147), each run as the menu
+runs it, with no prompt: `shrink-clipboard` (Optimize Clipboard, with Undo in the capsule), `pause`
+and `resume` (automatic mode) and `settings`. A URL carries no file path: the sandboxed app has no
+access to a path a URL names, so another app shrinks files through the **Local interface**. A URL
+with anything after the action, such as a path, a query or a fragment, or with an unknown action,
+does nothing and is logged. The Debug build's scheme is `scrunch-debug`. Not the **Local
+interface**.
+_Avoid_: Deep links, URL API, x-callback-url
