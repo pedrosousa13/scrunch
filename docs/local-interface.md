@@ -56,7 +56,10 @@ sends their handles:
 
 - **input:** the file to shrink, open for reading.
 - **output:** a new, empty file for the result, open for writing. It must not be the input file.
-  Scrunch refuses a request that gives the same handle for both.
+  If a file's `output` index is the same as its `input` index, only that file fails (status
+  `failed`, reason "the output is the input…"); the other files of the request run. Scrunch
+  compares the indexes, not the files: two handles to the same file are not caught, so do not
+  send them.
 
 Scrunch writes the output only when the file shrinks. Then you decide what to do with it. To
 shrink in place, as the `scrunch` command does, make the output a hidden file beside the original.
