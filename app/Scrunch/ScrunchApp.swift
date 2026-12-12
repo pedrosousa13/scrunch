@@ -1,3 +1,4 @@
+import AppIntents
 import ScrunchCore
 import ScrunchServiceProtocol
 import SwiftUI
@@ -79,6 +80,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Then quit if a newer Scrunch already runs, or else ask every other Scrunch to quit. An
     /// XCTest host skips all of it (#180): `SingleInstance.takesPart(environment:)`.
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // The Shortcuts actions (#142), before any of them runs.
+        let runner = model.shortcutsRunner()
+        AppDependencyManager.shared.add(dependency: runner)
         guard SingleInstance.takesPart(environment: ProcessInfo.processInfo.environment) else { return }
         let own = Self.runningApp(.current)
         let center = DistributedNotificationCenter.default()
@@ -1042,6 +1046,16 @@ final class AppModel {
             finish(result.outcome, userFileRuns: result.userFileRuns, downscaleSource: result.downscaleSource)
             if result.outcome == .skipped(.outputFolderNotFound) { refreshOutputFolder() }
             runEnded()
+        }
+    }
+
+    /// The Shortcuts actions' runner (#142): their files take the drop's queue, at the drop's
+    /// settings, and History shows them once each action ends.
+    func shortcutsRunner() -> ShortcutsRunner {
+        ShortcutsRunner(shrinker: sentFileShrinker) { [settings] in
+            .init(settings: settings)
+        } afterRun: { [weak self] in
+            await self?.refreshHistory()
         }
     }
 

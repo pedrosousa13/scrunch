@@ -2,6 +2,9 @@ import AppIntents
 import Foundation
 import UniformTypeIdentifiers
 
+/// The Shortcuts actions in this package (#142), for the app's `AppIntentsPackage` to include.
+public struct ScrunchCoreAppIntents: AppIntentsPackage {}
+
 /// Runs the **Shortcuts actions** (#142) in the app: the files an action gets go through the
 /// drop's shrink (`DroppedFileShrinker.enqueue(_:options:)`), queued behind any drop, at Settings'
 /// options and the **Metadata policy**. Each action gets new files back; nothing is written over
@@ -39,17 +42,20 @@ public struct ShortcutsRunner: Sendable {
         var options = options()
         options.outputFormat = .sameAsOriginal
         change(&options)
-        let results = await shrinker.enqueue(files.map(\.data), options: options).value
+        let inputs = files.map(\.data)
+        let results = await shrinker.enqueue(inputs, options: options).value
         await afterRun()
         var output: [IntentFile] = []
         var skipped: [String] = []
-        for (file, result) in zip(files, results) {
+        for (index, (file, result)) in zip(files, results).enumerated() {
             guard let new = result.file else {
                 output.append(file)
                 skipped.append("\(file.filename) (\(Self.reason(result.outcome)))")
                 continue
             }
-            output.append(IntentFile(data: new.data, filename: Self.name(of: file, as: new.type), type: UTType(new.type.rawValue)))
+            // A file in its own format keeps its name, whatever its extension.
+            let name = ImageType(signatureOf: inputs[index]) == new.type ? file.filename : Self.name(of: file, as: new.type)
+            output.append(IntentFile(data: new.data, filename: name, type: UTType(new.type.rawValue)))
         }
         let written = files.count - skipped.count
         var summary = "\(done) \(written) \(written == 1 ? "file" : "files")."
@@ -69,13 +75,9 @@ public struct ShortcutsRunner: Sendable {
         }
     }
 
-    /// `file`'s name, with `type`'s extension when its own is another format's.
+    /// `file`'s name with `type`'s extension.
     private static func name(of file: IntentFile, as type: ImageType) -> String {
-        let name = file.filename as NSString
-        guard ImageType.allCases.first(where: { $0.fileExtension == name.pathExtension.lowercased() }) != type else {
-            return file.filename
-        }
-        return "\(name.deletingPathExtension).\(type.fileExtension)"
+        "\((file.filename as NSString).deletingPathExtension).\(type.fileExtension)"
     }
 }
 

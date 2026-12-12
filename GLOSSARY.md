@@ -188,3 +188,14 @@ place or as a new file in the folder, and prints one JSON object. It skips a fil
 **Shrunk mark** unless `--force`. Homebrew links it onto the PATH; Settings > Advanced shows where
 it is.
 _Avoid_: CLI (in text for users), terminal tool
+
+**Shortcuts actions**:
+Shrink Files, Convert Files and Resize Images (#142): App Intents that the Shortcuts app and
+Spotlight run in Scrunch, with no window. Each takes the files Shortcuts gives it and returns new
+files: shrunk at Settings' preset or the one given; converted to WebP, AVIF, JPEG or PNG at
+Settings' preset, even when larger; or resized to a longest side in pixels or a percentage of the
+size, never larger. They shrink as a drop does, with the **Metadata policy**, and show in History
+with no **Backup**. Nothing is written over a file. A file that Scrunch does not take, or does not
+change, comes back as it was and is listed as skipped. Not the **Local interface**: they run in the
+app's own process.
+_Avoid_: Intents (in text for users), automations, recipes

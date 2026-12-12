@@ -24,11 +24,12 @@ public enum ResizeSize: Equatable, Sendable {
     case percent(Int)
 }
 
-/// Maximum size (#119), or the size Resize Images asked for (#142), for one image over it. Its final tier resizes it so its longest side
-/// is `longestSide`, optimized at the preset in its format (`Engine.downscale`), in place of the
-/// full search. It gets no first tier, whose result would be over the limit. When the engine does
-/// not resize it (an HDR, animated, multi-page or CMYK image), the full search runs as with no
-/// limit, and the image keeps its size, over the limit.
+/// Maximum size (#119), or the size Resize Images asked for (#142), for one image over it. Its
+/// final tier resizes it so its longest side is `longestSide`, or to `percent` of its size,
+/// optimized at the preset in its format (`Engine.downscale`), in place of the full search. It gets
+/// no first tier, whose result would be over the limit. When the engine does not resize it (an
+/// HDR, animated, multi-page or CMYK image), the full search runs as with no limit, and the image
+/// keeps its size, over the limit.
 struct MaximumSizeLimit: Sendable {
     /// Nil for a share of the size only.
     let longestSide: Int?

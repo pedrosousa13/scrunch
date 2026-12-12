@@ -49,12 +49,12 @@ import Testing
             let setup = Setup(folder)
             var intent = ShrinkFilesIntent()
             intent.runner = setup.runner
-            intent.files = [try setup.file("Photo.png", Fixture.compressible)]
+            intent.files = [try setup.file("Photo.PNG", Fixture.compressible)]
 
             let files = try #require(try await intent.perform().value)
 
             #expect(files.count == 1)
-            #expect(files.first?.filename == "Photo.png")
+            #expect(files.first?.filename == "Photo.PNG")
             let data = try #require(files.first?.data)
             #expect(data.count < Fixture.compressible.count)
             #expect(data.starts(with: [0x89, 0x50, 0x4E, 0x47]))
