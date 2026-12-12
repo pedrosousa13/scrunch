@@ -69,9 +69,16 @@ import Testing
         #expect(usageError(["-o", "a", "--output", "b", "a.png"]) == "--output given more than once")
     }
 
+    /// `scrunch mcp` (#146) runs the MCP server; a file named mcp still shrinks after `--`.
+    @Test func mcpAloneRunsTheMCPServer() {
+        #expect(CommandLineArguments.parse(["mcp"]) == .success(.mcp))
+        #expect(shrink(["--", "mcp"]) == .init(files: ["mcp"], preset: nil, output: nil, force: false))
+        #expect(usageError(["mcp", "a.png"]) == "mcp takes no arguments")
+    }
+
     @Test func theHelpDocumentsEveryOption() {
         let help = CommandLineArguments.help
-        for text in ["--preset", "lossless", "balanced", "smallest", "--output", "--force", "--help", "JSON"] {
+        for text in ["--preset", "lossless", "balanced", "smallest", "--output", "--force", "--help", "JSON", "mcp"] {
             #expect(help.contains(text), "help does not mention \(text)")
         }
     }

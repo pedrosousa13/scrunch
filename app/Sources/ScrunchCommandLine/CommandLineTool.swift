@@ -84,6 +84,9 @@ public enum CommandLineTool {
         switch CommandLineArguments.parse(arguments) {
         case .success(.help):
             return Output(standardOutput: CommandLineArguments.help + "\n", status: 0)
+        // main.swift serves MCP itself, before it gets here.
+        case .success(.mcp):
+            return Output(standardOutput: CommandLineArguments.help + "\n", status: 0)
         case let .failure(error):
             return output(ShrinkResponse(error: "\(error.message); see scrunch --help"), status: 2)
         case let .success(.shrink(arguments)):
