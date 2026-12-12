@@ -7,11 +7,6 @@ import Testing
 /// Debug build (#7), and the open-URL event macOS sends for `scrunch://pause` and
 /// `scrunch://resume` pauses and resumes automatic mode (#147).
 @MainActor @Suite(.serialized) struct URLActionsIntegrationTests {
-    private func scheme() throws -> String {
-        let types = try #require(Bundle.main.infoDictionary?["CFBundleURLTypes"] as? [[String: Any]])
-        return try #require(types.first?["CFBundleURLSchemes"] as? [String]).joined()
-    }
-
     /// Hands `url` to the app as macOS does on `open <url>`: a get-URL Apple event, to whichever
     /// handler the app registered for it.
     private func open(_ url: String) {
@@ -30,11 +25,11 @@ import Testing
 
     @Test func theAppDeclaresItsURLScheme() throws {
         let debug = Bundle.main.bundleIdentifier?.hasSuffix(".debug") == true
-        #expect(try scheme() == (debug ? "scrunch-debug" : "scrunch"))
+        #expect(URLAction.scheme(in: .main) == (debug ? "scrunch-debug" : "scrunch"))
     }
 
     @Test func pauseAndResumeURLsChangeAutomaticMode() throws {
-        let scheme = try scheme()
+        let scheme = try #require(URLAction.scheme(in: .main))
         let settings = ScrunchCore.Settings()
         let before = settings.automaticMode
         defer { open("\(scheme)://\(before ? "resume" : "pause")") }
