@@ -237,21 +237,27 @@ final class AppModel {
     private(set) var outputFolderName: String?
     /// A folder is chosen but cannot be found: drops are skipped, and Settings warns.
     var outputFolderMissing: Bool { destination != .inPlace && outputFolderName == nil }
-    /// Settings > General: Watched folders (#108), each as its bookmark, in the order added.
-    var watchedFolders: [Data] {
+    /// Settings > General: Watched folders (#108), each as its bookmark with its preset and
+    /// output format (#144), in the order added.
+    var watchedFolders: [WatchedFolder] {
         didSet {
             settings.watchedFolders = watchedFolders
             // The user changed the list: a folder that could not be watched is tried again.
             if !savingRefreshedBookmark { refreshWatchedFolders(retryingFailed: true) }
         }
     }
-    /// One row of Watched folders: the folder's name; nil when it cannot be found.
+    /// One row of Watched folders: the folder's name, nil when it cannot be found, and its
+    /// preset and output format (#144).
     struct WatchedFolderRow: Identifiable {
-        let bookmark: Data
+        let folder: WatchedFolder
         let name: String?
+        var bookmark: Data { folder.bookmark }
         var id: Data { bookmark }
     }
     private(set) var watchedFolderRows: [WatchedFolderRow] = []
+    /// The watched folders found, at their locations, for the preset and format of each new file
+    /// (#144).
+    @ObservationIgnored private var watchedFolderLocations: [(url: URL, folder: WatchedFolder)] = []
     /// Settings > General: shake while dragging to show the drop zone (#104). Applies at once.
     var shakeToShowDropZone: Bool {
         didSet {
@@ -435,7 +441,7 @@ final class AppModel {
     /// Watches the watched folders (#108): a new image in one takes the drop's path, and a folder
     /// that is gone shows "Folder not found" in Settings.
     @ObservationIgnored private lazy var folderWatcher = FolderWatcher(
-        onRun: { [weak self] in self?.shrinkFiles($0, alwaysInPlace: true) },
+        onRun: { [weak self] in self?.shrinkWatchedFiles($0) },
         onGone: { [weak self] _ in
             // After the watcher's own step: finding the folders again may watch one again.
             Task { @MainActor [weak self] in self?.refreshWatchedFolders() }
@@ -830,11 +836,22 @@ final class AppModel {
               let bookmark = try? SecurityScopedFileAccess().bookmark(for: url) else { return }
         let found = watchedFolderRows.compactMap { row in OutputFolder.find(row.bookmark)?.url.standardizedFileURL }
         guard !found.contains(url.standardizedFileURL) else { return }
-        watchedFolders.append(bookmark)
+        watchedFolders.append(WatchedFolder(bookmark: bookmark))
     }
 
     func removeWatchedFolder(_ bookmark: Data) {
-        watchedFolders.removeAll { $0 == bookmark }
+        watchedFolders.removeAll { $0.bookmark == bookmark }
+    }
+
+    /// A watched folder's preset or output format changed in its row (#144). Applies from the
+    /// next new file in it.
+    func setWatchedFolder(_ bookmark: Data, preset: QualityPreset?, format: OutputFormat?) {
+        guard let index = watchedFolders.firstIndex(where: { $0.bookmark == bookmark }) else { return }
+        // One change, so the list is saved and watched again once.
+        var folder = watchedFolders[index]
+        folder.preset = preset
+        folder.format = format
+        watchedFolders[index] = folder
     }
 
     /// Finds the watched folders again from their bookmarks and watches the ones found: at
@@ -843,20 +860,23 @@ final class AppModel {
     /// be watched shows "Folder not found", and is tried again only after a relaunch or, with
     /// `retryingFailed`, when the user changed the list, so a failure never loops.
     func refreshWatchedFolders(retryingFailed: Bool = false) {
-        var bookmarks = watchedFolders
-        let found = bookmarks.map { OutputFolder.find($0) }
+        var folders = watchedFolders
+        let found = folders.map { OutputFolder.find($0.bookmark) }
         for (index, folder) in found.enumerated() {
-            if let fresh = folder?.refreshedBookmark { bookmarks[index] = fresh }
+            if let fresh = folder?.refreshedBookmark { folders[index].bookmark = fresh }
         }
-        if bookmarks != watchedFolders {
+        if folders != watchedFolders {
             savingRefreshedBookmark = true
-            watchedFolders = bookmarks
+            watchedFolders = folders
             savingRefreshedBookmark = false
         }
         folderWatcher.watch(found.compactMap { $0?.url }, retryingFailed: retryingFailed)
-        watchedFolderRows = zip(bookmarks, found).map { bookmark, folder in
+        watchedFolderLocations = zip(folders, found).compactMap { folder, location in
+            location.map { ($0.url, folder) }
+        }
+        watchedFolderRows = zip(folders, found).map { record, folder in
             let watchable = folder.map { !folderWatcher.isUnwatchable($0.url) } ?? false
-            return WatchedFolderRow(bookmark: bookmark, name: watchable ? folder?.name : nil)
+            return WatchedFolderRow(folder: record, name: watchable ? folder?.name : nil)
         }
     }
 
@@ -1035,17 +1055,32 @@ final class AppModel {
     /// (#107): queued behind any earlier such request, at the same settings for both
     /// (`DroppedFileShrinker.enqueue(_:settings:)`). Paused automatic mode does not stop them:
     /// it is the user's own action. Returns at once; the engine and the file writes run off the
-    /// main actor. `alwaysInPlace`: new images in a watched folder (#108), written in place
-    /// whatever Save shrunk files says.
-    func shrinkFiles(_ urls: [URL], alwaysInPlace: Bool = false) {
+    /// main actor.
+    func shrinkFiles(_ urls: [URL]) {
         runStarted()
-        let run = sentFileShrinker.enqueue(urls, settings: settings, alwaysInPlace: alwaysInPlace)
+        finishWhenDone(sentFileShrinker.enqueue(urls, settings: settings))
+    }
+
+    /// Shows `run`'s result once it ends; the caller called `runStarted()`.
+    private func finishWhenDone(_ run: Task<DroppedFileShrinker.Result, Never>) {
         Task { [weak self] in
             let result = await run.value
             guard let self else { return }
             finish(result.outcome, userFileRuns: result.userFileRuns, downscaleSource: result.downscaleSource)
             if result.outcome == .skipped(.outputFolderNotFound) { refreshOutputFolder() }
             runEnded()
+        }
+    }
+
+    /// New files of the watched folders (#108), each run at its folder's preset and output format
+    /// (#144), in place. A file whose folder is no longer in the list follows Settings.
+    func shrinkWatchedFiles(_ urls: [URL]) {
+        for (folder, files) in WatchedFolder.group(urls, in: watchedFolderLocations) {
+            runStarted()
+            finishWhenDone(
+                folder.map { sentFileShrinker.enqueue(files, settings: settings, watchedFolder: $0) }
+                    ?? sentFileShrinker.enqueue(files, settings: settings, alwaysInPlace: true)
+            )
         }
     }
 

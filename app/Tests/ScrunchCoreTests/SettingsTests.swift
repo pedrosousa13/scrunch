@@ -432,13 +432,55 @@ import Testing
         withPrivateDefaults { defaults in
             let first = Data([1, 2, 3])
             let second = Data([4, 5])
-            Settings(defaults: defaults).watchedFolders = [first, second]
+            Settings(defaults: defaults).watchedFolders = [WatchedFolder(bookmark: first), WatchedFolder(bookmark: second)]
 
-            #expect(Settings(defaults: defaults).watchedFolders == [first, second])
+            #expect(Settings(defaults: defaults).watchedFolders.map(\.bookmark) == [first, second])
 
             Settings(defaults: defaults).watchedFolders = []
 
             #expect(Settings(defaults: defaults).watchedFolders.isEmpty)
+        }
+    }
+
+    /// A folder watched before #144 was stored as its bookmark alone: it follows Settings, both
+    /// choices Default.
+    @Test func aWatchedFolderStoredBeforeItHadChoicesFollowsSettings() {
+        withPrivateDefaults { defaults in
+            defaults.set([Data([1, 2, 3]), Data([4, 5])], forKey: "watchedFolders")
+
+            #expect(Settings(defaults: defaults).watchedFolders == [
+                WatchedFolder(bookmark: Data([1, 2, 3]), preset: nil, format: nil),
+                WatchedFolder(bookmark: Data([4, 5]), preset: nil, format: nil),
+            ])
+        }
+    }
+
+    /// Each watched folder's preset and output format (#144) are kept with its bookmark, and
+    /// read back after a relaunch.
+    @Test func aWatchedFoldersPresetAndFormatAreRemembered() {
+        withPrivateDefaults { defaults in
+            let folders = [
+                WatchedFolder(bookmark: Data([1]), preset: .smallest, format: .webp),
+                WatchedFolder(bookmark: Data([2])),
+                WatchedFolder(bookmark: Data([3]), preset: .lossless, format: nil),
+                WatchedFolder(bookmark: Data([4]), preset: nil, format: .sameAsOriginal),
+            ]
+            Settings(defaults: defaults).watchedFolders = folders
+
+            #expect(Settings(defaults: defaults).watchedFolders == folders)
+        }
+    }
+
+    /// The choices belong to the folder's entry: removed and added again, a folder is at Default.
+    @Test func aWatchedFolderRemovedAndAddedAgainIsAtDefault() {
+        withPrivateDefaults { defaults in
+            let bookmark = Data([7, 8])
+            Settings(defaults: defaults).watchedFolders = [WatchedFolder(bookmark: bookmark, preset: .smallest, format: .avif)]
+
+            Settings(defaults: defaults).watchedFolders = []
+            Settings(defaults: defaults).watchedFolders = [WatchedFolder(bookmark: bookmark)]
+
+            #expect(Settings(defaults: defaults).watchedFolders == [WatchedFolder(bookmark: bookmark, preset: nil, format: nil)])
         }
     }
 
