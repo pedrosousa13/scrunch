@@ -113,11 +113,30 @@ public struct Settings: @unchecked Sendable {
         }
     }
 
-    /// Settings > General: Watched folders (#108), each kept as its app-scoped bookmark, in the
-    /// order the user added them. None unless the user added some.
-    public var watchedFolders: [Data] {
-        get { defaults.array(forKey: Self.watchedFoldersKey)?.compactMap { $0 as? Data } ?? [] }
-        nonmutating set { defaults.set(newValue, forKey: Self.watchedFoldersKey) }
+    /// Settings > General: Watched folders (#108), in the order the user added them, each with
+    /// its preset and output format (#144). None unless the user added some. A folder stored
+    /// before #144, as its bookmark alone, is at Default for both.
+    public var watchedFolders: [WatchedFolder] {
+        get {
+            defaults.array(forKey: Self.watchedFoldersKey)?.compactMap { item in
+                if let bookmark = item as? Data { return WatchedFolder(bookmark: bookmark) }
+                guard let record = item as? [String: Any], let bookmark = record["bookmark"] as? Data else { return nil }
+                return WatchedFolder(
+                    bookmark: bookmark,
+                    preset: (record["preset"] as? String).flatMap(QualityPreset.init),
+                    format: (record["format"] as? String).flatMap(OutputFormat.init)
+                )
+            } ?? []
+        }
+        nonmutating set {
+            let records = newValue.map { folder -> [String: Any] in
+                var record: [String: Any] = ["bookmark": folder.bookmark]
+                record["preset"] = folder.preset?.rawValue
+                record["format"] = folder.format?.rawValue
+                return record
+            }
+            defaults.set(records, forKey: Self.watchedFoldersKey)
+        }
     }
 
     /// Settings > Formats > "When you shrink files" (#159): the format files shrunk at `preset`

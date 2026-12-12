@@ -96,6 +96,18 @@ public final class DroppedFileShrinker: Sendable {
                 maximumSize: settings.maximumSize
             )
         }
+
+        /// The options of a new file in `watchedFolder` (#108): as `init(settings:)`, in place,
+        /// at the folder's preset and output format (#144). A choice at Default follows Settings:
+        /// with a preset and no format, the folder takes that preset's output format.
+        public init(settings: Settings, watchedFolder: WatchedFolder) {
+            self.init(settings: settings, alwaysInPlace: true)
+            if let preset = watchedFolder.preset {
+                quality = preset
+                outputFormat = settings.outputFormat(for: preset)
+            }
+            if let format = watchedFolder.format { outputFormat = format }
+        }
     }
 
     /// A file the app has only open handles to, from another process over the local interface
@@ -271,6 +283,13 @@ public final class DroppedFileShrinker: Sendable {
     @discardableResult
     public func enqueue(_ urls: [URL], settings: Settings, alwaysInPlace: Bool = false) -> Task<Result, Never> {
         enqueue(urls, options: Options(settings: settings, alwaysInPlace: alwaysInPlace))
+    }
+
+    /// Adds new files of a **Watched folder** (#108), at its preset and output format (#144)
+    /// (`Options(settings:watchedFolder:)`), written in place.
+    @discardableResult
+    public func enqueue(_ urls: [URL], settings: Settings, watchedFolder: WatchedFolder) -> Task<Result, Never> {
+        enqueue(urls, options: Options(settings: settings, watchedFolder: watchedFolder))
     }
 
     /// Adds files that came as open handles (#141) to the end of the queue, behind every drop,

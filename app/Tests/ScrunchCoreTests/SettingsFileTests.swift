@@ -39,7 +39,10 @@ import Testing
         settings.shrinkCopiedFiles = false
         settings.shrinkWithScrunchService = false
         settings.destination = .folder(bookmark: Data("out-bookmark".utf8))
-        settings.watchedFolders = [Data("watch-a".utf8), Data("watch-b".utf8)]
+        settings.watchedFolders = [
+            WatchedFolder(bookmark: Data("watch-a".utf8), preset: .smallest, format: .webp),
+            WatchedFolder(bookmark: Data("watch-b".utf8)),
+        ]
         settings.setOutputFormat(.webp, for: .lossless)
         settings.setOutputFormat(.avif, for: .balanced)
         settings.setOutputFormat(.jpeg, for: .smallest)
@@ -90,7 +93,10 @@ import Testing
                 #expect(imported.shrinkCopiedFiles == false)
                 #expect(imported.shrinkWithScrunchService == false)
                 #expect(imported.destination == .folder(bookmark: Data("new-out".utf8)))
-                #expect(imported.watchedFolders == [Data("new-a".utf8), Data("new-b".utf8)])
+                #expect(imported.watchedFolders == [
+                    WatchedFolder(bookmark: Data("new-a".utf8), preset: .smallest, format: .webp),
+                    WatchedFolder(bookmark: Data("new-b".utf8)),
+                ])
                 #expect(imported.outputFormat(for: .lossless) == .webp)
                 #expect(imported.outputFormat(for: .balanced) == .avif)
                 #expect(imported.outputFormat(for: .smallest) == .jpeg)
@@ -142,6 +148,40 @@ import Testing
                 let written = Set(target.persistentDomain(forName: targetName)?.keys.map { $0 } ?? [])
                 #expect(declared.subtracting(written).isEmpty, "not exported: \(declared.subtracting(written).sorted())")
             }
+        }
+    }
+
+    /// A file exported before #144 has no choices for its watched folders: each is at Default.
+    @Test func aFileWithoutWatchedFolderChoicesImportsEachFolderAtDefault() throws {
+        try withPrivateDefaults { source, _ in
+            try withPrivateDefaults { target, _ in
+                setEverySettingAwayFromItsDefault(Settings(defaults: source))
+                var json = try #require(
+                    JSONSerialization.jsonObject(with: exportFile(Settings(defaults: source))) as? [String: Any]
+                )
+                #expect(json.removeValue(forKey: "watchedFolderChoices") != nil)
+                let file = try JSONSerialization.data(withJSONObject: json)
+
+                try importFile(file, into: Settings(defaults: target))
+
+                #expect(Settings(defaults: target).watchedFolders == [
+                    WatchedFolder(bookmark: Data("new-a".utf8)), WatchedFolder(bookmark: Data("new-b".utf8)),
+                ])
+            }
+        }
+    }
+
+    /// A folder at Default for both is not written in the file: with none chosen, the file is as
+    /// before #144.
+    @Test func watchedFoldersAtDefaultAddNothingToTheFile() throws {
+        try withPrivateDefaults { source, _ in
+            Settings(defaults: source).watchedFolders = [WatchedFolder(bookmark: Data("watch-a".utf8))]
+            let json = try #require(
+                JSONSerialization.jsonObject(with: exportFile(Settings(defaults: source))) as? [String: Any]
+            )
+
+            #expect(json["watchedFolderChoices"] == nil)
+            #expect(json["watchedFolders"] as? [String] == ["/Users/someone/Desktop"])
         }
     }
 
@@ -246,7 +286,7 @@ import Testing
                 ])
                 let result = Settings(defaults: target)
                 #expect(result.destination == .inPlace)
-                #expect(result.watchedFolders == [Data("new-b".utf8)])
+                #expect(result.watchedFolders == [WatchedFolder(bookmark: Data("new-b".utf8))])
             }
         }
     }
@@ -270,7 +310,7 @@ import Testing
                 let imported = Settings(defaults: target)
                 #expect(imported.destination == .inPlace)
                 #expect(imported.watchedFolders.isEmpty)
-                #expect(!imported.watchedFolders.contains(foreign))
+                #expect(!imported.watchedFolders.map(\.bookmark).contains(foreign))
                 // Taken as a path, asked for once, and not granted: no folder has that path.
                 #expect(skipped == [SkippedFolder(path: foreign.base64EncodedString(), reason: .notGranted)])
             }
@@ -292,7 +332,7 @@ import Testing
                 "outputFormats", "pasteTargetFormats", "appRules", "removeLocation", "keepOtherMetadata",
                 "shrinkHDRImages", "pureRustJPEG", "pureRustPNGCompression", "ownPNGQuantizer",
                 "pureRustWebP", "keepFileDatesAndTags", "skipShrunkFiles", "historyRetention",
-                "historyMaximumSize", "maximumSize",
+                "historyMaximumSize", "maximumSize", "watchedFolderChoices",
             ])
         }
     }
@@ -336,10 +376,11 @@ import Testing
             imported.outputFormats[.balanced] = .webp
             imported.appRules = [AppRule(bundleID: "com.example.chat", name: "Chat", action: .skip)]
             imported.keepOtherMetadata = true
+            imported.watchedFolderChoices = ["/Users/someone/Desktop": WatchedFolderChoice(preset: .smallest)]
 
             #expect(imported.changes(from: current) == [
-                "Optimize Clipboard hotkey", "Save shrunk files", "Quality preset", "Output formats", "App rules",
-                "Keep other metadata",
+                "Optimize Clipboard hotkey", "Save shrunk files", "Watched folder presets and formats", "Quality preset",
+                "Output formats", "App rules", "Keep other metadata",
             ])
         }
     }

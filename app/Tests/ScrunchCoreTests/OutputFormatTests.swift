@@ -330,6 +330,93 @@ import Testing
         }
     }
 
+    // MARK: A watched folder's own preset and format (#144)
+
+    /// A folder at Default for both runs at Settings' preset and its output format, as before
+    /// #144, in place whatever Save shrunk files says.
+    @Test func aWatchedFolderAtDefaultFollowsSettings() async throws {
+        try await withSettings { settings in
+            settings.quality = .lossless
+            settings.setOutputFormat(.png, for: .lossless)
+            settings.setOutputFormat(.avif, for: .smallest)
+            settings.destination = .folder(bookmark: Data([9]))
+
+            let options = DroppedFileShrinker.Options(settings: settings, watchedFolder: WatchedFolder(bookmark: Data([1])))
+
+            #expect(options.quality == .lossless)
+            #expect(options.outputFormat == .png)
+            #expect(options.destination == .inPlace)
+        }
+    }
+
+    /// A folder with a preset and a Default format takes that preset's output format in Settings.
+    @Test func aWatchedFoldersPresetTakesThatPresetsOutputFormat() async throws {
+        try await withSettings { settings in
+            settings.quality = .balanced
+            settings.setOutputFormat(.webp, for: .balanced)
+            settings.setOutputFormat(.avif, for: .smallest)
+
+            let options = DroppedFileShrinker.Options(
+                settings: settings, watchedFolder: WatchedFolder(bookmark: Data([1]), preset: .smallest)
+            )
+
+            #expect(options.quality == .smallest)
+            #expect(options.outputFormat == .avif)
+        }
+    }
+
+    /// A folder with both set runs at those, whatever Settings says.
+    @Test func aWatchedFolderWithBothSetUsesThem() async throws {
+        try await withSettings { settings in
+            settings.quality = .balanced
+            settings.setOutputFormat(.webp, for: .balanced)
+            settings.setOutputFormat(.avif, for: .lossless)
+
+            let options = DroppedFileShrinker.Options(
+                settings: settings, watchedFolder: WatchedFolder(bookmark: Data([1]), preset: .lossless, format: .sameAsOriginal)
+            )
+
+            #expect(options.quality == .lossless)
+            #expect(options.outputFormat == .sameAsOriginal)
+        }
+    }
+
+    /// A new PNG in a folder set to Smallest and WebP becomes a WebP at Smallest beside its
+    /// backed-up original; one in a folder at Default shrinks at Settings' preset and format.
+    @Test func eachWatchedFolderShrinksAtItsOwnPresetAndFormat() async throws {
+        try await withSettings { settings in
+            settings.quality = .balanced
+            try await withTemporaryFolder { folder in
+                let setup = Setup(folder)
+                let shrinker = setup.shrinker()
+                let custom = try setup.file("Custom.png", Fixture.compressible)
+                let plain = try setup.file("Plain.png", Fixture.compressible)
+
+                let converted = await shrinker.enqueue(
+                    [custom], settings: settings, watchedFolder: WatchedFolder(bookmark: Data([1]), preset: .smallest, format: .webp)
+                ).value
+                let shrunk = await shrinker.enqueue([plain], settings: settings, watchedFolder: WatchedFolder(bookmark: Data([2]))).value
+                await setup.history.finishWrites()
+
+                #expect(setup.names == ["Custom.webp", "Plain.png"])
+                #expect(Self.isWebP(try Data(contentsOf: folder.appending(path: "Custom.webp"))))
+                let webpEntry = try #require(converted.outcome.historyEntry)
+                let webp = try #require(await setup.history.entry(webpEntry))
+                #expect(webp.preset == .smallest)
+                #expect(webp.originalType == .png)
+                #expect(webp.optimizedType == .webp)
+                let pngEntry = try #require(shrunk.outcome.historyEntry)
+                let png = try #require(await setup.history.entry(pngEntry))
+                #expect(png.preset == .balanced)
+                #expect(png.optimizedType == .png)
+                // The original went to the backup: Undo brings it back.
+                let undo = await setup.history.undo(converted.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+                #expect(undo == .restoredInFile)
+                #expect(try Data(contentsOf: custom) == Fixture.compressible)
+            }
+        }
+    }
+
     /// The clipboard is unchanged by the setting: with Balanced set to WebP, a copied image and a
     /// copied file both stay PNG.
     @Test func theClipboardKeepsItsFormat() async throws {

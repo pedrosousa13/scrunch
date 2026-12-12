@@ -147,7 +147,8 @@ subfolder) shrinks in place like a drop, once its size has not changed for 1 s. 
 when Scrunch starts watching are left alone, and so are files that come while automatic mode is
 paused. A file with a matching **Shrunk mark** is skipped with no capsule, whatever "Skip files
 Scrunch already shrank" says. So is an original that Restore puts back beside a converted file
-(#159), until the user changes that original.
+(#159), until the user changes that original. Each folder can have its own preset and output
+format (#144); at Default, the folder follows Settings.
 _Avoid_: Hot folder, monitored folder, inbox
 
 **Tags**:

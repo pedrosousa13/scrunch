@@ -193,6 +193,26 @@ struct GeneralPane: View {
                             WarningRow(notice: WatchedFolders.notFoundNotice)
                         }
                         Spacer()
+                        Picker("Preset", selection: watchedFolderPreset(row)) {
+                            Text("Default").tag(QualityPreset?.none)
+                            Divider()
+                            ForEach(QualityPreset.allCases, id: \.self) { preset in
+                                Text(preset.title).tag(Optional(preset))
+                            }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        .accessibilityLabel("Preset for \(row.name ?? "missing folder")")
+                        Picker("Format", selection: watchedFolderFormat(row)) {
+                            Text("Default").tag(OutputFormat?.none)
+                            Divider()
+                            ForEach(OutputFormat.allCases, id: \.self) { format in
+                                Text(format.title).tag(Optional(format))
+                            }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        .accessibilityLabel("Format for \(row.name ?? "missing folder")")
                         Button("Remove") { model.removeWatchedFolder(row.bookmark) }
                     }
                 }
@@ -251,6 +271,20 @@ struct GeneralPane: View {
     /// A switch for one of the two icons. Hiding the last one asks first.
     private func icon(_ icon: WritableKeyPath<AppPresence, Bool>) -> Binding<Bool> {
         Binding { model.icons.presence[keyPath: icon] } set: { model.setIcon(icon, to: $0) }
+    }
+
+    /// A watched folder's preset (#144); nil is Default, which follows Quality.
+    private func watchedFolderPreset(_ row: AppModel.WatchedFolderRow) -> Binding<QualityPreset?> {
+        Binding { row.folder.preset } set: {
+            model.setWatchedFolder(row.bookmark, preset: $0, format: row.folder.format)
+        }
+    }
+
+    /// A watched folder's output format (#144); nil is Default, which follows Formats.
+    private func watchedFolderFormat(_ row: AppModel.WatchedFolderRow) -> Binding<OutputFormat?> {
+        Binding { row.folder.format } set: {
+            model.setWatchedFolder(row.bookmark, preset: row.folder.preset, format: $0)
+        }
     }
 
     private func total(_ value: String, _ label: String) -> some View {

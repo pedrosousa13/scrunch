@@ -42,8 +42,8 @@ Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-
   keeps its original's file name with the backup, so Restore can put the original back under it;
   the name is never shown either (ADR-0002).
 - Watched folders (#108) keep only the bookmark of each folder the user chose, shown as the
-  folder's name in Settings. These are the only paths stored for the feature. The names of the
-  files in a watched folder are never stored.
+  folder's name in Settings, with its preset and output format (#144). These are the only paths
+  stored for the feature. The names of the files in a watched folder are never stored.
 - Do not add UI that asks for, shows or exports such data. The one exception is Export
   Settings… (#148, ADR-0002): a file the user saves may carry the output folder and watched
   folders as paths, never bookmarks.
@@ -514,10 +514,15 @@ General say when and where Scrunch works; every other behavior is a setting in A
   HEIC, WebP, AVIF, TIFF and GIF images in these folders shrink in place, like a drop. Pause
   Automatic Mode pauses them.", with "Add…", which opens a folder picker at the Desktop; the list is
   empty by default, and the screenshot folder is watched only if the user adds it. Each folder is a
-  row with its name and "Remove". When a folder cannot be found, its row is the warning row "Folder
-  not found": "New images in it are not shrunk. Remove it, or add the folder again." A new image in
-  a watched folder takes the drop's path and capsule once it has settled, and is saved in the
-  preset's output format when one is set (#159); a file Scrunch already shrank is skipped with no
+  row with its name, a preset popup (Default, Lossless, Balanced, Smallest), an output format popup
+  (Default, Same as original, WebP, AVIF, JPEG, PNG) and "Remove" (#144). "Default" follows Quality
+  and Formats, and is what a folder gets when it is added, also after it was removed. A folder with
+  a preset and the Default format takes that preset's format in Formats. When a folder cannot be
+  found, its row is the warning row "Folder not found": "New images in it are not shrunk. Remove
+  it, or add the folder again." A new image in a watched folder takes the drop's path and capsule
+  once it has settled, at the folder's preset, and is saved in the folder's output format when one
+  is set (as #159: the new extension, the original to the backup); a file Scrunch already shrank is
+  skipped with no
   capsule. So is a file Scrunch converted to another format (#159), and the original that Restore
   puts back beside it, until the user changes that original. Show result capsule (on), for shrink
   results only: "Shows the result of each shrink. Restore Original always says what it did." Show in
@@ -621,7 +626,7 @@ General say when and where Scrunch works; every other behavior is a setting in A
     version, and every setting in General, Quality, Formats, Apps and Advanced, except Launch at
     login and Check for updates. History, backups, the totals, onboarding and update-check state
     stay on this Mac. The output folder and watched folders are kept by path, never as
-    bookmarks. Import opens an open panel, then a confirmation, "Import these settings?", that
+    bookmarks, each watched folder with its preset and output format (#144). Import opens an open panel, then a confirmation, "Import these settings?", that
     names each setting that changes, with Import and Cancel. On Import, each folder that exists
     on this Mac opens a folder picker at it, prompt "Allow", as the sandbox needs; a folder that
     does not exist, or that the user does not allow, is skipped, and an alert names it. A
