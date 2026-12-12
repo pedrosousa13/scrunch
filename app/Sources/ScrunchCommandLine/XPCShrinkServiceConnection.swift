@@ -15,11 +15,37 @@ public struct XPCShrinkServiceConnection: ShrinkServiceConnection {
     public static let notRunning = "Scrunch is not running; open it and try again"
     /// No broker: the command line is off in Settings, so its launch agent is not registered, or
     /// the user turned Scrunch off in Login Items.
-    static let noBroker = "Scrunch cannot be reached; turn on \"Allow the scrunch command\" in Scrunch's Settings > Advanced, and allow Scrunch in System Settings > General > Login Items if it is off there"
+    public static let noBroker = "Scrunch cannot be reached; turn on \"Allow the scrunch command\" in Scrunch's Settings > Advanced, and allow Scrunch in System Settings > General > Login Items if it is off there"
     static let broke = "the connection to Scrunch broke before it answered"
 
     public func shrink(_ request: ShrinkRequest, handles: [FileHandle]) async throws -> ShrinkResponse {
         let wire = try request.wire()
+        let answer = try await callApp { proxy, done in
+            proxy.shrink(wire, handles: handles) { done(.success($0)) }
+        }
+        do {
+            return try ShrinkResponse(wire: answer)
+        } catch {
+            throw ShrinkServiceFailure(message: "Scrunch's answer could not be read")
+        }
+    }
+
+    public func settings() async throws -> SettingsResponse {
+        let answer = try await callApp { proxy, done in
+            proxy.settings { done(.success($0)) }
+        }
+        do {
+            return try SettingsResponse(wire: answer)
+        } catch {
+            throw ShrinkServiceFailure(message: "Scrunch's answer could not be read")
+        }
+    }
+
+    /// Gets the running app's endpoint from the broker, then calls `body` on the app and waits
+    /// for its one reply.
+    private func callApp(
+        _ body: (any ShrinkServiceXPC, @escaping @Sendable (Result<Data, ShrinkServiceFailure>) -> Void) -> Void
+    ) async throws -> Data {
         let broker = connectToBroker()
         defer { broker.invalidate() }
         broker.remoteObjectInterface = LocalInterface.brokerInterface()
@@ -32,14 +58,7 @@ public struct XPCShrinkServiceConnection: ShrinkServiceConnection {
         defer { app.invalidate() }
         app.remoteObjectInterface = LocalInterface.shrinkServiceInterface()
         app.resume()
-        let answer = try await call(app, failure: Self.broke) { (proxy: any ShrinkServiceXPC, done) in
-            proxy.shrink(wire, handles: handles) { done(.success($0)) }
-        }
-        do {
-            return try ShrinkResponse(wire: answer)
-        } catch {
-            throw ShrinkServiceFailure(message: "Scrunch's answer could not be read")
-        }
+        return try await call(app, failure: Self.broke, body)
     }
 
     /// Calls `body` on `connection`'s proxy and waits for its one reply; a connection error ends

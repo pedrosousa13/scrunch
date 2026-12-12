@@ -8,24 +8,48 @@ public protocol ShrinkRequestHandling: Sendable {
     /// Shrinks each file of `request`, whose handles are in `handles`, and says what happened to
     /// each, in order.
     func handle(_ request: ShrinkRequest, handles: [FileHandle]) async -> ShrinkResponse
+    /// The settings, for the MCP server (#146), or why they are not given.
+    func settings() async -> SettingsResponse
 }
 
 /// Shrinks the files of a request with the drop's shrink (`DroppedFileShrinker`), queued behind
 /// any drop, at Settings' options but for the request's preset. Each file keeps its format, and
 /// Settings' output folder does not apply: the caller chose where each file goes when it opened
-/// the handles.
+/// the handles. A request from an AI agent (#146), and a request for the settings, is answered
+/// only while "Allow AI agents (MCP)" is on (`AgentsSetting`).
 public struct ShrinkRequestHandler: ShrinkRequestHandling {
     private let shrinker: DroppedFileShrinker
+    private let allowsAgents: @Sendable () -> Bool
     private let options: @Sendable () -> DroppedFileShrinker.Options
 
-    /// - Parameter options: the options of a drop, read for each request;
-    ///   `DroppedFileShrinker.Options(settings:alwaysInPlace:)` in the app.
-    public init(shrinker: DroppedFileShrinker, options: @escaping @Sendable () -> DroppedFileShrinker.Options) {
+    /// - Parameters:
+    ///   - allowsAgents: whether "Allow AI agents (MCP)" is on, read for each request;
+    ///     `AgentsSetting().isOn` in the app.
+    ///   - options: the options of a drop, read for each request;
+    ///     `DroppedFileShrinker.Options(settings:alwaysInPlace:)` in the app.
+    public init(
+        shrinker: DroppedFileShrinker, allowsAgents: @escaping @Sendable () -> Bool,
+        options: @escaping @Sendable () -> DroppedFileShrinker.Options
+    ) {
         self.shrinker = shrinker
+        self.allowsAgents = allowsAgents
         self.options = options
     }
 
+    /// The options' preset, metadata policy, Maximum size and "Shrink HDR images": what applies
+    /// to a file sent over the local interface.
+    public func settings() async -> SettingsResponse {
+        guard allowsAgents() else { return SettingsResponse(error: LocalInterface.agentsOff) }
+        let options = options()
+        return SettingsResponse(settings: SettingsResponse.Settings(
+            preset: options.quality, maximumSize: options.maximumSize?.longestSide,
+            removeLocation: options.metadata.removeLocation, keepOtherMetadata: options.metadata.keepOther,
+            shrinkHDRImages: options.shrinkHDR
+        ))
+    }
+
     public func handle(_ request: ShrinkRequest, handles: [FileHandle]) async -> ShrinkResponse {
+        if request.client == .agent, !allowsAgents() { return ShrinkResponse(error: LocalInterface.agentsOff) }
         var options = options()
         if let preset = request.preset { options.quality = preset }
         options.outputFormat = .sameAsOriginal

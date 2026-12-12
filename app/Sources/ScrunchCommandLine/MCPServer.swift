@@ -1,4 +1,5 @@
 import Foundation
+import ScrunchDecoderProtocol
 import ScrunchServiceProtocol
 
 /// The MCP server (#146), `scrunch mcp`: a Model Context Protocol server for AI agents, over
@@ -52,9 +53,81 @@ public struct MCPServer: Sendable {
             return Self.line(Self.result(id: id, [:]))
         case "tools/list":
             return Self.line(Self.result(id: id, ["tools": MCPTools.list]))
+        case "tools/call":
+            guard let name = params["name"] as? String, MCPTools.names.contains(name) else {
+                return Self.line(Self.error(id: id, code: -32602, "Unknown tool: \(params["name"] ?? "")"))
+            }
+            let arguments = params["arguments"] as? [String: Any] ?? [:]
+            return Self.line(Self.result(id: id, await call(name, arguments)))
         default:
             return Self.line(Self.error(id: id, code: -32601, "Method not found: \(method)"))
         }
+    }
+
+    /// A tool's result: its text, and whether it is an error. The app is asked for its settings
+    /// first, so a tool does nothing, not even open a file, while AI agents are off; the app also
+    /// refuses each request from an agent then.
+    private func call(_ name: String, _ arguments: [String: Any]) async -> [String: Any] {
+        let settings: SettingsResponse.Settings
+        do {
+            let response = try await connection.settings()
+            guard let given = response.settings else { return Self.toolError(response.error ?? LocalInterface.agentsOff) }
+            settings = given
+        } catch {
+            let message = (error as? ShrinkServiceFailure)?.message ?? "\(error)"
+            return Self.toolError(message == XPCShrinkServiceConnection.noBroker ? Self.noBroker : message)
+        }
+        switch name {
+        case "get_settings":
+            return Self.toolResult(Self.json(settings))
+        default:
+            let shrink: CommandLineArguments.Shrink
+            switch Self.shrink(arguments) {
+            case let .success(arguments): shrink = arguments
+            case let .failure(error): return Self.toolError(error.message)
+            }
+            let response = await CommandLineTool.shrink(
+                shrink, client: .agent, currentDirectory: currentDirectory, connection: connection, newFiles: newFiles
+            )
+            if let error = response.error { return Self.toolError(error) }
+            return Self.toolResult(Self.json(response))
+        }
+    }
+
+    /// No broker: the command line is off, so the MCP server cannot reach Scrunch either.
+    static let noBroker = "Scrunch cannot be reached; turn on \"Allow the scrunch command\" and \"Allow AI agents (MCP)\" in Scrunch's Settings > Advanced, and allow Scrunch in System Settings > General > Login Items if it is off there"
+
+    /// A tool's arguments as the scrunch command's.
+    private static func shrink(_ arguments: [String: Any]) -> Result<CommandLineArguments.Shrink, CommandLineArguments.UsageError> {
+        guard let files = arguments["files"] as? [String], !files.isEmpty else {
+            return .failure(.init(message: "files must be a list of one or more paths"))
+        }
+        var preset: QualityPreset?
+        if let value = arguments["preset"] {
+            guard let name = value as? String, let given = QualityPreset(rawValue: name) else {
+                return .failure(.init(message: "unknown preset: \(value) (lossless, balanced or smallest)"))
+            }
+            preset = given
+        }
+        let output = arguments["output"] as? String
+        guard arguments["output"] == nil || output != nil else { return .failure(.init(message: "output must be a path")) }
+        let force = arguments["force"] as? Bool ?? false
+        return .success(CommandLineArguments.Shrink(files: files, preset: preset, output: output, force: force))
+    }
+
+    private static func toolResult(_ text: String) -> [String: Any] {
+        ["content": [["type": "text", "text": text]], "isError": false]
+    }
+
+    private static func toolError(_ text: String) -> [String: Any] {
+        ["content": [["type": "text", "text": text]], "isError": true]
+    }
+
+    /// `value` as the scrunch command prints JSON: keys sorted, indented, slashes as they are.
+    private static func json(_ value: some Encodable) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return String(decoding: (try? encoder.encode(value)) ?? Data(), as: UTF8.self)
     }
 
     /// The command's version, from its Info.plist.
@@ -79,6 +152,8 @@ public struct MCPServer: Sendable {
 
 /// The MCP server's tools (#146), as `tools/list` gives them.
 enum MCPTools {
+    static let names: Set = ["shrink", "convert", "resize", "get_settings"]
+
     private static var files: [String: Any] { [
         "type": "array", "items": ["type": "string"], "minItems": 1,
         "description": "The files' paths: absolute, or relative to the folder the server runs in.",

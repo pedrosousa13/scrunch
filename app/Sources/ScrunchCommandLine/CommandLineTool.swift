@@ -7,6 +7,9 @@ public protocol ShrinkServiceConnection: Sendable {
     /// Sends `request` with its file handles and waits for the app's answer. Throws a
     /// `ShrinkServiceFailure` when the app cannot be reached or the connection breaks.
     func shrink(_ request: ShrinkRequest, handles: [FileHandle]) async throws -> ShrinkResponse
+    /// The app's settings, for the MCP server (#146), or why it does not give them. Throws a
+    /// `ShrinkServiceFailure` when the app cannot be reached or the connection breaks.
+    func settings() async throws -> SettingsResponse
 }
 
 /// Why the app's answer did not come, in words for the JSON's "error".
@@ -92,13 +95,24 @@ public enum CommandLineTool {
         case let .success(.shrink(arguments)):
             shrink = arguments
         }
+        let response = await self.shrink(shrink, currentDirectory: currentDirectory, connection: connection, newFiles: newFiles)
+        return output(response, status: response.failed ? 1 : 0)
+    }
+
+    /// Runs `shrink` as the scrunch command does, for `client`: opens each file, sends the handles
+    /// to the app, and puts each new file in place. What happened to each file, or why nothing
+    /// could be done.
+    static func shrink(
+        _ shrink: CommandLineArguments.Shrink, client: ShrinkRequest.Client? = nil, currentDirectory: URL,
+        connection: any ShrinkServiceConnection, newFiles: NewFiles
+    ) async -> ShrinkResponse {
         var folder: URL?
         if let output = shrink.output {
             let url = URL(filePath: output, relativeTo: currentDirectory).standardizedFileURL
             var isFolder: ObjCBool = false
             guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &isFolder),
                 isFolder.boolValue
-            else { return Self.output(ShrinkResponse(error: "the output folder is not a folder: \(output)"), status: 1) }
+            else { return ShrinkResponse(error: "the output folder is not a folder: \(output)") }
             folder = url
         }
         var handles: [FileHandle] = []
@@ -120,18 +134,17 @@ public enum CommandLineTool {
             }
         }
         if !opened.isEmpty {
-            let request = ShrinkRequest(preset: shrink.preset, files: opened.map(\.1.file))
+            let request = ShrinkRequest(preset: shrink.preset, files: opened.map(\.1.file), client: client)
             let response: ShrinkResponse
             do {
                 response = try await connection.shrink(request, handles: handles)
             } catch {
                 removeNewFiles(opened.map(\.1), newFiles)
-                let message = (error as? ShrinkServiceFailure)?.message ?? "\(error)"
-                return output(ShrinkResponse(error: message), status: 1)
+                return ShrinkResponse(error: (error as? ShrinkServiceFailure)?.message ?? "\(error)")
             }
             guard response.error == nil, response.files.count == opened.count else {
                 removeNewFiles(opened.map(\.1), newFiles)
-                return output(ShrinkResponse(error: response.error ?? "Scrunch answered for the wrong files"), status: 1)
+                return ShrinkResponse(error: response.error ?? "Scrunch answered for the wrong files")
             }
             for ((index, file), var result) in zip(opened, response.files) {
                 result.input = file.path
@@ -143,8 +156,7 @@ public enum CommandLineTool {
                 results[index] = result
             }
         }
-        let response = ShrinkResponse(files: results)
-        return output(response, status: response.failed ? 1 : 0)
+        return ShrinkResponse(files: results)
     }
 
     private static func output(_ response: ShrinkResponse, status: Int32) -> Output {

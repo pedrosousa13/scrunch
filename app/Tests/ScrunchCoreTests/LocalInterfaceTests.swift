@@ -61,7 +61,7 @@ import Testing
             copies: ShrunkCopyStore(directory: folder.appending(path: "Store/Copies"))
         )
         let shrinker = DroppedFileShrinker(engine: LocalEngine(), backups: backups, history: history)
-        let handler = ShrinkRequestHandler(shrinker: shrinker) {
+        let handler = ShrinkRequestHandler(shrinker: shrinker, allowsAgents: { false }) {
             DroppedFileShrinker.Options(
                 quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
                 pureRustJPEG: false, keepFileAttributes: false, destination: .inPlace

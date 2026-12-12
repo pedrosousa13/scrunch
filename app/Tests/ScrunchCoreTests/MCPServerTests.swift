@@ -7,24 +7,61 @@ import Testing
 /// The MCP server, `scrunch mcp` (#146): JSON-RPC lines in, JSON-RPC lines out, with the app
 /// behind a fake connection.
 @Suite struct MCPServerTests {
-    /// Stands in for the app: answers with `answer`, and keeps each request it got.
+    /// Stands in for the app, with AI agents on or off in its Settings: answers a request from an
+    /// agent with `answer` while they are on, and with the error that names the setting while
+    /// they are off. Keeps each request it got.
     private final class FakeConnection: ShrinkServiceConnection, @unchecked Sendable {
+        static let settings = SettingsResponse.Settings(
+            preset: .balanced, maximumSize: 2048, removeLocation: true, keepOtherMetadata: false, shrinkHDRImages: true
+        )
+        private let agents: Bool
         private let answer: @Sendable (ShrinkRequest, [FileHandle]) throws -> ShrinkResponse
         let requests = Mutex<[ShrinkRequest]>([])
 
-        init(_ answer: @escaping @Sendable (ShrinkRequest, [FileHandle]) throws -> ShrinkResponse = { _, _ in
-            ShrinkResponse()
-        }) {
+        init(agents: Bool, _ answer: @escaping @Sendable (ShrinkRequest, [FileHandle]) throws -> ShrinkResponse) {
+            self.agents = agents
             self.answer = answer
         }
 
         func shrink(_ request: ShrinkRequest, handles: [FileHandle]) async throws -> ShrinkResponse {
             requests.withLock { $0.append(request) }
+            guard agents || request.client != .agent else { return ShrinkResponse(error: LocalInterface.agentsOff) }
             return try answer(request, handles)
+        }
+
+        func settings() async throws -> SettingsResponse {
+            agents ? SettingsResponse(settings: Self.settings) : SettingsResponse(error: LocalInterface.agentsOff)
         }
     }
 
-    private func server(_ connection: FakeConnection = FakeConnection(), in folder: URL = URL(filePath: "/")) -> MCPServer {
+    /// The app as it answers: each file shrinks to `shrunk`, written into its output, while AI
+    /// agents are `on` in Settings.
+    private static func app(agents on: Bool, shrinkingTo shrunk: Data = Data("tiny".utf8)) -> FakeConnection {
+        FakeConnection(agents: on) { request, handles in
+            ShrinkResponse(files: try request.files.map { file in
+                try handles[file.output].write(contentsOf: shrunk)
+                return .shrunk(inputSize: 8, outputSize: shrunk.count)
+            })
+        }
+    }
+
+    /// A `tools/call` of `tool` with `arguments`, as one line.
+    private static func call(_ tool: String, _ arguments: [String: Any]) throws -> String {
+        let message: [String: Any] = [
+            "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": ["name": tool, "arguments": arguments],
+        ]
+        return String(decoding: try JSONSerialization.data(withJSONObject: message), as: UTF8.self)
+    }
+
+    /// A tool's result: whether it is an error, and its text.
+    private func toolResult(_ response: [String: Any]) throws -> (isError: Bool, text: String) {
+        let result = try #require(response["result"] as? [String: Any], "no result: \(response)")
+        let content = try #require(result["content"] as? [[String: Any]])
+        #expect(content.first?["type"] as? String == "text")
+        return (result["isError"] as? Bool ?? false, try #require(content.first?["text"] as? String))
+    }
+
+    private func server(_ connection: FakeConnection = app(agents: true), in folder: URL = URL(filePath: "/")) -> MCPServer {
         MCPServer(connection: connection, currentDirectory: folder, newFiles: NewFiles())
     }
 
@@ -81,5 +118,62 @@ import Testing
 
         #expect(response["id"] is NSNull)
         #expect((response["error"] as? [String: Any])?["code"] as? Int == -32700)
+    }
+
+    @Test func shrinkWithAgentsOnShrinksTheFilesAndReturnsTheirPathsAndSizes() async throws {
+        try await withTemporaryFolder { folder in
+            let file = folder.appending(path: "a.png")
+            try Data("original".utf8).write(to: file)
+            let app = Self.app(agents: true)
+
+            let response = try await respond(
+                server(app, in: folder), try Self.call("shrink", ["files": ["a.png"], "preset": "smallest"])
+            )
+
+            let (isError, text) = try toolResult(response)
+            let shrunk = try JSONDecoder().decode(ShrinkResponse.self, from: Data(text.utf8))
+            let path = file.path(percentEncoded: false)
+            #expect(!isError)
+            #expect(shrunk.files == [ShrinkFileResult(status: .shrunk, input: path, output: path, inputSize: 8, outputSize: 4)])
+            #expect(try Data(contentsOf: file) == Data("tiny".utf8))
+            let request = try #require(app.requests.withLock { $0.first })
+            #expect(request.client == .agent)
+            #expect(request.preset == .smallest)
+        }
+    }
+
+    @Test func withAgentsOffEveryToolCallIsAnErrorThatNamesTheSetting() async throws {
+        try await withTemporaryFolder { folder in
+            let file = folder.appending(path: "a.png")
+            try Data("original".utf8).write(to: file)
+            let app = Self.app(agents: false)
+            let server = server(app, in: folder)
+            let calls: [(String, [String: Any])] = [
+                ("shrink", ["files": ["a.png"]]), ("convert", ["files": ["a.png"], "format": "webp"]),
+                ("resize", ["files": ["a.png"], "size": 10]), ("get_settings", [:]),
+            ]
+
+            for (tool, arguments) in calls {
+                let (isError, text) = try toolResult(try await respond(server, try Self.call(tool, arguments)))
+
+                #expect(isError, "\(tool) is no error")
+                #expect(text.contains("Allow AI agents (MCP)"), "\(tool): \(text)")
+            }
+            #expect(try Data(contentsOf: file) == Data("original".utf8))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)) == ["a.png"])
+        }
+    }
+
+    @Test func getSettingsWithAgentsOnReturnsTheSettings() async throws {
+        let (isError, text) = try toolResult(try await respond(server(), try Self.call("get_settings", [:])))
+
+        #expect(!isError)
+        #expect(try JSONDecoder().decode(SettingsResponse.Settings.self, from: Data(text.utf8)) == FakeConnection.settings)
+    }
+
+    @Test func anUnknownToolIsAnInvalidParamsError() async throws {
+        let response = try await respond(server(), try Self.call("delete", [:]))
+
+        #expect((response["error"] as? [String: Any])?["code"] as? Int == -32602)
     }
 }

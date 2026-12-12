@@ -26,13 +26,23 @@ public struct ShrinkRequest: Codable, Equatable, Sendable {
         }
     }
 
+    /// Who sends a request.
+    public enum Client: String, Codable, Sendable {
+        /// The MCP server (#146), for an AI agent: the app answers only while "Allow AI agents
+        /// (MCP)" is on in Settings.
+        case agent
+    }
+
     /// The preset to shrink at; nil for the one chosen in Settings.
     public var preset: QualityPreset?
     public var files: [File]
+    /// Nil for the scrunch command.
+    public var client: Client?
 
-    public init(preset: QualityPreset?, files: [File]) {
+    public init(preset: QualityPreset?, files: [File], client: Client? = nil) {
         self.preset = preset
         self.files = files
+        self.client = client
     }
 
     /// The request as it travels to the app.
