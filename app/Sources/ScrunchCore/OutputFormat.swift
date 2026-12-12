@@ -18,12 +18,17 @@ public enum OutputFormat: String, CaseIterable, Sendable {
     public func type(for original: ImageType) -> ImageType {
         if original == .gif { return .gif }
         if let sound = original.shrunkSoundType { return sound }
+        return imageType ?? original
+    }
+
+    /// The type this format saves in; nil for `sameAsOriginal`.
+    public var imageType: ImageType? {
         switch self {
-        case .sameAsOriginal: return original
-        case .webp: return .webp
-        case .avif: return .avif
-        case .jpeg: return .jpeg
-        case .png: return .png
+        case .sameAsOriginal: nil
+        case .webp: .webp
+        case .avif: .avif
+        case .jpeg: .jpeg
+        case .png: .png
         }
     }
 
@@ -59,6 +64,12 @@ public struct FormatChange: Equatable, Sendable {
 }
 
 extension ImageType {
+    /// `fileName` with this type's extension in place of its own: "Photo.png" as WebP is
+    /// "Photo.webp".
+    func renaming(_ fileName: String) -> String {
+        "\((fileName as NSString).deletingPathExtension).\(fileExtension)"
+    }
+
     /// Whether the decoder helper decodes this format, as Compare needs: PNG, JPEG, HEIC (#161)
     /// and TIFF (#164). WebP and AVIF are output only (#159). A GIF (#131) is shrunk frame by
     /// frame in the engine, which decodes no single image of it to compare.
