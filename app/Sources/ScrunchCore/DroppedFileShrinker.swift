@@ -518,7 +518,8 @@ public final class DroppedFileShrinker: Sendable {
     /// metadata is not written, as over several copied files (#73); one that gets smaller and
     /// stays HDR is (#171). A file over Maximum size (#119) is capped in the final tier, with no
     /// first tier (`MaximumSizeLimit`), and written even when not smaller, except into an open file
-    /// (#141); `capped` is the written result when it is the capped image.
+    /// (#141) or a Shortcuts action's result (#142); `capped` is the written result when it is the
+    /// capped image.
     private func shrink(
         _ input: Data, _ type: ImageType, options: Options, into placement: Placement, run runID: HistoryStore.RunID
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?, capped: Data?) {
