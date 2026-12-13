@@ -13,7 +13,9 @@
 # one application group <team id>.<bundle id> that lets it reach the broker of the scrunch command
 # (#141, ADR-0001 amendment 2026-12-11).
 # The broker, Contents/Helpers/ScrunchBroker, has the App Sandbox and the app's application group,
-# and no other entitlement. The scrunch command beside it is checked as any other code below.
+# and no other entitlement. The scrunch command beside it is checked as any other code below, and
+# its Info.plist, in its binary, must name the code signatures it requires of the broker and the
+# app (#263).
 # <bundle id> is the app's CFBundleIdentifier, or the literal $(PRODUCT_BUNDLE_IDENTIFIER) in
 # the source tree. Debug builds also carry get-task-allow, so it is allowed on the app except
 # in signed mode. No code in the app may have a com.apple.security.cs.* key: each one turns
@@ -208,6 +210,29 @@ broker_check() {
   fi
 }
 
+# command_check <target>: the scrunch command's Info.plist, in its binary, has a non-empty
+# ScrunchAppRequirement and ScrunchBrokerRequirement. A universal binary has one Info.plist per
+# architecture: the first is read.
+command_check() {
+  local target="$1" info key ok=1
+  info="$(otool -X -v -s __TEXT __info_plist "$target" 2>/dev/null | sed '/<\/plist>/q' || true)"
+  for key in ScrunchAppRequirement ScrunchBrokerRequirement; do
+    if ! /usr/bin/python3 -I -c '
+import plistlib, sys
+value = plistlib.loads(sys.stdin.buffer.read()).get(sys.argv[1])
+sys.exit(0 if isinstance(value, str) and value.strip() else 1)
+' "$key" <<<"$info" 2>/dev/null; then
+      echo "FAIL: $target: Info.plist has no $key"
+      ok=0
+    fi
+  done
+  if [[ $ok -eq 1 ]]; then
+    echo "code signing requirements ok: $target"
+  else
+    fail=1
+  fi
+}
+
 # forbidden <target>: unlike check, the App Sandbox is not required: Sparkle's installer and
 # updater run outside it to replace the app. No key may match $forbidden.
 forbidden() {
@@ -259,6 +284,7 @@ else
   fi
   check "$app/Contents/XPCServices/ScrunchDecoder.xpc" "$helper_offending" "$sandbox"
   broker_check "$app/Contents/Helpers/ScrunchBroker"
+  command_check "$app/Contents/Helpers/scrunch"
   if [[ -d "$downloader" ]]; then
     check "$downloader" "$helper_offending" "${downloader_allowed[@]}"
   else

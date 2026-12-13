@@ -4,9 +4,13 @@ import ScrunchServiceProtocol
 
 // The scrunch command (#141), in Scrunch.app/Contents/Helpers. Homebrew's cask links it onto the
 // PATH; Settings > Advanced shows where it is. Its Info.plist, in the binary, names the build's
-// application group, so the Debug command reaches the Debug app.
-guard let group = LocalInterface.appGroup() else {
-    let response = ShrinkResponse(error: "this scrunch has no application group; use the one in Scrunch.app")
+// application group, so the Debug command reaches the Debug app, and the code signatures the
+// broker and the app must have before they get a file (#263).
+guard let group = LocalInterface.appGroup(),
+    let brokerRequirement = Bundle.main.object(forInfoDictionaryKey: LocalInterface.brokerRequirementKey) as? String,
+    let appRequirement = Bundle.main.object(forInfoDictionaryKey: LocalInterface.appRequirementKey) as? String
+else {
+    let response = ShrinkResponse(error: "this scrunch has no application group or code signing requirements; use the one in Scrunch.app")
     FileHandle.standardOutput.write(response.json() + Data("\n".utf8))
     exit(1)
 }
@@ -25,7 +29,9 @@ let signals = [SIGINT, SIGTERM].map { number in
 }
 let arguments = Array(CommandLine.arguments.dropFirst())
 let currentDirectory = URL(filePath: FileManager.default.currentDirectoryPath, directoryHint: .isDirectory)
-let connection = XPCShrinkServiceConnection { NSXPCConnection(machServiceName: name) }
+let connection = XPCShrinkServiceConnection(brokerRequirement: brokerRequirement, appRequirement: appRequirement) {
+    NSXPCConnection(machServiceName: name)
+}
 // scrunch mcp (#146): the MCP server, until the client closes standard input.
 if case .success(.mcp) = CommandLineArguments.parse(arguments) {
     await MCPServer(connection: connection, currentDirectory: currentDirectory)

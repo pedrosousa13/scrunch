@@ -2,9 +2,10 @@
 # Tests scripts/check-entitlements.sh on small fake apps, signed ad hoc with the entitlements
 # under test: a good app passes; each way to open the network outside Sparkle's downloader
 # fails; any app entitlement off the allowlist fails; the app and the broker must have exactly
-# the one application group (#141); and in signed (--release) mode,
-# get-task-allow and any com.apple.security.cs.* key fail in every bundle. Needs no keychain,
-# no network and no build.
+# the one application group (#141); the scrunch command's Info.plist must name the code signatures
+# of the broker and the app (#263); and in signed (--release) mode, get-task-allow and any
+# com.apple.security.cs.* key fail in every bundle. Needs no keychain and no network; it compiles
+# a stand-in for the scrunch command, with an Info.plist in its binary, with clang.
 # The entitlement lists in APP, DECODER and the others split into one argument per key.
 # shellcheck disable=SC2086
 set -euo pipefail
@@ -84,11 +85,12 @@ groups=com.apple.security.application-groups
 group=ABCDE12345.test.Scrunch
 good_app="$sandbox $user_selected $bookmarks $mach=$spks,$spki $groups=$group"
 
-# helper <path> <key>...: an executable with no bundle, signed ad hoc with those keys.
+# helper <path> <executable> <key>...: a copy of the executable with no bundle, signed ad hoc
+# with those keys.
 helper() {
   local path="$1"
-  shift
-  cp /usr/bin/true "$path"
+  cp "$2" "$path"
+  shift 2
   if [[ $# -gt 0 ]]; then
     entitlements "$tmp/helper.entitlements" "$@"
     codesign --force --sign - --entitlements "$tmp/helper.entitlements" "$path" 2>/dev/null
@@ -96,6 +98,28 @@ helper() {
     codesign --force --sign - "$path" 2>/dev/null
   fi
 }
+
+# scrunch_command <name> <key>...: a stand-in for the scrunch command, $tmp/<name>/scrunch, with an
+# Info.plist in its binary, as Xcode puts it there, that sets each key=value.
+scrunch_command() {
+  local dir="$tmp/$1" key
+  shift
+  mkdir -p "$dir"
+  {
+    echo '<?xml version="1.0" encoding="UTF-8"?>'
+    echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
+    echo '<plist version="1.0"><dict>'
+    for key in "$@"; do echo "<key>${key%%=*}</key><string>${key#*=}</string>"; done
+    echo '</dict></plist>'
+  } >"$dir/Info.plist"
+  echo 'int main(void) { return 0; }' >"$dir/main.c"
+  clang -o "$dir/scrunch" "$dir/main.c" -Wl,-sectcreate,__TEXT,__info_plist,"$dir/Info.plist"
+}
+app_requirement='ScrunchAppRequirement=identifier "test.Scrunch"'
+broker_requirement='ScrunchBrokerRequirement=identifier "test.ScrunchBroker"'
+scrunch_command good "$app_requirement" "$broker_requirement"
+scrunch_command no-app-requirement "$broker_requirement"
+scrunch_command empty-broker-requirement "$app_requirement" ScrunchBrokerRequirement=
 
 # app <name> [overrides]: a fake Scrunch.app laid out like the real one. Each part's keys can
 # be changed through the variables below, set for one call.
@@ -117,8 +141,8 @@ app() {
   [[ -z "${NO_DOWNLOADER-}" ]] || rm -rf "$sparkle/XPCServices/Downloader.xpc"
   # The broker and the scrunch command (#141): executables with no bundle, in Contents/Helpers.
   mkdir -p "$root/Contents/Helpers"
-  helper "$root/Contents/Helpers/ScrunchBroker" ${BROKER-$sandbox $groups=$group}
-  helper "$root/Contents/Helpers/scrunch" ${COMMAND-}
+  helper "$root/Contents/Helpers/ScrunchBroker" /usr/bin/true ${BROKER-$sandbox $groups=$group}
+  helper "$root/Contents/Helpers/scrunch" "$tmp/${COMMAND_INFO-good}/scrunch" ${COMMAND-}
   [[ -z "${NO_BROKER-}" ]] || rm "$root/Contents/Helpers/ScrunchBroker"
   # Enough of a framework for codesign to seal it, so the app around it can be signed.
   mkdir -p "$sparkle/Resources"
@@ -254,6 +278,12 @@ fails "broker without a group" "ScrunchBroker: $groups is missing" "$(BROKER="$s
 fails "no broker" "ScrunchBroker: missing" "$(NO_BROKER=1 app no-broker)"
 fails "scrunch command with the network client" "scrunch: $client must not be present" \
   "$(COMMAND="$client" app command-client)"
+
+echo "--> The scrunch command's Info.plist names the broker's and the app's code signatures (#263)"
+fails "scrunch command without the app's requirement" "scrunch: Info.plist has no ScrunchAppRequirement" \
+  "$(COMMAND_INFO=no-app-requirement app command-no-app-requirement)"
+fails "scrunch command with an empty broker requirement" "scrunch: Info.plist has no ScrunchBrokerRequirement" \
+  "$(COMMAND_INFO=empty-broker-requirement app command-empty-broker-requirement)"
 
 debug_app="$(APP="$good_app $get_task_allow" app debug)"
 passes "app with get-task-allow (a Debug build), not in signed mode" "$debug_app"

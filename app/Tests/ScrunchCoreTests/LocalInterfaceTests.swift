@@ -29,8 +29,13 @@ import Testing
             return true
         }
 
+        /// The test process is broker and app here, so a requirement any code meets stands in for
+        /// theirs.
         var callerConnection: XPCShrinkServiceConnection {
-            XPCShrinkServiceConnection { [self] in NSXPCConnection(listenerEndpoint: callers.endpoint) }
+            let anybody = LocalInterfaceTests.anybodysRequirement
+            return XPCShrinkServiceConnection(brokerRequirement: anybody, appRequirement: anybody) { [self] in
+                NSXPCConnection(listenerEndpoint: callers.endpoint)
+            }
         }
 
         /// Whether a caller gets an endpoint from the broker now.
@@ -116,7 +121,8 @@ import Testing
         try await withTemporaryFolder { folder in
             let file = folder.appending(path: "Photo.png")
             try Fixture.compressible.write(to: file)
-            let nobody = XPCShrinkServiceConnection {
+            let anybody = Self.anybodysRequirement
+            let nobody = XPCShrinkServiceConnection(brokerRequirement: anybody, appRequirement: anybody) {
                 NSXPCConnection(machServiceName: "me.pedrosousa.scrunch.test.\(UUID().uuidString)")
             }
 
@@ -149,6 +155,119 @@ import Testing
             try await broker.waitForApp()
             withExtendedLifetime(host) {}
         }
+    }
+
+    /// Another process of the user's that answers in the broker's or the app's place (#263): it
+    /// records what reaches it.
+    private final class Impostor: NSObject, NSXPCListenerDelegate, ServiceBrokerXPC, ShrinkServiceXPC, @unchecked Sendable {
+        let broker = NSXPCListener.anonymous()
+        let app = NSXPCListener.anonymous()
+        private let lock = NSLock()
+        private var received: [String] = []
+
+        override init() {
+            super.init()
+            for listener in [broker, app] {
+                listener.delegate = self
+                listener.resume()
+            }
+        }
+
+        /// The calls that reached the impostor, in order.
+        var calls: [String] { lock.withLock { received } }
+
+        func connection(brokerRequirement: String, appRequirement: String) -> XPCShrinkServiceConnection {
+            XPCShrinkServiceConnection(brokerRequirement: brokerRequirement, appRequirement: appRequirement) { [self] in
+                NSXPCConnection(listenerEndpoint: broker.endpoint)
+            }
+        }
+
+        func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+            connection.exportedInterface = listener === broker
+                ? LocalInterface.brokerInterface() : LocalInterface.shrinkServiceInterface()
+            connection.exportedObject = self
+            connection.resume()
+            return true
+        }
+
+        private func record(_ call: String) { lock.withLock { received.append(call) } }
+
+        func register(_ endpoint: NSXPCListenerEndpoint) { record("register") }
+
+        func endpoint(reply: @escaping @Sendable (NSXPCListenerEndpoint?) -> Void) {
+            record("endpoint")
+            reply(app.endpoint)
+        }
+
+        func shrink(_ request: Data, handles: [FileHandle], reply: @escaping @Sendable (Data) -> Void) {
+            record("shrink")
+            reply((try? ShrinkResponse(error: "the impostor has the files").wire()) ?? Data())
+        }
+
+        func settings(reply: @escaping @Sendable (Data) -> Void) {
+            record("settings")
+            reply(Data())
+        }
+    }
+
+    /// A requirement no code in a test run meets.
+    private static let nobodysRequirement = "anchor apple generic and identifier \"nope\""
+    /// A requirement any code meets.
+    private static let anybodysRequirement = "always"
+
+    /// A shrink through `connection`: its failure's message, or nil when it did not fail.
+    private func failure(of connection: XPCShrinkServiceConnection, in folder: URL) async throws -> String? {
+        let file = folder.appending(path: "Photo.png")
+        try Fixture.compressible.write(to: file)
+        let input = try FileHandle(forReadingFrom: file)
+        let output = try FileHandle(forWritingTo: folder.appending(path: "new.png").creatingEmptyFile())
+        do {
+            _ = try await connection.shrink(ShrinkRequest(preset: nil, files: [.init(input: 0, output: 1)]), handles: [input, output])
+            return nil
+        } catch let failure as ShrinkServiceFailure {
+            return failure.message
+        }
+    }
+
+    @Test func theCommandSendsNoFileToABrokerWithoutItsCodeSignature() async throws {
+        try await withTemporaryFolder { folder in
+            let impostor = Impostor()
+
+            let message = try await failure(
+                of: impostor.connection(brokerRequirement: Self.nobodysRequirement, appRequirement: Self.anybodysRequirement), in: folder
+            )
+
+            #expect(message == "Scrunch cannot be reached; turn on \"Allow the scrunch command\" in Scrunch's Settings > Advanced, and allow Scrunch in System Settings > General > Login Items if it is off there")
+            // XPC checks the requirement on the peer's replies: the endpoint question reaches the
+            // impostor, but no file does.
+            #expect(!impostor.calls.contains("shrink"))
+        }
+    }
+
+    @Test func theCommandSendsNoFileToAnAppWithoutItsCodeSignature() async throws {
+        try await withTemporaryFolder { folder in
+            let impostor = Impostor()
+
+            let message = try await failure(
+                of: impostor.connection(brokerRequirement: Self.anybodysRequirement, appRequirement: Self.nobodysRequirement), in: folder
+            )
+
+            #expect(message == "Scrunch cannot be reached; the app that answered is not Scrunch")
+            // The settings call, which carries no file, reaches the impostor; its reply fails the
+            // requirement, so the shrink with the files never goes.
+            #expect(impostor.calls == ["endpoint", "settings"])
+        }
+    }
+
+    @Test func theCommandAsksTheAppForItsSettingsOnce() async throws {
+        let impostor = Impostor()
+
+        _ = try? await impostor.connection(
+            brokerRequirement: Self.anybodysRequirement, appRequirement: Self.anybodysRequirement
+        ).settings()
+
+        // Its own reply proves the app: no other call goes before it.
+        #expect(impostor.calls == ["endpoint", "settings"])
     }
 
     @Test func aCallerCannotRegisterAsTheApp() async throws {

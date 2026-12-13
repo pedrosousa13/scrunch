@@ -298,6 +298,9 @@ This note changes the decision above. The text above stays as it was written.
   app hands the broker the endpoint of an anonymous listener, and a caller gets that endpoint from
   the broker, then talks to the app directly. With no app running, the caller gets no endpoint
   and says so. Only code signed as the app may register (`setConnectionCodeSigningRequirement`).
+  The scrunch command requires the broker's and the app's code signatures, and gets one reply
+  from the app before it sends file handles, because XPC checks a requirement only on what the
+  peer sends (#263).
 - **Application group (#141).** The app and the broker get one new entitlement,
   `com.apple.security.application-groups`, with the one group `89925R72N3.<bundle id>`: the
   broker's Mach services are named under it, the only names the sandboxed broker may publish and

@@ -32,11 +32,15 @@ settings:
     # The code signature the broker requires of the app that registers with it: the Release app,
     # signed with the Developer ID (scripts/release.sh).
     SCRUNCH_APP_REQUIREMENT: identifier "me.pedrosousa.scrunch" and anchor apple generic and certificate leaf[subject.OU] = "89925R72N3"
+    # The code signature the scrunch command requires of the broker before it asks the broker for
+    # the app (#263): the Release broker, signed as the app is.
+    SCRUNCH_BROKER_REQUIREMENT: identifier "me.pedrosousa.scrunch.broker" and anchor apple generic and certificate leaf[subject.OU] = "89925R72N3"
   configs:
     Debug:
       SCRUNCH_APP_GROUP: 89925R72N3.me.pedrosousa.scrunch.debug
-      # The Debug app is signed ad hoc: its identifier is all there is to check.
+      # The Debug app and broker are signed ad hoc: their identifiers are all there is to check.
       SCRUNCH_APP_REQUIREMENT: identifier "me.pedrosousa.scrunch.debug"
+      SCRUNCH_BROKER_REQUIREMENT: identifier "me.pedrosousa.scrunch.debug.broker"
 targets:
   Scrunch:
     type: application
@@ -262,6 +266,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ScrunchAppGroup: $(SCRUNCH_APP_GROUP)
+        ScrunchAppRequirement: $(SCRUNCH_APP_REQUIREMENT)
+        ScrunchBrokerRequirement: $(SCRUNCH_BROKER_REQUIREMENT)
     settings:
       base:
         PRODUCT_NAME: scrunch
