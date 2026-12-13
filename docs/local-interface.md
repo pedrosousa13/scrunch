@@ -29,6 +29,8 @@ Connecting takes two steps: first the broker, then the app.
 
 If the broker connection fails, "Allow the scrunch command" is off, or the user turned Scrunch off
 in System Settings > General > Login Items.
+A connection to the app also fails once "Allow the scrunch command" is turned off, and so does one
+made from an endpoint the caller already has.
 
 The Swift protocols are in `app/Sources/ScrunchServiceProtocol/LocalInterface.swift`
 (`ServiceBrokerXPC` and `ShrinkServiceXPC`). The Swift package in `app/` has them in its product
