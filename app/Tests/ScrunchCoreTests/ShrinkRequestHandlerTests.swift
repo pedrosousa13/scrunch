@@ -25,8 +25,7 @@ import Testing
 
         /// Settings as a drop would have them, with an output folder that a handle run ignores.
         static let options = DroppedFileShrinker.Options(
-            quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
-            pureRustJPEG: false, keepFileAttributes: false, destination: .folder(bookmark: Data([1, 2, 3])),
+            quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(), keepFileAttributes: false, destination: .folder(bookmark: Data([1, 2, 3])),
             outputFormat: .sameAsOriginal
         )
 

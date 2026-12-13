@@ -7,8 +7,8 @@ import Foundation
     /// `UnchangedReason` raw value and no error when the image stays as it is; or with an error
     /// alone. An HDR JPEG comes with both the image and a reason: `hdr` when its metadata was
     /// blanked in place, `hdrShrunk` when it got smaller and is still HDR (#171), `hdrFlattened`
-    /// when the blanking took the HDR. With `shrinkHDR` off ("Shrink HDR images"), never
-    /// `hdrShrunk`: an HDR JPEG only has its metadata blanked in place, as before #171. The
+    /// when the blanking took the HDR. With `encoders`' `shrinkHDR` off ("Shrink HDR images"),
+    /// never `hdrShrunk`: an HDR JPEG only has its metadata blanked in place, as before #171. The
     /// `Bool` is true when the image has a pixel that is not fully opaque (never for a JPEG).
     /// The `NSNumber` is the engine's SSIMULACRA2 score of a changed image against the input, 100
     /// when the pixels are the same (#153); nil when the engine did not score it (a HEIC, WebP,
@@ -18,16 +18,12 @@ import Foundation
     /// a cancelled search to end comes off it (#42). With `DecoderHelper.noBudget` it has no time
     /// limit and runs to its end (#172); any other negative value is no time. `removeLocation` and
     /// `keepOtherMetadata` are the two halves of a `MetadataPolicy`, here and in `optimizeFast`
-    /// and `convert`. `pureRustPNG` is "Pure-Rust PNG compression" (#183): oxipng deflates with
-    /// zenflate in place of libdeflate, here and in `optimizeFast` and `convert`.
-    /// `ownPNGQuantizer` is "Own PNG quantizer" (#184): lossy PNG palettes come from the engine's
-    /// own quantizer instead of libimagequant, here and in `convert`. `pureRustJPEG` is "Pure-Rust
-    /// JPEG encoder" (#186): JPEGs come from zenjpeg instead of jpegli and mozjpeg, here and in
-    /// `convert`. `id` names the request for `cancelOptimize`; send a new one with each request.
+    /// and `convert`. `encoders` is an `EncoderSwitches.bitmask` (#198), here and in every other
+    /// request that encodes; the helper reads the switches each request needs, as `Engine` says.
+    /// `id` names the request for `cancelOptimize`; send a new one with each request.
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
+        encoders: Int, reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     )
     /// Ends the `optimize` request with this `id`, as if its budget ran out, then replies. The
     /// request returns at once, unchanged, even in a step the engine cannot interrupt (#42). That
@@ -38,7 +34,7 @@ import Foundation
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void)
     /// Like `optimize`, for the first tier (#28): one fast lossless step, with no quality search.
     func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     )
     /// Fit under (#121): replies with the best image in the same format (any format `optimize`
@@ -49,21 +45,18 @@ import Foundation
     /// are as for `optimize`.
     func fitUnder(
         _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        encoders: Int, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     )
     /// Replies with the smallest image in `format` (an `ImageType` raw value) that meets
     /// `quality`, converting when the input is in another format; or with no data and an
     /// `UnchangedReason` raw value when the image stays as it is: an HDR HEIC or AVIF (`hdr`),
     /// which another format would flatten, or an animated HEIC, WebP or AVIF (`animated`, #161,
     /// #162, #163); or with an error alone.
-    /// `pureRustWebP` is "Pure-Rust WebP encoder" (#185): lossy WebP comes from zenwebp.
     /// `budgetMilliseconds` as for `optimize`, at most `DecoderHelper.optimizerBudget`: a paste
     /// target's format (#7) has the budget, and a shrunk file's output format (#159) has
     /// `DecoderHelper.noBudget`, so its search runs to its end, as a file's shrink does.
     func convert(
-        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
+        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, String?, String?) -> Void
     )
     /// Exits the helper when it has no request in flight, and otherwise does nothing; there is
@@ -86,8 +79,8 @@ import Foundation
     /// crop that is not inside the image. The other arguments are `optimize`'s.
     func downscale(
         _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, longestSide: Int,
-        quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
-        pureRustJPEG: Bool, reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
+        quality: String, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
+        reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
     )
     /// Replies with the width and height the image shows at, by its orientation (#118), read
     /// from its headers; or with an error alone.

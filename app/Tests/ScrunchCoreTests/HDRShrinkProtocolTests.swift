@@ -19,7 +19,7 @@ import Testing
         })
 
         _ = try await InProcessHelper(service).engine()
-            .optimize(Fixture.photoJPEG, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), budget: nil, shrinkHDR: shrinkHDR)
+            .optimize(Fixture.photoJPEG, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), budget: nil, encoders: EncoderSwitches(shrinkHDR: shrinkHDR))
 
         #expect(seen.withLock { $0 } == [shrinkHDR])
     }

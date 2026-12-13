@@ -100,8 +100,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     }
 
     public func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> OptimizeOutcome {
         let milliseconds = budget.map { Int($0 / .milliseconds(1)) } ?? DecoderHelper.noBudget
         let id = UUID()
@@ -109,18 +108,19 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         return try await call(endsSearchWhenCancelled: id, limits: budget == nil ? searchLimits : limits) { helper, finish in
             helper.optimize(
                 image, id: id, quality: quality.rawValue, budgetMilliseconds: milliseconds,
-                removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther, shrinkHDR: shrinkHDR,
-                pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG
+                removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther,
+                encoders: encoders.bitmask
             ) { Self.finish(finish, $0, $1, $2, $3, $4) }
         }
     }
 
     public func optimizeFast(
-        _ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool
+        _ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> OptimizeOutcome {
         try await call { helper, finish in
             helper.optimizeFast(
-                image, removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther, pureRustPNG: pureRustPNG
+                image, removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther,
+                encoders: encoders.bitmask
             ) {
                 Self.finish(finish, $0, $1, $2, $3, $4)
             }
@@ -150,26 +150,24 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     }
 
     public func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
         try await convert(
-            image, to: format, quality: quality, metadata: metadata, budget: DecoderHelper.optimizerBudget,
-            pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer, pureRustWebP: pureRustWebP, pureRustJPEG: pureRustJPEG
+            image, to: format, quality: quality, metadata: metadata, budget: DecoderHelper.optimizerBudget, encoders: encoders
         )
     }
 
     public func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
         let milliseconds = budget.map { Int($0 / .milliseconds(1)) } ?? DecoderHelper.noBudget
         // With no budget (#159) the conversion runs to its end, under the search's hang guard.
         return try await call(limits: budget == nil ? searchLimits : limits) { helper, finish in
             helper.convert(
                 image, format: format.rawValue, quality: quality.rawValue, budgetMilliseconds: milliseconds,
-                removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther, pureRustPNG: pureRustPNG,
-                ownPNGQuantizer: ownPNGQuantizer, pureRustWebP: pureRustWebP, pureRustJPEG: pureRustJPEG
+                removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther,
+                encoders: encoders.bitmask
             ) { data, reason, error in
                 if let data, error == nil {
                     finish(.success(data))
@@ -183,16 +181,14 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     }
 
     public func fit(
-        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> FitOutcome {
         let id = UUID()
         // No time limit, as the full search (#172): only the search's hang guard ends it.
         return try await call(endsSearchWhenCancelled: id, limits: searchLimits) { helper, finish in
             helper.fitUnder(
                 image, id: id, maxBytes: maxBytes, quality: quality.rawValue, removeLocation: metadata.removeLocation,
-                keepOtherMetadata: metadata.keepOther, pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer,
-                pureRustJPEG: pureRustJPEG
+                keepOtherMetadata: metadata.keepOther, encoders: encoders.bitmask
             ) { data, downscaled, reason, error in
                 if let error {
                     finish(.failure(.rejected(error)))
@@ -224,15 +220,15 @@ public final class XPCEngine: Engine, @unchecked Sendable {
 
     public func downscale(
         _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, longestSide: Int?, quality: QualityPreset,
-        metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        metadata: MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> DownscaledImage {
         // No time limit, as a full search (#172): only the search's hang guard ends it.
         try await call(limits: searchLimits) { helper, finish in
             helper.downscale(
                 image, cropX: crop?.x ?? 0, cropY: crop?.y ?? 0, cropWidth: crop?.width ?? 0, cropHeight: crop?.height ?? 0,
                 percent: percent, longestSide: longestSide ?? 0, quality: quality.rawValue,
-                removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther, pureRustPNG: pureRustPNG,
-                ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG
+                removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther,
+                encoders: encoders.bitmask
             ) { data, width, height, transparent, error in
                 if let data, error == nil {
                     finish(.success(DownscaledImage(data: data, width: width, height: height, transparent: transparent)))

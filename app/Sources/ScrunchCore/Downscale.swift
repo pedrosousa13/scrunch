@@ -131,24 +131,16 @@ public actor ResultDownscaler {
     /// The settings every press runs with, read when the run ended.
     public struct Settings: Sendable {
         public var metadata: MetadataPolicy
-        public var pureRustPNG: Bool
-        public var ownPNGQuantizer: Bool
-        public var pureRustJPEG: Bool
+        /// The encoder choices (#198), for every engine request of a press: Convert to WebP
+        /// (#122) reads "Pure-Rust WebP encoder" (#185).
+        public var encoders: EncoderSwitches
         /// "Keep file dates and tags" (#110), for a file written again.
         public var keepFileAttributes: Bool
-        /// "Pure-Rust WebP encoder" (#185), for Convert to WebP (#122).
-        public var pureRustWebP: Bool
 
-        public init(
-            metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool, keepFileAttributes: Bool,
-            pureRustWebP: Bool = false
-        ) {
+        public init(metadata: MetadataPolicy, encoders: EncoderSwitches, keepFileAttributes: Bool) {
             self.metadata = metadata
-            self.pureRustPNG = pureRustPNG
-            self.ownPNGQuantizer = ownPNGQuantizer
-            self.pureRustJPEG = pureRustJPEG
+            self.encoders = encoders
             self.keepFileAttributes = keepFileAttributes
-            self.pureRustWebP = pureRustWebP
         }
     }
 
@@ -287,8 +279,7 @@ public actor ResultDownscaler {
             if !sameFormat, source.type == .jpeg { image = try await convert(image, to: .png, quality: .lossless) }
             let downscaled = try await engine.downscale(
                 image, cropTo: crop, toPercent: percent, longestSide: nil, quality: sameFormat ? source.preset : .lossless,
-                metadata: settings.metadata, pureRustPNG: settings.pureRustPNG, ownPNGQuantizer: settings.ownPNGQuantizer,
-                pureRustJPEG: settings.pureRustJPEG
+                metadata: settings.metadata, encoders: settings.encoders
             )
             (image, size) = (downscaled.data, PixelSize(width: downscaled.width, height: downscaled.height))
             if sameFormat { return (image, size) }
@@ -301,8 +292,7 @@ public actor ResultDownscaler {
     /// saved in another format gets it (#159).
     private func convert(_ image: Data, to format: ImageType, quality: QualityPreset) async throws(EngineFailure) -> Data {
         try await engine.convert(
-            image, to: format, quality: quality, metadata: settings.metadata, budget: nil, pureRustPNG: settings.pureRustPNG,
-            ownPNGQuantizer: settings.ownPNGQuantizer, pureRustWebP: settings.pureRustWebP, pureRustJPEG: settings.pureRustJPEG
+            image, to: format, quality: quality, metadata: settings.metadata, budget: nil, encoders: settings.encoders
         )
     }
 
@@ -361,8 +351,7 @@ public actor ResultDownscaler {
         do throws(EngineFailure) {
             if format != source.type { start = try await convert(source.start, to: format, quality: .lossless) }
             fitted = try await engine.fit(
-                start, under: limit, quality: source.preset, metadata: settings.metadata,
-                pureRustPNG: settings.pureRustPNG, ownPNGQuantizer: settings.ownPNGQuantizer, pureRustJPEG: settings.pureRustJPEG
+                start, under: limit, quality: source.preset, metadata: settings.metadata, encoders: settings.encoders
             )
         } catch {
             if error == .cancelled || Task.isCancelled { return .notFitted }

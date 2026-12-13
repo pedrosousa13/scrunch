@@ -39,7 +39,7 @@ import Testing
 /// minus button (#116), with the real engine.
 @Suite struct CropResultTests {
     private let settings = ResultDownscaler.Settings(
-        metadata: MetadataPolicy(), pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false, keepFileAttributes: true
+        metadata: MetadataPolicy(), encoders: EncoderSwitches(), keepFileAttributes: true
     )
 
     /// A clipboard run on `Fixture.photoJPEG`, 256 × 192 (4:3), and the capsule's downscaler.

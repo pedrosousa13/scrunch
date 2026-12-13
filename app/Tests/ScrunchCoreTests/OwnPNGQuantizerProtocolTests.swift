@@ -19,8 +19,7 @@ import Testing
         })
 
         _ = try await InProcessHelper(service).engine().optimize(
-            Fixture.compressible, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), budget: nil, shrinkHDR: true,
-            pureRustPNG: false, ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: false
+            Fixture.compressible, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), budget: nil, encoders: EncoderSwitches(ownPNGQuantizer: ownPNGQuantizer)
         )
 
         #expect(seen.withLock { $0 } == [ownPNGQuantizer])
@@ -29,15 +28,14 @@ import Testing
     /// A conversion sends the flag to the helper too.
     @Test(arguments: [true, false])
     func aConversionSendsTheFlag(ownPNGQuantizer: Bool) async throws {
-        let helper = RecordsEncoderFlags()
+        let helper = RecordsEncoderSwitches()
         let engine = InProcessHelper(helper).engine()
 
         _ = try await engine.convert(
-            Fixture.photoJPEG, to: .png, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), pureRustPNG: false,
-            ownPNGQuantizer: ownPNGQuantizer, pureRustWebP: false, pureRustJPEG: false
+            Fixture.photoJPEG, to: .png, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), encoders: EncoderSwitches(ownPNGQuantizer: ownPNGQuantizer)
         )
 
-        #expect(helper.ownPNGQuantizer == [ownPNGQuantizer])
+        #expect(helper.encoders.map(\.ownPNGQuantizer) == [ownPNGQuantizer])
     }
 
     /// The helper converts a JPEG to PNG with the flag on, and the result is a PNG. The request
@@ -46,8 +44,7 @@ import Testing
     @Test func theHelperConvertsToPNGWithTheOwnQuantizer() async throws {
         let helper = InProcessHelper(DecoderService(watchdog: InProcessHelper.hangGuard))
         let png = try await helper.engine(timeout: InProcessHelper.hangGuard).convert(
-            Fixture.photoJPEG, to: .png, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), pureRustPNG: false,
-            ownPNGQuantizer: true, pureRustWebP: false, pureRustJPEG: false
+            Fixture.photoJPEG, to: .png, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), encoders: EncoderSwitches(ownPNGQuantizer: true)
         )
 
         #expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47]))

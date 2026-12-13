@@ -62,7 +62,7 @@ import Testing
         let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
         let original = OriginalKeeper(pasteboard: pasteboard)
         _ = await ClipboardOptimizer(
-            pasteboard: pasteboard, engine: LocalEngine(), pasteContext: PasteContext(pureRustWebP: false) { nil },
+            pasteboard: pasteboard, engine: LocalEngine(), pasteContext: PasteContext { nil },
             clock: TestClock(), original: original, metadata: MetadataPolicy()
         ).run(quality: .balanced)
         let source = try #require(original.downscaleSource)
@@ -162,6 +162,6 @@ import Testing
     }
 
     private let settings = ResultDownscaler.Settings(
-        metadata: MetadataPolicy(), pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false, keepFileAttributes: true
+        metadata: MetadataPolicy(), encoders: EncoderSwitches(), keepFileAttributes: true
     )
 }

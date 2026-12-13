@@ -14,8 +14,6 @@ public struct PasteContext: Sendable {
 
     public var formats: PasteTargetFormats
     public var waitBudget: Duration
-    /// "Pure-Rust WebP encoder" (#185), for every conversion of the copy.
-    public let pureRustWebP: Bool
     /// Bundle ID of the frontmost app. macOS does not tell a data provider which app asked for
     /// the data, so the frontmost app at paste time is taken as the paste target.
     public let frontmostApp: @Sendable () -> String?
@@ -23,12 +21,10 @@ public struct PasteContext: Sendable {
     public init(
         formats: PasteTargetFormats = .standard,
         waitBudget: Duration = defaultWaitBudget,
-        pureRustWebP: Bool,
         frontmostApp: @escaping @Sendable () -> String?
     ) {
         self.formats = formats
         self.waitBudget = waitBudget
-        self.pureRustWebP = pureRustWebP
         self.frontmostApp = frontmostApp
     }
 }
@@ -82,28 +78,18 @@ final class ConversionJob: @unchecked Sendable {
 final class CopyConversions: @unchecked Sendable {
     let original: Data
     let metadata: MetadataPolicy
-    /// "Pure-Rust PNG compression" (#183), for every conversion to PNG.
-    let pureRustPNG: Bool
-    /// "Own PNG quantizer" (#184), for every conversion to PNG.
-    let ownPNGQuantizer: Bool
-    /// "Pure-Rust WebP encoder" (#185), for every conversion to WebP.
-    let pureRustWebP: Bool
-    /// "Pure-Rust JPEG encoder" (#186), for every conversion to JPEG.
-    let pureRustJPEG: Bool
+    /// The encoder choices (#198), for every conversion.
+    let encoders: EncoderSwitches
     private let engine: any Engine
     private let lock = NSLock()
     private var held: [ConversionRequest: (job: ConversionJob, holders: Int)] = [:]
 
     init(
-        original: Data, metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool,
-        pureRustJPEG: Bool, engine: any Engine
+        original: Data, metadata: MetadataPolicy, encoders: EncoderSwitches, engine: any Engine
     ) {
         self.original = original
         self.metadata = metadata
-        self.pureRustPNG = pureRustPNG
-        self.ownPNGQuantizer = ownPNGQuantizer
-        self.pureRustWebP = pureRustWebP
-        self.pureRustJPEG = pureRustJPEG
+        self.encoders = encoders
         self.engine = engine
     }
 
@@ -116,16 +102,12 @@ final class CopyConversions: @unchecked Sendable {
                 return entry.job
             }
             let job = ConversionJob()
-            let (engine, original, metadata) = (engine, original, metadata)
-            let (pureRustPNG, ownPNGQuantizer) = (pureRustPNG, ownPNGQuantizer)
-            let (pureRustWebP, pureRustJPEG) = (pureRustWebP, pureRustJPEG)
+            let (engine, original, metadata, encoders) = (engine, original, metadata, encoders)
             // Detached, so it never runs on the main actor that a paste may be blocking.
             job.task = Task.detached(priority: .userInitiated) {
                 job.finish(
                     try? await engine.convert(
-                        original, to: request.type, quality: request.quality, metadata: metadata,
-                        pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer, pureRustWebP: pureRustWebP,
-                        pureRustJPEG: pureRustJPEG
+                        original, to: request.type, quality: request.quality, metadata: metadata, encoders: encoders
                     )
                 )
             }
@@ -208,19 +190,15 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     ///   - opaque: false when the image has transparency, so it is not promised as a JPEG.
     ///   - quality: the user's preset, for formats the target takes at the preset.
     ///   - metadata: what every format keeps of the original's metadata.
-    ///   - pureRustPNG: "Pure-Rust PNG compression" (#183), for every format converted to PNG.
-    ///   - ownPNGQuantizer: "Own PNG quantizer" (#184), for every format converted to PNG.
-    ///   - pureRustJPEG: "Pure-Rust JPEG encoder" (#186), for every format converted to JPEG.
+    ///   - encoders: the encoder choices (#198), for every format converted: the only route
+    ///     they take into the copy's conversions.
     public convenience init(
         original: Data, copied: ImageType, optimized: Data, opaque: Bool,
-        quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches,
         engine: any Engine, context: PasteContext
     ) {
         self.init(
-            conversions: CopyConversions(
-                original: original, metadata: metadata, pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer,
-                pureRustWebP: context.pureRustWebP, pureRustJPEG: pureRustJPEG, engine: engine
-            ),
+            conversions: CopyConversions(original: original, metadata: metadata, encoders: encoders, engine: engine),
             copied: copied, optimized: optimized, opaque: opaque, quality: quality, context: context
         )
     }

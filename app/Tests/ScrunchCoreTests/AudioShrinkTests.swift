@@ -43,8 +43,7 @@ import Testing
     ) async -> DroppedFileShrinker.Result {
         // Settings > Formats' choice does not apply to a sound.
         let options = DroppedFileShrinker.Options(
-            quality: quality, metadata: metadata, shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
-            pureRustJPEG: false, keepFileAttributes: true, destination: destination, outputFormat: .webp
+            quality: quality, metadata: metadata, encoders: EncoderSwitches(), keepFileAttributes: true, destination: destination, outputFormat: .webp
         )
         return await shrinker.enqueue(urls, options: options).value
     }

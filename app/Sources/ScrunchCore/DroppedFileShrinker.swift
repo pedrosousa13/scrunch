@@ -29,14 +29,9 @@ public final class DroppedFileShrinker: Sendable {
     public struct Options: Sendable {
         public var quality: QualityPreset
         public var metadata: MetadataPolicy
-        /// "Shrink HDR images" (#171): when off, an HDR image is not written, as before #171.
-        public var shrinkHDR: Bool
-        /// "Pure-Rust PNG compression" (#183), for every engine request of the drop.
-        public var pureRustPNG: Bool
-        /// "Own PNG quantizer" (#184), for the drop's final searches.
-        public var ownPNGQuantizer: Bool
-        /// "Pure-Rust JPEG encoder" (#186), for the drop's final searches.
-        public var pureRustJPEG: Bool
+        /// The encoder choices (#198), for every engine request of the drop. With "Shrink HDR
+        /// images" (#171) off, an HDR image is not written, as before #171.
+        public var encoders: EncoderSwitches
         /// "Keep file dates and tags" (#110): a file written over keeps its Finder **Tags** and
         /// dates; a new file in the output folder gets its original's Tags, creation date and
         /// modification date.
@@ -49,8 +44,6 @@ public final class DroppedFileShrinker: Sendable {
         /// The preset's output format (#159): a file shrunk into another format is saved under
         /// that format's extension.
         public var outputFormat: OutputFormat
-        /// "Pure-Rust WebP encoder" (#185), for a file saved as WebP (#159).
-        public var pureRustWebP: Bool
         /// Maximum size (#119): a file over it is capped (`MaximumSizeLimit`). Nil, Off: every
         /// request is as before.
         public var maximumSize: MaximumSize?
@@ -61,39 +54,32 @@ public final class DroppedFileShrinker: Sendable {
         public var keepsLargerConversion = false
 
         public init(
-            quality: QualityPreset, metadata: MetadataPolicy, shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool,
-            pureRustJPEG: Bool, keepFileAttributes: Bool, destination: ShrunkFileDestination, skipShrunkFiles: Bool = true,
-            outputFormat: OutputFormat = .sameAsOriginal, pureRustWebP: Bool = false, maximumSize: MaximumSize? = nil
+            quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches, keepFileAttributes: Bool,
+            destination: ShrunkFileDestination, skipShrunkFiles: Bool = true, outputFormat: OutputFormat = .sameAsOriginal,
+            maximumSize: MaximumSize? = nil
         ) {
             self.quality = quality
             self.metadata = metadata
-            self.shrinkHDR = shrinkHDR
-            self.pureRustPNG = pureRustPNG
-            self.ownPNGQuantizer = ownPNGQuantizer
-            self.pureRustJPEG = pureRustJPEG
+            self.encoders = encoders
             self.keepFileAttributes = keepFileAttributes
             self.destination = destination
             self.skipShrunkFiles = skipShrunkFiles
             self.outputFormat = outputFormat
-            self.pureRustWebP = pureRustWebP
             self.maximumSize = maximumSize
         }
 
         /// The options of a run of files the user sent, from Settings' preset, metadata policy,
-        /// "Shrink HDR images", "Pure-Rust PNG compression", "Own PNG quantizer", "Pure-Rust JPEG
-        /// encoder", "Keep file dates and tags", Save shrunk files, "Skip files Scrunch already
-        /// shrank", the preset's output format (#159), "Pure-Rust WebP encoder" and Maximum size
-        /// (#119), read now. The one place that makes `Options` from Settings, so every source
-        /// stays the same. `alwaysInPlace`: written in place, whatever Save shrunk files says.
+        /// encoder choices (`Settings.encoderSwitches(in:)`), "Keep file dates and tags", Save
+        /// shrunk files, "Skip files Scrunch already shrank", the preset's output format (#159)
+        /// and Maximum size (#119), read now. The one place that makes `Options` from Settings, so
+        /// every source stays the same. `alwaysInPlace`: written in place, whatever Save shrunk
+        /// files says.
         public init(settings: Settings, alwaysInPlace: Bool = false) {
-            let encoders = settings.encoderSwitches()
             self.init(
-                quality: settings.quality, metadata: settings.metadata, shrinkHDR: settings.shrinkHDRImages,
-                pureRustPNG: encoders.pureRustPNG, ownPNGQuantizer: encoders.ownPNGQuantizer,
-                pureRustJPEG: encoders.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags,
+                quality: settings.quality, metadata: settings.metadata, encoders: settings.encoderSwitches(),
+                keepFileAttributes: settings.keepFileDatesAndTags,
                 destination: alwaysInPlace ? .inPlace : settings.destination, skipShrunkFiles: settings.skipShrunkFiles,
-                outputFormat: settings.outputFormat(for: settings.quality), pureRustWebP: encoders.pureRustWebP,
-                maximumSize: settings.maximumSize
+                outputFormat: settings.outputFormat(for: settings.quality), maximumSize: settings.maximumSize
             )
         }
 
@@ -432,8 +418,7 @@ public final class DroppedFileShrinker: Sendable {
             let resized: DownscaledImage?
             do throws(EngineFailure) {
                 resized = try await limit.downscale(
-                    data, quality: options.quality, metadata: options.metadata, pureRustPNG: options.pureRustPNG,
-                    ownPNGQuantizer: options.ownPNGQuantizer, pureRustJPEG: options.pureRustJPEG, engine: engine
+                    data, quality: options.quality, metadata: options.metadata, encoders: options.encoders, engine: engine
                 )
             } catch {
                 return .unchanged(error == .cancelled ? .cancelled : .failed(reason: error.reason))
@@ -564,22 +549,19 @@ public final class DroppedFileShrinker: Sendable {
         var best: (data: Data, score: Double?)?
         if limit == nil, ShrinkTiers.runsFast(type, metadata: metadata),
             case let .changed(fast, _, score) = await ShrinkTiers.outcome(of: { () async throws(EngineFailure) in
-                try await engine.optimizeFast(input, metadata: metadata, pureRustPNG: options.pureRustPNG)
+                try await engine.optimizeFast(input, metadata: metadata, encoders: options.encoders)
             }),
             fast.count < input.count {
             best = (fast, score)
         }
         let fullSearch = { () async throws(EngineFailure) -> OptimizeOutcome in
             try await self.engine.optimize(
-                input, quality: quality, metadata: metadata, budget: nil, shrinkHDR: options.shrinkHDR,
-                pureRustPNG: options.pureRustPNG, ownPNGQuantizer: options.ownPNGQuantizer,
-                pureRustJPEG: options.pureRustJPEG
+                input, quality: quality, metadata: metadata, budget: nil, encoders: options.encoders
             )
         }
         let (final, capped) = if let limit {
             await limit.finalTier(
-                input, quality: quality, metadata: metadata, pureRustPNG: options.pureRustPNG,
-                ownPNGQuantizer: options.ownPNGQuantizer, pureRustJPEG: options.pureRustJPEG, engine: engine,
+                input, quality: quality, metadata: metadata, encoders: options.encoders, engine: engine,
                 otherwise: fullSearch
             )
         } else {
@@ -634,13 +616,11 @@ public final class DroppedFileShrinker: Sendable {
             // Over Maximum size (#119), the image capped at the highest quality is what is
             // converted: a PNG capped without loss, a JPEG re-encoded at the highest quality.
             capped = try await limit?.atHighestQuality(
-                input, metadata: options.metadata, pureRustPNG: options.pureRustPNG,
-                ownPNGQuantizer: options.ownPNGQuantizer, pureRustJPEG: options.pureRustJPEG, engine: engine
+                input, metadata: options.metadata, encoders: options.encoders, engine: engine
             )
             converted = try await engine.convert(
                 capped ?? input, to: target, quality: options.quality, metadata: options.metadata, budget: nil,
-                pureRustPNG: options.pureRustPNG, ownPNGQuantizer: options.ownPNGQuantizer, pureRustWebP: options.pureRustWebP,
-                pureRustJPEG: options.pureRustJPEG
+                encoders: options.encoders
             )
         } catch {
             switch await ConversionFailure.of(error, converting: input, to: target, engine: engine) {

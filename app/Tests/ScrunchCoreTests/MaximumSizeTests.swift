@@ -44,22 +44,20 @@ actor CappingEngine: Engine {
         self.convertFailure = convertFailure
     }
 
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome {
         requests.append(.fast(image))
         return .changed(Self.fast, transparent: false)
     }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> OptimizeOutcome {
         requests.append(.optimize(image))
         return .changed(Self.optimized, transparent: false)
     }
 
     func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
         requests.append(.convert(image, to: format))
         if let convertFailure { throw convertFailure }
@@ -71,8 +69,7 @@ actor CappingEngine: Engine {
     }
 
     func fit(
-        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> FitOutcome {
         requests.append(.fit(image))
         return .fitted(Self.fitted, downscaled: false)
@@ -86,7 +83,7 @@ actor CappingEngine: Engine {
 
     func downscale(
         _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, longestSide: Int?, quality: QualityPreset,
-        metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        metadata: MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> DownscaledImage {
         requests.append(.downscale(image, crop: crop, percent: percent, longestSide: longestSide, quality: quality))
         if refusesDownscale { throw .rejected("cannot resize the image: it is an HDR image") }
@@ -110,7 +107,7 @@ actor CappingEngine: Engine {
     ) -> ClipboardOptimizer {
         ClipboardOptimizer(
             pasteboard: pasteboard, engine: engine, original: original, metadata: MetadataPolicy(), copies: copies,
-            shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false, maximumSize: maximumSize
+            encoders: EncoderSwitches(), maximumSize: maximumSize
         )
     }
 
@@ -236,7 +233,7 @@ actor CappingEngine: Engine {
     }
 
     private static let downscaleSettings = ResultDownscaler.Settings(
-        metadata: MetadataPolicy(), pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false, keepFileAttributes: false
+        metadata: MetadataPolicy(), encoders: EncoderSwitches(), keepFileAttributes: false
     )
 
     /// The minus button and Fit under start from the capped result, not the original over the

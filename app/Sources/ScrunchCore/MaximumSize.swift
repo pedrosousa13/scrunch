@@ -60,15 +60,13 @@ struct MaximumSizeLimit: Sendable {
     /// The final tier: `image` capped at `quality`, as a changed image with no score; or, when
     /// the engine does not resize it, `fullSearch`. `capped` says which.
     func finalTier(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool,
-        pureRustJPEG: Bool, engine: any Engine,
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches, engine: any Engine,
         otherwise fullSearch: () async throws(EngineFailure) -> OptimizeOutcome
     ) async -> (outcome: RequestOutcome, capped: Bool) {
         var capped = false
         let outcome = await ShrinkTiers.outcome { () async throws(EngineFailure) in
             guard let resized = try await downscale(
-                image, quality: quality, metadata: metadata, pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer,
-                pureRustJPEG: pureRustJPEG, engine: engine
+                image, quality: quality, metadata: metadata, encoders: encoders, engine: engine
             ) else { return try await fullSearch() }
             capped = true
             return .changed(resized.data, transparent: resized.transparent)
@@ -81,25 +79,20 @@ struct MaximumSizeLimit: Sendable {
     /// quality the engine's search uses (lossy). Nil when the engine does not resize it: it is
     /// converted at its size.
     func atHighestQuality(
-        _ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
-        engine: any Engine
+        _ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches, engine: any Engine
     ) async throws(EngineFailure) -> Data? {
-        try await downscale(
-            image, quality: .lossless, metadata: metadata, pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer,
-            pureRustJPEG: pureRustJPEG, engine: engine
-        )?.data
+        try await downscale(image, quality: .lossless, metadata: metadata, encoders: encoders, engine: engine)?.data
     }
 
     /// `image` with its longest side at the limit, optimized at `quality`; nil when the engine
     /// refuses to resize it. Resize Images (#142) runs it alone.
     func downscale(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool,
-        pureRustJPEG: Bool, engine: any Engine
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches, engine: any Engine
     ) async throws(EngineFailure) -> DownscaledImage? {
         do throws(EngineFailure) {
             return try await engine.downscale(
                 image, cropTo: nil, toPercent: percent, longestSide: longestSide, quality: quality, metadata: metadata,
-                pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG
+                encoders: encoders
             )
         } catch {
             guard case .rejected = error else { throw error }

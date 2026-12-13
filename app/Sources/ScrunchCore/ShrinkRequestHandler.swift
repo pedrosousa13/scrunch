@@ -45,7 +45,7 @@ public struct ShrinkRequestHandler: ShrinkRequestHandling {
         return SettingsResponse(settings: SettingsResponse.Settings(
             preset: options.quality, maximumSize: options.maximumSize?.longestSide,
             removeLocation: options.metadata.removeLocation, keepOtherMetadata: options.metadata.keepOther,
-            shrinkHDRImages: options.shrinkHDR
+            shrinkHDRImages: options.encoders.shrinkHDR
         ))
     }
 

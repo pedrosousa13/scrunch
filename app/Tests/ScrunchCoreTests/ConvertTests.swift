@@ -14,7 +14,7 @@ import Testing
     private static let size = PixelSize(width: 1000, height: 800)
 
     private let settings = ResultDownscaler.Settings(
-        metadata: MetadataPolicy(), pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false, keepFileAttributes: false
+        metadata: MetadataPolicy(), encoders: EncoderSwitches(), keepFileAttributes: false
     )
 
     /// A clipboard run on a copied PNG and the capsule's downscaler for it.
@@ -28,8 +28,7 @@ import Testing
         let pasteboard = FakePasteboard(png: Self.png)
         let original = OriginalKeeper(pasteboard: pasteboard)
         let outcome = await ClipboardOptimizer(
-            pasteboard: pasteboard, engine: engine, original: original, metadata: MetadataPolicy(), shrinkHDR: true,
-            pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false
+            pasteboard: pasteboard, engine: engine, original: original, metadata: MetadataPolicy(), encoders: EncoderSwitches()
         ).run(quality: quality)
         let downscaler = try #require(ResultDownscaler(
             for: outcome, userFileRuns: [], fileSource: nil, clipboard: original,
@@ -140,8 +139,7 @@ import Testing
         let engine = CappingEngine(size: PixelSize(width: 2880, height: 1800))
         let original = OriginalKeeper(pasteboard: pasteboard)
         let outcome = await ClipboardOptimizer(
-            pasteboard: pasteboard, engine: engine, original: original, metadata: MetadataPolicy(), shrinkHDR: true,
-            pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false, maximumSize: .pixels2560
+            pasteboard: pasteboard, engine: engine, original: original, metadata: MetadataPolicy(), encoders: EncoderSwitches(), maximumSize: .pixels2560
         ).run(quality: .balanced)
         let downscaler = try #require(ResultDownscaler(
             for: outcome, userFileRuns: [], fileSource: nil, clipboard: original,
@@ -188,8 +186,7 @@ import Testing
             written = output.appending(path: original.name)
         }
         let result = await DroppedFileShrinker(engine: engine, backups: backups, history: history).enqueue([file], options: .init(
-            quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
-            pureRustJPEG: false, keepFileAttributes: true, destination: destination, outputFormat: outputFormat
+            quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(), keepFileAttributes: true, destination: destination, outputFormat: outputFormat
         )).value
         let downscaler = try #require(ResultDownscaler(
             for: result.outcome, userFileRuns: result.userFileRuns, fileSource: result.downscaleSource,
