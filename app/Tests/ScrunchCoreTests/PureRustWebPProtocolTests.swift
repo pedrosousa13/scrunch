@@ -23,4 +23,21 @@ import Testing
 
         #expect(seen.withLock { $0 } == [pureRustWebP])
     }
+
+    /// An optimize encodes WebP with libwebp (#162) even when the switches it carries (#198) say
+    /// otherwise: only a conversion reads the flag.
+    @Test func anOptimizeKeepsLibwebpWhateverTheSwitchSays() async throws {
+        let seen = Mutex<[Bool]>([])
+        let service = DecoderService(watchdog: InProcessHelper.hangGuard, search: { input, options, _ in
+            seen.withLock { $0.append(options.pureRustWebp) }
+            return HDRShrinkProtocolTests.result(input, reason: .alreadyOptimal, changed: false)
+        })
+
+        _ = try await InProcessHelper(service).engine().optimize(
+            Fixture.compressible, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), budget: nil,
+            encoders: EncoderSwitches(pureRustWebP: true)
+        )
+
+        #expect(seen.withLock { $0 } == [false])
+    }
 }
