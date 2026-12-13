@@ -62,14 +62,15 @@ fi
 if xmllint --noout "$tmp/appcast.xml" 2>/dev/null; then pass "appcast is well-formed XML"; else flunk "appcast is not well-formed XML"; fi
 # The app sets SURequireFeedBundleIdentifier (#271): Sparkle 2.11 reads sparkle:bundleIdentifier
 # from the channel's children only, and rejects a feed whose identifiers miss the app's.
-bundle_id_xpath="string(/rss/channel/*[local-name()='bundleIdentifier' and namespace-uri()='http://www.andymatuschak.org/xml-namespaces/sparkle'])"
+sparkle_ns=http://www.andymatuschak.org/xml-namespaces/sparkle
+bundle_id_xpath="string(/rss/channel/*[local-name()='bundleIdentifier' and namespace-uri()='$sparkle_ns'])"
 bundle_id="$(xmllint --xpath "$bundle_id_xpath" "$tmp/appcast.xml" 2>/dev/null || true)"
 if [[ "$bundle_id" == me.pedrosousa.scrunch ]]; then
   pass "the appcast's channel carries sparkle:bundleIdentifier me.pedrosousa.scrunch"
 else
   flunk "the appcast's channel has no sparkle:bundleIdentifier me.pedrosousa.scrunch, got: $bundle_id"
 fi
-if grep -qxF '        PRODUCT_BUNDLE_IDENTIFIER: me.pedrosousa.scrunch' app/project.yml; then
+if grep -qE '^[[:space:]]+PRODUCT_BUNDLE_IDENTIFIER: me\.pedrosousa\.scrunch$' app/project.yml; then
   pass "the app's bundle identifier is the one the appcast names"
 else
   flunk "app/project.yml no longer builds the app as me.pedrosousa.scrunch"
