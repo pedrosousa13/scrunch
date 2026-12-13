@@ -109,14 +109,22 @@ public struct Settings: @unchecked Sendable {
         nonmutating set {
             switch newValue {
             case .inPlace:
-                // Keeps a folder saved before #209, which only this key held.
-                outputFolder = outputFolder
+                keepLegacyFolder()
                 defaults.removeObject(forKey: Self.destinationKey)
             case let .folder(bookmark):
                 outputFolder = bookmark
                 defaults.set(bookmark, forKey: Self.destinationKey)
             }
         }
+    }
+
+    /// A folder saved before #209 is only under the destination key, which `.inPlace` removes:
+    /// copies it to `outputFolder`'s own key first, so ⌘ while dropping still finds it. Does
+    /// nothing when that key holds a folder already, or there is none.
+    private func keepLegacyFolder() {
+        guard defaults.data(forKey: Self.outputFolderKey) == nil,
+              let legacy = defaults.data(forKey: Self.destinationKey) else { return }
+        defaults.set(legacy, forKey: Self.outputFolderKey)
     }
 
     /// The last output folder the user chose, as its bookmark, also while Save shrunk files is in

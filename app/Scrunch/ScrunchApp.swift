@@ -827,28 +827,34 @@ final class AppModel {
         }
     }
 
-    /// Settings > General > "In a folder you choose…" (#109): a folder picker with read-write
-    /// access; the folder is kept as an app-scoped bookmark. Cancel keeps the current choice.
-    /// Settings > General > Save shrunk files: picks the output folder. `saveThere`: Save shrunk
-    /// files becomes that folder; otherwise the choice stays, and the folder is the one ⌘ while
-    /// dropping saves to while files are saved in place (#209).
+    /// Settings > General > Save shrunk files (#109): a folder picker with read-write access for
+    /// the output folder, kept as an app-scoped bookmark. Cancel keeps the current choice.
+    /// `saveThere` ("In a folder you choose…"): Save shrunk files becomes that folder. Otherwise
+    /// ("Choose…" or "Change…" in the Folder row) the choice stays; while files are saved in place,
+    /// the folder is the one ⌘ while dropping saves to (#209).
     func chooseOutputFolder(saveThere: Bool) {
+        let asSetting = saveThere || destination != .inPlace
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Choose"
-        panel.message = "Shrunk files are saved in this folder. The originals stay as they are."
+        panel.message = asSetting
+            ? "Shrunk files are saved in this folder. The originals stay as they are."
+            : "Holding ⌘ while dropping saves shrunk files in this folder. The originals stay as they are."
         NSApp.activate()
         guard panel.runModal() == .OK, let url = panel.url,
               let bookmark = try? SecurityScopedFileAccess().bookmark(for: url) else { return }
-        if saveThere || destination != .inPlace {
-            destination = .folder(bookmark: bookmark)
-        } else {
-            settings.outputFolder = bookmark
-            refreshOutputFolder()
-        }
+        storeOutputFolder(bookmark, asSetting: asSetting)
+        // Setting `destination` finds the folder itself.
+        if !asSetting { refreshOutputFolder() }
+    }
+
+    /// Keeps `bookmark` as the output folder: as Save shrunk files' folder when `asSetting`, or
+    /// else only as the folder ⌘ while dropping saves to (#209).
+    private func storeOutputFolder(_ bookmark: Data, asSetting: Bool) {
+        if asSetting { destination = .folder(bookmark: bookmark) } else { settings.outputFolder = bookmark }
     }
 
     /// Finds the output folder again from its bookmark: at launch, when Settings opens, after a
@@ -864,7 +870,7 @@ final class AppModel {
         outputFolderName = found?.name
         if let fresh = found?.refreshedBookmark {
             savingRefreshedBookmark = true
-            if destination == .inPlace { settings.outputFolder = fresh } else { destination = .folder(bookmark: fresh) }
+            storeOutputFolder(fresh, asSetting: destination != .inPlace)
             savingRefreshedBookmark = false
         }
     }
@@ -1116,14 +1122,19 @@ final class AppModel {
 
     /// Files dropped on the menu bar icon or the drop zone (#103, #104), as `shrinkFiles(_:)`,
     /// saved in the other destination with ⌘ held at the drop (#209). Shrink with Scrunch never
-    /// comes here.
+    /// comes here. The shrinker looks the output folder up at the drop; with ⌘ held, so does
+    /// Settings, so its name and warning are current.
     func shrinkDroppedFiles(_ urls: [URL], commandHeld: Bool) {
+        if commandHeld { refreshOutputFolder() }
         runStarted()
-        finishWhenDone(sentFileShrinker.enqueue(urls, settings: settings, commandHeld: commandHeld, outputFolder: foundOutputFolder))
+        finishWhenDone(
+            sentFileShrinker.enqueue(urls, settings: settings, commandHeld: commandHeld, outputFolder: settings.outputFolder)
+        )
     }
 
-    /// The output folder last chosen, when Settings found it: the folder ⌘ while dropping saves to
-    /// (#209). Nil when there is none or it was not found.
+    /// The output folder last chosen, when it was last found (`refreshOutputFolder()`): what the
+    /// drop zone's label shows ⌘ saving to while dragging (#209), with no lookup on each check.
+    /// Nil when there is none or it was not found.
     private var foundOutputFolder: Data? {
         outputFolderName == nil ? nil : settings.outputFolder
     }

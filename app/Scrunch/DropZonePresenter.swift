@@ -325,12 +325,12 @@ private final class PollReported: @unchecked Sendable {
 private final class DropZoneLook {
     var isShown = false
     var isHovered = false
-    var caption = "Drop to shrink"
+    var caption = DropZone.defaultCaption
 }
 
-/// The drop zone's look: the Scrunch glyph and one short label on interactive Liquid Glass, which
-/// names the other destination while ⌘ is held (#209)
-/// (docs/design/README.md, "Drop zone"). The glass materializes in and out
+/// The drop zone's look: the Scrunch glyph and one short label on interactive Liquid Glass
+/// (docs/design/README.md, "Drop zone"); while ⌘ is held, the label names the other destination
+/// (#209). The glass materializes in and out
 /// (`glassEffectTransition(.materialize)`) in a `GlassEffectContainer`. While a drag is over it,
 /// the glass takes the Scrunch tint (#173) and grows a little. With Reduce Motion the glass
 /// appears and goes without the materialize effect, and does not grow.

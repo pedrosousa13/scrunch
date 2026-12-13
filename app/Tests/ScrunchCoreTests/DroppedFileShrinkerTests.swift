@@ -275,9 +275,32 @@ import Testing
         }
     }
 
+    /// ⌘ while dropping (#209), files saved in place, and the output folder last chosen is gone
+    /// since: the drop shrinks in place, as with no key, and is not skipped.
+    @Test func aDropWithCommandShrinksInPlaceWhenTheOutputFolderIsGone() async throws {
+        try await withSettings { settings in
+            try await withTemporaryFolder { folder in
+                let setup = Setup(folder)
+                let file = try setup.file("Screenshot.png", Fixture.compressible)
+                let (output, destination) = try outputFolder("Out", in: folder)
+                settings.destination = destination
+                settings.destination = .inPlace
+                try FileManager.default.removeItem(at: output)
+
+                let result = await setup.shrinker().enqueue(
+                    [file], settings: settings, commandHeld: true, outputFolder: settings.outputFolder
+                ).value
+
+                #expect(result.outcome != .skipped(.outputFolderNotFound))
+                #expect(try Data(contentsOf: file).count < Fixture.compressible.count)
+                #expect(folders(in: setup.backups.directory).count == 1)
+            }
+        }
+    }
+
     /// Shrink with Scrunch (#107) takes no ⌘ (#209): files saved in place stay in place, also
     /// with an output folder chosen before.
-    @Test func filesSentWithoutTheDropsKeyFollowTheSetting() async throws {
+    @Test func filesSentByShrinkWithScrunchIgnoreCommandAndFollowTheSetting() async throws {
         try await withSettings { settings in
             try await withTemporaryFolder { folder in
                 let setup = Setup(folder)

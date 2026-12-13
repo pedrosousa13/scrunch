@@ -394,7 +394,8 @@ dropped on it or not.
   PDFs, documents, folders, videos, other images, text or a window shows nothing on a shake or on
   Option, and the menu bar icon does not highlight for it.
 - Native interactive glass (`.glassEffect(.regular.interactive())`), corner radius 20, 132 × 96:
-  the Scrunch glyph in the Scrunch tint and one label, "Drop to shrink". No buttons.
+  the Scrunch glyph in the Scrunch tint and one label, "Drop to shrink", which changes only while
+  ⌘ is held (below). No buttons.
 - Motion is Apple's Liquid Glass, with no curve or duration of our own. The glass sits in a
   `GlassEffectContainer` and appears and goes with `glassEffectTransition(.materialize)`, animated
   with the system spring (`Animation.smooth`). The panel shows first and the glass then
