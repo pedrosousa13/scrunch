@@ -29,7 +29,11 @@ public enum LocalInterface {
     /// its command never reach the Release app.
     public static let appGroupKey = "ScrunchAppGroup"
     /// The broker's Info.plist key for the code signing requirement the app must meet to register.
+    /// The scrunch command's Info.plist has it too: the app must meet it to get a file (#263).
     public static let appRequirementKey = "ScrunchAppRequirement"
+    /// The scrunch command's Info.plist key for the code signing requirement the broker must meet
+    /// before the command asks it for the app (#263).
+    public static let brokerRequirementKey = "ScrunchBrokerRequirement"
     /// The app's answer to a request from an AI agent (#146) while "Allow AI agents (MCP)" is off.
     public static let agentsOff = "AI agents are off in Scrunch; turn on \"Allow AI agents (MCP)\" in Scrunch's Settings > Advanced"
     /// The app's answer to a convert or resize (#146) that does not come from an AI agent: only
