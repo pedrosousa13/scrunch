@@ -282,6 +282,17 @@ public final class DroppedFileShrinker: Sendable {
         enqueue(urls, options: Options(settings: settings, alwaysInPlace: alwaysInPlace))
     }
 
+    /// Adds files dropped on the menu bar icon or the drop zone (#103, #104), as
+    /// `enqueue(_:settings:)` does, saved where `ShrunkFileDestination.ofDrop` says: with ⌘ held
+    /// at the drop (#209), in the other destination. `outputFolder`: the folder the user last
+    /// chose (`Settings.outputFolder`), nil when there is none or it cannot be found.
+    @discardableResult
+    public func enqueue(_ urls: [URL], settings: Settings, commandHeld: Bool, outputFolder: Data?) -> Task<Result, Never> {
+        var options = Options(settings: settings)
+        options.destination = .ofDrop(setting: options.destination, commandHeld: commandHeld, outputFolder: outputFolder)
+        return enqueue(urls, options: options)
+    }
+
     /// Adds new files of a **Watched folder** (#108), at its preset and output format (#144)
     /// (`Options(settings:watchedFolder:)`), written in place.
     @discardableResult

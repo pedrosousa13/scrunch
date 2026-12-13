@@ -58,6 +58,15 @@ public struct DropZone: Equatable {
         }
     }
 
+    /// The zone's one label: "Drop to shrink", or with ⌘ held (#209), the destination the drop
+    /// will use instead of Save shrunk files' (`ShrunkFileDestination.ofDrop`). When ⌘ changes
+    /// nothing, the label does not change.
+    public static func caption(setting: ShrunkFileDestination, commandHeld: Bool, outputFolder: Data?) -> String {
+        let destination = ShrunkFileDestination.ofDrop(setting: setting, commandHeld: commandHeld, outputFolder: outputFolder)
+        guard destination != setting else { return "Drop to shrink" }
+        return destination == .inPlace ? "Shrink in place" : "Save to output folder"
+    }
+
     /// A drag started anywhere on screen. It shows nothing yet.
     public mutating func dragStarted(isEligible: Bool) {
         dragEligibility = isEligible

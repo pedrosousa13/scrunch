@@ -224,6 +224,84 @@ import Testing
         }
     }
 
+    /// ⌘ while dropping (#209), files saved in place: the drop goes to the output folder last
+    /// chosen, and the original stays. The setting does not change.
+    @Test func aDropWithCommandGoesToTheOutputFolderWhileSavingInPlace() async throws {
+        try await withSettings { settings in
+            try await withTemporaryFolder { folder in
+                let setup = Setup(folder)
+                let file = try setup.file("Screenshot.png", Fixture.compressible)
+                let (output, destination) = try outputFolder("Out", in: folder)
+                settings.destination = destination
+                settings.destination = .inPlace
+
+                let result = await setup.shrinker().enqueue(
+                    [file], settings: settings, commandHeld: true, outputFolder: settings.outputFolder
+                ).value
+
+                #expect(try Data(contentsOf: file) == Fixture.compressible)
+                #expect(try Data(contentsOf: output.appending(path: "Screenshot.png")).count < Fixture.compressible.count)
+                #expect(result.userFileRuns.count == 1)
+                #expect(settings.destination == .inPlace)
+            }
+        }
+    }
+
+    /// ⌘ while dropping (#209), files saved in the output folder: the drop shrinks in place after
+    /// a backup, the folder gets nothing, and Undo puts the original back.
+    @Test func aDropWithCommandShrinksInPlaceWhileSavingToTheFolder() async throws {
+        try await withSettings { settings in
+            try await withTemporaryFolder { folder in
+                let setup = Setup(folder)
+                let file = try setup.file("Screenshot.png", Fixture.compressible)
+                let (output, destination) = try outputFolder("Out", in: folder)
+                settings.destination = destination
+
+                let result = await setup.shrinker().enqueue(
+                    [file], settings: settings, commandHeld: true, outputFolder: settings.outputFolder
+                ).value
+
+                #expect(try Data(contentsOf: file).count < Fixture.compressible.count)
+                #expect(folders(in: setup.backups.directory).count == 1)
+                #expect(try FileManager.default.contentsOfDirectory(atPath: output.path).isEmpty)
+                #expect(settings.destination == destination)
+                await setup.history.finishWrites()
+
+                let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+
+                #expect(undo == .restoredInFile)
+                #expect(try Data(contentsOf: file) == Fixture.compressible)
+            }
+        }
+    }
+
+    /// Shrink with Scrunch (#107) takes no ⌘ (#209): files saved in place stay in place, also
+    /// with an output folder chosen before.
+    @Test func filesSentWithoutTheDropsKeyFollowTheSetting() async throws {
+        try await withSettings { settings in
+            try await withTemporaryFolder { folder in
+                let setup = Setup(folder)
+                let file = try setup.file("Screenshot.png", Fixture.compressible)
+                let (output, destination) = try outputFolder("Out", in: folder)
+                settings.destination = destination
+                settings.destination = .inPlace
+
+                _ = await setup.shrinker().enqueue([file], settings: settings).value
+
+                #expect(try Data(contentsOf: file).count < Fixture.compressible.count)
+                #expect(try FileManager.default.contentsOfDirectory(atPath: output.path).isEmpty)
+            }
+        }
+    }
+
+    /// Settings in a private suite, removed after `body`.
+    private func withSettings(_ body: (Settings) async throws -> Void) async throws {
+        let name = "scrunch-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        try await body(Settings(defaults: defaults))
+    }
+
     /// "Own PNG quantizer" (#184) reaches the final search, on or off.
     @Test(arguments: [true, false])
     func ownPNGQuantizerReachesTheFinalSearch(ownPNGQuantizer: Bool) async throws {

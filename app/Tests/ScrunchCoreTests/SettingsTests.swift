@@ -422,6 +422,47 @@ import Testing
         }
     }
 
+    /// ⌘ while dropping (#209) needs the output folder while files are saved in place: the last
+    /// chosen folder stays after Save shrunk files goes back to in place.
+    @Test func theOutputFolderStaysAfterSwitchingToInPlace() {
+        withPrivateDefaults { defaults in
+            let bookmark = Data([1, 2, 3])
+            #expect(Settings(defaults: defaults).outputFolder == nil)
+
+            Settings(defaults: defaults).destination = .folder(bookmark: bookmark)
+            Settings(defaults: defaults).destination = .inPlace
+
+            #expect(Settings(defaults: defaults).destination == .inPlace)
+            #expect(Settings(defaults: defaults).outputFolder == bookmark)
+        }
+    }
+
+    @Test func aFolderChosenWhileInPlaceKeepsFilesInPlace() {
+        withPrivateDefaults { defaults in
+            let bookmark = Data([4, 5])
+            Settings(defaults: defaults).outputFolder = bookmark
+
+            #expect(Settings(defaults: defaults).destination == .inPlace)
+            #expect(Settings(defaults: defaults).outputFolder == bookmark)
+        }
+    }
+
+    /// A folder saved before #209, as Save shrunk files' bookmark alone, is both the setting and
+    /// the remembered folder, and stays remembered after switching to in place.
+    @Test func aFolderSavedBefore209IsTheOutputFolder() {
+        withPrivateDefaults { defaults in
+            let bookmark = Data([7, 8, 9])
+            defaults.set(bookmark, forKey: "destination")
+
+            #expect(Settings(defaults: defaults).destination == .folder(bookmark: bookmark))
+            #expect(Settings(defaults: defaults).outputFolder == bookmark)
+
+            Settings(defaults: defaults).destination = .inPlace
+
+            #expect(Settings(defaults: defaults).outputFolder == bookmark)
+        }
+    }
+
     @Test func noFolderIsWatchedByDefault() {
         withPrivateDefaults { defaults in
             #expect(Settings(defaults: defaults).watchedFolders.isEmpty)
