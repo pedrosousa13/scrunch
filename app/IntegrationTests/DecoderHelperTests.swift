@@ -57,7 +57,7 @@ import UniformTypeIdentifiers
 
         let output = try await engine.convert(
             input, to: target, quality: .balanced, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: nil,
-            pureRustPNG: false, ownPNGQuantizer: false, pureRustWebP: false, pureRustJPEG: false
+            encoders: EncoderSwitches()
         )
 
         #expect(output.count < input.count)
@@ -529,30 +529,23 @@ private func failure<T>(of body: () async throws -> T) async -> EngineFailure? {
     }
 }
 
-// The app always passes the user's settings; these leave "Shrink HDR images" (#171) on and
-// "Pure-Rust PNG compression" (#183), "Own PNG quantizer" (#184) and "Pure-Rust WebP encoder"
-// (#185) off, their defaults.
+// The app always passes the user's encoder choices (#198); these leave each at its default.
 extension XPCEngine {
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: ScrunchDecoderProtocol.MetadataPolicy, budget: Duration?,
-        shrinkHDR: Bool = true
+        _ image: Data, quality: QualityPreset, metadata: ScrunchDecoderProtocol.MetadataPolicy, budget: Duration?
     ) async throws(EngineFailure) -> OptimizeOutcome {
-        try await optimize(
-            image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: false,
-            ownPNGQuantizer: false, pureRustJPEG: false
-        )
+        try await optimize(image, quality: quality, metadata: metadata, budget: budget, encoders: EncoderSwitches())
     }
 
     func optimizeFast(_ image: Data, metadata: ScrunchDecoderProtocol.MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
-        try await optimizeFast(image, metadata: metadata, pureRustPNG: false)
+        try await optimizeFast(image, metadata: metadata, encoders: EncoderSwitches())
     }
 
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: ScrunchDecoderProtocol.MetadataPolicy
     ) async throws(EngineFailure) -> Data {
         try await convert(
-            image, to: format, quality: quality, metadata: metadata, pureRustPNG: false, ownPNGQuantizer: false,
-            pureRustWebP: false, pureRustJPEG: false
+            image, to: format, quality: quality, metadata: metadata, encoders: EncoderSwitches()
         )
     }
 }

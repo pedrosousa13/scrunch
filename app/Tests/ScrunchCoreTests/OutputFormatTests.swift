@@ -42,8 +42,7 @@ import Testing
         to destination: ShrunkFileDestination = .inPlace, quality: QualityPreset = .balanced
     ) async -> DroppedFileShrinker.Result {
         let options = DroppedFileShrinker.Options(
-            quality: quality, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
-            pureRustJPEG: false, keepFileAttributes: true, destination: destination, outputFormat: format
+            quality: quality, metadata: MetadataPolicy(), encoders: EncoderSwitches(), keepFileAttributes: true, destination: destination, outputFormat: format
         )
         return await shrinker.enqueue(urls, options: options).value
     }
@@ -540,19 +539,18 @@ private final class ConvertsTo: Engine, @unchecked Sendable {
     var budgets: [Duration?] { lock.withLock { recorded.map(\.budget) } }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> OptimizeOutcome {
         .unchanged(.alreadyOptimal)
     }
 
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome {
         .unchanged(.alreadyOptimal)
     }
 
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
         Issue.record("a file's conversion must say its budget")
         return converted
@@ -560,7 +558,7 @@ private final class ConvertsTo: Engine, @unchecked Sendable {
 
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
         lock.withLock { recorded.append((format, budget)) }
         return converted

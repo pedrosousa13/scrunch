@@ -18,8 +18,7 @@ import Testing
         })
 
         _ = try await InProcessHelper(service).engine().optimize(
-            Fixture.photoJPEG, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), budget: nil, shrinkHDR: true,
-            pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: pureRustJPEG
+            Fixture.photoJPEG, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), budget: nil, encoders: EncoderSwitches(pureRustJPEG: pureRustJPEG)
         )
 
         #expect(seen.withLock { $0 } == [pureRustJPEG])
@@ -35,8 +34,7 @@ import Testing
         })
 
         _ = try await InProcessHelper(service).engine().convert(
-            Fixture.compressible, to: .jpeg, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), pureRustPNG: false,
-            ownPNGQuantizer: false, pureRustWebP: false, pureRustJPEG: pureRustJPEG
+            Fixture.compressible, to: .jpeg, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), encoders: EncoderSwitches(pureRustJPEG: pureRustJPEG)
         )
 
         #expect(seen.withLock { $0 } == [pureRustJPEG])
@@ -45,19 +43,17 @@ import Testing
     /// The final search and a conversion send the flag to the helper.
     @Test(arguments: [true, false])
     func theFinalSearchAndAConversionSendTheFlag(pureRustJPEG: Bool) async throws {
-        let helper = RecordsEncoderFlags()
+        let helper = RecordsEncoderSwitches()
         let engine = InProcessHelper(helper).engine()
 
         _ = try await engine.optimize(
-            Fixture.photoJPEG, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), budget: nil, shrinkHDR: true,
-            pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: pureRustJPEG
+            Fixture.photoJPEG, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), budget: nil, encoders: EncoderSwitches(pureRustJPEG: pureRustJPEG)
         )
         _ = try await engine.convert(
-            Fixture.compressible, to: .jpeg, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), pureRustPNG: false,
-            ownPNGQuantizer: false, pureRustWebP: false, pureRustJPEG: pureRustJPEG
+            Fixture.compressible, to: .jpeg, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), encoders: EncoderSwitches(pureRustJPEG: pureRustJPEG)
         )
 
-        #expect(helper.pureRustJPEG == [pureRustJPEG, pureRustJPEG])
+        #expect(helper.encoders.map(\.pureRustJPEG) == [pureRustJPEG, pureRustJPEG])
     }
 
     /// The helper converts a PNG to JPEG with the flag on, and the result is a JPEG. The request
@@ -66,8 +62,7 @@ import Testing
     @Test func theHelperConvertsToJPEGWithThePureRustEncoder() async throws {
         let helper = InProcessHelper(DecoderService(watchdog: InProcessHelper.hangGuard))
         let jpeg = try await helper.engine(timeout: InProcessHelper.hangGuard).convert(
-            Fixture.compressible, to: .jpeg, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), pureRustPNG: false,
-            ownPNGQuantizer: false, pureRustWebP: false, pureRustJPEG: true
+            Fixture.compressible, to: .jpeg, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(), encoders: EncoderSwitches(pureRustJPEG: true)
         )
 
         #expect(jpeg.starts(with: [0xFF, 0xD8, 0xFF]))

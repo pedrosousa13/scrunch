@@ -12,7 +12,7 @@ final class FakeConverter: Engine, Sendable {
     let delay: Duration
     let fails: Bool
     private let requests = Mutex<[String]>([])
-    private let pureRustWebPs = Mutex<[Bool]>([])
+    private let encoders = Mutex<[EncoderSwitches]>([])
 
     init(delay: Duration = .zero, fails: Bool = false) {
         self.delay = delay
@@ -21,8 +21,8 @@ final class FakeConverter: Engine, Sendable {
 
     /// Each request as "<type> <preset>".
     var recorded: [String] { requests.withLock { $0 } }
-    /// The "Pure-Rust WebP encoder" flag of each request.
-    var recordedPureRustWebP: [Bool] { pureRustWebPs.withLock { $0 } }
+    /// The encoder switches (#198) of each request.
+    var recordedEncoders: [EncoderSwitches] { encoders.withLock { $0 } }
 
     static func image(_ format: ImageType, _ quality: QualityPreset) -> Data {
         Data(format == .png ? pngSignature : jpegSignature) + Data(quality.rawValue.utf8)
@@ -30,23 +30,22 @@ final class FakeConverter: Engine, Sendable {
 
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
         requests.withLock { $0.append("\(format.rawValue) \(quality.rawValue)") }
-        pureRustWebPs.withLock { $0.append(pureRustWebP) }
+        self.encoders.withLock { $0.append(encoders) }
         try? await Task.sleep(for: delay)
         if fails || Task.isCancelled { throw .rejected("cannot convert") }
         return Self.image(format, quality)
     }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> OptimizeOutcome {
         fatalError("not used")
     }
 
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome {
         fatalError("not used")
     }
 
@@ -80,7 +79,7 @@ final class Frontmost: Sendable {
     private func copyAndWrite(
         _ original: Data, type: ImageType, optimized: Data? = nil, opaque: Bool = true, engine: any Engine,
         waitBudget: Duration = PasteContext.defaultWaitBudget, metadata: MetadataPolicy = MetadataPolicy(),
-        pureRustWebP: Bool = false, pureRustJPEG: Bool = false, to nsPasteboard: NSPasteboard
+        encoders: EncoderSwitches = EncoderSwitches(), to nsPasteboard: NSPasteboard
     ) async -> (PromisedFormats, SystemPasteboard) {
         let item = NSPasteboardItem()
         item.setData(original, forType: .init(type.rawValue))
@@ -88,11 +87,10 @@ final class Frontmost: Sendable {
         nsPasteboard.clearContents()
         nsPasteboard.writeObjects([item])
         let frontmost = self.frontmost
-        let context = PasteContext(waitBudget: waitBudget, pureRustWebP: pureRustWebP) { frontmost() }
+        let context = PasteContext(waitBudget: waitBudget) { frontmost() }
         let promise = PromisedFormats(
             original: original, copied: type, optimized: optimized ?? FakeConverter.image(type, .balanced),
-            opaque: opaque, quality: .balanced, metadata: metadata, pureRustPNG: false, ownPNGQuantizer: false,
-            pureRustJPEG: pureRustJPEG, engine: engine, context: context
+            opaque: opaque, quality: .balanced, metadata: metadata, encoders: encoders, engine: engine, context: context
         )
         let pasteboard = SystemPasteboard(name: nsPasteboard.name)
         promise.prepare()  // As the optimizer does, before the write.
@@ -277,19 +275,20 @@ final class Frontmost: Sendable {
         }
     }
 
-    /// "Pure-Rust WebP encoder" (#185) reaches every conversion, on or off.
-    @Test(arguments: [true, false])
-    func thePureRustWebPSettingReachesTheConversions(pureRustWebP: Bool) async throws {
+    /// The encoder switches (#198) given to the promised formats reach every conversion as they
+    /// were given: the one route they take into a copy's conversions.
+    @Test(arguments: [EncoderSwitchesBitmaskTests.allOn, EncoderSwitchesBitmaskTests.allOff])
+    func theEncoderSwitchesReachTheConversions(_ switches: EncoderSwitches) async throws {
         try await withPrivatePasteboard { nsPasteboard in
             frontmost.set(Self.figma)
             let engine = FakeConverter()
             let (promise, _) = await copyAndWrite(
-                Fixture.compressible, type: .png, engine: engine, pureRustWebP: pureRustWebP, to: nsPasteboard
+                Fixture.compressible, type: .png, engine: engine, encoders: switches, to: nsPasteboard
             )
             await promise.prepared()
 
-            #expect(!engine.recordedPureRustWebP.isEmpty)
-            #expect(engine.recordedPureRustWebP.allSatisfy { $0 == pureRustWebP })
+            #expect(!engine.recordedEncoders.isEmpty)
+            #expect(engine.recordedEncoders.allSatisfy { $0 == switches })
         }
     }
 
@@ -428,13 +427,13 @@ final class Frontmost: Sendable {
     /// "Pure-Rust JPEG encoder" (#186) on or off. Returns the pasted bytes and how long the paste
     /// took, and prints how long the conversion took.
     func pasteAJPEGOfAScreenshotRightAfterTheCopy(
-        pureRustJPEG: Bool, waitBudget: Duration
+        encoders: EncoderSwitches, waitBudget: Duration
     ) async throws -> (Data?, Duration) {
         try await withPrivatePasteboard { nsPasteboard in
             let engine = InProcessHelper().engine()
             let start = ContinuousClock.now
             let (promise, _) = await copyAndWrite(
-                Fixture.screenshot, type: .png, engine: engine, waitBudget: waitBudget, pureRustJPEG: pureRustJPEG,
+                Fixture.screenshot, type: .png, engine: engine, waitBudget: waitBudget, encoders: encoders,
                 to: nsPasteboard
             )
 
@@ -446,7 +445,7 @@ final class Frontmost: Sendable {
 
             let served = jpeg == nil ? "nothing" : "a JPEG"
             print(
-                "JPEG paste of the screenshot, pureRustJPEG \(pureRustJPEG): \(served) in \(elapsed);",
+                "JPEG paste of the screenshot, pureRustJPEG \(encoders.pureRustJPEG): \(served) in \(elapsed);",
                 "conversions done \(converted) after the copy"
             )
             return (jpeg, elapsed)
@@ -458,7 +457,7 @@ final class Frontmost: Sendable {
     @Test(arguments: [true, false])
     func aJPEGOfAPNGCopyIsConvertedAndServed(pureRustJPEG: Bool) async throws {
         let (jpeg, _) = try await pasteAJPEGOfAScreenshotRightAfterTheCopy(
-            pureRustJPEG: pureRustJPEG, waitBudget: .seconds(30)
+            encoders: EncoderSwitches(pureRustJPEG: pureRustJPEG), waitBudget: .seconds(30)
         )
         #expect(try #require(jpeg).starts(with: jpegSignature))
     }
@@ -522,7 +521,7 @@ final class Frontmost: Sendable {
             let optimized = Data(pngSignature) + Data("second".utf8)
             let promise = PromisedFormats(
                 original: Fixture.compressible, copied: .png, optimized: optimized, opaque: true, quality: .balanced,
-                metadata: MetadataPolicy(), engine: FakeConverter(delay: .seconds(3)), context: PasteContext(pureRustWebP: false) { nil }
+                metadata: MetadataPolicy(), engine: FakeConverter(delay: .seconds(3)), context: PasteContext { nil }
             )
             let changeCount = nsPasteboard.changeCount
             let write = Task { await pasteboard.replaceImage(optimized, type: .png, promising: promise, ifChangeCountIs: changeCount) }
@@ -556,7 +555,7 @@ final class Frontmost: Sendable {
                 racer.clearContents()
                 racer.setString("copied meanwhile", forType: .string)
             }
-            let context = PasteContext(pureRustWebP: false) { nil }
+            let context = PasteContext { nil }
             let promise = PromisedFormats(
                 original: Fixture.compressible, copied: .png, optimized: FakeConverter.image(.png, .balanced),
                 opaque: true, quality: .balanced, metadata: MetadataPolicy(), engine: FakeConverter(), context: context
@@ -611,7 +610,7 @@ final class Frontmost: Sendable {
     func aJPEGPasteRightAfterTheCopyEndsWithinTheDefaultBudget(pureRustJPEG: Bool) async throws {
         let budget = PasteContext.defaultWaitBudget
         let (_, elapsed) = try await tests.pasteAJPEGOfAScreenshotRightAfterTheCopy(
-            pureRustJPEG: pureRustJPEG, waitBudget: budget
+            encoders: EncoderSwitches(pureRustJPEG: pureRustJPEG), waitBudget: budget
         )
         #expect(elapsed < budget + .milliseconds(100))
     }

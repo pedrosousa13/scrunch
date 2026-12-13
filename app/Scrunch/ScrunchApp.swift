@@ -769,16 +769,14 @@ final class AppModel {
         _ history: HistoryStore, _ copies: ShrunkCopyStore
     ) -> ClipboardOptimizer {
         // At paste time the frontmost app is the paste target; macOS does not say which app asked.
-        let encoders = settings.encoderSwitches()
-        let context = PasteContext(pureRustWebP: encoders.pureRustWebP) {
+        let context = PasteContext {
             NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         }
         return ClipboardOptimizer(
             pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil, original: original,
             metadata: settings.metadata, history: history, copies: settings.shrinkCopiedFiles ? copies : nil,
-            shrinkHDR: settings.shrinkHDRImages, pureRustPNG: encoders.pureRustPNG,
-            ownPNGQuantizer: encoders.ownPNGQuantizer, pureRustJPEG: encoders.pureRustJPEG,
-            skipShrunkFiles: settings.skipShrunkFiles, maximumSize: settings.maximumSize
+            encoders: settings.encoderSwitches(), skipShrunkFiles: settings.skipShrunkFiles,
+            maximumSize: settings.maximumSize
         )
     }
 
@@ -1226,11 +1224,9 @@ final class AppModel {
     private func makeDownscaler(
         for outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun], fileSource: DownscaleSource?
     ) -> ResultDownscaler? {
-        let encoders = settings.encoderSwitches()
         let settings = ResultDownscaler.Settings(
-            metadata: settings.metadata, pureRustPNG: encoders.pureRustPNG, ownPNGQuantizer: encoders.ownPNGQuantizer,
-            pureRustJPEG: encoders.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags,
-            pureRustWebP: encoders.pureRustWebP
+            metadata: settings.metadata, encoders: settings.encoderSwitches(),
+            keepFileAttributes: settings.keepFileDatesAndTags
         )
         return ResultDownscaler(
             for: outcome, userFileRuns: userFileRuns, fileSource: fileSource, clipboard: original, backups: backups,

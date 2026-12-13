@@ -45,3 +45,31 @@ import Testing
         #expect(!BuildConfiguration.release.showsEncoderTestSwitches)
     }
 }
+
+/// The encoder switches travel to the decoder helper as one bitmask (#198): every field must
+/// come back as it went.
+@Suite struct EncoderSwitchesBitmaskTests {
+    static let allOff = EncoderSwitches(
+        shrinkHDR: false, pureRustJPEG: false, pureRustPNG: false, ownPNGQuantizer: false, pureRustWebP: false
+    )
+    static let allOn = EncoderSwitches(
+        shrinkHDR: true, pureRustJPEG: true, pureRustPNG: true, ownPNGQuantizer: true, pureRustWebP: true
+    )
+
+    /// All off, all on, and each field on alone, from the value's own field list: a new field
+    /// is tested without a change here.
+    static let cases: [EncoderSwitches] = [allOff, allOn] + EncoderSwitches.allFields.map { field in
+        var switches = allOff
+        switches[keyPath: field] = true
+        return switches
+    }
+
+    @Test(arguments: cases)
+    func everyFieldSurvivesTheBitmask(_ switches: EncoderSwitches) {
+        #expect(EncoderSwitches(bitmask: switches.bitmask) == switches)
+    }
+
+    @Test func eachFieldHasItsOwnBit() {
+        #expect(Set(Self.cases.map(\.bitmask)).count == Self.cases.count)
+    }
+}

@@ -32,8 +32,7 @@ import Testing
             DispatchQueue.global().async {
                 service.optimize(
                     image, id: id, quality: quality.rawValue, budgetMilliseconds: budget,
-                    removeLocation: true, keepOtherMetadata: false, shrinkHDR: true, pureRustPNG: false,
-                    ownPNGQuantizer: false, pureRustJPEG: false
+                    removeLocation: true, keepOtherMetadata: false, encoders: EncoderSwitches().bitmask
                 ) {
                     done.resume(returning: ($0, $3, $4))
                 }
@@ -48,7 +47,7 @@ import Testing
             DispatchQueue.global().async {
                 service.fitUnder(
                     image, id: UUID(), maxBytes: maxBytes, quality: QualityPreset.balanced.rawValue, removeLocation: true,
-                    keepOtherMetadata: false, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false
+                    keepOtherMetadata: false, encoders: EncoderSwitches().bitmask
                 ) {
                     done.resume(returning: ($0, $1, $2, $3))
                 }
@@ -67,7 +66,7 @@ import Testing
                 DecoderService().downscale(
                     image, cropX: crop.0, cropY: crop.1, cropWidth: crop.2, cropHeight: crop.3, percent: percent,
                     longestSide: longestSide, quality: QualityPreset.balanced.rawValue, removeLocation: true,
-                    keepOtherMetadata: false, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false
+                    keepOtherMetadata: false, encoders: EncoderSwitches().bitmask
                 ) { data, width, height, _, error in done.resume(returning: (data, width, height, error)) }
             }
         }
@@ -431,8 +430,7 @@ import Testing
         DispatchQueue.global().async {
             service.optimize(
                 image, id: id, quality: QualityPreset.lossless.rawValue, budgetMilliseconds: 1000,
-                removeLocation: true, keepOtherMetadata: false, shrinkHDR: true, pureRustPNG: false,
-                ownPNGQuantizer: false, pureRustJPEG: false
+                removeLocation: true, keepOtherMetadata: false, encoders: EncoderSwitches().bitmask
             ) { _, _, _, _, _ in }
             left.record()
         }
@@ -621,8 +619,7 @@ import Testing
             await Self.untilReturned {
                 service.optimize(
                     held, id: UUID(), quality: QualityPreset.balanced.rawValue, budgetMilliseconds: 1000,
-                    removeLocation: true, keepOtherMetadata: false, shrinkHDR: true, pureRustPNG: false,
-                    ownPNGQuantizer: false, pureRustJPEG: false
+                    removeLocation: true, keepOtherMetadata: false, encoders: EncoderSwitches().bitmask
                 ) { _, _, _, _, _ in }
             }
         }

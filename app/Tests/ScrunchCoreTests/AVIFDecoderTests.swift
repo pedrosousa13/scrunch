@@ -54,7 +54,7 @@ import Testing
                 service.optimize(
                     Fixture.photoAVIF, id: UUID(), quality: QualityPreset.lossless.rawValue,
                     budgetMilliseconds: DecoderHelper.noBudget, removeLocation: true, keepOtherMetadata: false,
-                    shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false
+                    encoders: EncoderSwitches().bitmask
                 ) { done.resume(returning: ($0, $3, $4)) }
             }
         }

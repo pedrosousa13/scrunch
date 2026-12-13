@@ -71,8 +71,7 @@ import Testing
             let pasteboard = FakePasteboard(files: [file])
             let optimizer = ClipboardOptimizer(
                 pasteboard: pasteboard, engine: LocalEngine(), clock: TestClock(), metadata: MetadataPolicy(),
-                copies: ShrunkCopyStore(directory: folder.appending(path: "Copies")), shrinkHDR: true, pureRustPNG: false,
-                ownPNGQuantizer: false, pureRustJPEG: false, skipShrunkFiles: skipShrunkFiles
+                copies: ShrunkCopyStore(directory: folder.appending(path: "Copies")), encoders: EncoderSwitches(), skipShrunkFiles: skipShrunkFiles
             )
 
             let outcome = await automatic(optimizer)
@@ -258,7 +257,7 @@ import Testing
 
             let outcome = await automatic(ClipboardOptimizer(
                 pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy(), copies: copies,
-                shrinkHDR: false
+                encoders: EncoderSwitches(shrinkHDR: false)
             ))
 
             #expect(outcome == .unchanged(size: 2 * Fixture.photoJPEG.count, reason: .hdr))
@@ -428,7 +427,7 @@ import Testing
             let outcome = await automatic(optimizer(pasteboard, copies: copies, original: original))
 
             let settings = ResultDownscaler.Settings(
-                metadata: MetadataPolicy(), pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false, keepFileAttributes: true
+                metadata: MetadataPolicy(), encoders: EncoderSwitches(), keepFileAttributes: true
             )
             guard case .replaced = outcome else {
                 Issue.record("not shrunk: \(outcome)")
@@ -985,26 +984,24 @@ struct HDRFileEngine: Engine {
     var fast: OptimizeOutcome?
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> OptimizeOutcome {
         // Off, the engine blanks an HDR image in place, as its fast tier does (#171).
         guard image == hdr else {
             return try await LocalEngine().optimize(
-                image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG,
-                ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG
+                image, quality: quality, metadata: metadata, budget: budget, encoders: encoders
             )
         }
-        return shrinkHDR ? answer : fast ?? answer
+        return encoders.shrinkHDR ? answer : fast ?? answer
     }
 
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
-        image == hdr ? fast ?? answer : try await LocalEngine().optimizeFast(image, metadata: metadata, pureRustPNG: pureRustPNG)
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome {
+        image == hdr ? fast ?? answer : try await LocalEngine().optimizeFast(image, metadata: metadata, encoders: encoders)
     }
 
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
         fatalError("not used")
     }

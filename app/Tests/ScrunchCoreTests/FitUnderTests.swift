@@ -8,7 +8,7 @@ import Testing
 /// `ResultDownscaler`, made for the run as the app makes it.
 @Suite struct FitUnderTests {
     private let settings = ResultDownscaler.Settings(
-        metadata: MetadataPolicy(), pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false, keepFileAttributes: true
+        metadata: MetadataPolicy(), encoders: EncoderSwitches(), keepFileAttributes: true
     )
 
     /// A clipboard run on `Fixture.photoJPEG` and the capsule's downscaler for it, as the app
@@ -25,7 +25,7 @@ import Testing
         let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
         let original = OriginalKeeper(pasteboard: pasteboard)
         let outcome = await ClipboardOptimizer(
-            pasteboard: pasteboard, engine: LocalEngine(), pasteContext: pasteTargets ? PasteContext(pureRustWebP: false) { nil } : nil,
+            pasteboard: pasteboard, engine: LocalEngine(), pasteContext: pasteTargets ? PasteContext { nil } : nil,
             clock: TestClock(), original: original, metadata: MetadataPolicy()
         ).run(quality: .balanced)
         guard case let .replaced(_, after, _, _, _) = outcome else { throw Unexpected(outcome) }
@@ -206,8 +206,7 @@ import Testing
             }
             let shrinker = DroppedFileShrinker(engine: LocalEngine(), backups: backups, history: history)
             let result = await shrinker.enqueue([file], options: DroppedFileShrinker.Options(
-                quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
-                pureRustJPEG: false, destination: destination
+                quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(), destination: destination
             )).value
             guard case let .replaced(_, shrunkSize, entry?, _, _) = result.outcome else {
                 Issue.record("not shrunk: \(result.outcome)")

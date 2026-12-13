@@ -27,8 +27,7 @@ import Testing
 
         /// Settings as a drop would have them, with an output folder the actions ignore.
         static let options = DroppedFileShrinker.Options(
-            quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
-            pureRustJPEG: false, keepFileAttributes: false, destination: .folder(bookmark: Data([1, 2, 3]))
+            quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(), keepFileAttributes: false, destination: .folder(bookmark: Data([1, 2, 3]))
         )
 
         /// `data` as a file in the test folder, as Shortcuts hands it to an action.

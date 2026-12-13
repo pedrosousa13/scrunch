@@ -106,7 +106,7 @@ import Testing
             let start = Date()
 
             _ = await setup.shrinker().enqueue(
-                [file], quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false,
+                [file], quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(),
                 keepFileAttributes: false
             ).value
 
@@ -149,8 +149,7 @@ import Testing
 
             _ = await setup.shrinker(engine: engine)
                 .enqueue([file], options: DroppedFileShrinker.Options(
-                    quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: pureRustPNG,
-                    ownPNGQuantizer: false, pureRustJPEG: false, destination: .inPlace
+                    quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(pureRustPNG: pureRustPNG), destination: .inPlace
                 )).value
 
             #expect(await engine.pureRustPNG == [pureRustPNG, pureRustPNG])
@@ -236,8 +235,7 @@ import Testing
 
             _ = await setup.shrinker(engine: engine)
                 .enqueue([file], options: DroppedFileShrinker.Options(
-                    quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false,
-                    ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: false, keepFileAttributes: true, destination: .inPlace
+                    quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(ownPNGQuantizer: ownPNGQuantizer), keepFileAttributes: true, destination: .inPlace
                 )).value
 
             #expect(await engine.ownPNGQuantizer == [ownPNGQuantizer])
@@ -255,8 +253,7 @@ import Testing
 
             _ = await setup.shrinker(engine: engine)
                 .enqueue([file], options: DroppedFileShrinker.Options(
-                    quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false,
-                    ownPNGQuantizer: false, pureRustJPEG: pureRustJPEG, keepFileAttributes: true, destination: .inPlace
+                    quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(pureRustJPEG: pureRustJPEG), keepFileAttributes: true, destination: .inPlace
                 )).value
 
             #expect(await engine.pureRustJPEG == [pureRustJPEG])
@@ -274,7 +271,7 @@ import Testing
             let engine = HDRFileEngine(hdr: Fixture.photoJPEG, answer: .hdrShrunk(shrunk), fast: .hdrMetadataRemoved(blanked))
 
             let result = await setup.shrinker(engine: engine)
-                .enqueue([file], quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: false).value
+                .enqueue([file], quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(shrinkHDR: false)).value
 
             #expect(try Data(contentsOf: file) == Fixture.photoJPEG)
             #expect(result.outcome == .unchanged(size: Fixture.photoJPEG.count, reason: .hdr))
@@ -593,7 +590,7 @@ import Testing
         _ urls: [URL], on shrinker: DroppedFileShrinker, to destination: ShrunkFileDestination, keepFileAttributes: Bool = true
     ) async -> DroppedFileShrinker.Result {
         let options = DroppedFileShrinker.Options(
-            quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false,
+            quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(),
             keepFileAttributes: keepFileAttributes, destination: destination
         )
         return await shrinker.enqueue(urls, options: options).value
@@ -787,7 +784,7 @@ import Testing
 
             let firstRun = shrinker.enqueue([first], quality: .balanced, metadata: MetadataPolicy())
             let queuedRun = shrinker.enqueue([queued], options: DroppedFileShrinker.Options(
-                quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false,
+                quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(),
                 destination: destination
             ))
             await engine.firstCallStarted()
@@ -1015,7 +1012,7 @@ import Testing
         to destination: ShrunkFileDestination = .inPlace
     ) async -> DroppedFileShrinker.Result {
         let options = DroppedFileShrinker.Options(
-            quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false,
+            quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(),
             keepFileAttributes: true, destination: destination, skipShrunkFiles: skipShrunkFiles
         )
         return await shrinker.enqueue(urls, options: options).value
@@ -1177,28 +1174,25 @@ private final class RecordingEngine: Engine, Sendable {
     }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> OptimizeOutcome {
         calls.withLock { $0.append(image) }
         await waitIfHeld()
         return try await engine.optimize(
-            image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG,
-            ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG
+            image, quality: quality, metadata: metadata, budget: budget, encoders: encoders
         )
     }
 
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
-        try await engine.optimizeFast(image, metadata: metadata, pureRustPNG: pureRustPNG)
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome {
+        try await engine.optimizeFast(image, metadata: metadata, encoders: encoders)
     }
 
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
         try await engine.convert(
-            image, to: format, quality: quality, metadata: metadata, pureRustPNG: pureRustPNG,
-            ownPNGQuantizer: ownPNGQuantizer, pureRustWebP: pureRustWebP, pureRustJPEG: pureRustJPEG
+            image, to: format, quality: quality, metadata: metadata, encoders: encoders
         )
     }
 

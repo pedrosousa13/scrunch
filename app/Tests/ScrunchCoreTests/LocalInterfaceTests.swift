@@ -66,8 +66,7 @@ import Testing
         let shrinker = DroppedFileShrinker(engine: LocalEngine(), backups: backups, history: history)
         let handler = ShrinkRequestHandler(shrinker: shrinker, allowsAgents: { agents }) {
             DroppedFileShrinker.Options(
-                quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
-                pureRustJPEG: false, keepFileAttributes: false, destination: .inPlace
+                quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(), keepFileAttributes: false, destination: .inPlace
             )
         }
         let host = LocalInterfaceHost(handler: handler) { NSXPCConnection(listenerEndpoint: broker.apps.endpoint) }
