@@ -13,8 +13,10 @@ packages:
   # scripts/acknowledgements.sh again. That script reads both lines and checks the checkout.
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
-    # version: 2.10.1
-    revision: ab7d71291238df6e0492143b120c9b696a35f603
+    # 2.11.0-beta.2 is a prerelease, taken for GHSA-rw5q-p75w-q253 (#262), the first release
+    # with its fix. Move to 2.11.0 when it is stable.
+    # version: 2.11.0-beta.2
+    revision: fe39eb7ab115306b3e543b9035fd521f3dc71112
 settings:
   base:
     SWIFT_VERSION: "6.0"

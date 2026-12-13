@@ -22,7 +22,7 @@ Scrunch is free software under the GNU General Public License, version 3 or late
 
 | Component | Version | License | Source | Used for |
 |---|---|---|---|---|
-| Sparkle (with bsdiff, sais-lite and ed25519 inside it) | 2.10.1 | MIT; inside it, BSD-2-Clause (bsdiff, the signature verifier), MIT (sais-lite) and Zlib (ed25519), all GPL-3.0 compatible | https://github.com/sparkle-project/Sparkle | Update checks, which are off until the user turns them on |
+| Sparkle (with bsdiff, sais-lite and ed25519 inside it) | 2.11.0-beta.2 | MIT; inside it, BSD-2-Clause (bsdiff, the signature verifier), MIT (sais-lite) and Zlib (ed25519), all GPL-3.0 compatible | https://github.com/sparkle-project/Sparkle | Update checks, which are off until the user turns them on |
 
 ## Rust crates
 
@@ -1319,7 +1319,7 @@ That's all there is to it!
 
 #### Sparkle: MIT, with the licenses of the code inside it
 
-From `Sparkle 2.10.1/LICENSE`.
+From `Sparkle 2.11.0-beta.2/LICENSE`.
 
 ```text
 Copyright (c) 2006-2013 Andy Matuschak.
