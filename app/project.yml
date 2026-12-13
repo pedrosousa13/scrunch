@@ -179,7 +179,8 @@ targets:
           SCRUNCH_URL_SCHEME: scrunch-debug
     postBuildScripts:
       # Sparkle ships its downloader service signed ad hoc with an empty entitlements dict, so
-      # outside the App Sandbox (checked on the 2.10.1 artifact with codesign -d --entitlements).
+      # outside the App Sandbox (checked on the 2.11.0-beta.2 artifact with
+      # codesign -d --entitlements).
       # Sign it with app/Sparkle/Downloader.entitlements (App Sandbox and network client only),
       # in Debug too, so scripts/check-entitlements.sh sees the same service in every build.
       # scripts/release.sh signs it the same way with the Developer ID.
