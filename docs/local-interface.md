@@ -47,11 +47,34 @@ the same selectors:
 @end
 ```
 
-`settings(reply:)` (Objective-C: `settingsWithReply:`) is for the MCP server. Scrunch answers it
-with the settings only while "Allow AI agents (MCP)" is on; otherwise the reply has only `error`.
+`settings(reply:)` (Objective-C: `settingsWithReply:`) is for the MCP server, and is a safe first
+call. Scrunch answers it with the settings only while "Allow AI agents (MCP)" is on; otherwise the
+reply has only `error`.
 
 The `handles` argument holds `NSFileHandle` objects: allow that class on the interface, as
 `LocalInterface.shrinkServiceInterface()` does.
+
+### Check the code signatures
+
+Another process of the user's can answer on the broker's Mach service name. Before you resume each
+connection, set a code signing requirement on it with `setCodeSigningRequirement(_:)`, as the
+`scrunch` command does. The broker's requirement:
+
+```text
+identifier "me.pedrosousa.scrunch.broker" and anchor apple generic and certificate leaf[subject.OU] = "89925R72N3"
+```
+
+The app's requirement:
+
+```text
+identifier "me.pedrosousa.scrunch" and anchor apple generic and certificate leaf[subject.OU] = "89925R72N3"
+```
+
+XPC checks the requirement on the replies, not on the messages you send. A message can reach a
+process that does not meet it. So send no file handle to the app until it answered once on the
+same connection: the `scrunch` command asks for `settings(reply:)` first. If a peer does not meet
+the requirement, the connection fails with `NSXPCConnectionCodeSigningRequirementFailure`. Treat
+that as "Scrunch cannot be reached".
 
 ## Files are handles, not paths
 
