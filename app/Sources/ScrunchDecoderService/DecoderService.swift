@@ -82,14 +82,11 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         // The app's timeout runs from when it sent the request, so any wait comes off a
         // budget, and the request still ends within the budget plus the last step. With nothing
         // left the engine searches nothing, but still removes the metadata the policy removes.
-        let waitedMilliseconds = Int(waited / .milliseconds(1))
+        let budget = engineBudget(budgetMilliseconds, waited: waited)
         // With no budget the full search runs to its end (#172), under the search's hang guard.
         let unlimited = budgetMilliseconds == DecoderHelper.noBudget
         watched(for: unlimited ? searchWatchdog : watchdog) {
             do {
-                // Never more than the watchdog allows for.
-                let most = Int(budgetLimit / .milliseconds(1))
-                let budget = unlimited ? nil : UInt64(max(min(budgetMilliseconds, most) - waitedMilliseconds, 0))
                 let metadata = Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
                 // A WebP is encoded again with libwebp: the spec names the existing libwebp encoder
                 // (#162), so an optimize never reads the Pure-Rust WebP setting.
@@ -248,15 +245,16 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     ) {
         // `cancelOptimize` ends a conversion as it ends a search (#207): the reply goes at once,
         // and the engine's conversion runs on under the watchdog, draining as a search's step does.
-        let answer = OptimizeReply { data, _, _, reason, error in reply(data, reason, error) }
-        guard let (_, waited) = searches.start(id, answer) else { return answer.outOfTime() }
+        let reply = OptimizeReply { data, _, _, reason, error in reply(data, reason, error) }
+        guard let (_, waited) = searches.start(id, reply) else { return reply.outOfTime() }
         defer { searches.end(id) }
-        let reply: @Sendable (Data?, String?, String?) -> Void = { answer.send($0, false, nil, $1, $2) }
+        // Any wait for draining searches comes off the budget, as for `optimize`.
+        let budget = engineBudget(budgetMilliseconds, waited: waited)
         // With no budget the conversion runs to its end (#159), under the search's hang guard.
         let unlimited = budgetMilliseconds == DecoderHelper.noBudget
         watched(for: unlimited ? searchWatchdog : watchdog) {
             guard let preset = QualityPreset(rawValue: quality) else {
-                reply(nil, nil, "unknown quality preset \(quality)")
+                reply.send(nil, false, nil, nil, "unknown quality preset \(quality)")
                 return
             }
             // A WAV, AIFF or FLAC becomes an MP3 or an AAC file here (#139), never an image.
@@ -264,13 +262,13 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             let sound = input.map { [.wav, .aiff, .flac].contains($0) } ?? false
             if let audio = ImageType(rawValue: format), [.mp3, .m4a].contains(audio) || sound {
                 guard sound, [.mp3, .m4a].contains(audio) else {
-                    return reply(nil, nil, "cannot convert \(input?.rawValue ?? "this file") to \(format)")
+                    return reply.send(nil, false, nil, nil, "cannot convert \(input?.rawValue ?? "this file") to \(format)")
                 }
                 do {
                     let policy = Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
-                    reply(try Audio.convert(image, to: audio, quality: preset, policy: policy), nil, nil)
+                    reply.send(try Audio.convert(image, to: audio, quality: preset, policy: policy), false, nil, nil, nil)
                 } catch {
-                    reply(nil, nil, Self.message(error))
+                    reply.send(nil, false, nil, nil, Self.message(error))
                 }
                 return
             }
@@ -283,7 +281,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             // HEIC, TIFF and GIF are not output formats (#161, #164, #131): Settings > Formats
             // offers none of them.
             case .heic, .tiff, .gif, .wav, .aiff, .flac, .mp3, .m4a, nil:
-                reply(nil, nil, "unknown image format \(format)")
+                reply.send(nil, false, nil, nil, "unknown image format \(format)")
                 return
             }
             do {
@@ -295,24 +293,29 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 if let format = ImageIOInput.format(of: image) {
                     switch try ImageIOInput.png(of: image, as: format, policy: metadata) {
                     case let .png(png): image = png
-                    case let .unchanged(reason): return reply(nil, reason.rawValue, nil)
+                    case let .unchanged(reason): return reply.send(nil, false, nil, reason.rawValue, nil)
                     }
                 }
-                let most = Int(budgetLimit / .milliseconds(1))
-                // Any wait for draining searches comes off the budget, as for `optimize`.
-                let waitedMilliseconds = Int(waited / .milliseconds(1))
-                let budget = unlimited ? nil : UInt64(max(min(budgetMilliseconds, most) - waitedMilliseconds, 0))
                 // A conversion does not read "Shrink HDR images": the engine's default stays.
                 var switches = EncoderSwitches(bitmask: encoders)
                 switches.shrinkHDR = true
                 let options = OptimizeOptions(
                     quality: preset.engineQuality, timeBudgetMs: budget, metadata: metadata, encoders: switches
                 )
-                reply(try conversion(image, target, options), nil, nil)
+                reply.send(try conversion(image, target, options), false, nil, nil, nil)
             } catch {
-                reply(nil, nil, Self.message(error))
+                reply.send(nil, false, nil, nil, Self.message(error))
             }
         }
+    }
+
+    /// The engine's budget for a request that asked for `budgetMilliseconds` and waited `waited`
+    /// for draining searches: never more than the watchdog allows for, less the wait. Nil for
+    /// no budget.
+    private func engineBudget(_ budgetMilliseconds: Int, waited: Duration) -> UInt64? {
+        guard budgetMilliseconds != DecoderHelper.noBudget else { return nil }
+        let most = Int(budgetLimit / .milliseconds(1))
+        return UInt64(max(min(budgetMilliseconds, most) - Int(waited / .milliseconds(1)), 0))
     }
 
     public func exitIfIdle() {
