@@ -54,6 +54,40 @@ final class FakeConverter: Engine, Sendable {
     }
 }
 
+/// Holds each conversion until its task is cancelled (#207), or a hang guard. Counts the
+/// conversions that started and those that saw the cancel.
+final class HeldConverter: Engine, Sendable {
+    private let counts = Mutex<(started: Int, cancelled: Int)>((0, 0))
+
+    var started: Int { counts.withLock { $0.started } }
+    var cancelled: Int { counts.withLock { $0.cancelled } }
+
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> Data {
+        counts.withLock { $0.started += 1 }
+        let giveUp = ContinuousClock.now + InProcessHelper.hangGuard
+        while !Task.isCancelled, ContinuousClock.now < giveUp { try? await Task.sleep(for: .milliseconds(5)) }
+        if Task.isCancelled { counts.withLock { $0.cancelled += 1 } }
+        throw .rejected("cancelled")
+    }
+
+    func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> OptimizeOutcome {
+        fatalError("not used")
+    }
+
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome {
+        fatalError("not used")
+    }
+
+    func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
+        fatalError("not used")
+    }
+}
+
 final class Frontmost: Sendable {
     let app = Mutex<String?>(nil)
     func set(_ bundleID: String?) { app.withLock { $0 = bundleID } }
@@ -577,6 +611,26 @@ final class Frontmost: Sendable {
             nsPasteboard.setString("copied meanwhile", forType: .string)
 
             #expect(promise.isFinished)
+        }
+    }
+
+    /// When the clipboard moves on, the conversions nobody holds any more are cancelled, and the
+    /// cancel reaches the engine's `convert` (#207), which `XPCEngine` passes on to the helper.
+    @Test func aNewCopyCancelsTheConversionsInTheEngine() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            let engine = HeldConverter()
+            await copyAndWrite(Fixture.compressible, type: .png, engine: engine, to: nsPasteboard)
+            let giveUp = ContinuousClock.now + InProcessHelper.hangGuard
+            while engine.started == 0, ContinuousClock.now < giveUp { try await Task.sleep(for: .milliseconds(5)) }
+            try #require(engine.started > 0)
+
+            nsPasteboard.clearContents()
+            nsPasteboard.setString("copied meanwhile", forType: .string)
+
+            while engine.cancelled < engine.started, ContinuousClock.now < giveUp {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(engine.cancelled == engine.started)
         }
     }
 }
