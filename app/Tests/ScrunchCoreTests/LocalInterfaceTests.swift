@@ -32,7 +32,8 @@ import Testing
         /// The test process is broker and app here, so a requirement any code meets stands in for
         /// theirs.
         var callerConnection: XPCShrinkServiceConnection {
-            XPCShrinkServiceConnection(brokerRequirement: "always", appRequirement: "always") { [self] in
+            let anybody = LocalInterfaceTests.anybodysRequirement
+            return XPCShrinkServiceConnection(brokerRequirement: anybody, appRequirement: anybody) { [self] in
                 NSXPCConnection(listenerEndpoint: callers.endpoint)
             }
         }
@@ -120,7 +121,8 @@ import Testing
         try await withTemporaryFolder { folder in
             let file = folder.appending(path: "Photo.png")
             try Fixture.compressible.write(to: file)
-            let nobody = XPCShrinkServiceConnection(brokerRequirement: "always", appRequirement: "always") {
+            let anybody = Self.anybodysRequirement
+            let nobody = XPCShrinkServiceConnection(brokerRequirement: anybody, appRequirement: anybody) {
                 NSXPCConnection(machServiceName: "me.pedrosousa.scrunch.test.\(UUID().uuidString)")
             }
 
@@ -210,6 +212,8 @@ import Testing
 
     /// A requirement no code in a test run meets.
     private static let nobodysRequirement = "anchor apple generic and identifier \"nope\""
+    /// A requirement any code meets.
+    private static let anybodysRequirement = "always"
 
     /// A shrink through `connection`: its failure's message, or nil when it did not fail.
     private func failure(of connection: XPCShrinkServiceConnection, in folder: URL) async throws -> String? {
@@ -230,7 +234,7 @@ import Testing
             let impostor = Impostor()
 
             let message = try await failure(
-                of: impostor.connection(brokerRequirement: Self.nobodysRequirement, appRequirement: "always"), in: folder
+                of: impostor.connection(brokerRequirement: Self.nobodysRequirement, appRequirement: Self.anybodysRequirement), in: folder
             )
 
             #expect(message == "Scrunch cannot be reached; turn on \"Allow the scrunch command\" in Scrunch's Settings > Advanced, and allow Scrunch in System Settings > General > Login Items if it is off there")
@@ -245,13 +249,25 @@ import Testing
             let impostor = Impostor()
 
             let message = try await failure(
-                of: impostor.connection(brokerRequirement: "always", appRequirement: Self.nobodysRequirement), in: folder
+                of: impostor.connection(brokerRequirement: Self.anybodysRequirement, appRequirement: Self.nobodysRequirement), in: folder
             )
 
             #expect(message == "Scrunch cannot be reached; the app that answered is not Scrunch")
-            #expect(impostor.calls.contains("endpoint"))
-            #expect(!impostor.calls.contains("shrink"))
+            // The settings call, which carries no file, reaches the impostor; its reply fails the
+            // requirement, so the shrink with the files never goes.
+            #expect(impostor.calls == ["endpoint", "settings"])
         }
+    }
+
+    @Test func theCommandAsksTheAppForItsSettingsOnce() async throws {
+        let impostor = Impostor()
+
+        _ = try? await impostor.connection(
+            brokerRequirement: Self.anybodysRequirement, appRequirement: Self.anybodysRequirement
+        ).settings()
+
+        // Its own reply proves the app: no other call goes before it.
+        #expect(impostor.calls == ["endpoint", "settings"])
     }
 
     @Test func aCallerCannotRegisterAsTheApp() async throws {

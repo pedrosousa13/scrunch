@@ -33,7 +33,7 @@ public struct XPCShrinkServiceConnection: ShrinkServiceConnection {
 
     public func shrink(_ request: ShrinkRequest, handles: [FileHandle]) async throws -> ShrinkResponse {
         let wire = try request.wire()
-        let answer = try await callApp { proxy, done in
+        let answer = try await callApp(carryingFiles: true) { proxy, done in
             proxy.shrink(wire, handles: handles) { done(.success($0)) }
         }
         do {
@@ -44,7 +44,7 @@ public struct XPCShrinkServiceConnection: ShrinkServiceConnection {
     }
 
     public func settings() async throws -> SettingsResponse {
-        let answer = try await callApp { proxy, done in
+        let answer = try await callApp(carryingFiles: false) { proxy, done in
             proxy.settings { done(.success($0)) }
         }
         do {
@@ -55,8 +55,9 @@ public struct XPCShrinkServiceConnection: ShrinkServiceConnection {
     }
 
     /// Gets the running app's endpoint from the broker, then calls `body` on the app and waits
-    /// for its one reply.
+    /// for its one reply. When `body` carries files, a call that carries none comes back first.
     private func callApp(
+        carryingFiles: Bool,
         _ body: (any ShrinkServiceXPC, @escaping @Sendable (Result<Data, ShrinkServiceFailure>) -> Void) -> Void
     ) async throws -> Data {
         let broker = connectToBroker()
@@ -66,7 +67,7 @@ public struct XPCShrinkServiceConnection: ShrinkServiceConnection {
         // files: a broker without Scrunch's code signature is no broker.
         broker.setCodeSigningRequirement(brokerRequirement)
         broker.resume()
-        let endpoint = try await call(broker, failure: Self.noBroker) { (proxy: any ServiceBrokerXPC, done) in
+        let endpoint = try await call(broker, failure: Self.noBroker, notMet: Self.noBroker) { (proxy: any ServiceBrokerXPC, done) in
             proxy.endpoint { done(.success($0)) }
         }
         guard let endpoint else { throw ShrinkServiceFailure(message: Self.notRunning) }
@@ -77,8 +78,10 @@ public struct XPCShrinkServiceConnection: ShrinkServiceConnection {
         app.resume()
         // XPC checks the requirement on the app's replies, not before it sends: a first call that
         // carries no file must come back before one that does.
-        _ = try await call(app, failure: Self.broke, notMet: Self.notScrunch) { (proxy: any ShrinkServiceXPC, done) in
-            proxy.settings { done(.success($0)) }
+        if carryingFiles {
+            _ = try await call(app, failure: Self.broke, notMet: Self.notScrunch) { (proxy: any ShrinkServiceXPC, done) in
+                proxy.settings { done(.success($0)) }
+            }
         }
         return try await call(app, failure: Self.broke, notMet: Self.notScrunch, body)
     }
@@ -87,7 +90,7 @@ public struct XPCShrinkServiceConnection: ShrinkServiceConnection {
     /// the wait with `failure` instead, or with `notMet` when the peer does not meet the code
     /// signing requirement. Whichever comes first wins.
     private func call<Proxy, Value: Sendable>(
-        _ connection: NSXPCConnection, failure: String, notMet: String? = nil,
+        _ connection: NSXPCConnection, failure: String, notMet: String,
         _ body: (Proxy, @escaping @Sendable (Result<Value, ShrinkServiceFailure>) -> Void) -> Void
     ) async throws -> Value {
         let once = Once<Value>()
@@ -95,7 +98,7 @@ public struct XPCShrinkServiceConnection: ShrinkServiceConnection {
             once.set(continuation)
             let proxy = connection.remoteObjectProxyWithErrorHandler { error in
                 let code = (error as NSError).code
-                let message = code == NSXPCConnectionCodeSigningRequirementFailure ? notMet ?? failure : failure
+                let message = code == NSXPCConnectionCodeSigningRequirementFailure ? notMet : failure
                 once.finish(.failure(ShrinkServiceFailure(message: message)))
             }
             guard let proxy = proxy as? Proxy else {
