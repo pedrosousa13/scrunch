@@ -410,6 +410,15 @@ dropped on it or not.
 - Option during such a drag shows the zone at the pointer, or moves it there, with "Shake while
   dragging to show drop zone" on or off. With that setting off, a shake does nothing. With "Option
   shows the drop zone while dragging" off, Option does nothing.
+- ⌘ held at the drop (#209), on the zone or the menu bar icon, saves to the other destination of
+  Save shrunk files for that drop only: in place when the setting is the output folder (original
+  to the backup; Undo and Restore as for any in-place shrink), the output folder when it is in
+  place. ⌘ is read from the current modifier flags when the drop comes, not from the drag
+  operation, where Finder takes it for a move. With no output folder chosen, or one that cannot be
+  found, ⌘ changes nothing for a setting in place, and nothing is asked. The setting never
+  changes. Shrink with Scrunch and watched folders do not read ⌘.
+- While ⌘ is held, the zone's label names the destination the drop will use: "Shrink in place"
+  or "Save to output folder". When ⌘ changes nothing, the label stays "Drop to shrink".
 - With "Shrink files dropped on the menu bar icon" off, the icon takes no drop and does not
   highlight. The drop zone still works. Each of the three settings applies at once, with no
   relaunch.
@@ -509,9 +518,13 @@ output format in its row (#108, #144); every other behavior is a setting in Adva
   in System Settings > Keyboard > Keyboard Shortcuts > Services." In the Debug build the label says
   "Shrink with Scrunch Debug in Finder". Save shrunk files (#109): "In place (original backed up)"
   (default) or "In a folder you choose…", which opens a folder picker; the folder's name shows below
-  the choice with "Change…". When the folder cannot be found, or is in the Trash, a warning row
-  "Output folder not found" says files are skipped, and the button reads "Choose…"; a drop or the
-  Service then shows "Skipped: output folder not found". Watched folders (#108): "New PNG, JPEG,
+  the choice with "Change…". The Folder row shows with either choice (#209): Scrunch remembers the
+  last chosen folder while saving in place, for ⌘ while dropping, and "Choose…" or "Change…" there
+  picks it without changing the choice. With no folder chosen the button reads "Choose…". When the
+  folder cannot be found, or is in the Trash, a warning row "Output folder not found" says files
+  are skipped, and the button reads "Choose…"; a drop or the Service then shows "Skipped: output
+  folder not found". Saving in place, the warning says "Holding ⌘ while dropping shrinks in place.
+  Choose the folder again." Watched folders (#108): "New PNG, JPEG,
   HEIC, WebP, AVIF, TIFF and GIF images in these folders shrink in place, like a drop. Pause
   Automatic Mode pauses them.", with "Add…", which opens a folder picker at the Desktop; the list is
   empty by default, and the screenshot folder is watched only if the user adds it. Each folder is a

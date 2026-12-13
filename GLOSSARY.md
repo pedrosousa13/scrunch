@@ -137,7 +137,8 @@ The folder the user chooses in Settings > General > Save shrunk files (#109). A 
 written there as a new file under its original's name, with " 2", " 3" and so on when the name is
 taken; the original is not touched, so it needs no **Backup**. Restore deletes the new file,
 except when the user edited, renamed or moved it since: then it is the user's, and stays. A
-folder in the Trash counts as not found.
+folder in the Trash counts as not found. Scrunch remembers it while files are saved in place:
+⌘ held at a drop saves there (#209).
 _Avoid_: Destination folder, export folder
 
 **Watched folder**:
