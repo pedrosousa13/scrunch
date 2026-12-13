@@ -4,7 +4,8 @@ import ScrunchServiceProtocol
 /// The running app's end of the local interface (#141): serves `ShrinkServiceXPC` on an anonymous
 /// listener, and keeps its endpoint registered with the broker, which callers ask for it. When
 /// the broker restarts, the endpoint is registered again; when it cannot be reached, it is tried
-/// again after `retryDelay`, until `stop()`.
+/// again after `retryDelay`, until `stop()`. While stopped, it refuses new connections and has
+/// closed the ones it had (#264).
 public final class LocalInterfaceHost: NSObject, NSXPCListenerDelegate, LocalInterfaceServing, @unchecked Sendable {
     private let listener = NSXPCListener.anonymous()
     private let handler: any ShrinkRequestHandling
@@ -12,6 +13,9 @@ public final class LocalInterfaceHost: NSObject, NSXPCListenerDelegate, LocalInt
     private let retryDelay: Duration
     private let lock = NSLock()
     private var listening = false
+    private var serving = false
+    /// The callers' connections, until they invalidate.
+    private var connections: Set<NSXPCConnection> = []
     private var broker: NSXPCConnection?
     /// Goes up at each `start()` and `stop()`: a connection or retry of an older one gives up.
     private var generation = 0
@@ -34,6 +38,7 @@ public final class LocalInterfaceHost: NSObject, NSXPCListenerDelegate, LocalInt
     public func start() {
         let (resume, current, old) = lock.withLock {
             defer { listening = true }
+            serving = true
             generation += 1
             return (!listening, generation, broker.take())
         }
@@ -45,14 +50,17 @@ public final class LocalInterfaceHost: NSObject, NSXPCListenerDelegate, LocalInt
         connect(current)
     }
 
-    /// Leaves the broker, which forgets the app, and stops trying to reach it. The listener stays,
-    /// but no caller gets its endpoint.
+    /// Leaves the broker, which forgets the app, and stops trying to reach it. Closes every
+    /// caller's connection, and refuses new ones until `start()`.
     public func stop() {
-        let old = lock.withLock {
+        let (old, callers) = lock.withLock {
+            serving = false
             generation += 1
-            return broker.take()
+            defer { connections.removeAll() }
+            return (broker.take(), connections)
         }
         old?.invalidate()
+        callers.forEach { $0.invalidate() }
     }
 
     private func connect(_ current: Int) {
@@ -91,6 +99,16 @@ public final class LocalInterfaceHost: NSObject, NSXPCListenerDelegate, LocalInt
     }
 
     public func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        let accepted = lock.withLock {
+            guard serving else { return false }
+            connections.insert(connection)
+            return true
+        }
+        guard accepted else { return false }
+        connection.invalidationHandler = { [weak self, weak connection] in
+            guard let self, let connection else { return }
+            _ = lock.withLock { connections.remove(connection) }
+        }
         connection.exportedInterface = LocalInterface.shrinkServiceInterface()
         connection.exportedObject = Service(handler: handler)
         connection.resume()

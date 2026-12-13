@@ -157,6 +157,101 @@ import Testing
         }
     }
 
+    /// The app's endpoint, from the broker, as a caller holds it.
+    private func endpoint(from broker: Broker) async throws -> NSXPCListenerEndpoint {
+        let connection = NSXPCConnection(listenerEndpoint: broker.callers.endpoint)
+        connection.remoteObjectInterface = LocalInterface.brokerInterface()
+        connection.resume()
+        defer { connection.invalidate() }
+        let endpoint: NSXPCListenerEndpoint? = await withCheckedContinuation { continuation in
+            let proxy = connection.remoteObjectProxyWithErrorHandler { _ in continuation.resume(returning: nil) }
+            (proxy as? any ServiceBrokerXPC)?.endpoint { continuation.resume(returning: $0) }
+        }
+        return try #require(endpoint, "the app is not registered")
+    }
+
+    /// A connection straight to the app's endpoint, with no code signature check.
+    private func connection(to endpoint: NSXPCListenerEndpoint) -> NSXPCConnection {
+        let connection = NSXPCConnection(listenerEndpoint: endpoint)
+        connection.remoteObjectInterface = LocalInterface.shrinkServiceInterface()
+        connection.resume()
+        return connection
+    }
+
+    /// A shrink of a new copy of `Fixture.compressible` on `connection`: the app's answer, or nil
+    /// when the connection fails.
+    private func shrink(on connection: NSXPCConnection, in folder: URL) async throws -> ShrinkResponse? {
+        let file = folder.appending(path: "Photo.png")
+        try Fixture.compressible.write(to: file)
+        let input = try FileHandle(forReadingFrom: file)
+        let output = try FileHandle(forWritingTo: folder.appending(path: "new.png").creatingEmptyFile())
+        let wire = try ShrinkRequest(preset: nil, files: [.init(input: 0, output: 1)]).wire()
+        let answer: Data? = await withCheckedContinuation { continuation in
+            let proxy = connection.remoteObjectProxyWithErrorHandler { _ in continuation.resume(returning: nil) }
+            (proxy as? any ShrinkServiceXPC)?.shrink(wire, handles: [input, output]) { continuation.resume(returning: $0) }
+        }
+        return try answer.map { try ShrinkResponse(wire: $0) }
+    }
+
+    /// "Allow the scrunch command" turned off (#264): a caller that connected while it was on
+    /// gets no more shrinks on its connection.
+    @Test func aConnectionMadeBeforeStopGetsNoShrinkAfterIt() async throws {
+        try await withTemporaryFolder { folder in
+            let broker = Broker()
+            let (host, _) = app(registeringWith: broker, in: folder)
+            host.start()
+            defer { withExtendedLifetime(host) {} }
+            try await broker.waitForApp()
+            let connection = connection(to: try await endpoint(from: broker))
+            defer { connection.invalidate() }
+            #expect(try await shrink(on: connection, in: folder)?.files.map(\.status) == [.shrunk])
+
+            host.stop()
+
+            #expect(try await shrink(on: connection, in: folder) == nil)
+            #expect(try Data(contentsOf: folder.appending(path: "new.png")).isEmpty)
+        }
+    }
+
+    /// A caller that kept the endpoint from while the command line was on cannot connect again
+    /// after it is off (#264).
+    @Test func aNewConnectionAfterStopIsRefused() async throws {
+        try await withTemporaryFolder { folder in
+            let broker = Broker()
+            let (host, _) = app(registeringWith: broker, in: folder)
+            host.start()
+            defer { withExtendedLifetime(host) {} }
+            try await broker.waitForApp()
+            let endpoint = try await endpoint(from: broker)
+
+            host.stop()
+
+            let connection = connection(to: endpoint)
+            defer { connection.invalidate() }
+            #expect(try await shrink(on: connection, in: folder) == nil)
+            #expect(try Data(contentsOf: folder.appending(path: "new.png")).isEmpty)
+        }
+    }
+
+    /// The command line turned off and on again (#264): the app serves new connections again.
+    @Test func afterStopAndStartANewConnectionShrinksAgain() async throws {
+        try await withTemporaryFolder { folder in
+            let broker = Broker()
+            let (host, _) = app(registeringWith: broker, in: folder)
+            host.start()
+            defer { withExtendedLifetime(host) {} }
+            try await broker.waitForApp()
+            host.stop()
+
+            host.start()
+
+            try await broker.waitForApp()
+            let connection = connection(to: try await endpoint(from: broker))
+            defer { connection.invalidate() }
+            #expect(try await shrink(on: connection, in: folder)?.files.map(\.status) == [.shrunk])
+        }
+    }
+
     /// Another process of the user's that answers in the broker's or the app's place (#263): it
     /// records what reaches it.
     private final class Impostor: NSObject, NSXPCListenerDelegate, ServiceBrokerXPC, ShrinkServiceXPC, @unchecked Sendable {
