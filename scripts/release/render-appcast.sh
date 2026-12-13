@@ -4,7 +4,8 @@
 # Usage: render-appcast.sh <version> <EdDSA signature of the DMG> <DMG length in bytes> <pubDate>
 # The version is release.sh's, which has already checked it. CFBundleVersion is the version too
 # (app/project.yml), so it is both sparkle:version and sparkle:shortVersionString. release.sh
-# then signs the whole feed with sign_update, as the app requires a signed feed.
+# then signs the whole feed with sign_update, as the app requires a signed feed. The channel names
+# the app's bundle identifier, as the app sets SURequireFeedBundleIdentifier (#271).
 set -euo pipefail
 
 if [[ $# -ne 4 ]]; then
@@ -32,6 +33,7 @@ cat <<APPCAST
     <link>https://scrunch.pedrosousa.me/appcast.xml</link>
     <description>Scrunch updates</description>
     <language>en</language>
+    <sparkle:bundleIdentifier>me.pedrosousa.scrunch</sparkle:bundleIdentifier>
     <item>
       <title>Scrunch $version</title>
       <link>https://github.com/pedrosousa13/scrunch/releases/tag/v$version</link>

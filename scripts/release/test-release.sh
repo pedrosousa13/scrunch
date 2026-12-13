@@ -60,6 +60,20 @@ else
   flunk "appcast differs from $golden"
 fi
 if xmllint --noout "$tmp/appcast.xml" 2>/dev/null; then pass "appcast is well-formed XML"; else flunk "appcast is not well-formed XML"; fi
+# The app sets SURequireFeedBundleIdentifier (#271): Sparkle 2.11 reads sparkle:bundleIdentifier
+# from the channel's children only, and rejects a feed whose identifiers miss the app's.
+bundle_id_xpath="string(/rss/channel/*[local-name()='bundleIdentifier' and namespace-uri()='http://www.andymatuschak.org/xml-namespaces/sparkle'])"
+bundle_id="$(xmllint --xpath "$bundle_id_xpath" "$tmp/appcast.xml" 2>/dev/null || true)"
+if [[ "$bundle_id" == me.pedrosousa.scrunch ]]; then
+  pass "the appcast's channel carries sparkle:bundleIdentifier me.pedrosousa.scrunch"
+else
+  flunk "the appcast's channel has no sparkle:bundleIdentifier me.pedrosousa.scrunch, got: $bundle_id"
+fi
+if grep -qxF '        PRODUCT_BUNDLE_IDENTIFIER: me.pedrosousa.scrunch' app/project.yml; then
+  pass "the app's bundle identifier is the one the appcast names"
+else
+  flunk "app/project.yml no longer builds the app as me.pedrosousa.scrunch"
+fi
 for bad in "1.2.3 not-base64! 4567890" "1.2.3 $signature 12ab"; do
   # shellcheck disable=SC2086 # one argument per word
   if scripts/release/render-appcast.sh $bad "Tue, 01 Dec 2026 12:00:00 +0000" >/dev/null 2>&1; then
