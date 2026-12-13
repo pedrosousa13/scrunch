@@ -1,6 +1,7 @@
 import Foundation
 @testable import ScrunchCore
 import ScrunchServiceProtocol
+import Synchronization
 import Testing
 
 /// Settings > Formats > "When you shrink files" (#159): a shrunk file saved in another format
@@ -294,6 +295,33 @@ import Testing
         }
     }
 
+    /// Cancel during a long conversion, as a large image to AVIF (#207), cancels the conversion:
+    /// the engine's conversion ends by the cancel, not by finishing, and the file and its
+    /// original stay as they were, as for a cancelled shrink.
+    @Test func cancelDuringAConversionCancelsItAndLeavesTheFile() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let engine = ConvertsUntilCancelled()
+            let shrinker = setup.shrinker(engine: engine)
+            let options = DroppedFileShrinker.Options(
+                quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(), keepFileAttributes: true,
+                destination: .inPlace, outputFormat: .avif
+            )
+
+            let run = shrinker.enqueue([file], options: options)
+            await engine.started()
+            shrinker.cancel()
+            let result = await run.value
+
+            #expect(engine.cancelled)
+            #expect(result.outcome == .filesCancelled && result.userFileRuns.isEmpty)
+            #expect(setup.names == ["Photo.png"])
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+            #expect(folders(in: setup.backups.directory).isEmpty)
+        }
+    }
+
     // MARK: Which files the setting applies to
 
     /// Files sent by a drop, the drop zone or Shrink with Scrunch take the output format of the
@@ -562,6 +590,46 @@ private final class ConvertsTo: Engine, @unchecked Sendable {
     ) async throws(EngineFailure) -> Data {
         lock.withLock { recorded.append((format, budget)) }
         return converted
+    }
+
+    func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
+        throw .rejected("not used")
+    }
+}
+
+/// A conversion that runs until its task is cancelled, as `XPCEngine`'s fails then (#207).
+private final class ConvertsUntilCancelled: Engine, Sendable {
+    private let state = Mutex((started: false, cancelled: false))
+
+    /// The conversion ended because its task was cancelled.
+    var cancelled: Bool { state.withLock { $0.cancelled } }
+
+    /// Returns once the conversion has started.
+    func started() async {
+        while !state.withLock({ $0.started }) { await Task.yield() }
+    }
+
+    func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> OptimizeOutcome {
+        .unchanged(.alreadyOptimal)
+    }
+
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome {
+        .unchanged(.alreadyOptimal)
+    }
+
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> Data {
+        state.withLock { $0.started = true }
+        // Ends uncancelled only after a hang guard, so a test that never cancels fails, not hangs.
+        let giveUp = ContinuousClock.now + InProcessHelper.hangGuard
+        while !Task.isCancelled, ContinuousClock.now < giveUp { try? await Task.sleep(for: .milliseconds(5)) }
+        guard Task.isCancelled else { return Data([1]) }
+        state.withLock { $0.cancelled = true }
+        throw .cancelled
     }
 
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
