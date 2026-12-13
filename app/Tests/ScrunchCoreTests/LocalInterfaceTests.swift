@@ -38,16 +38,21 @@ import Testing
             }
         }
 
-        /// Whether a caller gets an endpoint from the broker now.
-        func hasApp() async -> Bool {
+        /// The app's endpoint, as a caller gets it from the broker now: nil when it has none.
+        func endpoint() async -> NSXPCListenerEndpoint? {
             let connection = NSXPCConnection(listenerEndpoint: callers.endpoint)
             connection.remoteObjectInterface = LocalInterface.brokerInterface()
             connection.resume()
             defer { connection.invalidate() }
             return await withCheckedContinuation { continuation in
-                let proxy = connection.remoteObjectProxyWithErrorHandler { _ in continuation.resume(returning: false) }
-                (proxy as? any ServiceBrokerXPC)?.endpoint { continuation.resume(returning: $0 != nil) }
+                let proxy = connection.remoteObjectProxyWithErrorHandler { _ in continuation.resume(returning: nil) }
+                (proxy as? any ServiceBrokerXPC)?.endpoint { continuation.resume(returning: $0) }
             }
+        }
+
+        /// Whether a caller gets an endpoint from the broker now.
+        func hasApp() async -> Bool {
+            await endpoint() != nil
         }
 
         /// Waits until the app registered; a hang guard ends a test that would wait forever.
@@ -157,19 +162,6 @@ import Testing
         }
     }
 
-    /// The app's endpoint, from the broker, as a caller holds it.
-    private func endpoint(from broker: Broker) async throws -> NSXPCListenerEndpoint {
-        let connection = NSXPCConnection(listenerEndpoint: broker.callers.endpoint)
-        connection.remoteObjectInterface = LocalInterface.brokerInterface()
-        connection.resume()
-        defer { connection.invalidate() }
-        let endpoint: NSXPCListenerEndpoint? = await withCheckedContinuation { continuation in
-            let proxy = connection.remoteObjectProxyWithErrorHandler { _ in continuation.resume(returning: nil) }
-            (proxy as? any ServiceBrokerXPC)?.endpoint { continuation.resume(returning: $0) }
-        }
-        return try #require(endpoint, "the app is not registered")
-    }
-
     /// A connection straight to the app's endpoint, with no code signature check.
     private func connection(to endpoint: NSXPCListenerEndpoint) -> NSXPCConnection {
         let connection = NSXPCConnection(listenerEndpoint: endpoint)
@@ -178,13 +170,19 @@ import Testing
         return connection
     }
 
-    /// A shrink of a new copy of `Fixture.compressible` on `connection`: the app's answer, or nil
-    /// when the connection fails.
-    private func shrink(on connection: NSXPCConnection, in folder: URL) async throws -> ShrinkResponse? {
+    /// A new copy of `Fixture.compressible`, Photo.png, open for reading, and an empty new.png open
+    /// for writing, in `folder`.
+    private func photoAndNewFile(in folder: URL) throws -> (input: FileHandle, output: FileHandle) {
         let file = folder.appending(path: "Photo.png")
         try Fixture.compressible.write(to: file)
         let input = try FileHandle(forReadingFrom: file)
-        let output = try FileHandle(forWritingTo: folder.appending(path: "new.png").creatingEmptyFile())
+        return (input, try FileHandle(forWritingTo: folder.appending(path: "new.png").creatingEmptyFile()))
+    }
+
+    /// A shrink of a new copy of `Fixture.compressible` on `connection`: the app's answer, or nil
+    /// when the connection fails.
+    private func shrink(on connection: NSXPCConnection, in folder: URL) async throws -> ShrinkResponse? {
+        let (input, output) = try photoAndNewFile(in: folder)
         let wire = try ShrinkRequest(preset: nil, files: [.init(input: 0, output: 1)]).wire()
         let answer: Data? = await withCheckedContinuation { continuation in
             let proxy = connection.remoteObjectProxyWithErrorHandler { _ in continuation.resume(returning: nil) }
@@ -202,7 +200,7 @@ import Testing
             host.start()
             defer { withExtendedLifetime(host) {} }
             try await broker.waitForApp()
-            let connection = connection(to: try await endpoint(from: broker))
+            let connection = connection(to: try #require(await broker.endpoint()))
             defer { connection.invalidate() }
             #expect(try await shrink(on: connection, in: folder)?.files.map(\.status) == [.shrunk])
 
@@ -222,7 +220,7 @@ import Testing
             host.start()
             defer { withExtendedLifetime(host) {} }
             try await broker.waitForApp()
-            let endpoint = try await endpoint(from: broker)
+            let endpoint = try #require(await broker.endpoint())
 
             host.stop()
 
@@ -246,7 +244,7 @@ import Testing
             host.start()
 
             try await broker.waitForApp()
-            let connection = connection(to: try await endpoint(from: broker))
+            let connection = connection(to: try #require(await broker.endpoint()))
             defer { connection.invalidate() }
             #expect(try await shrink(on: connection, in: folder)?.files.map(\.status) == [.shrunk])
         }
@@ -312,10 +310,7 @@ import Testing
 
     /// A shrink through `connection`: its failure's message, or nil when it did not fail.
     private func failure(of connection: XPCShrinkServiceConnection, in folder: URL) async throws -> String? {
-        let file = folder.appending(path: "Photo.png")
-        try Fixture.compressible.write(to: file)
-        let input = try FileHandle(forReadingFrom: file)
-        let output = try FileHandle(forWritingTo: folder.appending(path: "new.png").creatingEmptyFile())
+        let (input, output) = try photoAndNewFile(in: folder)
         do {
             _ = try await connection.shrink(ShrinkRequest(preset: nil, files: [.init(input: 0, output: 1)]), handles: [input, output])
             return nil

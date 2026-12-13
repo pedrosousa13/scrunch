@@ -12,7 +12,9 @@ public final class LocalInterfaceHost: NSObject, NSXPCListenerDelegate, LocalInt
     private let connectToBroker: @Sendable () -> NSXPCConnection
     private let retryDelay: Duration
     private let lock = NSLock()
+    /// Whether the listener was resumed: it stays so after `stop()`, which only ends `serving`.
     private var listening = false
+    /// Whether new connections are accepted: from `start()` until `stop()`.
     private var serving = false
     /// The callers' connections, until they invalidate.
     private var connections: Set<NSXPCConnection> = []
@@ -99,18 +101,18 @@ public final class LocalInterfaceHost: NSObject, NSXPCListenerDelegate, LocalInt
     }
 
     public func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        connection.exportedInterface = LocalInterface.shrinkServiceInterface()
+        connection.exportedObject = Service(handler: handler)
+        connection.invalidationHandler = { [weak self, weak connection] in
+            guard let self, let connection else { return }
+            _ = lock.withLock { connections.remove(connection) }
+        }
         let accepted = lock.withLock {
             guard serving else { return false }
             connections.insert(connection)
             return true
         }
         guard accepted else { return false }
-        connection.invalidationHandler = { [weak self, weak connection] in
-            guard let self, let connection else { return }
-            _ = lock.withLock { connections.remove(connection) }
-        }
-        connection.exportedInterface = LocalInterface.shrinkServiceInterface()
-        connection.exportedObject = Service(handler: handler)
         connection.resume()
         return true
     }
