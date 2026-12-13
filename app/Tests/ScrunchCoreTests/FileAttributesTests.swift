@@ -67,9 +67,10 @@ func tagAndBackDate(_ file: URL) throws {
             try tagAndBackDate(file)
             let clock = ContinuousClock()
 
-            let elapsed = clock.measure { FileAttributes.capture(file)?.apply(to: file) }
+            // The median of the runs is checked, not one run (#203).
+            let elapsed = (0..<timedRuns).map { _ in clock.measure { FileAttributes.capture(file)?.apply(to: file) } }
 
-            #expect(elapsed < .milliseconds(5))
+            #expect(median(elapsed) < .milliseconds(5), "capture and apply times \(elapsed)")
         }
     }
 }
