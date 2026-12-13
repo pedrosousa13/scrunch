@@ -359,3 +359,9 @@ This note changes the decision above. The text above stays as it was written.
   pause or resume automatic mode and open Settings, each with the menu's command. Another app
   that shrinks files uses the local interface as the scrunch command does; it is documented for
   them in `docs/local-interface.md`, with its request and response types.
+
+## Amendment (2026-12-13)
+
+- **Sparkle prerelease (#262).** Sparkle moves from 2.10.1 to 2.11.0-beta.2, for
+  GHSA-rw5q-p75w-q253. This replaces the version in the 2026-12-01 "Updates (built)" note. The
+  app stays on this prerelease until Sparkle 2.11.0 is stable, then moves to that release.
