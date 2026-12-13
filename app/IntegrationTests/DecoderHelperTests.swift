@@ -200,6 +200,35 @@ import UniformTypeIdentifiers
         try await untilCompressionsEnd(waitingUpTo: .seconds(60))
     }
 
+    /// The user's Cancel during a long conversion, as a large image to AVIF with no budget
+    /// (#207): the helper answers it at once while the conversion runs on, and the next request
+    /// reaches the same helper. Cancels a conversion of `png` 200 ms in. Returns how long the
+    /// next request took.
+    func cancelAConversionThenRequest(_ png: Data, on engine: XPCEngine) async throws -> Duration {
+        let next = try Self.resource("Fixtures", "compressible.png")
+        let helper = try await engine.helperProcessIDForTesting()
+        let task = Task {
+            try await engine.convert(
+                png, to: .avif, quality: .balanced, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: nil,
+                encoders: EncoderSwitches()
+            )
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        task.cancel()
+        #expect(await failure(of: { try await task.value }) == .cancelled)
+
+        let start = ContinuousClock.now
+        _ = try await engine.optimizeFast(next, metadata: ScrunchDecoderProtocol.MetadataPolicy())
+        let waited = ContinuousClock.now - start
+        #expect(try await engine.helperProcessIDForTesting() == helper)
+        print("After a cancelled conversion, the next request took \(waited)")
+        return waited
+    }
+
+    @Test func aCancelledConversionEndsInTheHelperWithoutEndingTheHelper() async throws {
+        _ = try await cancelAConversionThenRequest(Self.noisyPNG(width: 4000, height: 3000), on: Self.patientEngine())
+    }
+
     /// ADR-0002: the first result is on the clipboard within 150 ms of the copy.
     static let firstResultBudget: Duration = .milliseconds(150)
 
@@ -463,6 +492,13 @@ private func failure<T>(of body: () async throws -> T) async -> EngineFailure? {
         // Measured: about 30 ms; 0.5 s when the search ran on to the end of a 1 s budget.
         let png = try DecoderHelperTests.screenshotLikePNG(width: 2880, height: 1800)
         #expect(try await tests.cancelASearchThenRequest(png, on: engine) < .milliseconds(250))
+    }
+
+    @Test func aCancelledConversionEndsInTheHelperSoTheNextRequestStartsAtOnce() async throws {
+        // Measured on a 12 MP PNG of noise to AVIF: about 2 ms; 7.5 s before #207, when the next
+        // request waited for the cancelled conversion to end.
+        let png = try DecoderHelperTests.noisyPNG(width: 4000, height: 3000)
+        #expect(try await tests.cancelAConversionThenRequest(png, on: DecoderHelperTests.patientEngine()) < .milliseconds(250))
     }
 
     @Test func aCancelWhileOxipngCompressesIsAnsweredWithin50Milliseconds() async throws {
