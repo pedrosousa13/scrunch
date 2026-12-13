@@ -1,4 +1,5 @@
-/// Every encoder choice the engine gets, as one value (#198): `Settings` makes it once per run
+/// Every encoder choice the engine gets, as one value (#198): the Debug encoder test switches
+/// (#211) plus the user's "Shrink HDR images" setting (#171). `Settings` makes it once per run
 /// (`Settings.encoderSwitches(in:)`, #211), and every layer down to the engine passes it on
 /// whole. Over XPC it travels as one `bitmask`. Each request reads the fields it needs: see
 /// `Engine` for which. The defaults are the settings' own defaults.

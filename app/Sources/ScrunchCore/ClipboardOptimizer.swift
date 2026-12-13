@@ -367,7 +367,9 @@ public struct ClipboardOptimizer: Sendable {
                 since: image.changeCount, cancelled: .failure(.cancelled)
             ) { [engine, metadata, encoders] in
                 do throws(EngineFailure) {
-                    // A sound's conversion reads none of the encoder choices.
+                    // A sound's conversion reads none of the encoder choices: the run's value
+                    // goes along, and the helper's audio branch in `DecoderService.convert`
+                    // ignores it.
                     return .success(try await engine.convert(
                         input, to: sound, quality: quality, metadata: metadata, budget: nil, encoders: encoders
                     ))
