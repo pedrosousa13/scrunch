@@ -458,7 +458,8 @@ final class AccessRecorder: BackupFileAccess, Sendable {
             let output = Data((0..<10_000_000).map { UInt8(truncatingIfNeeded: ($0 &* 2_654_435_761) >> 13) })
 
             // Each run backs the file up and restores it, so the next run starts from the
-            // original again. The median of the runs is checked, not one run (#203).
+            // original again. The median of the runs is checked, not one run (#203). So the
+            // budget holds for a warm save: the cold first run, at about the budget, is left out.
             var savings: [Duration] = []
             var restorings: [Duration] = []
             for _ in 0..<timedRuns {
