@@ -1,3 +1,4 @@
+import Foundation
 import ScrunchCore
 import Testing
 
@@ -225,5 +226,24 @@ import Testing
         zone.dragEnteredZone()
         zone.dragEnded()
         #expect(!zone.isHovered)
+    }
+
+    // MARK: ⌘ while dropping (#209)
+
+    private static let folder = Data([1, 2, 3])
+
+    @Test(arguments: [
+        // Setting, ⌘ held, output folder, the caption.
+        (ShrunkFileDestination.inPlace, false, folder, "Drop to shrink"),
+        (.folder(bookmark: folder), false, folder, "Drop to shrink"),
+        (.inPlace, true, folder, "Save to output folder"),
+        (.folder(bookmark: folder), true, folder, "Shrink in place"),
+        // No output folder: ⌘ changes nothing, and the caption does not change.
+        (.inPlace, true, nil, "Drop to shrink"),
+    ] as [(ShrunkFileDestination, Bool, Data?, String)])
+    func withCommandTheCaptionShowsTheOtherDestination(
+        setting: ShrunkFileDestination, commandHeld: Bool, outputFolder: Data?, caption: String
+    ) {
+        #expect(DropZone.caption(setting: setting, commandHeld: commandHeld, outputFolder: outputFolder) == caption)
     }
 }

@@ -112,7 +112,7 @@ struct GeneralPane: View {
         } set: { choice in
             switch choice {
             case .inPlace: model.destination = .inPlace
-            case .folder: model.chooseOutputFolder()
+            case .folder: model.chooseOutputFolder(saveThere: true)
             }
         }
     }
@@ -167,16 +167,15 @@ struct GeneralPane: View {
                     Text("Save shrunk files")
                 }
                 if model.outputFolderMissing {
-                    WarningRow(notice: OutputFolder.notFoundNotice)
+                    WarningRow(notice: model.destination == .inPlace ? OutputFolder.notFoundInPlaceNotice : OutputFolder.notFoundNotice)
                 }
-                if model.destination != .inPlace {
-                    LabeledContent("Folder") {
-                        HStack {
-                            if let name = model.outputFolderName {
-                                Label(name, systemImage: "folder")
-                            }
-                            Button(model.outputFolderMissing ? "Choose…" : "Change…") { model.chooseOutputFolder() }
+                // Also while saving in place: ⌘ while dropping saves to the folder (#209).
+                LabeledContent("Folder") {
+                    HStack {
+                        if let name = model.outputFolderName {
+                            Label(name, systemImage: "folder")
                         }
+                        Button(model.outputFolderName == nil ? "Choose…" : "Change…") { model.chooseOutputFolder(saveThere: false) }
                     }
                 }
                 LabeledContent {

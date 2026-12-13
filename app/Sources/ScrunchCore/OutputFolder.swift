@@ -18,6 +18,13 @@ public enum OutputFolder {
         detail: "Shrunk files are skipped. Choose the folder again, or save in place."
     )
 
+    /// The warning row while files are saved in place (#209): only ⌘ while dropping uses the
+    /// folder.
+    public static let notFoundInPlaceNotice = WarningNotice(
+        title: "Output folder not found",
+        detail: "Holding ⌘ while dropping shrinks in place. Choose the folder again."
+    )
+
     /// The folder `bookmark` points to; nil when the bookmark does not resolve, or the folder is
     /// gone or in the Trash. A stale bookmark that still resolves finds the folder, with a new
     /// bookmark to keep.

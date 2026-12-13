@@ -268,11 +268,12 @@ final class AppModel {
     /// Set while `refreshOutputFolder` or `refreshWatchedFolders` saves a new bookmark for a stale
     /// one, so the save does not look the folder up again, and is not taken for the user's change.
     @ObservationIgnored private var savingRefreshedBookmark = false
-    /// The chosen output folder's name; nil when files are saved in place, or when the folder
-    /// cannot be found (`OutputFolder.find`).
+    /// The name of the output folder last chosen, also while files are saved in place (#209); nil
+    /// when none was chosen, or when the folder cannot be found (`OutputFolder.find`).
     private(set) var outputFolderName: String?
-    /// A folder is chosen but cannot be found: drops are skipped, and Settings warns.
-    var outputFolderMissing: Bool { destination != .inPlace && outputFolderName == nil }
+    /// A folder is chosen but cannot be found: Settings warns. Saving to the folder, drops are
+    /// skipped; saving in place, ⌘ while dropping changes nothing (#209).
+    var outputFolderMissing: Bool { settings.outputFolder != nil && outputFolderName == nil }
     /// Settings > General: Watched folders (#108), each as its bookmark with its preset and
     /// output format (#144), in the order added.
     var watchedFolders: [WatchedFolder] {
@@ -447,7 +448,7 @@ final class AppModel {
     /// The drag destination on the menu bar icon.
     @ObservationIgnored private lazy var statusItemDrop: StatusItemDrop = {
         let drop = StatusItemDrop(
-            onDrop: { [weak self] in self?.shrinkFiles($0) }, onIconDrag: { [weak self] in self?.dropZone.iconDrag($0) }
+            onDrop: { [weak self] in self?.shrinkDroppedFiles($0, commandHeld: $1) }, onIconDrag: { [weak self] in self?.dropZone.iconDrag($0) }
         )
         drop.acceptsIconDrops = shrinkFilesDroppedOnIcon
         return drop
@@ -457,7 +458,8 @@ final class AppModel {
     @ObservationIgnored private lazy var dropZone: DropZonePresenter = DropZonePresenter(
         drop: statusItemDrop,
         zone: DropZone(shakeToShow: shakeToShowDropZone, optionShows: optionShowsDropZone),
-        iconHighlight: { [weak self] in self?.highlightIcon($0) }
+        iconHighlight: { [weak self] in self?.highlightIcon($0) },
+        caption: { [weak self] in self?.dropZoneCaption(commandHeld: $0) }
     )
     /// Runs in progress: the gate's, and each drop queued or running. The glyph fills while any
     /// is, and the menu shows Cancel Shrinking.
@@ -825,27 +827,42 @@ final class AppModel {
         }
     }
 
-    /// Settings > General > "In a folder you choose…" (#109): a folder picker with read-write
-    /// access; the folder is kept as an app-scoped bookmark. Cancel keeps the current choice.
-    func chooseOutputFolder() {
+    /// Settings > General > Save shrunk files (#109): a folder picker with read-write access for
+    /// the output folder, kept as an app-scoped bookmark. Cancel keeps the current choice.
+    /// `saveThere` ("In a folder you choose…"): Save shrunk files becomes that folder. Otherwise
+    /// ("Choose…" or "Change…" in the Folder row) the choice stays; while files are saved in place,
+    /// the folder is the one ⌘ while dropping saves to (#209).
+    func chooseOutputFolder(saveThere: Bool) {
+        let asSetting = saveThere || destination != .inPlace
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Choose"
-        panel.message = "Shrunk files are saved in this folder. The originals stay as they are."
+        panel.message = asSetting
+            ? "Shrunk files are saved in this folder. The originals stay as they are."
+            : "Holding ⌘ while dropping saves shrunk files in this folder. The originals stay as they are."
         NSApp.activate()
         guard panel.runModal() == .OK, let url = panel.url,
               let bookmark = try? SecurityScopedFileAccess().bookmark(for: url) else { return }
-        destination = .folder(bookmark: bookmark)
+        storeOutputFolder(bookmark, asSetting: asSetting)
+        // Setting `destination` finds the folder itself.
+        if !asSetting { refreshOutputFolder() }
+    }
+
+    /// Keeps `bookmark` as the output folder: as Save shrunk files' folder when `asSetting`, or
+    /// else only as the folder ⌘ while dropping saves to (#209).
+    private func storeOutputFolder(_ bookmark: Data, asSetting: Bool) {
+        if asSetting { destination = .folder(bookmark: bookmark) } else { settings.outputFolder = bookmark }
     }
 
     /// Finds the output folder again from its bookmark: at launch, when Settings opens, after a
     /// choice, and after a drop found the folder gone. A stale bookmark to a folder that is
-    /// still there is made again and saved.
+    /// still there is made again and saved. The folder is found also while files are saved in
+    /// place, for ⌘ while dropping (#209).
     func refreshOutputFolder() {
-        guard case let .folder(bookmark) = destination else {
+        guard let bookmark = settings.outputFolder else {
             outputFolderName = nil
             return
         }
@@ -853,7 +870,7 @@ final class AppModel {
         outputFolderName = found?.name
         if let fresh = found?.refreshedBookmark {
             savingRefreshedBookmark = true
-            destination = .folder(bookmark: fresh)
+            storeOutputFolder(fresh, asSetting: destination != .inPlace)
             savingRefreshedBookmark = false
         }
     }
@@ -1093,14 +1110,38 @@ final class AppModel {
         isIconDragHighlighted = isOn
     }
 
-    /// Files the user sent Scrunch, by a drop on the menu bar icon (#103) or Shrink with Scrunch
-    /// (#107): queued behind any earlier such request, at the same settings for both
-    /// (`DroppedFileShrinker.enqueue(_:settings:)`). Paused automatic mode does not stop them:
-    /// it is the user's own action. Returns at once; the engine and the file writes run off the
-    /// main actor.
+    /// Files the user sent Scrunch, by Shrink with Scrunch (#107), or by a drop through
+    /// `shrinkDroppedFiles(_:commandHeld:)` (#103): queued behind any earlier such request, at the
+    /// same settings for both (`DroppedFileShrinker.enqueue(_:settings:)`). Paused automatic mode
+    /// does not stop them: it is the user's own action. Returns at once; the engine and the file
+    /// writes run off the main actor.
     func shrinkFiles(_ urls: [URL]) {
         runStarted()
         finishWhenDone(sentFileShrinker.enqueue(urls, settings: settings))
+    }
+
+    /// Files dropped on the menu bar icon or the drop zone (#103, #104), as `shrinkFiles(_:)`,
+    /// saved in the other destination with ⌘ held at the drop (#209). Shrink with Scrunch never
+    /// comes here. The shrinker looks the output folder up at the drop; with ⌘ held, so does
+    /// Settings, so its name and warning are current.
+    func shrinkDroppedFiles(_ urls: [URL], commandHeld: Bool) {
+        if commandHeld { refreshOutputFolder() }
+        runStarted()
+        finishWhenDone(
+            sentFileShrinker.enqueue(urls, settings: settings, commandHeld: commandHeld, outputFolder: settings.outputFolder)
+        )
+    }
+
+    /// The output folder last chosen, when it was last found (`refreshOutputFolder()`): what the
+    /// drop zone's label shows ⌘ saving to while dragging (#209), with no lookup on each check.
+    /// Nil when there is none or it was not found.
+    private var foundOutputFolder: Data? {
+        outputFolderName == nil ? nil : settings.outputFolder
+    }
+
+    /// The drop zone's label (#209), with ⌘ held or not.
+    private func dropZoneCaption(commandHeld: Bool) -> String {
+        DropZone.caption(setting: destination, commandHeld: commandHeld, outputFolder: foundOutputFolder)
     }
 
     /// Shows `run`'s result once it ends; the caller called `runStarted()`.
