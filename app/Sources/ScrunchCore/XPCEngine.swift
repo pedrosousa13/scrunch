@@ -19,9 +19,10 @@ import ScrunchDecoderProtocol
 /// `DecoderHelper.searchWatchdogTimeout`. XPC runs one helper process per app, so after a timeout
 /// or a cancellation the next request waits until that helper has answered everything sent to it,
 /// or has exited and a fresh one starts. A cancelled `optimize` also asks the helper to end its
-/// search, which the helper answers at once, so that wait is short (#28, #42). The search's last
-/// step may run on in the helper after that answer; the helper keeps it from delaying the next
-/// first tier, and holds the next `optimize` until it ends. launchd relaunches a service no sooner
+/// search, which the helper answers at once, so that wait is short (#28, #42); so does a
+/// cancelled `fit` or `convert` (#207). The search's last step may run on in the helper after
+/// that answer; the helper keeps it from delaying the next first tier, and holds the next
+/// `optimize` until it ends. launchd relaunches a service no sooner
 /// than 10 s after its previous launch, so that can add a few seconds when the helper got stuck
 /// soon after it started.
 public final class XPCEngine: Engine, @unchecked Sendable {
@@ -162,10 +163,12 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
         let milliseconds = budget.map { Int($0 / .milliseconds(1)) } ?? DecoderHelper.noBudget
+        let id = UUID()
         // With no budget (#159) the conversion runs to its end, under the search's hang guard.
-        return try await call(limits: budget == nil ? searchLimits : limits) { helper, finish in
+        // Cancelled, it is ended in the helper as a search is (#207).
+        return try await call(endsSearchWhenCancelled: id, limits: budget == nil ? searchLimits : limits) { helper, finish in
             helper.convert(
-                image, format: format.rawValue, quality: quality.rawValue, budgetMilliseconds: milliseconds,
+                image, id: id, format: format.rawValue, quality: quality.rawValue, budgetMilliseconds: milliseconds,
                 removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther,
                 encoders: encoders.bitmask
             ) { data, reason, error in
@@ -301,9 +304,9 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     /// Sends one request and waits for its reply, a connection error, the timeout or the
     /// cancellation of the calling task, whichever comes first.
     /// - Parameters:
-    ///   - endsSearchWhenCancelled: the ID of the `optimize` request sent; on cancellation, also
-    ///     ask the helper to end that search, so it answers at once rather than when the search
-    ///     ends (#28, #42).
+    ///   - endsSearchWhenCancelled: the ID of the `optimize`, `fitUnder` or `convert` request
+    ///     sent; on cancellation, also ask the helper to end it, so it answers at once rather
+    ///     than when its work ends (#28, #42, #207).
     ///   - limits: the request's timeout and the helper's watchdog for it; `limits` unless given.
     private func call<T: Sendable>(
         endsSearchWhenCancelled search: UUID? = nil, limits: Limits? = nil,

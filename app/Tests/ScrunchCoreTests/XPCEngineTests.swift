@@ -169,12 +169,12 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func convert(
-        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
+        _ image: Data, id: UUID, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, String?, String?) -> Void
     ) {
         answer {
             self.real.convert(
-                image, format: format, quality: quality, budgetMilliseconds: budgetMilliseconds, removeLocation: removeLocation,
+                image, id: id, format: format, quality: quality, budgetMilliseconds: budgetMilliseconds, removeLocation: removeLocation,
                 keepOtherMetadata: keepOtherMetadata, encoders: encoders, reply: reply
             )
         }
@@ -538,15 +538,25 @@ extension XPCEngineTests {
     }
 }
 
-/// Holds each `optimize` until a `cancelOptimize` names its ID, then answers it out of time.
-/// Records the IDs of both, in the order they arrive.
+/// Holds each `optimize` and `convert` until a `cancelOptimize` names its ID, then answers it
+/// out of time. Records the IDs of each, in the order they arrive, and the connection each
+/// arrived on.
 final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     private let lock = NSLock()
-    private var pending: [UUID: @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void] = [:]
+    private var pending: [UUID: @Sendable () -> Void] = [:]
     private var searched: [UUID] = []
+    private var converted: [UUID] = []
     private var cancelled: [UUID] = []
+    private var arrivedOn: [UUID: [ObjectIdentifier?]] = [:]
     var searches: [UUID] { lock.withLock { searched } }
+    var conversions: [UUID] { lock.withLock { converted } }
     var cancels: [UUID] { lock.withLock { cancelled } }
+    /// The connections the requests with this ID arrived on: the request's, then its cancel's.
+    func connections(of id: UUID) -> [ObjectIdentifier?] { lock.withLock { arrivedOn[id, default: []] } }
+
+    private func record(_ id: UUID) {
+        arrivedOn[id, default: []].append(NSXPCConnection.current().map(ObjectIdentifier.init))
+    }
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
@@ -555,7 +565,8 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     ) {
         lock.withLock {
             searched.append(id)
-            pending[id] = reply
+            record(id)
+            pending[id] = { reply(nil, false, nil, UnchangedReason.outOfTime.rawValue, nil) }
         }
     }
 
@@ -569,11 +580,12 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) {
-        let search = lock.withLock {
+        let request = lock.withLock {
             cancelled.append(id)
+            record(id)
             return pending.removeValue(forKey: id)
         }
-        search?(nil, false, nil, UnchangedReason.outOfTime.rawValue, nil)
+        request?()
         reply()
     }
 
@@ -585,10 +597,14 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func convert(
-        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
+        _ image: Data, id: UUID, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, String?, String?) -> Void
     ) {
-        reply(nil, nil, "unused")
+        lock.withLock {
+            converted.append(id)
+            record(id)
+            pending[id] = { reply(nil, UnchangedReason.outOfTime.rawValue, nil) }
+        }
     }
 
     func downscale(
@@ -648,6 +664,27 @@ extension XPCEngineTests {
         try await Self.eventually { helper.cancels.count == 2 }
         #expect(helper.cancels == [ids[1], ids[0]])
     }
+
+    /// A cancelled conversion asks the helper to end it by its ID, as a search (#207), on another
+    /// connection than the conversion's: the helper answers one connection's requests in order.
+    @Test func cancellingAConversionAsksTheHelperToEndItOnAnotherConnection() async throws {
+        let helper = AnswersWhenCancelled()
+        let engine = InProcessHelper(helper).engine(helperWatchdog: InProcessHelper.hangGuard)
+        let conversion = Task {
+            try await engine.convert(
+                Fixture.minimal, to: .avif, quality: .balanced, metadata: MetadataPolicy(), budget: nil, encoders: EncoderSwitches()
+            )
+        }
+        try await Self.eventually { helper.conversions.count == 1 }
+
+        conversion.cancel()
+        await #expect(throws: EngineFailure.cancelled) { try await conversion.value }
+        try await Self.eventually { helper.cancels.count == 1 }
+        let id = try #require(helper.conversions.first)
+        #expect(helper.cancels == [id])
+        let connections = helper.connections(of: id)
+        #expect(connections.count == 2 && connections[0] != nil && connections[0] != connections[1])
+    }
 }
 
 /// Stands in for the helper process, which serves every connection: a conversion stalls for
@@ -674,7 +711,7 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func convert(
-        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
+        _ image: Data, id: UUID, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, String?, String?) -> Void
     ) {
         let connection = arrive()
@@ -876,7 +913,7 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
         reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {}
     func convert(
-        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
+        _ image: Data, id: UUID, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, String?, String?) -> Void
     ) {}
 

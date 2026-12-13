@@ -69,7 +69,7 @@ final class RecordsEncoderSwitches: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func convert(
-        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
+        _ image: Data, id: UUID, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
         encoders: Int, reply: @escaping @Sendable (Data?, String?, String?) -> Void
     ) {
         record(encoders)

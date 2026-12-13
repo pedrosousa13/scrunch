@@ -29,8 +29,10 @@ import Foundation
     /// request returns at once, unchanged, even in a step the engine cannot interrupt (#42). That
     /// step runs on in the helper, and a later `optimize` starts only once it ends.
     /// When it has not reached the helper yet, it returns so without searching when it does.
-    /// Other requests and `optimizeFast` are not affected. The helper answers one connection's
-    /// requests in order, so send this on another connection than the search's (#28).
+    /// It ends a `fitUnder` or a `convert` request with this `id` the same way (#207): one cancel
+    /// for every request with an `id`. Other requests and `optimizeFast` are not affected. The
+    /// helper answers one connection's requests in order, so send this on another connection
+    /// than the search's (#28).
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void)
     /// Like `optimize`, for the first tier (#28): one fast lossless step, with no quality search.
     func optimizeFast(
@@ -55,8 +57,12 @@ import Foundation
     /// `budgetMilliseconds` as for `optimize`, at most `DecoderHelper.optimizerBudget`: a paste
     /// target's format (#7) has the budget, and a shrunk file's output format (#159) has
     /// `DecoderHelper.noBudget`, so its search runs to its end, as a file's shrink does.
+    /// `id` names the request for `cancelOptimize`, as for `optimize` (#207): a cancelled
+    /// conversion replies at once with no image and an `outOfTime` reason, so the app writes
+    /// nothing. The engine's conversion runs on in the helper to its end, as a cancelled search's
+    /// last step does. Send a new `id` with each request.
     func convert(
-        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
+        _ image: Data, id: UUID, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, String?, String?) -> Void
     )
     /// Exits the helper when it has no request in flight, and otherwise does nothing; there is

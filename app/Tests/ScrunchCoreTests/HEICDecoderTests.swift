@@ -193,7 +193,7 @@ import UniformTypeIdentifiers
         await withCheckedContinuation { done in
             DispatchQueue.global().async {
                 service.convert(
-                    image, format: format.rawValue, quality: quality.rawValue, budgetMilliseconds: DecoderHelper.noBudget,
+                    image, id: UUID(), format: format.rawValue, quality: quality.rawValue, budgetMilliseconds: DecoderHelper.noBudget,
                     removeLocation: true, keepOtherMetadata: false, encoders: EncoderSwitches().bitmask
                 ) { done.resume(returning: ($0, $1, $2)) }
             }

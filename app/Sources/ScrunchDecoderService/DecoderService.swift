@@ -20,8 +20,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     private let onOverrun: @Sendable () -> Void
     private let search: Search
     private let conversion: Conversion
-    /// The `optimize` searches running now, and the cancels that came first, for
-    /// `cancelOptimize` (#28, #42).
+    /// The `optimize`, `fitUnder` and `convert` requests running now, and the cancels that came
+    /// first, for `cancelOptimize` (#28, #42, #207).
     private let searches = Searches()
     private let requests: RequestsInFlight
 
@@ -243,9 +243,15 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func convert(
-        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
-        reply: @escaping @Sendable (Data?, String?, String?) -> Void
+        _ image: Data, id: UUID, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool,
+        keepOtherMetadata: Bool, encoders: Int, reply: @escaping @Sendable (Data?, String?, String?) -> Void
     ) {
+        // `cancelOptimize` ends a conversion as it ends a search (#207): the reply goes at once,
+        // and the engine's conversion runs on under the watchdog, draining as a search's step does.
+        let answer = OptimizeReply { data, _, _, reason, error in reply(data, reason, error) }
+        guard let (_, waited) = searches.start(id, answer) else { return answer.outOfTime() }
+        defer { searches.end(id) }
+        let reply: @Sendable (Data?, String?, String?) -> Void = { answer.send($0, false, nil, $1, $2) }
         // With no budget the conversion runs to its end (#159), under the search's hang guard.
         let unlimited = budgetMilliseconds == DecoderHelper.noBudget
         watched(for: unlimited ? searchWatchdog : watchdog) {
@@ -293,7 +299,9 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                     }
                 }
                 let most = Int(budgetLimit / .milliseconds(1))
-                let budget = unlimited ? nil : UInt64(max(min(budgetMilliseconds, most), 0))
+                // Any wait for draining searches comes off the budget, as for `optimize`.
+                let waitedMilliseconds = Int(waited / .milliseconds(1))
+                let budget = unlimited ? nil : UInt64(max(min(budgetMilliseconds, most) - waitedMilliseconds, 0))
                 // A conversion does not read "Shrink HDR images": the engine's default stays.
                 var switches = EncoderSwitches(bitmask: encoders)
                 switches.shrinkHDR = true

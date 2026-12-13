@@ -388,6 +388,40 @@ import Testing
         await withCheckedContinuation { done in service.cancelOptimize(id: id) { done.resume() } }
     }
 
+    /// `cancelOptimize` ends a conversion too (#207): a long one, as a large image to AVIF with
+    /// no budget, replies at once with no image, while the engine's conversion still runs.
+    @Test func cancelOptimizeEndsAConversionInFlightWithNoImage() async {
+        let (entered, release) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0))
+        let running = Mutex(false)
+        // Holds the conversion in the engine until the test lets it go, or a hang guard.
+        let service = DecoderService(watchdog: InProcessHelper.hangGuard, conversion: { input, _, _ in
+            running.withLock { $0 = true }
+            entered.signal()
+            _ = release.wait(timeout: .now() + .seconds(30))
+            running.withLock { $0 = false }
+            return input
+        })
+        let id = UUID()
+        async let conversion = withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                service.convert(
+                    Fixture.compressible, id: id, format: ImageType.avif.rawValue, quality: QualityPreset.balanced.rawValue,
+                    budgetMilliseconds: DecoderHelper.noBudget, removeLocation: true, keepOtherMetadata: false,
+                    encoders: EncoderSwitches().bitmask
+                ) { data, reason, error in done.resume(returning: (data, reason, error, running.withLock { $0 })) }
+            }
+        }
+        await withCheckedContinuation { done in DispatchQueue.global().async { entered.wait(); done.resume() } }
+
+        await Self.cancel(id, on: service)
+        let (data, reason, error, stillRunning) = await conversion
+        release.signal()
+
+        #expect(data == nil && error == nil)
+        #expect(reason == UnchangedReason.outOfTime.rawValue)
+        #expect(stillRunning)
+    }
+
     /// The cancel can reach the helper before its search, on its own connection (#42).
     /// Cancels a search before it arrives. Returns how long the search took.
     static func cancelASearchBeforeItArrives() async -> Duration {
