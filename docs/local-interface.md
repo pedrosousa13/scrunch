@@ -71,7 +71,7 @@ identifier "me.pedrosousa.scrunch" and anchor apple generic and certificate leaf
 ```
 
 XPC checks the requirement on the replies, not on the messages you send. A message can reach a
-process that does not meet it. So send no file handle to the app until it answered once on the
+process that does not meet it. So send no file handle to the app until it has answered once on the
 same connection: the `scrunch` command asks for `settings(reply:)` first. If a peer does not meet
 the requirement, the connection fails with `NSXPCConnectionCodeSigningRequirementFailure`. Treat
 that as "Scrunch cannot be reached".
@@ -149,4 +149,15 @@ caller should ignore keys it does not know: later versions of Scrunch can add ke
 ## The Debug build
 
 A Debug build of Scrunch uses its own names, so it never reaches the installed app: the broker's
-Mach service is `89925R72N3.me.pedrosousa.scrunch.debug.shrink`.
+Mach service is `89925R72N3.me.pedrosousa.scrunch.debug.shrink`. The Debug broker and app are
+signed ad hoc, so their requirements check only the identifier. The broker's:
+
+```text
+identifier "me.pedrosousa.scrunch.debug.broker"
+```
+
+The app's:
+
+```text
+identifier "me.pedrosousa.scrunch.debug"
+```
