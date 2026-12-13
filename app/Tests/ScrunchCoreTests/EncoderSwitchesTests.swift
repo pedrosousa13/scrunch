@@ -56,17 +56,13 @@ import Testing
         shrinkHDR: true, pureRustJPEG: true, pureRustPNG: true, ownPNGQuantizer: true, pureRustWebP: true
     )
 
-    /// All off, all on, and each field on alone.
-    static let cases: [EncoderSwitches] = {
-        let fields: [WritableKeyPath<EncoderSwitches, Bool>] = [
-            \.shrinkHDR, \.pureRustJPEG, \.pureRustPNG, \.ownPNGQuantizer, \.pureRustWebP,
-        ]
-        return [allOff, allOn] + fields.map { field in
-            var switches = allOff
-            switches[keyPath: field] = true
-            return switches
-        }
-    }()
+    /// All off, all on, and each field on alone, from the value's own field list: a new field
+    /// is tested without a change here.
+    static let cases: [EncoderSwitches] = [allOff, allOn] + EncoderSwitches.allFields.map { field in
+        var switches = allOff
+        switches[keyPath: field] = true
+        return switches
+    }
 
     @Test(arguments: cases)
     func everyFieldSurvivesTheBitmask(_ switches: EncoderSwitches) {

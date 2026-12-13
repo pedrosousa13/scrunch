@@ -35,6 +35,9 @@ public struct EncoderSwitches: Equatable, Sendable {
         ]
     }
 
+    /// Every field, in bit order: a test goes over each without naming them.
+    public static var allFields: [WritableKeyPath<EncoderSwitches, Bool>] { bits.map(\.0) }
+
     /// The switches as one number, for XPC: a field's bit is set when it is on.
     public var bitmask: Int {
         Self.bits.reduce(0) { mask, bit in self[keyPath: bit.0] ? mask | bit.1 : mask }
