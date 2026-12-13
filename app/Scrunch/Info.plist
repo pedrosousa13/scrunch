@@ -94,6 +94,8 @@
 	</array>
 	<key>SUAllowsAutomaticUpdates</key>
 	<false/>
+	<key>SUAllowsPackageUpdates</key>
+	<false/>
 	<key>SUEnableAutomaticChecks</key>
 	<false/>
 	<key>SUEnableDownloaderService</key>
@@ -106,6 +108,8 @@
 	<string>https://scrunch.pedrosousa.me/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>$(SPARKLE_PUBLIC_ED_KEY)</string>
+	<key>SURequireFeedBundleIdentifier</key>
+	<true/>
 	<key>SURequireSignedFeed</key>
 	<true/>
 	<key>SUVerifyUpdateBeforeExtraction</key>

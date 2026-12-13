@@ -82,6 +82,11 @@ targets:
         SUAllowsAutomaticUpdates: false
         SUEnableSystemProfiling: false
         SURequireSignedFeed: true
+        # Reject a signed feed unless its channel names this app's bundle identifier, which
+        # scripts/release/render-appcast.sh writes (#271).
+        SURequireFeedBundleIdentifier: true
+        # Scrunch ships DMG updates only: refuse a package (.pkg) update.
+        SUAllowsPackageUpdates: false
         SUVerifyUpdateBeforeExtraction: true
         # The app has no network entitlement: Sparkle downloads in its sandboxed downloader
         # service and installs through its installer launcher service.
