@@ -24,6 +24,23 @@ import Testing
         #expect(seen.withLock { $0 } == [shrinkHDR])
     }
 
+    /// A conversion keeps the engine's default for HDR even when the switches it carries (#198)
+    /// say not to shrink: only an optimize reads "Shrink HDR images".
+    @Test func aConversionShrinksHDRWhateverTheSwitchSays() async throws {
+        let seen = Mutex<[Bool]>([])
+        let service = DecoderService(watchdog: InProcessHelper.hangGuard, conversion: { input, _, options in
+            seen.withLock { $0.append(options.shrinkHdr) }
+            return input
+        })
+
+        _ = try await InProcessHelper(service).engine().convert(
+            Fixture.photoJPEG, to: .png, quality: .balanced, metadata: ScrunchCore.MetadataPolicy(),
+            encoders: EncoderSwitches(shrinkHDR: false)
+        )
+
+        #expect(seen.withLock { $0 } == [true])
+    }
+
     /// The reply says which HDR result came back, whatever its size: a shrunk HDR image is not
     /// told from a blanked one by being smaller (#171).
     @Test func theReplySaysWhetherAnHDRImageShrankWhateverItsSize() async throws {
