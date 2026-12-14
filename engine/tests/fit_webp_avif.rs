@@ -79,3 +79,63 @@ fn a_photo_fits_under_a_limit_below_its_convert_result_at_full_size() {
         }
     }
 }
+
+/// 15 KB is far below the lowest quality at full size for either photo, in either format.
+#[test]
+fn a_limit_the_lowest_quality_cannot_meet_gives_a_smaller_size_with_the_aspect_ratio_kept() {
+    let limit = 15_000;
+    for (name, photo) in photos() {
+        let (width, height) = input_size(&photo);
+        for format in FORMATS {
+            let result = fit(&photo, format, limit);
+
+            assert_eq!(
+                result.outcome,
+                FitOutcome::Fitted { downscaled: true },
+                "{name} {format:?}"
+            );
+            assert!(result.bytes.len() as u64 <= limit, "{name} {format:?}");
+            assert!(is_format(&result.bytes, format), "{name} {format:?}");
+            let (w, h) = size(&result.bytes);
+            assert!(w < width && h < height, "{name} {format:?}: {w} × {h}");
+            let ratio = f64::from(w) / f64::from(h);
+            let original = f64::from(width) / f64::from(height);
+            assert!(
+                (ratio - original).abs() < 0.02,
+                "{name} {format:?}: {w} × {h}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_limit_no_size_can_meet_does_not_fit_and_the_input_stays() {
+    let photo = fixture("photos/sky.jpg");
+    for format in FORMATS {
+        let result = fit(&photo, format, 100);
+
+        assert_eq!(result.outcome, FitOutcome::DoesNotFit, "{format:?}");
+        assert_eq!(result.bytes, photo, "{format:?}");
+    }
+}
+
+#[test]
+fn a_cancelled_fit_returns_the_input() {
+    let photo = fixture("photos/sky.jpg");
+    for format in FORMATS {
+        let cancellation = Cancellation::new();
+        cancellation.cancel();
+
+        let result = fit_under_as(
+            photo.clone(),
+            format,
+            10_000,
+            OptimizeOptions::default(),
+            cancellation,
+        )
+        .unwrap();
+
+        assert_eq!(result.outcome, FitOutcome::Cancelled, "{format:?}");
+        assert_eq!(result.bytes, photo, "{format:?}");
+    }
+}
