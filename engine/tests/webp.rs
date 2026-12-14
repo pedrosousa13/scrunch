@@ -35,6 +35,7 @@ fn is_lossless(webp: &[u8]) -> bool {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs sips, which is macOS-only")]
 fn a_graphic_becomes_a_lossless_webp_with_the_same_pixels() {
     let input = fixture("screenshots/settings@2x.png");
 
@@ -45,6 +46,7 @@ fn a_graphic_becomes_a_lossless_webp_with_the_same_pixels() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs sips, which is macOS-only")]
 fn a_photo_becomes_a_lossy_webp_that_meets_the_quality_target() {
     for (name, quality, target) in [
         ("photo.png", Quality::Balanced, BALANCED_SCORE),
@@ -62,6 +64,7 @@ fn a_photo_becomes_a_lossy_webp_that_meets_the_quality_target() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs sips, which is macOS-only")]
 fn at_lossless_a_photo_becomes_a_lossless_webp() {
     let input = fixture("photo.png");
 
@@ -72,6 +75,7 @@ fn at_lossless_a_photo_becomes_a_lossless_webp() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs sips, which is macOS-only")]
 fn transparency_survives_in_webp() {
     // 2 × 2: opaque red, half-transparent green, fully transparent blue, opaque white.
     let rgba = [

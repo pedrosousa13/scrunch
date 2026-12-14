@@ -18,6 +18,7 @@ const TEXT_HEAVY: [&str; 5] = [
 ];
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs sips, which is macOS-only")]
 fn webp_and_avif_outputs_of_text_meet_the_target() {
     let mut misses = Vec::new();
     for name in TEXT_HEAVY {
