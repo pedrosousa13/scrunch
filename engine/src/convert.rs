@@ -167,12 +167,12 @@ impl Upright {
 }
 
 /// Pixels as RGBA8, an ICC profile and an EXIF block.
-type Rgba = (DecodedImage, Option<Vec<u8>>, Option<Vec<u8>>);
+type Decoded = (DecodedImage, Option<Vec<u8>>, Option<Vec<u8>>);
 
 /// The pixels of a PNG or JPEG as RGBA8 turned upright by its EXIF orientation, its ICC profile
 /// when it describes color pixels, and its EXIF with the orientation set to 1
 /// ([`metadata::upright_exif`]), for WebP and AVIF output to carry.
-fn upright_rgba(input: &[u8], source: ImageFormat) -> Result<Rgba, EngineError> {
+fn upright_rgba(input: &[u8], source: ImageFormat) -> Result<Decoded, EngineError> {
     let (image, icc, exif) = rgba(input, source)?;
     let orientation = exif.as_deref().and_then(metadata::exif_orientation);
     let image = match orientation {
@@ -216,7 +216,7 @@ fn turn_upright(image: DecodedImage, orientation: u16) -> DecodedImage {
 
 /// The pixels of a PNG or JPEG as RGBA8, its ICC profile when it describes color pixels, and
 /// its EXIF block (a TIFF file), as the stripped input has them.
-fn rgba(input: &[u8], source: ImageFormat) -> Result<Rgba, EngineError> {
+fn rgba(input: &[u8], source: ImageFormat) -> Result<Decoded, EngineError> {
     let color = |profile: &Vec<u8>| profile_fits(profile, false);
     if source == ImageFormat::Png {
         let (image, facts) = decode_png(input)?;
