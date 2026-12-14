@@ -351,7 +351,8 @@ public actor ResultDownscaler {
         do throws(EngineFailure) {
             if format != source.type { start = try await convert(source.start, to: format, quality: .lossless) }
             fitted = try await engine.fit(
-                start, under: limit, quality: source.preset, metadata: settings.metadata, encoders: settings.encoders
+                start, under: limit, as: format, quality: source.preset, metadata: settings.metadata,
+                encoders: settings.encoders
             )
         } catch {
             if error == .cancelled || Task.isCancelled { return .notFitted }

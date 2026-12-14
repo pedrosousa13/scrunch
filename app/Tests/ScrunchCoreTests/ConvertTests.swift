@@ -114,7 +114,7 @@ import Testing
         #expect(fitted == .fitted(before: Self.png.count, after: CappingEngine.fitted.count, limit: 25, downscaled: false))
         #expect(await run.pasteboard.image == CappingEngine.fitted)
         #expect(await run.pasteboard.imageType == .jpeg)
-        #expect(await engine.requests.suffix(2) == [.convert(Self.png, to: .jpeg), .fit(CappingEngine.converted)])
+        #expect(await engine.requests.suffix(2) == [.convert(Self.png, to: .jpeg), .fit(CappingEngine.converted, as: .jpeg)])
 
         let webp = await run.downscaler.convert(to: .webp)
 
@@ -342,7 +342,7 @@ import Testing
             let fitted = await drop.downscaler.fit(under: 25)
 
             #expect(fitted == .fitted(before: Self.png.count, after: CappingEngine.fitted.count, limit: 25, downscaled: false))
-            #expect(await engine.requests.suffix(2) == [.convert(Self.png, to: .jpeg), .fit(CappingEngine.converted)])
+            #expect(await engine.requests.suffix(2) == [.convert(Self.png, to: .jpeg), .fit(CappingEngine.converted, as: .jpeg)])
             #expect(try Data(contentsOf: folder.appending(path: "Photo.jpg")) == CappingEngine.fitted)
         }
     }

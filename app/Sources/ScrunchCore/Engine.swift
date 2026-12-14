@@ -130,12 +130,15 @@ public protocol Engine: Sendable {
     ) async throws(EngineFailure) -> Data
     /// Decodes the first frame of an image to RGBA8.
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage
-    /// Fit under (#121): the best image, in the image's format, of at most `maxBytes` bytes, from
-    /// `quality`'s own result down: lower quality first, then a smaller size only when the lowest
-    /// quality is still too large. No time limit, as the full search (#172). The other arguments
-    /// are as for `optimize`, but an HDR JPEG is always shrunk: `shrinkHDR` does not count.
+    /// Fit under (#121): the best image in `format` of at most `maxBytes` bytes, from `quality`'s
+    /// own result down: lower quality first, then a smaller size only when the lowest quality is
+    /// still too large. `format` is the image's own, or WebP or AVIF for a PNG or a JPEG (#246):
+    /// then the image is fitted from its own pixels, starting from its Convert result. No time
+    /// limit, as the full search (#172). The other arguments are as for `optimize`, but an HDR
+    /// JPEG is always shrunk: `shrinkHDR` does not count.
     func fit(
-        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches
+        _ image: Data, under maxBytes: Int, as format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> FitOutcome
     /// Crops an image to `crop` (#118), in the image as it shows (`shownSize`), when given, and
     /// downscales it to `percent` (1 to 100) of the crop's width and height, with its longest

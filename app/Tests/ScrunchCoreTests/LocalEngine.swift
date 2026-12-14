@@ -48,15 +48,7 @@ struct LocalEngine: Engine {
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy,
         encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
-        let target: ImageFormat
-        switch format {
-        case .png: target = .png
-        case .jpeg: target = .jpeg
-        case .webp: target = .webP
-        case .avif: target = .avif
-        case .heic, .tiff, .gif, .wav, .aiff, .flac, .mp3, .m4a:
-            throw .rejected("\(format.name) is not an image output format")
-        }
+        let target = try Self.imageFormat(format)
         do {
             let options = OptimizeOptions(
                 quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata),
@@ -70,8 +62,8 @@ struct LocalEngine: Engine {
     }
 
     func fit(
-        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy,
-        encoders: EncoderSwitches
+        _ image: Data, under maxBytes: Int, as format: ImageType, quality: QualityPreset,
+        metadata: ScrunchCore.MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> ScrunchCore.FitOutcome {
         do {
             let options = OptimizeOptions(
@@ -79,8 +71,9 @@ struct LocalEngine: Engine {
                 pureRustPng: encoders.pureRustPNG, ownPngQuantizer: encoders.ownPNGQuantizer, pureRustWebp: false,
                 pureRustJpeg: encoders.pureRustJPEG
             )
-            let result = try ScrunchEngine.fitUnder(
-                input: image, maxBytes: UInt64(maxBytes), options: options, cancellation: Cancellation()
+            let result = try ScrunchEngine.fitUnderAs(
+                input: image, format: try Self.imageFormat(format), maxBytes: UInt64(maxBytes), options: options,
+                cancellation: Cancellation()
             )
             switch result.outcome {
             case let .fitted(downscaled): return .fitted(result.bytes, downscaled: downscaled)
@@ -138,6 +131,18 @@ struct LocalEngine: Engine {
         }
     }
 
+    /// The engine's format for an image output format.
+    private static func imageFormat(_ format: ImageType) throws(EngineFailure) -> ImageFormat {
+        switch format {
+        case .png: .png
+        case .jpeg: .jpeg
+        case .webp: .webP
+        case .avif: .avif
+        case .heic, .tiff, .gif, .wav, .aiff, .flac, .mp3, .m4a:
+            throw .rejected("\(format.name) is not an image output format")
+        }
+    }
+
     private static func engine(_ metadata: ScrunchCore.MetadataPolicy) -> ScrunchEngine.MetadataPolicy {
         ScrunchEngine.MetadataPolicy(removeLocation: metadata.removeLocation, keepOther: metadata.keepOther)
     }
@@ -147,8 +152,8 @@ extension Engine {
     /// The test engines that only shrink do not fit (#121); `LocalEngine` does, with the real
     /// engine.
     func fit(
-        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy,
-        encoders: EncoderSwitches
+        _ image: Data, under maxBytes: Int, as format: ImageType, quality: QualityPreset,
+        metadata: ScrunchCore.MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> ScrunchCore.FitOutcome {
         throw .rejected("this test engine does not fit")
     }

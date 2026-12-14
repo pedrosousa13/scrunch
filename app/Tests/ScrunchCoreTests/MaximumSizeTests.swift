@@ -15,7 +15,7 @@ actor CappingEngine: Engine {
         case shownSize(Data)
         case downscale(Data, crop: PixelRect?, percent: Int, longestSide: Int?, quality: QualityPreset)
         case convert(Data, to: ImageType)
-        case fit(Data)
+        case fit(Data, as: ImageType)
     }
 
     static let fast = Data(repeating: 2, count: 60)
@@ -69,9 +69,10 @@ actor CappingEngine: Engine {
     }
 
     func fit(
-        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches
+        _ image: Data, under maxBytes: Int, as format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> FitOutcome {
-        requests.append(.fit(image))
+        requests.append(.fit(image, as: format))
         return .fitted(Self.fitted, downscaled: false)
     }
 
@@ -256,7 +257,7 @@ actor CappingEngine: Engine {
         #expect(fitted == .fitted(before: Self.original.count, after: CappingEngine.fitted.count, limit: 25, downscaled: false))
         #expect(await engine.requests.suffix(2) == [
             .downscale(CappingEngine.capped, crop: nil, percent: 75, longestSide: nil, quality: .balanced),
-            .fit(CappingEngine.capped),
+            .fit(CappingEngine.capped, as: .png),
         ])
     }
 

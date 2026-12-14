@@ -20,7 +20,7 @@ import Testing
             Fixture.photoJPEG, to: .png, quality: .balanced, metadata: metadata, encoders: switches
         )
         _ = try? await engine.fit(
-            Fixture.compressible, under: 1000, quality: .balanced, metadata: metadata, encoders: switches
+            Fixture.compressible, under: 1000, as: .png, quality: .balanced, metadata: metadata, encoders: switches
         )
         _ = try? await engine.downscale(
             Fixture.compressible, cropTo: nil, toPercent: 50, longestSide: nil, quality: .balanced, metadata: metadata,
@@ -51,8 +51,8 @@ final class RecordsEncoderSwitches: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func fitUnder(
-        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
-        encoders: Int, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        _ image: Data, id: UUID, maxBytes: Int, format: String, quality: String, removeLocation: Bool,
+        keepOtherMetadata: Bool, encoders: Int, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         record(encoders)
         reply(nil, false, FitReason.underLimit.rawValue, nil)

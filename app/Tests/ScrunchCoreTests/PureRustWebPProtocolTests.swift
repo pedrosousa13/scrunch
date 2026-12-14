@@ -51,7 +51,7 @@ import Testing
         })
 
         _ = try? await InProcessHelper(service).engine().fit(
-            Fixture.photoWebP, under: Fixture.photoWebP.count * 10, quality: .balanced,
+            Fixture.photoWebP, under: Fixture.photoWebP.count * 10, as: .webp, quality: .balanced,
             metadata: ScrunchCore.MetadataPolicy(), encoders: EncoderSwitches(shrinkHDR: false, pureRustWebP: true)
         )
 

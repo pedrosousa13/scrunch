@@ -53,14 +53,17 @@ import Testing
         }
     }
 
-    /// Runs `fitUnder` (#121) on `service`. Returns its reply: the image, whether it was
-    /// downscaled, the reason and the error.
-    static func fit(_ image: Data, under maxBytes: Int, on service: DecoderService) async -> (Data?, Bool, String?, String?) {
-        await withCheckedContinuation { done in
+    /// Runs `fitUnder` (#121) on `service`, in `format`, by default the image's own. Returns its
+    /// reply: the image, whether it was downscaled, the reason and the error.
+    static func fit(
+        _ image: Data, under maxBytes: Int, as format: ImageType? = nil, on service: DecoderService
+    ) async -> (Data?, Bool, String?, String?) {
+        let format = format ?? ImageType(signatureOf: image)
+        return await withCheckedContinuation { done in
             DispatchQueue.global().async {
                 service.fitUnder(
-                    image, id: UUID(), maxBytes: maxBytes, quality: QualityPreset.balanced.rawValue, removeLocation: true,
-                    keepOtherMetadata: false, encoders: EncoderSwitches().bitmask
+                    image, id: UUID(), maxBytes: maxBytes, format: format?.rawValue ?? "", quality: QualityPreset.balanced.rawValue,
+                    removeLocation: true, keepOtherMetadata: false, encoders: EncoderSwitches().bitmask
                 ) {
                     done.resume(returning: ($0, $1, $2, $3))
                 }
