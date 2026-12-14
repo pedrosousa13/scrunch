@@ -161,6 +161,37 @@ import Testing
         }
     }
 
+    /// The encoder switches in the downscaler's settings (#198, #251), on or off, reach the
+    /// engine in each of the capsule's requests: Downscale, Fit under and Convert.
+    @Test(arguments: [true, false])
+    func theEncoderSwitchesReachEveryEngineRequest(everySwitchOn: Bool) async throws {
+        let switches = EncoderSwitches(
+            shrinkHDR: everySwitchOn, pureRustJPEG: everySwitchOn, pureRustPNG: everySwitchOn,
+            ownPNGQuantizer: everySwitchOn, pureRustWebP: everySwitchOn
+        )
+        // Neither case may equal the default, or a dropped value would still pass.
+        #expect(switches != EncoderSwitches())
+        let pasteboard = FakePasteboard(png: Fixture.compressible)
+        let original = OriginalKeeper(pasteboard: pasteboard)
+        let engine = CappingEngine(size: PixelSize(width: 64, height: 64))
+        _ = await ClipboardOptimizer(
+            pasteboard: pasteboard, engine: engine, clock: TestClock(), original: original, metadata: MetadataPolicy()
+        ).run(quality: .balanced)
+        let source = try #require(original.downscaleSource)
+        let downscaler = ResultDownscaler(
+            source: source, target: .clipboard(original), engine: engine,
+            settings: ResultDownscaler.Settings(metadata: MetadataPolicy(), encoders: switches, keepFileAttributes: true)
+        )
+
+        _ = try #require(await downscaler.press())
+        #expect(await engine.encoders == [switches])
+        _ = await downscaler.fit(under: 10)
+        #expect(await engine.encoders == [switches, switches])
+        // At the pressed size, Convert is a downscale, then the conversion.
+        _ = await downscaler.convert(to: .webp)
+        #expect(await engine.encoders == [switches, switches, switches, switches])
+    }
+
     private let settings = ResultDownscaler.Settings(
         metadata: MetadataPolicy(), encoders: EncoderSwitches(), keepFileAttributes: true
     )

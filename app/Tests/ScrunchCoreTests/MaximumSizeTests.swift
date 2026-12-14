@@ -7,7 +7,8 @@ import Testing
 /// recorded in order. With `refusesDownscale`, a downscale fails as for an HDR or animated image.
 /// With `largerResults`, the capped and the converted image are larger in bytes than the original,
 /// as a resized screenshot can be. With `knowsNoSize`, the engine cannot read the size an image
-/// shows at. With `convertFailure`, a conversion fails with it (#122).
+/// shows at. With `convertFailure`, a conversion fails with it (#122). The encoder switches of
+/// every downscale, conversion and Fit under are recorded in order (#251).
 actor CappingEngine: Engine {
     enum Request: Equatable {
         case fast(Data)
@@ -32,6 +33,7 @@ actor CappingEngine: Engine {
     private let knowsNoSize: Bool
     private let convertFailure: EngineFailure?
     private(set) var requests: [Request] = []
+    private(set) var encoders: [EncoderSwitches] = []
 
     init(
         size: PixelSize, refusesDownscale: Bool = false, largerResults: Bool = false, knowsNoSize: Bool = false,
@@ -60,6 +62,7 @@ actor CappingEngine: Engine {
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
         requests.append(.convert(image, to: format))
+        self.encoders.append(encoders)
         if let convertFailure { throw convertFailure }
         return largerResults ? Self.largerConverted : Self.converted
     }
@@ -73,6 +76,7 @@ actor CappingEngine: Engine {
         encoders: EncoderSwitches
     ) async throws(EngineFailure) -> FitOutcome {
         requests.append(.fit(image, as: format))
+        self.encoders.append(encoders)
         return .fitted(Self.fitted, downscaled: false)
     }
 
@@ -87,6 +91,7 @@ actor CappingEngine: Engine {
         metadata: MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> DownscaledImage {
         requests.append(.downscale(image, crop: crop, percent: percent, longestSide: longestSide, quality: quality))
+        self.encoders.append(encoders)
         if refusesDownscale { throw .rejected("cannot resize the image: it is an HDR image") }
         return DownscaledImage(
             data: largerResults ? Self.largerCapped : Self.capped, width: 2560, height: 1600, transparent: false
