@@ -270,20 +270,45 @@ import Testing
         #expect((response["error"] as? [String: Any])?["code"] as? Int == -32602)
     }
 
+    /// A session's first lines: `initialize` (id 1), a notification, and `tools/list` (id 2).
+    private static let sessionLines = [
+        initialize, #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+    ]
+
+    /// The ids of the answers in `written`, and whether it ends in "\n".
+    private func answers(_ written: String) -> (ids: [Int?], endsInNewline: Bool) {
+        let responses = written.split(separator: "\n").map { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        return (responses.map { $0?["id"] as? Int }, written.hasSuffix("\n"))
+    }
+
     /// Over the lines it is given (#146, #291): one line in, one line out, until input ends. It
     /// reads and writes only through `lines` and `write`, so it has no socket to open.
     @Test func itServesOnlyThroughTheLinesItIsGiven() async throws {
-        let lines = [Self.initialize, #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#]
         let input = AsyncStream<String> { continuation in
-            lines.forEach { continuation.yield($0) }
+            Self.sessionLines.forEach { continuation.yield($0) }
             continuation.finish()
         }
         var written = ""
 
         await server().serve(lines: input) { written += $0 }
 
-        let responses = written.split(separator: "\n").map { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
-        #expect(written.hasSuffix("\n"))
-        #expect(responses.map { $0?["id"] as? Int } == [1, 2])
+        let served = answers(written)
+        #expect(served.endsInNewline)
+        #expect(served.ids == [1, 2])
+    }
+
+    /// `scrunch mcp`'s adapter (#291): splits a file handle's bytes into lines and writes each
+    /// answer to the other handle as UTF-8.
+    @Test func itServesFromOneFileHandleToAnother() async throws {
+        let input = Pipe(), output = Pipe()
+        try input.fileHandleForWriting.write(contentsOf: Data(Self.sessionLines.map { $0 + "\n" }.joined().utf8))
+        try input.fileHandleForWriting.close()
+
+        await server().serve(input: input.fileHandleForReading, output: output.fileHandleForWriting)
+        try output.fileHandleForWriting.close()
+
+        let served = answers(String(decoding: try output.fileHandleForReading.readToEnd() ?? Data(), as: UTF8.self))
+        #expect(served.endsInNewline)
+        #expect(served.ids == [1, 2])
     }
 }
