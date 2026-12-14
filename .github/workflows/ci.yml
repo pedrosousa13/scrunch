@@ -9,20 +9,15 @@ permissions:
 
 jobs:
   test:
-    # macos-26 is the arm64 image that ships Xcode 26, the first Xcode with the macOS 26 SDK.
-    runs-on: macos-26
-    env:
-      # Build output stays inside the checkout on CI (#195); locally it goes to
-      # ~/Library/Developer/Xcode/DerivedData (scripts/build-dir.sh).
-      # Must match the rust-cache workspaces target below (build/target).
-      SCRUNCH_BUILD_ROOT: ${{ github.workspace }}/build
+    # Checks that need no build only (#284). The full scripts/typecheck.sh and scripts/test.sh
+    # run in the loop's Landing gate, on the rig and the Mac, before every push.
+    runs-on: ubuntu-latest
     steps:
       # Actions are pinned to commit SHAs (#23); scripts/check-pinned-actions.sh checks it and
       # Dependabot bumps them.
+      # No submodules: they hold the C sources that only the engine build needs.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The engine builds jpegli, highway and libjpeg-turbo from pinned submodules.
-          submodules: true
           persist-credentials: false
           # The merge commit and its parents, so the line-width check finds the PR's base.
           fetch-depth: 2
@@ -36,37 +31,31 @@ jobs:
           git update-ref refs/remotes/origin/main HEAD^1
           git log --oneline -1 origin/main
       - name: Toolchain
-        env:
-          # Pinned (#23). Bump both together; the hash is the release's xcodegen.zip.
-          XCODEGEN_VERSION: 2.47.0
-          XCODEGEN_SHA256: 6ef12a3ef5327c2c713397f46d9160550f8b1cdc5c925cd884d65c77c9f696cd
         run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | grep -vi beta | sort -V | tail -1)"
           # Installs the version in rust-toolchain.toml, with its clippy and rustfmt components.
           rustup toolchain install
           rustc --version
-          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
-            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
-          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
-          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/xcodegen/bin" >>"$GITHUB_PATH"
-          "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
-          xcodebuild -version
       - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
         with:
           tool: cargo-deny@0.22.2
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          # Cargo builds into $SCRUNCH_BUILD_ROOT/target (scripts/build-dir.sh). Must match
-          # SCRUNCH_BUILD_ROOT in the job's env above.
-          workspaces: ". -> build/target"
-      # Before the tests: fmt, clippy and the width check fail in minutes, not after the full
-      # run, and the engine and Swift test builds it makes are reused by scripts/test.sh.
-      - name: Typecheck (fmt, clippy, rustdoc links, Swift test build, line width)
-        run: scripts/typecheck.sh
-      - name: Test (includes the license and RustSec advisory checks, which need network)
-        run: scripts/test.sh
-        env:
-          # The runner is too slow and too shared for wall-clock budgets: the Timing step
-          # reports "skipped (CI)" and does not fail the job. Every other step must pass.
-          SCRUNCH_SKIP_TIMING: "1"
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Line width
+        run: scripts/check-line-width.sh
+      - name: Competitor names
+        run: scripts/check-competitor-names.sh
+      - name: Workflow actions are pinned to commit SHAs
+        run: scripts/check-pinned-actions.sh
+      - name: Fuzz crate lockfile is current
+        run: scripts/check-fuzz-lockfile.sh
+      # The cargo deny invocations below match scripts/test.sh.
+      - name: Licenses
+        run: cargo deny --locked check licenses
+      - name: Advisories, bans and sources (Cargo.lock; needs network)
+        run: cargo deny --locked check advisories bans sources
+      # basic-toml is in the fuzz lockfile but not in its resolved graph, so that ignore in
+      # deny.toml is not hit there.
+      - name: Advisories, bans and sources (engine/fuzz/Cargo.lock; needs network)
+        run: >-
+          cargo deny --locked --manifest-path engine/fuzz/Cargo.toml
+          check --allow advisory-not-detected advisories bans sources

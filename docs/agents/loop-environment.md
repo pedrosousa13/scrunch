@@ -72,7 +72,7 @@ machine's speed fail under load. `scripts/test.sh` keeps them apart (#6):
   `BUSY  Timing: skipped: machine busy during the run (load N)` means a group failed twice and
   the load was high after it. The exit status is non-zero, but it is not a test failure. Re-run
   Timing later; it is not a Park. `Timing: failed` means a group failed twice at a low load.
-- CI sets `SCRUNCH_SKIP_TIMING=1`: Timing reports `skipped (CI)` and does not fail.
+- `SCRUNCH_SKIP_TIMING=1` skips Timing: it reports `skipped (CI)` and does not fail.
 - **Line width.** Comment and doc lines that a branch adds are at most 100 characters (#56).
   `scripts/check-line-width.sh [<base-ref>]` checks the lines added since the merge-base with
   `origin/main` (or `<base-ref>`): comment lines (`//`, `///`, `//!`, `#`) in `.swift`, `.rs`
@@ -81,9 +81,11 @@ machine's speed fail under load. `scripts/test.sh` keeps them apart (#6):
   code block are exempt. Each failure is printed as `file:line (N chars)`. With no merge-base,
   or on `main` itself, it passes. `scripts/typecheck.sh` runs it.
 - **Rust doc links.** `scripts/typecheck.sh` fails on a broken or ambiguous Rust doc link (#59).
-- **CI** runs `scripts/typecheck.sh` and then `scripts/test.sh`, both in the required `test` job
-  (#61). In CI, `origin/main` is set to the first parent of the PR's merge commit, which is the
-  base the width check diffs against.
+- **CI** runs only the checks that need no build, in the required `test` job on Linux (#284):
+  `cargo fmt`, the line width, competitor names, pinned actions and fuzz lockfile checks, and
+  the `cargo deny` license, advisory, ban and source checks. The full `scripts/typecheck.sh` and
+  `scripts/test.sh` run only in the Landing gate. In CI, `origin/main` is set to the first
+  parent of the PR's merge commit, which is the base the width check diffs against.
 - Implementer checks: see "Implementer brief" below.
 - `scripts/typecheck.sh`, `scripts/test.sh` and `scripts/release.sh` all rebuild
   `app/Frameworks` through `scripts/build-engine.sh`, which takes the lock
@@ -100,8 +102,7 @@ machine's speed fail under load. `scripts/test.sh` keeps them apart (#6):
   folder name and the hash of the checkout's path keep it the same for one checkout and
   different for two, so worktrees that build at once do not collide. Microsoft Defender skips
   that folder; a multi-GB `build/` or `target/` inside a worktree, scanned while several
-  worktrees built, panicked the Mac twice. Set `SCRUNCH_BUILD_ROOT` to use another folder; CI
-  sets it to `build/` in the checkout.
+  worktrees built, panicked the Mac twice. Set `SCRUNCH_BUILD_ROOT` to use another folder.
 - **What is in the root:** `DerivedData` (the Debug app, at
   `DerivedData/Build/Products/Debug/Scrunch.app`; `scripts/test.sh` prints its path at the
   end), `DerivedDataTests`, the `*.xcresult` bundles, `target` (`CARGO_TARGET_DIR`), `release`,
