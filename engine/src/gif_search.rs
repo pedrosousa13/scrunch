@@ -896,9 +896,9 @@ fn score_and_add_remapped(
 
 /// Adds the lossy candidates: the rebuilt frames in one palette of fewer and fewer colors, each
 /// while every sampled frame meets `target`, with every pixel the nearest color, and dithered
-/// (#252). Stops at the first palette that both miss, and when the budget runs out or the
-/// search is cancelled. A dithered try that fails goes without its candidate, and the search
-/// goes on.
+/// (#252). Stops at the first palette where the nearest colors miss and the dithered try misses
+/// or fails, and when the budget runs out or the search is cancelled. A dithered try that fails
+/// after the nearest colors met goes without its candidate, and the search goes on.
 #[allow(clippy::too_many_arguments)]
 fn lossy(
     width: u16,
