@@ -72,17 +72,22 @@ public enum CommandLineTool {
         let path: String
         /// Where the result ends up: `path` in place, or a new file in the output folder.
         let output: String
-        /// In place: the new hidden file beside the original that the app writes the result
-        /// into, renamed over the original (`replace`) once it is smaller. The original itself
-        /// is never written, so a run that fails partway leaves it as it was.
-        let temporary: String?
-        /// In place: the file `path` led to when `temporary` was made (#267). The result goes
-        /// over it, not over what `path` leads to later, as a link in it can change meanwhile.
-        let target: String?
+        /// In place: the new file and the file it replaces; `nil` into the output folder.
+        let inPlace: InPlace?
         let file: ShrinkRequest.File
 
         /// The new file the app wrote the result into.
-        var written: String { temporary ?? output }
+        var written: String { inPlace?.temporary ?? output }
+
+        struct InPlace {
+            /// The new hidden file beside the original that the app writes the result into,
+            /// renamed over the original (`replace`) once it is smaller. The original itself is
+            /// never written, so a run that fails partway leaves it as it was.
+            let temporary: String
+            /// The file `path` led to when `temporary` was made (#267). The result goes over it,
+            /// not over what `path` leads to later, as a link in it can change meanwhile.
+            let target: String
+        }
     }
 
     /// - Parameter newFiles: where the run keeps its new files until they are results, for the
@@ -179,10 +184,11 @@ public enum CommandLineTool {
     /// (`ShrinkRequest`).
     private static func finish(_ file: Opened, _ shrunk: ShrinkFileResult, _ newFiles: NewFiles) -> ShrinkFileResult {
         var result = shrunk
-        if let temporary = file.temporary, let target = file.target {
+        if let inPlace = file.inPlace {
+            let (temporary, target) = (inPlace.temporary, inPlace.target)
             var original = stat()
             guard stat(target, &original) == 0 else {
-                let reason = "the file is gone: \(String(cString: strerror(errno)))"
+                let reason = "could not find the file: \(String(cString: strerror(errno)))"
                 removeNewFiles([file], newFiles)
                 return ShrinkFileResult(status: .failed, input: file.path, inputSize: shrunk.inputSize, reason: reason)
             }
@@ -202,11 +208,12 @@ public enum CommandLineTool {
         }
         newFiles.remove(file.written)
         result.output = file.output
-        ShrunkMark.mark(URL(filePath: file.output))
+        // In place, the file renamed over, not `path`: a link in it may lead elsewhere by now.
+        ShrunkMark.mark(URL(filePath: file.inPlace?.target ?? file.output))
         return result
     }
 
-    /// Renames `temporary` over `target`, the resolved path (`Opened.target`), at once. It keeps
+    /// Renames `temporary` over `target`, the resolved path (`InPlace.target`), at once. It keeps
     /// the original's permissions and extended attributes, such as Finder **Tags**, but not its
     /// dates. The reason when it cannot.
     private static func replace(_ target: String, with temporary: String) -> Failure? {
@@ -219,7 +226,7 @@ public enum CommandLineTool {
     }
 
     /// Opens `path` for reading, with a new, empty file for the result: in `folder`, or, in
-    /// place, a hidden one beside the original (`Opened.temporary`). Converted to a `format`
+    /// place, a hidden one beside the original (`InPlace.temporary`). Converted to a `format`
     /// (#146), the new file takes the format's extension, and goes beside the original when there
     /// is no `folder`: it is never renamed over it. Each handle goes in `handles`, and the new
     /// file in `newFiles`; the reason when the file cannot be opened.
@@ -233,20 +240,21 @@ public enum CommandLineTool {
         let inputIndex = handles.count - 1
         let name = (path as NSString).lastPathComponent
         let folder = format == nil ? folder : folder ?? URL(filePath: (path as NSString).deletingLastPathComponent)
-        let made: Result<(output: String, descriptor: Int32, target: String?), Failure> = if let folder {
+        let made: Result<(output: String, descriptor: Int32, inPlace: Opened.InPlace?), Failure> = if let folder {
             newFile(named: format.map { "\((name as NSString).deletingPathExtension).\($0.fileExtension)" } ?? name, in: folder)
                 .map { ($0.0, $0.1, nil) }
         } else {
-            temporaryFile(beside: path).map { ($0.temporary, $0.descriptor, $0.target) }
+            temporaryFile(beside: path)
+                .map { ($0.temporary, $0.descriptor, Opened.InPlace(temporary: $0.temporary, target: $0.target)) }
         }
         switch made {
-        case let .success((output, descriptor, target)):
+        case let .success((output, descriptor, inPlace)):
             newFiles.add(output)
             handles.append(FileHandle(fileDescriptor: descriptor, closeOnDealloc: true))
             let file = ShrinkRequest.File(input: inputIndex, output: handles.count - 1)
             return .success(folder == nil
-                ? Opened(path: path, output: path, temporary: output, target: target, file: file)
-                : Opened(path: path, output: output, temporary: nil, target: nil, file: file))
+                ? Opened(path: path, output: path, inPlace: inPlace, file: file)
+                : Opened(path: path, output: output, inPlace: nil, file: file))
         case let .failure(failure):
             handles.removeLast()
             return .failure(failure)
@@ -255,7 +263,7 @@ public enum CommandLineTool {
 
     /// Makes a new, empty, hidden file in the folder of the file `path` leads to, so a rename can
     /// put it over that file at once. Never replaces a file. The file's resolved path comes with
-    /// the new file's, for the rename (`Opened.target`).
+    /// the new file's, for the rename (`InPlace.target`).
     private static func temporaryFile(
         beside path: String
     ) -> Result<(temporary: String, descriptor: Int32, target: String), Failure> {

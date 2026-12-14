@@ -182,6 +182,29 @@ import Testing
             #expect(try Data(contentsOf: first) == Data("tiny".utf8))
             #expect(try Data(contentsOf: second) == Data("original".utf8))
             #expect(try names(in: folder) == ["a.png", "first.png", "second.png"])
+            #expect(ShrunkMark.isMarked(first))
+            #expect(!ShrunkMark.isMarked(second))
+        }
+    }
+
+    /// The file the link led to is gone when the app is done (#267): a failure, and no new file.
+    @Test func aResolvedFileGoneDuringTheShrinkFailsAndTheNewFileGoes() async throws {
+        try await withTemporaryFolder { folder throws in
+            let first = try file("first.png", in: folder)
+            let link = folder.appending(path: "a.png")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: first)
+            let connection = FakeConnection { request, handles in
+                try FileManager.default.removeItem(at: first)
+                return try Self.answer(request, handles, shrinkingTo: Data("tiny".utf8), from: 8)
+            }
+
+            let output = await run(["a.png"], in: folder, connection)
+
+            let files = try json(output).files
+            #expect(files.map(\.status) == [.failed])
+            #expect(files.first?.reason == "could not find the file: No such file or directory")
+            #expect(output.status == 1)
+            #expect(try names(in: folder) == ["a.png"])
         }
     }
 
