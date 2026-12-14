@@ -9,15 +9,6 @@ publish.workspace = true
 name = "scrunch_engine"
 crate-type = ["lib", "staticlib", "cdylib"]
 
-# Measurement only (#281): logs the first palette trial's estimate and real time. Off by
-# default; never in a release build.
-[features]
-first-trial-probe = []
-
-[[example]]
-name = "first_trial_probe"
-required-features = ["first-trial-probe"]
-
 [dependencies]
 # The image codecs added for WebP and AVIF (#6) are pinned exactly (=): a new release changes
 # output sizes and scores, which the tests and benchmarks measure, so updating one is a

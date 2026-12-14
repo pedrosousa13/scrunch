@@ -494,12 +494,6 @@ fn lossy(
         return Ok(None);
     }
     let (trials, setup_time) = timed(|| Trials::new(decoded, facts, deadline));
-    // Measurement only (#281).
-    #[cfg(feature = "first-trial-probe")]
-    eprintln!(
-        "FIRST_TRIAL_SETUP {{\"setup_ms\":{:.3}}}",
-        setup_time.as_secs_f64() * 1000.0
-    );
     let Some(trials) = trials else {
         return Ok(None);
     };
@@ -581,35 +575,7 @@ fn palettes(
     // metric stops only between its scales. Before the first trial, the estimate is
     // `first_estimate`; then the last trial's time.
     let mut trial_time = first_estimate;
-    #[cfg(feature = "first-trial-probe")]
-    let mut probe_first = true;
     let mut trial = |size: u16, dither: bool| -> Result<Option<(f64, Quantized)>, EncodeFailed> {
-        // Measurement only (#281): the first trial's check, then its real time. A refused
-        // trial runs anyway with no budget, and its result is thrown away.
-        #[cfg(feature = "first-trial-probe")]
-        if std::mem::take(&mut probe_first) {
-            let left = deadline.remaining();
-            let allowed = deadline.allows(trial_time);
-            let (result, elapsed) = if allowed {
-                timed(|| trials.run(quantizer, size, dither, deadline))
-            } else {
-                let unlimited = Deadline::new(None);
-                let (_, elapsed) = timed(|| trials.run(quantizer, size, dither, &unlimited));
-                (Ok(None), elapsed)
-            };
-            let ms = |d: Duration| d.as_secs_f64() * 1000.0;
-            eprintln!(
-                "FIRST_TRIAL_PROBE {{\"quantizer\":\"{quantizer:?}\",\"estimate_ms\":{:.3},\
-                 \"left_ms\":{},\"refused\":{},\"actual_ms\":{:.3},\"completed\":{}}}",
-                ms(trial_time),
-                left.map_or("null".to_string(), |l| format!("{:.3}", ms(l))),
-                !allowed,
-                ms(elapsed),
-                matches!(result, Ok(Some(_))),
-            );
-            trial_time = elapsed;
-            return result;
-        }
         if !deadline.allows(trial_time) {
             return Ok(None);
         }
