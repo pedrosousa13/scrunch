@@ -309,6 +309,35 @@ fn at_balanced_the_gif_is_smaller_and_meets_the_score_on_every_frame() {
     }
 }
 
+/// A GIF dithered into its palette, as most encoders write one, gets only the lossless saving
+/// from undithered palettes: each fails the target. A dithered palette meets it (#252).
+#[test]
+fn at_balanced_a_dithered_gif_is_smaller_than_at_lossless_and_meets_the_score() {
+    let (width, height) = (240, 160);
+    let input = common::gradient_gif(width, height, 6, true);
+    let lossless = shrink(&input, options(Quality::Lossless));
+
+    let result = shrink(&input, options(Quality::Balanced));
+
+    assert!(
+        result.bytes.len() < lossless.bytes.len(),
+        "{} >= {}",
+        result.bytes.len(),
+        lossless.bytes.len()
+    );
+    let (played, original) = (play(&result.bytes), play(&input));
+    assert_eq!(played.frames.len(), 6);
+    let rgba = |pixels: &Vec<u8>| Rgba {
+        width: usize::from(width),
+        height: usize::from(height),
+        pixels: pixels.clone(),
+    };
+    for (frame, reference) in played.frames.iter().zip(&original.frames) {
+        let score = ssimulacra2_alpha(&rgba(reference), &rgba(frame));
+        assert!(score >= BALANCED_SCORE, "{score} < {BALANCED_SCORE}");
+    }
+}
+
 #[test]
 fn a_gif_with_one_interlaced_frame_stays_pixel_identical() {
     let frame = Frame {
