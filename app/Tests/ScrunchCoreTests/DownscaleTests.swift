@@ -164,8 +164,13 @@ import Testing
     /// The encoder switches in the downscaler's settings (#198, #251), on or off, reach the
     /// engine in each of the capsule's requests: Downscale, Fit under and Convert.
     @Test(arguments: [true, false])
-    func theEncoderSwitchesReachEveryEngineRequest(on: Bool) async throws {
-        let switches = EncoderSwitches(pureRustJPEG: on, pureRustPNG: on, ownPNGQuantizer: on, pureRustWebP: on)
+    func theEncoderSwitchesReachEveryEngineRequest(everySwitchOn: Bool) async throws {
+        let switches = EncoderSwitches(
+            shrinkHDR: everySwitchOn, pureRustJPEG: everySwitchOn, pureRustPNG: everySwitchOn,
+            ownPNGQuantizer: everySwitchOn, pureRustWebP: everySwitchOn
+        )
+        // Neither case may equal the default, or a dropped value would still pass.
+        #expect(switches != EncoderSwitches())
         let pasteboard = FakePasteboard(png: Fixture.compressible)
         let original = OriginalKeeper(pasteboard: pasteboard)
         let engine = CappingEngine(size: PixelSize(width: 64, height: 64))
