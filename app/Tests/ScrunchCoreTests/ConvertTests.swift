@@ -126,10 +126,13 @@ import Testing
             .downscale(Self.png, crop: nil, percent: 75, longestSide: nil, quality: .lossless),
             .convert(CappingEngine.capped, to: .webp),
         ])
-        // The engine fits only PNG and JPEG: no Fit under for a WebP.
-        let requests = await engine.requests.count
-        #expect(await run.downscaler.fit(under: 25) == .notFitted)
-        #expect(await engine.requests.count == requests)
+        // A WebP is fitted from the original, in WebP, with no conversion first (#246).
+        let fittedWebP = await run.downscaler.fit(under: 25)
+
+        #expect(fittedWebP == .fitted(before: Self.png.count, after: CappingEngine.fitted.count, limit: 25, downscaled: false))
+        #expect(await run.pasteboard.image == CappingEngine.fitted)
+        #expect(await run.pasteboard.imageType == .webp)
+        #expect(await engine.requests.last == .fit(Self.png, as: .webp))
     }
 
     /// Over Maximum size (#119), the conversion starts from the capped result, as the minus
@@ -310,14 +313,14 @@ import Testing
     }
 
     /// On a file saved in another format (#159), the minus button writes the new file in its
-    /// format, as after Convert, and Restore still puts the original back. Fit under shows for
-    /// a JPEG or a PNG, the formats the engine fits, and fits in that format; not for a WebP.
+    /// format, as after Convert, and Restore still puts the original back. Fit under shows and
+    /// fits in that format: a WebP from the original's pixels (#246), a JPEG converted first.
     @Test func theMinusButtonAndFitUnderOnAFileSavedInAnotherFormatKeepItsFormat() async throws {
         try await withTemporaryFolder { folder in
             let engine = CappingEngine(size: Self.size)
             let drop = try await drop(in: folder, engine: engine, original: ("Photo.png", Self.png), outputFormat: .webp)
             let webp = folder.appending(path: "Photo.webp")
-            #expect(!drop.downscaler.offersFitUnder)
+            #expect(drop.downscaler.offersFitUnder)
 
             let pressed = try #require(await drop.downscaler.press())
 
@@ -327,7 +330,12 @@ import Testing
                 .convert(CappingEngine.capped, to: .webp),
             ])
             #expect(try Data(contentsOf: webp) == CappingEngine.converted)
-            #expect(await drop.downscaler.fit(under: 25) == .notFitted)
+
+            let fitted = await drop.downscaler.fit(under: 25)
+
+            #expect(fitted == .fitted(before: Self.png.count, after: CappingEngine.fitted.count, limit: 25, downscaled: false))
+            #expect(await engine.requests.last == .fit(Self.png, as: .webp))
+            #expect(try Data(contentsOf: webp) == CappingEngine.fitted)
 
             let restore = drop.backups.restore(try #require(drop.result.userFileRuns.first).backup, keepFileAttributes: false)
 

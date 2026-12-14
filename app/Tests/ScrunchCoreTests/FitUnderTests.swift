@@ -66,6 +66,28 @@ import Testing
         }
     }
 
+    /// After Convert to WebP or AVIF (#122), Fit under fits in that format (#246): the clipboard
+    /// holds a WebP or an AVIF at or under the limit, below the converted result.
+    @Test(arguments: [ImageType.webp, .avif])
+    func afterConvertToWebPOrAVIFFitUnderFitsInThatFormat(_ format: ImageType) async throws {
+        try await withTemporaryFolder { folder in
+            let run = try await clipboardRun(in: folder)
+            guard case let .converted(_, converted, _, _, _) = await run.downscaler.convert(to: format) else {
+                Issue.record("not converted")
+                return
+            }
+            let limit = converted * 7 / 10
+
+            let result = await run.downscaler.fit(under: limit)
+
+            let image = try #require(await run.pasteboard.image)
+            #expect(result == .fitted(before: Fixture.photoJPEG.count, after: image.count, limit: limit, downscaled: false))
+            #expect(image.count <= limit)
+            #expect(await run.pasteboard.imageType == format)
+            #expect(ImageType(signatureOf: image) == format)
+        }
+    }
+
     /// The clipboard updates as for any result: the fitted image is promised in the formats a
     /// paste target prefers, each made from it. The minus button still works after a fit, and
     /// Undo after both puts the original back.

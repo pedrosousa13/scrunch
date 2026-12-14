@@ -328,12 +328,16 @@ public extension ConvertResult {
         return to
     }
 
-    /// Whether the capsule offers Fit under after this conversion (#121, #122): for a PNG or a
-    /// JPEG, the formats the engine fits; not after a conversion that did not happen, whose
-    /// capsule has no controls. Nil when nothing was converted: the capsule keeps its controls.
+    /// Whether the capsule offers Fit under after this conversion (#121, #122): for a format the
+    /// engine fits from the original's (`ImageType.fitsUnder(_:from:)`); not after a conversion
+    /// that did not happen, whose capsule has no controls. Nil when nothing was converted: the
+    /// capsule keeps its controls.
     var offersFitUnder: Bool? {
-        if self == .notConverted { return nil }
-        return convertedFormat.map(ImageType.fitsUnder.contains) ?? false
+        switch self {
+        case .notConverted: nil
+        case let .converted(_, _, from, to, _): ImageType.fitsUnder(to, from: from)
+        default: false
+        }
     }
 }
 
