@@ -497,7 +497,7 @@ fn lossy(
     let Some(trials) = trials else {
         return Ok(None);
     };
-    let first_trial = first_trial_estimate(setup_time);
+    let first_estimate = first_trial_estimate(setup_time);
     let search = |quantizer| {
         palettes(
             &trials,
@@ -506,7 +506,7 @@ fn lossy(
             target,
             pure_rust_png,
             deadline,
-            first_trial,
+            first_estimate,
         )
     };
     let (first, first_time) = timed(|| search(first_quantizer));
@@ -538,16 +538,12 @@ fn lossy(
     }
 }
 
-/// How long the first palette trial is expected to take, from how long the setup took: 1.25
-/// times as long. A trial quantizes, then runs the metric that the setup prepared, so it often
-/// takes longer (on a 6K opaque screenshot the setup takes 340 ms and the first trial 700 ms, M3
-/// Pro). But the setup's time varies much more than the trial's. In 60 rig runs on `photo.png`,
-/// the setup took 80 to 409 ms, slowest in a new process, and the trial 320 to 464 ms; in a new
-/// process the trial took 0.9 to 1.3 times the setup. Twice the setup refused trials that fit
-/// in 24 of those 60 runs; 1.25 times, in none of 60 more (#281,
-/// docs/benchmarks/2026-12-14-first-palette-trial.md). A trial that takes longer than this
-/// estimate is still bounded by the check before the setup, which counts a whole trial at the
-/// worst-case rate against the budget plus the slack.
+/// How long the first palette trial is expected to take: 1.25 times the setup's time. A trial
+/// quantizes, then runs the metric that the setup prepared, but the setup's time varies much more
+/// than the trial's: in a new process, the trial takes about as long as the setup. A trial that
+/// takes longer than this estimate is still bounded by the check before the setup, which counts
+/// a whole trial at the worst-case rate against the budget plus the slack. Measured in #281:
+/// docs/benchmarks/2026-12-14-first-palette-trial.md.
 fn first_trial_estimate(setup_time: Duration) -> Duration {
     setup_time * 5 / 4
 }
@@ -786,15 +782,17 @@ mod tests {
     /// A budget no test comes near.
     const HOUR: Duration = Duration::from_secs(3600);
 
-    /// The first trial is estimated at 1.25 times the setup's time (#281). The slowest setup of
-    /// the rig runs on `photo.png` that refused the trial, 409 ms with 546 ms left (the trial
-    /// took 382 ms), now starts it; a setup that used most of the budget still refuses it.
+    /// The first trial is estimated at 1.25 times the setup's time (#281). After a 400 ms setup,
+    /// the check starts the trial only with more than 500 ms left. The slowest setup of the rig
+    /// runs on `photo.png` that refused the trial, 409 ms with 546 ms left (the trial took
+    /// 382 ms), now starts it.
     #[test]
     fn first_trial_estimate_is_a_quarter_more_than_the_setup() {
         let ms = Duration::from_millis;
         assert_eq!(first_trial_estimate(ms(400)), ms(500));
+        assert!(Deadline::standing_still(ms(501)).allows(first_trial_estimate(ms(400))));
+        assert!(!Deadline::standing_still(ms(500)).allows(first_trial_estimate(ms(400))));
         assert!(Deadline::standing_still(ms(546)).allows(first_trial_estimate(ms(409))));
-        assert!(!Deadline::standing_still(ms(100)).allows(first_trial_estimate(ms(900))));
     }
 
     /// The target of the quantizer benchmark (docs/benchmarks/2026-11-29-libimagequant.md): the
