@@ -3,8 +3,8 @@
 #   SCRUNCH_BUILD_ROOT  ${SCRUNCH_BUILD_BASE:-~/Library/Developer/Xcode/DerivedData}/scrunch-<id>,
 #                       where <id> is the checkout's folder name and a short hash of its path,
 #                       so it stays the same for one checkout and differs between two. Set it to
-#                       use another folder (CI points it back inside the checkout). A relative
-#                       path is taken from the checkout's root, not from the current directory.
+#                       use another folder. A relative path is taken from the checkout's root,
+#                       not from the current directory.
 #   CARGO_TARGET_DIR    $SCRUNCH_BUILD_ROOT/target
 # Xcode's DerivedData, the test result bundles and the release go under the root too.
 # build_root_mark creates the root and records the checkout's path in it (.checkout), so
