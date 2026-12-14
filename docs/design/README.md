@@ -283,7 +283,8 @@ capsule"). That setting does not cover Restored (#87).
   the result is larger, then the minus button, Undo, Fit under, Crop and Convert for another
   format; no Compare. After a conversion, the minus button, Crop and Fit under keep the new
   format: the original is downscaled or converted at the highest quality first, a JPEG as a PNG
-  without loss. The engine fits only PNG and JPEG, so a WebP or AVIF result has no Fit under. A
+  without loss; Fit under fits a WebP or AVIF result of a PNG or JPEG original in that format,
+  from the original's pixels (#246). A
   file saved in another format (#159) has Convert too, from its original, and the menu leaves
   out the format it was saved in. Back in the original's format, the file goes back under the
   original's name. When the format cannot take the image, the result stays as it is, and a

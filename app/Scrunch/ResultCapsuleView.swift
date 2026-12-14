@@ -90,8 +90,8 @@ final class ResultCapsulePresenter {
 
     /// A Convert run ended (#122): shows what it did, if it did anything. A converted result
     /// keeps the minus button and Crop as they were, offers Convert to the other formats, and
-    /// Fit under for a PNG or a JPEG. A conversion that did not happen shows Skipped, with no
-    /// controls. When nothing was converted, the capsule keeps its controls.
+    /// Fit under for a format the engine fits (#246). A conversion that did not happen shows
+    /// Skipped, with no controls. When nothing was converted, the capsule keeps its controls.
     func show(_ convert: ConvertResult) {
         showCapsuleAction(offersFitUnder: convert.offersFitUnder, show: { model.show(convert) }) {
             if convert.convertedFormat == nil { state.minus = nil }

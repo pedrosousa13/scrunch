@@ -108,7 +108,9 @@ or 25 MB), and the original is shrunk again, in its format, to at most that size
 lower quality, from the run's preset down, then, only when the lowest quality is still too
 large, in a **Downscale**'s smaller sizes. Each size starts again from the run's own result.
 The result replaces the last one where it went: the clipboard, the **User file**, or the new
-file in the **Output folder**. Undo puts the original back.
+file in the **Output folder**. Undo puts the original back. It also works on a WebP or AVIF
+result of a PNG or JPEG original, after **Convert** or from Settings > Formats (#246): the result
+as **Convert** makes it first, then lower WebP or AVIF quality, then smaller sizes, in that format.
 _Avoid_: Target size, size cap, compress to size
 
 **Convert**:
