@@ -70,9 +70,13 @@ is always "not measured" there.
    `git submodule update --init --depth 1`. Without them the engine build stops and prints this
    command.
 3. Build competitor B as above, if you measure it, and set `COMPETITOR_B`.
-4. Run `scripts/bench.sh --allow-missing`.
+4. Run `scripts/bench.sh --allow-missing`. It builds under `~/Library/Developer/Xcode/DerivedData`
+   unless you set `SCRUNCH_BUILD_ROOT` (see `scripts/build-dir.sh`).
 
 On Linux the engine links libstdc++, and the report's machine fields come from `/proc/cpuinfo`,
 `/proc/meminfo`, `/etc/os-release` and `uname -r`. The Setup line then says "Machine" in place of
-"Mac", with the CPU, its cores and threads, the RAM, the distribution and the kernel. The engine's
-tests run with `cargo test --locked -p scrunch-engine`.
+"Mac", with the CPU, its cores and threads, the RAM, the distribution and the kernel.
+
+The engine's tests run with `cargo test --locked -p scrunch-engine`. The tests that decode WebP and
+AVIF output call macOS `sips` (`engine/tests/common/mod.rs`), so on Linux they fail with "No such
+file or directory": run those on a Mac.
