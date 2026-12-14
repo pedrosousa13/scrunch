@@ -59,7 +59,13 @@ fn main() {
     );
     println!("cargo:rustc-link-lib=static=scrunch_jpegli");
     println!("cargo:rustc-link-lib=static=hwy");
-    println!("cargo:rustc-link-lib=c++");
+    // jpegli and Highway are C++: link the platform's C++ runtime, libc++ on macOS and
+    // libstdc++ on Linux (#215).
+    let cxx = match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("macos") => "c++",
+        _ => "stdc++",
+    };
+    println!("cargo:rustc-link-lib={cxx}");
 
     let libjpeg_include =
         std::env::var_os("DEP_JPEG_INCLUDE").expect("mozjpeg-sys reports its include directories");

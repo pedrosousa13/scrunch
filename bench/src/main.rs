@@ -782,12 +782,65 @@ fn shell(program: &str, args: &[&str]) -> String {
 }
 
 fn machine() -> Value {
+    if cfg!(target_os = "linux") {
+        let read = |path| std::fs::read_to_string(path).unwrap_or_default();
+        return linux_machine(
+            &read("/proc/cpuinfo"),
+            &read("/proc/meminfo"),
+            &read("/etc/os-release"),
+            &shell("uname", &["-r"]),
+        );
+    }
     let ram: u64 = shell("sysctl", &["-n", "hw.memsize"]).parse().unwrap_or(0);
     json!({
         "chip": shell("sysctl", &["-n", "machdep.cpu.brand_string"]),
         "ram_gb": ram / (1 << 30),
         "macos": shell("sw_vers", &["-productVersion"]),
         "macos_build": shell("sw_vers", &["-buildVersion"]),
+    })
+}
+
+/// The machine on Linux, from the text of /proc/cpuinfo, /proc/meminfo and /etc/os-release, and
+/// the kernel release (`uname -r`). Cores are the distinct (physical id, core id) pairs; threads
+/// are the processor entries. A missing field is empty, or 0.
+fn linux_machine(cpuinfo: &str, meminfo: &str, os_release: &str, kernel: &str) -> Value {
+    let field = |line: &str, key: &str| {
+        let (k, v) = line.split_once(':')?;
+        (k.trim() == key).then(|| v.trim().to_string())
+    };
+    let mut cpu = String::new();
+    let mut threads = 0;
+    let mut cores = std::collections::BTreeSet::new();
+    for entry in cpuinfo.split("\n\n") {
+        let value = |key| entry.lines().find_map(|line| field(line, key));
+        if value("processor").is_none() {
+            continue;
+        }
+        threads += 1;
+        if cpu.is_empty() {
+            cpu = value("model name").unwrap_or_default();
+        }
+        if let Some(core) = value("core id") {
+            cores.insert((value("physical id"), core));
+        }
+    }
+    let ram_kb: u64 = meminfo
+        .lines()
+        .find_map(|line| field(line, "MemTotal"))
+        .and_then(|v| v.trim_end_matches("kB").trim().parse().ok())
+        .unwrap_or(0);
+    let os = os_release
+        .lines()
+        .find_map(|line| line.strip_prefix("PRETTY_NAME="))
+        .map(|v| v.trim_matches('"').to_string())
+        .unwrap_or_default();
+    json!({
+        "cpu": cpu,
+        "cores": cores.len(),
+        "threads": threads,
+        "ram_gb": ram_kb * 1024 / (1 << 30),
+        "os": os,
+        "kernel": kernel,
     })
 }
 
@@ -896,8 +949,30 @@ const METHOD: &str = "\
 - Scores are computed by one SSIMULACRA2 implementation for all three apps, against the original.
 - Anything that cannot be measured (a Pro-only mode, a missing CLI) is reported as \"not measured\" with the reason, never estimated.";
 
+/// The Setup line that names the machine: a Mac's fields, or a Linux machine's
+/// ([`linux_machine`]).
+fn machine_line(m: &Value) -> String {
+    if m.get("macos").is_none() {
+        return format!(
+            "- Machine: {} ({} cores, {} threads), {} GB RAM, {}, Linux {}\n",
+            m["cpu"].as_str().unwrap(),
+            m["cores"],
+            m["threads"],
+            m["ram_gb"],
+            m["os"].as_str().unwrap(),
+            m["kernel"].as_str().unwrap()
+        );
+    }
+    format!(
+        "- Mac: {}, {} GB RAM, macOS {} ({})\n",
+        m["chip"].as_str().unwrap(),
+        m["ram_gb"],
+        m["macos"].as_str().unwrap(),
+        m["macos_build"].as_str().unwrap()
+    )
+}
+
 fn markdown(report: &Value, headline: Option<String>) -> String {
-    let m = &report["machine"];
     let apps = &report["apps"];
     let version = |app: &Value| {
         app["version"]
@@ -919,13 +994,7 @@ fn markdown(report: &Value, headline: Option<String>) -> String {
     out +=
         &headline.unwrap_or_else(|| "Write the headline by hand after reading the tables.".into());
     out += "\n\n## Setup\n\n";
-    out += &format!(
-        "- Mac: {}, {} GB RAM, macOS {} ({})\n",
-        m["chip"].as_str().unwrap(),
-        m["ram_gb"],
-        m["macos"].as_str().unwrap(),
-        m["macos_build"].as_str().unwrap()
-    );
+    out += &machine_line(&report["machine"]);
     out += &format!(
         "- Scrunch: engine at commit `{}`{}, release build, called through `optimize` exactly as the app's decoder helper calls it, with no time budget, as the app shrinks (#172), and with the {} ms budget of a paste target's format conversion (#7)\n",
         apps["scrunch"]["commit"].as_str().unwrap(),
@@ -1067,6 +1136,69 @@ mod tests {
     #[test]
     fn no_earlier_report_means_no_kept_headline() {
         assert_eq!(kept_headline(None, None, &report(100)), None);
+    }
+
+    /// Two of rig's twelve /proc/cpuinfo entries, trimmed, as the fixture for a Linux machine.
+    const CPUINFO: &str = "\
+processor\t: 0
+vendor_id\t: AuthenticAMD
+model name\t: AMD Ryzen 5 7600 6-Core Processor
+physical id\t: 0
+siblings\t: 12
+core id\t\t: 0
+cpu cores\t: 6
+
+processor\t: 1
+vendor_id\t: AuthenticAMD
+model name\t: AMD Ryzen 5 7600 6-Core Processor
+physical id\t: 0
+siblings\t: 12
+core id\t\t: 1
+cpu cores\t: 6
+
+processor\t: 7
+model name\t: AMD Ryzen 5 7600 6-Core Processor
+physical id\t: 0
+core id\t\t: 1
+";
+    const MEMINFO: &str = "MemTotal:       31386864 kB\nMemFree:         3891776 kB\n";
+    const OS_RELEASE: &str = "PRETTY_NAME=\"Ubuntu 26.04.1 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"26.04\"\n";
+
+    #[test]
+    fn linux_machine_reads_cpu_memory_and_os_from_the_system_files() {
+        let machine = linux_machine(CPUINFO, MEMINFO, OS_RELEASE, "7.0.0-48-generic");
+        assert_eq!(
+            machine,
+            json!({
+                "cpu": "AMD Ryzen 5 7600 6-Core Processor",
+                "cores": 2,
+                "threads": 3,
+                "ram_gb": 29,
+                "os": "Ubuntu 26.04.1 LTS",
+                "kernel": "7.0.0-48-generic",
+            })
+        );
+    }
+
+    #[test]
+    fn setup_names_a_mac_as_before() {
+        let mac = json!({
+            "chip": "Apple M4 Pro", "ram_gb": 48, "macos": "26.1", "macos_build": "25B78",
+        });
+        assert_eq!(
+            machine_line(&mac),
+            "- Mac: Apple M4 Pro, 48 GB RAM, macOS 26.1 (25B78)\n"
+        );
+    }
+
+    #[test]
+    fn setup_names_a_linux_machine() {
+        let linux = linux_machine(CPUINFO, MEMINFO, OS_RELEASE, "7.0.0-48-generic");
+        assert_eq!(
+            machine_line(&linux),
+            "- Machine: AMD Ryzen 5 7600 6-Core Processor (2 cores, 3 threads), 29 GB RAM, \
+             Ubuntu 26.04.1 LTS, Linux 7.0.0-48-generic\n"
+        );
     }
 
     #[test]
