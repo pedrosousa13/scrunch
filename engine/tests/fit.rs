@@ -228,3 +228,29 @@ fn a_cancelled_fit_returns_the_input() {
     assert_eq!(result.outcome, FitOutcome::Cancelled);
     assert_eq!(result.bytes, input);
 }
+
+/// #246 gave the WebP and AVIF search a time budget; a JPEG's search is as before, so a budget
+/// it runs out of changes nothing. The limit is below what the preset makes, so the search
+/// runs.
+#[test]
+fn a_jpeg_fits_the_same_under_a_time_budget() {
+    let photo = fixture("photos/sky.jpg");
+    let limit = photo.len() as u64 / 4;
+    let fit_with = |time_budget_ms| {
+        let options = OptimizeOptions {
+            time_budget_ms,
+            ..Default::default()
+        };
+        fit_under(photo.clone(), limit, options, Cancellation::new()).unwrap()
+    };
+
+    let unbudgeted = fit_with(None);
+    let budgeted = fit_with(Some(1));
+
+    assert_eq!(unbudgeted.outcome, FitOutcome::Fitted { downscaled: false });
+    assert_eq!(budgeted.outcome, unbudgeted.outcome);
+    assert!(
+        budgeted.bytes == unbudgeted.bytes,
+        "the budget changed the output"
+    );
+}

@@ -4,6 +4,10 @@
 
 mod common;
 
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
 use common::{fixture, is_avif, is_webp};
 use scrunch_engine::{
     Cancellation, FitOutcome, FitResult, ImageFormat, MetadataPolicy, OptimizeOptions, convert,
@@ -218,6 +222,49 @@ fn a_fitted_webp_or_avif_keeps_the_color_profile_and_the_metadata_the_policy_kee
             if !downscaled {
                 assert_eq!((w, h), (1440, 1920), "{at}");
             }
+        }
+    }
+}
+
+/// #246: a cancel that lands while the search runs, its first step (the result as Convert makes
+/// it) among them, gives "cancelled" and the input, never an error. 100 bytes fits no size, so
+/// the search runs far longer than the longest wait here; nothing is timed.
+#[test]
+fn a_fit_cancelled_while_it_runs_returns_the_input() {
+    let photo = fixture("photos/sky.jpg");
+    for format in FORMATS {
+        for wait_us in [200, 500, 1_000, 2_000, 5_000, 10_000, 20_000, 50_000] {
+            let cancellation = Cancellation::new();
+            let search = {
+                let (photo, cancellation) = (photo.clone(), Arc::clone(&cancellation));
+                let options = OptimizeOptions::default();
+                thread::spawn(move || fit_under_as(photo, format, 100, options, cancellation))
+            };
+            thread::sleep(Duration::from_micros(wait_us));
+            cancellation.cancel();
+
+            let result = search.join().unwrap();
+
+            let at = format!("{format:?} cancelled after {wait_us} µs");
+            let result = result.unwrap_or_else(|e| panic!("{at}: {e:?}"));
+            assert_eq!(result.outcome, FitOutcome::Cancelled, "{at}");
+            assert_eq!(result.bytes, photo, "{at}");
+        }
+    }
+}
+
+/// An HDR image does not fit, as in its own format: WebP and AVIF would flatten it. A limit a
+/// smaller size of the same pixels meets.
+#[test]
+fn an_hdr_image_does_not_fit_and_the_input_stays() {
+    let gain_map = common::gain_map_jpeg(&fixture("photos/sky.jpg"), &fixture("photos/sky.jpg"));
+    let pq = common::png_with_chunks(&fixture("photo.png"), &[common::cicp_chunk(16)]);
+    for (name, hdr) in [("gain map JPEG", gain_map), ("PQ PNG", pq)] {
+        for format in FORMATS {
+            let result = fit(&hdr, format, 15_000);
+
+            assert_eq!(result.outcome, FitOutcome::DoesNotFit, "{name} {format:?}");
+            assert_eq!(result.bytes, hdr, "{name} {format:?}");
         }
     }
 }

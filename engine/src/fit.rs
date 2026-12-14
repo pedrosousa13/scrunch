@@ -95,10 +95,12 @@ pub(crate) fn fit_as(
         return Ok(stays(input, FitOutcome::DoesNotFit));
     }
     // The result as Convert makes it first: when it fits, it is the best quality that does.
-    let preset = convert_with(input.clone(), format, options.clone(), deadline)?;
+    // A cancel gives "cancelled", even when it made an encode fail.
+    let preset = convert_with(input.clone(), format, options.clone(), deadline);
     if deadline.cancelled() {
         return Ok(stays(input, FitOutcome::Cancelled));
     }
+    let preset = preset?;
     if preset.len() <= limit {
         return Ok(fitted(preset, false));
     }
@@ -136,7 +138,7 @@ fn fit_lossy(
         _ => avif::QUALITIES,
     };
     let best = |image: &DecodedImage| {
-        highest_quality_that_fits(range.clone(), limit, deadline, |quality| {
+        highest_quality_that_fits(range.clone(), limit, deadline, true, |quality| {
             encode(image, quality)
         })
     };
@@ -245,7 +247,7 @@ fn fit_jpeg(
             gray,
         };
         let qualities = jpeg::QUALITY_MIN..=jpeg::QUALITY_MAX;
-        highest_quality_that_fits(qualities, limit, deadline, |quality| {
+        highest_quality_that_fits(qualities, limit, deadline, false, |quality| {
             encode(&image, quality, &segments, encoder, deadline).ok()
         })
     };
@@ -265,13 +267,15 @@ fn fit_jpeg(
 }
 
 /// Bisects the encoder's `qualities` for the highest whose output fits; lower quality means a
-/// smaller file. None when an encode fails or the search is cancelled. Under a time budget it
-/// tries a higher quality only while the budget has room for one more encode as long as the
-/// last took, and otherwise keeps the best that fits so far: an AVIF encode can take seconds.
+/// smaller file. None when an encode fails or the search is cancelled. When `budgeted` (WebP
+/// and AVIF, #246), under a time budget it tries a higher quality only while the budget has
+/// room for one more encode as long as the last took, and otherwise keeps the best that fits so
+/// far: an AVIF encode can take seconds.
 fn highest_quality_that_fits(
     qualities: RangeInclusive<u8>,
     limit: usize,
     deadline: &Deadline,
+    budgeted: bool,
     encode: impl Fn(u8) -> Option<Vec<u8>>,
 ) -> Option<AtSize> {
     let (lowest, mut took) = timed(|| encode(*qualities.start()));
@@ -285,7 +289,7 @@ fn highest_quality_that_fits(
         if deadline.cancelled() {
             return None;
         }
-        if !deadline.allows(took) {
+        if budgeted && !deadline.allows(took) {
             break;
         }
         let mid = lo + (hi - lo) / 2;
