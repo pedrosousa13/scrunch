@@ -571,6 +571,31 @@ pub fn fit_under(
     fit::fit(input, max_bytes, options, &deadline)
 }
 
+/// [`fit_under`] in `format` (#246): the best output in `format` of at most `max_bytes` bytes,
+/// from a PNG or JPEG. In the input's own format it is [`fit_under`]. To WebP or AVIF it is
+/// the result as [`convert()`] makes it when that fits; otherwise the highest lossy quality in
+/// that encoder's range that fits, at full size; and only when the lowest quality is still too
+/// large, smaller sizes, as [`fit_under`] takes them. The output keeps what [`convert()`]'s
+/// does: upright pixels, the color profile, and the metadata `options.metadata` keeps. An HDR
+/// image does not fit, and the input stays as it is when nothing fits or on a cancel, which
+/// the search checks between encodes. Under `options.time_budget_ms`, it tries a higher
+/// quality only while the budget has room for one more encode. Refuses PNG and JPEG across
+/// each other, and GIF.
+#[uniffi::export]
+pub fn fit_under_as(
+    input: Vec<u8>,
+    format: ImageFormat,
+    max_bytes: u64,
+    options: OptimizeOptions,
+    cancellation: Arc<Cancellation>,
+) -> Result<FitResult, EngineError> {
+    let deadline = Deadline::cancellable(
+        options.time_budget_ms.map(std::time::Duration::from_millis),
+        cancellation,
+    );
+    fit::fit_as(input, format, max_bytes, options, &deadline)
+}
+
 /// Crops (#118) and downscales (#116) a PNG or JPEG, its longest side at most
 /// `resize.max_side` (#119), then optimizes the smaller image as [`optimize`] does, in the
 /// input's format: the output meets `options.quality` against the resized pixels, and keeps the
