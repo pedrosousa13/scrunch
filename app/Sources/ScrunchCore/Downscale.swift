@@ -423,9 +423,6 @@ public extension ResultDownscaler {
 }
 
 extension ImageType {
-    /// The formats the engine fits under a size (#121): PNG and JPEG, and WebP and AVIF (#246).
-    public static let fitsUnder: Set<ImageType> = [.png, .jpeg, .webp, .avif]
-
     /// The formats the engine decodes, and so fits from in another format.
     static let engineInputs: Set<ImageType> = [.png, .jpeg]
 
@@ -433,6 +430,6 @@ extension ImageType {
     /// (#159), of an original in `original`'s: a PNG or a JPEG of any original, converted to it
     /// first; a WebP or an AVIF only of a PNG or a JPEG original, from its pixels (#246).
     public static func fitsUnder(_ format: ImageType, from original: ImageType) -> Bool {
-        engineInputs.contains(format) || (fitsUnder.contains(format) && engineInputs.contains(original))
+        engineInputs.contains(format) || ([.webp, .avif].contains(format) && engineInputs.contains(original))
     }
 }
