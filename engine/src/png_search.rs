@@ -503,10 +503,7 @@ fn lossy(
     let Some(trials) = trials else {
         return Ok(None);
     };
-    // A trial quantizes, then runs the metric that the setup prepared. The metric takes about as
-    // long as the setup, and quantizing at 256 colors about as long again: on a 6K opaque
-    // screenshot the setup takes 340 ms and the first trial 700 ms (M3 Pro).
-    let first_trial = setup_time * 2;
+    let first_trial = first_trial_estimate(setup_time);
     let search = |quantizer| {
         palettes(
             &trials,
@@ -545,6 +542,20 @@ fn lossy(
         (Err(EncodeFailed), Ok(Some(second))) => Ok(Some(second)),
         (Err(EncodeFailed), _) => Err(EncodeFailed),
     }
+}
+
+/// How long the first palette trial is expected to take, from how long the setup took: 1.25
+/// times as long. A trial quantizes, then runs the metric that the setup prepared, so it often
+/// takes longer (on a 6K opaque screenshot the setup takes 340 ms and the first trial 700 ms, M3
+/// Pro). But the setup's time varies much more than the trial's. On the rig, on `photo.png`, the
+/// setup took 80 to 409 ms, slowest in a new process, and the trial 320 to 464 ms; in a new
+/// process the trial took 0.9 to 1.3 times the setup. Twice the setup refused trials that fit
+/// in 24 of 60 runs there; 1.25 times, in none of the 240 runs measured (#281,
+/// docs/benchmarks/2026-12-14-first-palette-trial.md). A trial that takes longer than this
+/// estimate is still bounded by the check before the setup, which counts a whole trial at the
+/// worst-case rate against the budget plus the slack.
+fn first_trial_estimate(setup_time: Duration) -> Duration {
+    setup_time * 5 / 4
 }
 
 /// Searches palette sizes from `quantizer` for the smallest one that meets `target`, then
@@ -799,13 +810,26 @@ mod tests {
     use std::sync::MutexGuard;
     use std::time::Duration;
 
-    use super::{OXIPNG_LEVEL, Quantized, Quantizer, deflater, encode, hooks, lossy};
+    use super::{
+        OXIPNG_LEVEL, Quantized, Quantizer, deflater, encode, first_trial_estimate, hooks, lossy,
+    };
     use crate::budget::{Deadline, LAST_STEP_SLACK};
     use crate::decode_png;
     use crate::test_common as common;
 
     /// A budget no test comes near.
     const HOUR: Duration = Duration::from_secs(3600);
+
+    /// The first trial is estimated at 1.25 times the setup's time (#281). The slowest setup of
+    /// the rig runs on `photo.png` that refused the trial, 409 ms with 546 ms left (the trial
+    /// took 382 ms), now starts it; a setup that used most of the budget still refuses it.
+    #[test]
+    fn first_trial_estimate_is_a_quarter_more_than_the_setup() {
+        let ms = Duration::from_millis;
+        assert_eq!(first_trial_estimate(ms(400)), ms(500));
+        assert!(Deadline::standing_still(ms(546)).allows(first_trial_estimate(ms(409))));
+        assert!(!Deadline::standing_still(ms(100)).allows(first_trial_estimate(ms(900))));
+    }
 
     /// The target of the quantizer benchmark (docs/benchmarks/2026-11-29-libimagequant.md): the
     /// Balanced of that time. Fixed, so the quantizer facts below do not move with Balanced (#92).
