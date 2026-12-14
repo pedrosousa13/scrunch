@@ -949,26 +949,27 @@ const METHOD: &str = "\
 - Scores are computed by one SSIMULACRA2 implementation for all three apps, against the original.
 - Anything that cannot be measured (a Pro-only mode, a missing CLI) is reported as \"not measured\" with the reason, never estimated.";
 
-/// The Setup line that names the machine: a Mac's fields, or a Linux machine's
-/// ([`linux_machine`]).
+/// The Setup line that names the machine: a Mac's fields if it has a `chip`, or else a Linux
+/// machine's ([`linux_machine`]). A missing text field is empty.
 fn machine_line(m: &Value) -> String {
-    if m.get("macos").is_none() {
+    let text = |key: &str| m[key].as_str().unwrap_or_default();
+    if m.get("chip").is_none() {
         return format!(
             "- Machine: {} ({} cores, {} threads), {} GB RAM, {}, Linux {}\n",
-            m["cpu"].as_str().unwrap(),
+            text("cpu"),
             m["cores"],
             m["threads"],
             m["ram_gb"],
-            m["os"].as_str().unwrap(),
-            m["kernel"].as_str().unwrap()
+            text("os"),
+            text("kernel")
         );
     }
     format!(
         "- Mac: {}, {} GB RAM, macOS {} ({})\n",
-        m["chip"].as_str().unwrap(),
+        text("chip"),
         m["ram_gb"],
-        m["macos"].as_str().unwrap(),
-        m["macos_build"].as_str().unwrap()
+        text("macos"),
+        text("macos_build")
     )
 }
 
@@ -1138,7 +1139,8 @@ mod tests {
         assert_eq!(kept_headline(None, None, &report(100)), None);
     }
 
-    /// Three of rig's twelve /proc/cpuinfo entries, trimmed: processors 1 and 7 share core 1.
+    /// Three of a 6-core, 12-thread Ryzen's /proc/cpuinfo entries, trimmed: processors 1 and 7
+    /// share core 1.
     const CPUINFO: &str = "\
 processor\t: 0
 vendor_id\t: AuthenticAMD
@@ -1189,6 +1191,15 @@ core id\t\t: 1
         assert_eq!(
             machine_line(&mac),
             "- Mac: Apple M4 Pro, 48 GB RAM, macOS 26.1 (25B78)\n"
+        );
+    }
+
+    #[test]
+    fn setup_names_a_mac_by_its_chip_even_without_the_macos_version() {
+        let mac = json!({ "chip": "Apple M4 Pro", "ram_gb": 48 });
+        assert_eq!(
+            machine_line(&mac),
+            "- Mac: Apple M4 Pro, 48 GB RAM, macOS  ()\n"
         );
     }
 

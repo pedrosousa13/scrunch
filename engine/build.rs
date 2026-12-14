@@ -59,11 +59,11 @@ fn main() {
     );
     println!("cargo:rustc-link-lib=static=scrunch_jpegli");
     println!("cargo:rustc-link-lib=static=hwy");
-    // jpegli and Highway are C++: link the platform's C++ runtime, libc++ on macOS and
-    // libstdc++ on Linux (#215).
+    // jpegli and Highway are C++: link the platform's C++ runtime, libstdc++ on Linux and
+    // libc++ everywhere else (#215).
     let cxx = match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
-        Ok("macos") => "c++",
-        _ => "stdc++",
+        Ok("linux") => "stdc++",
+        _ => "c++",
     };
     println!("cargo:rustc-link-lib={cxx}");
 
