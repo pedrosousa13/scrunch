@@ -121,7 +121,9 @@ the index of its input handle and its output handle in `handles`:
 
 - `preset`: `lossless`, `balanced` or `smallest`. Leave it out to use the preset in Settings.
 - `client`, `format` and `resize` are only for the MCP server (`scrunch mcp`). Scrunch refuses a
-  request with `format` or `resize` from any other caller.
+  request with `format` or `resize` unless it says `"client": "agent"`. The caller sets `client`, so
+  "Allow AI agents (MCP)" keeps `scrunch mcp` out, not code that runs as the user (ADR-0001,
+  "Allow AI agents (#146)").
 
 ## The response
 
