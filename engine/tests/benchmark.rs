@@ -933,9 +933,9 @@ fn pure_rust_jpeg_benchmark() {
     assert!(fails.is_empty(), "misses the parity bar: {fails:?}");
 }
 
-/// Lossy GIFs (#252): input, lossless and Balanced output sizes, Balanced's score and time, on
-/// GIFs dithered into their palette and not. The ImageIO fixture is the app tests' animated.gif
-/// (engine/tests/fixtures/make-gif.swift), which ImageIO dithers. Not a gate.
+/// Lossy GIFs (#252): input, lossless, Balanced and Smallest output sizes, Balanced's score and
+/// time, on GIFs dithered into their palette and not. The ImageIO fixture is the app tests'
+/// animated.gif (engine/tests/fixtures/make-gif.swift), which ImageIO dithers. Not a gate.
 ///
 ///     cargo test --release -p scrunch-engine --test benchmark gif_lossy -- --ignored --nocapture
 #[test]
@@ -956,8 +956,8 @@ fn gif_lossy_benchmark() {
             ));
         }
     }
-    println!("| GIF | Input | Lossless | Balanced | Score | Time |");
-    println!("|---|---:|---:|---:|---:|---:|");
+    println!("| GIF | Input | Lossless | Balanced | Smallest | Score | Time |");
+    println!("|---|---:|---:|---:|---:|---:|---:|");
     for (name, input) in inputs {
         let run = |quality| {
             let start = Instant::now();
@@ -970,11 +970,13 @@ fn gif_lossy_benchmark() {
         };
         let (lossless, _) = run(Quality::Lossless);
         let (balanced, time) = run(Quality::Balanced);
+        let (smallest, _) = run(Quality::Smallest);
         println!(
-            "| {name} | {} B | {} B | {} B | {:.1} | {} ms |",
+            "| {name} | {} B | {} B | {} B | {} B | {:.1} | {} ms |",
             input.len(),
             lossless.bytes.len(),
             balanced.bytes.len(),
+            smallest.bytes.len(),
             balanced.report.score,
             time.as_millis(),
         );
