@@ -141,15 +141,14 @@ fn a_cancelled_fit_returns_the_input() {
     }
 }
 
-/// `photo.png`'s pixels in a PNG with a Display P3 profile, EXIF with an orientation of 6 and a
-/// GPS position, and XMP with no location.
-fn photo_with_metadata(xmp: &[u8]) -> Vec<u8> {
+/// `photo.png`'s pixels in a PNG with `profile`, EXIF with an orientation of 6 and a GPS
+/// position, and `xmp`.
+fn photo_with_metadata(profile: &[u8], xmp: &[u8]) -> Vec<u8> {
     let photo = common::decode_rgb(&fixture("photo.png"));
-    let profile = moxcms::ColorProfile::new_display_p3().encode().unwrap();
     let mut info = png::Info::with_size(photo.width as u32, photo.height as u32);
     info.color_type = png::ColorType::Rgb;
     info.bit_depth = png::BitDepth::Eight;
-    info.icc_profile = Some(profile.into());
+    info.icc_profile = Some(profile.to_vec().into());
     info.exif_metadata = Some(common::camera_exif(Some(6)).into());
     let mut png = Vec::new();
     {
@@ -179,8 +178,9 @@ fn exif_tags(bytes: &[u8]) -> Vec<exif::Tag> {
 #[test]
 fn a_fitted_webp_or_avif_keeps_the_color_profile_and_the_metadata_the_policy_keeps() {
     let packet = common::xmp(false);
-    let input = photo_with_metadata(&packet);
+    // Encoded once: the profile's header holds the time it was made.
     let profile = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+    let input = photo_with_metadata(&profile, &packet);
     let options = OptimizeOptions {
         metadata: MetadataPolicy {
             remove_location: true,
@@ -221,3 +221,4 @@ fn a_fitted_webp_or_avif_keeps_the_color_profile_and_the_metadata_the_policy_kee
         }
     }
 }
+
