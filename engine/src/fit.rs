@@ -1,15 +1,20 @@
-//! Fit under (#121): the best result at or under a byte limit, in the input's format. First the
-//! preset's own result; then lower quality; then, only when the lowest quality is still too
-//! large, smaller sizes, in steps, each at the best quality that fits.
+//! Fit under (#121): the best result at or under a byte limit, in the input's format, or in
+//! WebP or AVIF (#246). First the preset's own result; then lower quality; then, only when the
+//! lowest quality is still too large, smaller sizes, in steps, each at the best quality that
+//! fits.
+
+use std::ops::RangeInclusive;
 
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 
-use crate::budget::Deadline;
+use crate::budget::{Deadline, timed};
+use crate::convert::{Upright, convert_with};
 use crate::jpeg_encode::{Image, JpegEncoder, encode};
 use crate::resize::{lanczos, plain_png, rgb_of};
 use crate::{
     DecodedImage, EngineError, FitOutcome, FitResult, ImageFormat, OptimizeOptions, SMALLEST_SCORE,
-    decode_png, input_format, jpeg, metadata, optimize_cancellable, png_search, rgb_to_rgba,
+    avif, decode_png, input_format, jpeg, metadata, optimize_cancellable, png_search, rgb_to_rgba,
+    webp,
 };
 
 /// A downscale stops before either side gets shorter than this: below it, nothing is left to
@@ -64,6 +69,92 @@ pub(crate) fn fit(
         Some((bytes, downscaled)) => fitted(bytes, downscaled),
         None => stays(input, FitOutcome::DoesNotFit),
     })
+}
+
+/// See [`crate::fit_under_as`]. In the input's own format, [`fit`].
+pub(crate) fn fit_as(
+    input: Vec<u8>,
+    format: ImageFormat,
+    max_bytes: u64,
+    options: OptimizeOptions,
+    deadline: &Deadline,
+) -> Result<FitResult, EngineError> {
+    let source = input_format(&input)?;
+    if source == format {
+        return fit(input, max_bytes, options, deadline);
+    }
+    if !matches!(format, ImageFormat::WebP | ImageFormat::Avif) {
+        return Err(EngineError::UnsupportedFormat);
+    }
+    let limit = usize::try_from(max_bytes).unwrap_or(usize::MAX);
+    if deadline.cancelled() {
+        return Ok(stays(input, FitOutcome::Cancelled));
+    }
+    // WebP and AVIF would flatten an HDR image, as Convert refuses to.
+    if metadata::is_hdr(source, &input) {
+        return Ok(stays(input, FitOutcome::DoesNotFit));
+    }
+    // The result as Convert makes it first: when it fits, it is the best quality that does.
+    // A cancel gives "cancelled", even when it made an encode fail.
+    let preset = convert_with(input.clone(), format, options.clone(), deadline);
+    if deadline.cancelled() {
+        return Ok(stays(input, FitOutcome::Cancelled));
+    }
+    let preset = preset?;
+    if preset.len() <= limit {
+        return Ok(fitted(preset, false));
+    }
+    let stripped = metadata::strip(source, &input, options.metadata)?;
+    let upright = Upright::of(stripped.as_deref().unwrap_or(&input), source)?;
+    let found = fit_lossy(&upright, format, limit, &options, deadline);
+    Ok(match found {
+        _ if deadline.cancelled() => stays(input, FitOutcome::Cancelled),
+        Some((bytes, downscaled)) => fitted(bytes, downscaled),
+        None => stays(input, FitOutcome::DoesNotFit),
+    })
+}
+
+/// Lossy WebP or AVIF: the highest quality in the encoder's range that fits, at full size,
+/// then at smaller sizes, with the color profile and the metadata Convert's output carries.
+fn fit_lossy(
+    upright: &Upright,
+    format: ImageFormat,
+    limit: usize,
+    options: &OptimizeOptions,
+    deadline: &Deadline,
+) -> Option<(Vec<u8>, bool)> {
+    let encoder = webp::LossyEncoder::new(options.pure_rust_webp);
+    let encode = |image: &DecodedImage, quality: u8| -> Option<Vec<u8>> {
+        let (rgba, width, height) = (&image.rgba, image.width, image.height);
+        match format {
+            ImageFormat::WebP => webp::lossy(rgba, width, height, quality, encoder, deadline)
+                .and_then(|output| upright.webp(&output, image).ok()),
+            _ => avif::encode(rgba, width, height, quality, upright.exif.as_deref())
+                .and_then(|output| upright.avif(output).ok()),
+        }
+    };
+    let range = match format {
+        ImageFormat::WebP => webp::LOSSY_QUALITIES,
+        _ => avif::QUALITIES,
+    };
+    let best = |image: &DecodedImage| {
+        highest_quality_that_fits(range.clone(), limit, deadline, true, |quality| {
+            encode(image, quality)
+        })
+    };
+    let image = &upright.image;
+    let smallest = match best(image)? {
+        AtSize::Fits(bytes) => return Some((bytes, false)),
+        AtSize::TooLarge(size) => size,
+    };
+    downscale_until_fits(
+        image.width,
+        image.height,
+        limit,
+        smallest,
+        deadline,
+        |w, h| best(&lanczos(image, w, h)),
+    )
 }
 
 fn stays(input: Vec<u8>, outcome: FitOutcome) -> FitResult {
@@ -155,7 +246,8 @@ fn fit_jpeg(
             height: h,
             gray,
         };
-        highest_quality_that_fits(limit, deadline, |quality| {
+        let qualities = jpeg::QUALITY_MIN..=jpeg::QUALITY_MAX;
+        highest_quality_that_fits(qualities, limit, deadline, false, |quality| {
             encode(&image, quality, &segments, encoder, deadline).ok()
         })
     };
@@ -174,25 +266,36 @@ fn fit_jpeg(
     ))
 }
 
-/// Bisects the encoder qualities for the highest whose output fits; lower quality means a
-/// smaller file. None when an encode fails or the search is cancelled.
+/// Bisects the encoder's `qualities` for the highest whose output fits; lower quality means a
+/// smaller file. None when an encode fails or the search is cancelled. When `budgeted` (WebP
+/// and AVIF, #246), under a time budget it tries a higher quality only while the budget has
+/// room for one more encode as long as the last took, and otherwise keeps the best that fits so
+/// far: an AVIF encode can take seconds.
 fn highest_quality_that_fits(
+    qualities: RangeInclusive<u8>,
     limit: usize,
     deadline: &Deadline,
+    budgeted: bool,
     encode: impl Fn(u8) -> Option<Vec<u8>>,
 ) -> Option<AtSize> {
-    let lowest = encode(jpeg::QUALITY_MIN)?;
+    let (lowest, mut took) = timed(|| encode(*qualities.start()));
+    let lowest = lowest?;
     if lowest.len() > limit {
         return Some(AtSize::TooLarge(lowest.len()));
     }
     // Invariant: `lo` fits, with output `best`; nothing from `hi` up is known to fit.
-    let (mut lo, mut hi, mut best) = (jpeg::QUALITY_MIN, jpeg::QUALITY_MAX + 1, lowest);
+    let (mut lo, mut hi, mut best) = (*qualities.start(), *qualities.end() + 1, lowest);
     while hi - lo > 1 {
         if deadline.cancelled() {
             return None;
         }
+        if budgeted && !deadline.allows(took) {
+            break;
+        }
         let mid = lo + (hi - lo) / 2;
-        let bytes = encode(mid)?;
+        let bytes;
+        (bytes, took) = timed(|| encode(mid));
+        let bytes = bytes?;
         if bytes.len() <= limit {
             (lo, best) = (mid, bytes);
         } else {

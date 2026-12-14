@@ -146,8 +146,8 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
 
     /// Fit under (#121) is not part of what this fake helper tests.
     func fitUnder(
-        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
-        encoders: Int,
+        _ image: Data, id: UUID, maxBytes: Int, format: String, quality: String, removeLocation: Bool,
+        keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         reply(nil, false, nil, "not in this fake")
@@ -572,8 +572,8 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
 
     /// Fit under (#121) is not part of what this fake helper tests.
     func fitUnder(
-        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
-        encoders: Int,
+        _ image: Data, id: UUID, maxBytes: Int, format: String, quality: String, removeLocation: Bool,
+        keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         reply(nil, false, nil, "not in this fake")
@@ -734,8 +734,8 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
 
     /// Fit under (#121) is not part of what this fake helper tests.
     func fitUnder(
-        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
-        encoders: Int,
+        _ image: Data, id: UUID, maxBytes: Int, format: String, quality: String, removeLocation: Bool,
+        keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         reply(nil, false, nil, "not in this fake")
@@ -900,8 +900,8 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
     ) {}
     /// Fit under (#121) is not part of what this fake helper tests.
     func fitUnder(
-        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
-        encoders: Int,
+        _ image: Data, id: UUID, maxBytes: Int, format: String, quality: String, removeLocation: Bool,
+        keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         reply(nil, false, nil, "not in this fake")

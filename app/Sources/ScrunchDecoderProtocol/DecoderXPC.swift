@@ -39,15 +39,16 @@ import Foundation
         _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     )
-    /// Fit under (#121): replies with the best image in the same format (any format `optimize`
-    /// keeps in its own) of at most `maxBytes` bytes, and with true when it took a smaller size;
+    /// Fit under (#121): replies with the best image in `format` (an `ImageType` raw value) of at
+    /// most `maxBytes` bytes, and with true when it took a smaller size. `format` is the image's
+    /// own (any format `optimize` keeps in its own), or WebP or AVIF for a PNG or a JPEG (#246);
     /// or with no data and a `FitReason` raw value when the image stays as it is; or with an
     /// error alone. It has no time limit, like an `optimize` request with
     /// `DecoderHelper.noBudget`, and `cancelOptimize` with its `id` ends it. The other arguments
     /// are as for `optimize`.
     func fitUnder(
-        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
-        encoders: Int, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        _ image: Data, id: UUID, maxBytes: Int, format: String, quality: String, removeLocation: Bool,
+        keepOtherMetadata: Bool, encoders: Int, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     )
     /// Replies with the smallest image in `format` (an `ImageType` raw value) that meets
     /// `quality`, converting when the input is in another format; or with no data and an

@@ -131,8 +131,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func fitUnder(
-        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
-        encoders: Int, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        _ image: Data, id: UUID, maxBytes: Int, format: String, quality: String, removeLocation: Bool,
+        keepOtherMetadata: Bool, encoders: Int, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         guard let preset = QualityPreset(rawValue: quality) else {
             return reply(nil, false, nil, "unknown quality preset \(quality)")
@@ -153,8 +153,9 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                     quality: preset.engineQuality, timeBudgetMs: nil,
                     metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata), encoders: switches
                 )
-                // The engine fits the formats it decodes itself, PNG and JPEG; the others are
-                // fitted here and written again in their format, as a shrink writes them.
+                // The engine fits the formats it decodes itself, PNG and JPEG, in their own format
+                // or in WebP or AVIF (#246); the others are fitted here and written again in their
+                // format, as a shrink writes them.
                 if let format = ImageIOInput.format(of: image) {
                     let outcome = try ImageIOFit.fit(
                         image, as: format, maxBytes: maxBytes, options: options, conversion: conversion,
@@ -168,8 +169,11 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                     }
                     return
                 }
-                let result = try ScrunchEngine.fitUnder(
-                    input: image, maxBytes: UInt64(maxBytes), options: options, cancellation: cancellation
+                guard let target = Self.imageFormat(format) else {
+                    return reply.send(nil, false, nil, nil, "unknown image format \(format)")
+                }
+                let result = try ScrunchEngine.fitUnderAs(
+                    input: image, format: target, maxBytes: UInt64(maxBytes), options: options, cancellation: cancellation
                 )
                 switch result.outcome {
                 case let .fitted(downscaled): reply.send(result.bytes, downscaled, nil, nil, nil)
@@ -208,6 +212,19 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             } catch {
                 reply(nil, false, nil, nil, Self.message(error))
             }
+        }
+    }
+
+    /// The engine's format for an `ImageType` raw value that `convert` and `fitUnder` make. Nil for
+    /// any other: HEIC, TIFF and GIF are not output formats (#161, #164, #131), and Settings >
+    /// Formats offers none of them.
+    private static func imageFormat(_ format: String) -> ImageFormat? {
+        switch ImageType(rawValue: format) {
+        case .png: .png
+        case .jpeg: .jpeg
+        case .webp: .webP
+        case .avif: .avif
+        case .heic, .tiff, .gif, .wav, .aiff, .flac, .mp3, .m4a, nil: nil
         }
     }
 
@@ -272,15 +289,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 }
                 return
             }
-            let target: ImageFormat
-            switch ImageType(rawValue: format) {
-            case .png: target = .png
-            case .jpeg: target = .jpeg
-            case .webp: target = .webP
-            case .avif: target = .avif
-            // HEIC, TIFF and GIF are not output formats (#161, #164, #131): Settings > Formats
-            // offers none of them.
-            case .heic, .tiff, .gif, .wav, .aiff, .flac, .mp3, .m4a, nil:
+            guard let target = Self.imageFormat(format) else {
                 reply.send(nil, false, nil, nil, "unknown image format \(format)")
                 return
             }

@@ -218,7 +218,7 @@ public actor ResultDownscaler {
 
     /// Whether Fit under works on a result in `format` of an original in `original`'s.
     private static func fitsUnder(_ format: ImageType, original: ImageType) -> Bool {
-        format == original || ImageType.fitsUnder.contains(format)
+        format == original || ImageType.fitsUnder(format, from: original)
     }
 
     /// Downscales to the next step and writes the result. Nil, and the step stays, when there is
@@ -339,8 +339,9 @@ public actor ResultDownscaler {
     /// the run's original, uncropped.
     /// Writes nothing when the run's result is under `limit` and nothing changed it, when nothing
     /// fits, or when the clipboard or the file changed since the run.
-    /// After Convert (#122), the original is converted to the result's format at the highest
-    /// quality first, then fitted in it: only to a PNG or a JPEG, the formats the engine fits.
+    /// After Convert (#122), the result is fitted in its format: a PNG or a JPEG original in WebP
+    /// or AVIF from its own pixels (#246); for a PNG or a JPEG result, the original is converted
+    /// to it at the highest quality first, then fitted in it.
     public func fit(under limit: Int) async -> FitResult {
         guard !isPressing, Self.fitsUnder(format, original: source.type) else { return .notFitted }
         if !isChanged, let resultSize, resultSize <= limit { return .alreadyUnder(limit: limit) }
@@ -349,9 +350,12 @@ public actor ResultDownscaler {
         let fitted: FitOutcome
         var start = source.start
         do throws(EngineFailure) {
-            if format != source.type { start = try await convert(source.start, to: format, quality: .lossless) }
+            if format != source.type, ImageType.engineInputs.contains(format) {
+                start = try await convert(source.start, to: format, quality: .lossless)
+            }
             fitted = try await engine.fit(
-                start, under: limit, quality: source.preset, metadata: settings.metadata, encoders: settings.encoders
+                start, under: limit, as: format, quality: source.preset, metadata: settings.metadata,
+                encoders: settings.encoders
             )
         } catch {
             if error == .cancelled || Task.isCancelled { return .notFitted }
@@ -419,7 +423,13 @@ public extension ResultDownscaler {
 }
 
 extension ImageType {
-    /// The formats the engine fits under a size (#121): after Convert (#122) to WebP or AVIF,
-    /// the capsule offers no Fit under.
-    public static let fitsUnder: Set<ImageType> = [.png, .jpeg]
+    /// The formats the engine decodes, and so fits from in another format.
+    static let engineInputs: Set<ImageType> = [.png, .jpeg]
+
+    /// Whether the engine fits a result in `format`, after Convert (#122) or Settings > Formats
+    /// (#159), of an original in `original`'s: a PNG or a JPEG of any original, converted to it
+    /// first; a WebP or an AVIF only of a PNG or a JPEG original, from its pixels (#246).
+    public static func fitsUnder(_ format: ImageType, from original: ImageType) -> Bool {
+        engineInputs.contains(format) || ([.webp, .avif].contains(format) && engineInputs.contains(original))
+    }
 }

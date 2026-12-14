@@ -184,14 +184,15 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     }
 
     public func fit(
-        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches
+        _ image: Data, under maxBytes: Int, as format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> FitOutcome {
         let id = UUID()
         // No time limit, as the full search (#172): only the search's hang guard ends it.
         return try await call(endsSearchWhenCancelled: id, limits: searchLimits) { helper, finish in
             helper.fitUnder(
-                image, id: id, maxBytes: maxBytes, quality: quality.rawValue, removeLocation: metadata.removeLocation,
-                keepOtherMetadata: metadata.keepOther, encoders: encoders.bitmask
+                image, id: id, maxBytes: maxBytes, format: format.rawValue, quality: quality.rawValue,
+                removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther, encoders: encoders.bitmask
             ) { data, downscaled, reason, error in
                 if let error {
                     finish(.failure(.rejected(error)))

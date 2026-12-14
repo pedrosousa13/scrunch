@@ -283,15 +283,16 @@ capsule"). That setting does not cover Restored (#87).
   the result is larger, then the minus button, Undo, Fit under, Crop and Convert for another
   format; no Compare. After a conversion, the minus button, Crop and Fit under keep the new
   format: the original is downscaled or converted at the highest quality first, a JPEG as a PNG
-  without loss. The engine fits only PNG and JPEG, so a WebP or AVIF result has no Fit under. A
-  file saved in another format (#159) has Convert too, from its original, and the menu leaves
-  out the format it was saved in. Back in the original's format, the file goes back under the
-  original's name. When the format cannot take the image, the result stays as it is, and a
-  Skipped capsule says why: "Skipped: HDR image" (an HDR image the format would flatten),
-  "Skipped: animated image", "Skipped: multi-page image", "Skipped: has transparency" (JPEG),
-  "Skipped: lossy format at Lossless" (JPEG or AVIF at Lossless), or "Skipped: could not
-  convert" when the engine fails. When nothing was converted for another reason (the clipboard
-  or the file changed), the capsule stays as it was. The Fitted capsule has no Convert.
+  without loss; Fit under fits a WebP or AVIF result of a PNG or JPEG original in that format,
+  from the original's pixels (#246). A file saved in another format (#159) has Convert too, from
+  its original, and the menu leaves out the format it was saved in. Back in the original's
+  format, the file goes back under the original's name. When the format cannot take the image,
+  the result stays as it is, and a Skipped capsule says why: "Skipped: HDR image" (an HDR image
+  the format would flatten), "Skipped: animated image", "Skipped: multi-page image", "Skipped:
+  has transparency" (JPEG), "Skipped: lossy format at Lossless" (JPEG or AVIF at Lossless), or
+  "Skipped: could not convert" when the engine fails. When nothing was converted for another
+  reason (the clipboard or the file changed), the capsule stays as it was. The Fitted capsule
+  has no Convert.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
   An animated image (a HEIC, WebP or AVIF) shows "Skipped: animated image", and a TIFF with more
