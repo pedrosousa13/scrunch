@@ -541,10 +541,10 @@ fn lossy(
 /// How long the first palette trial is expected to take, from how long the setup took: 1.25
 /// times as long. A trial quantizes, then runs the metric that the setup prepared, so it often
 /// takes longer (on a 6K opaque screenshot the setup takes 340 ms and the first trial 700 ms, M3
-/// Pro). But the setup's time varies much more than the trial's. On the rig, on `photo.png`, the
-/// setup took 80 to 409 ms, slowest in a new process, and the trial 320 to 464 ms; in a new
+/// Pro). But the setup's time varies much more than the trial's. In 60 rig runs on `photo.png`,
+/// the setup took 80 to 409 ms, slowest in a new process, and the trial 320 to 464 ms; in a new
 /// process the trial took 0.9 to 1.3 times the setup. Twice the setup refused trials that fit
-/// in 24 of 60 runs there; 1.25 times, in none of the 240 runs measured (#281,
+/// in 24 of those 60 runs; 1.25 times, in none of 60 more (#281,
 /// docs/benchmarks/2026-12-14-first-palette-trial.md). A trial that takes longer than this
 /// estimate is still bounded by the check before the setup, which counts a whole trial at the
 /// worst-case rate against the budget plus the slack.
