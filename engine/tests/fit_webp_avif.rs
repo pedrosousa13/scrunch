@@ -6,7 +6,8 @@ mod common;
 
 use common::{fixture, is_avif, is_webp};
 use scrunch_engine::{
-    Cancellation, FitOutcome, FitResult, ImageFormat, OptimizeOptions, convert, fit_under_as,
+    Cancellation, FitOutcome, FitResult, ImageFormat, MetadataPolicy, OptimizeOptions, convert,
+    fit_under_as,
 };
 
 const FORMATS: [ImageFormat; 2] = [ImageFormat::WebP, ImageFormat::Avif];
@@ -137,5 +138,86 @@ fn a_cancelled_fit_returns_the_input() {
 
         assert_eq!(result.outcome, FitOutcome::Cancelled, "{format:?}");
         assert_eq!(result.bytes, photo, "{format:?}");
+    }
+}
+
+/// `photo.png`'s pixels in a PNG with a Display P3 profile, EXIF with an orientation of 6 and a
+/// GPS position, and XMP with no location.
+fn photo_with_metadata(xmp: &[u8]) -> Vec<u8> {
+    let photo = common::decode_rgb(&fixture("photo.png"));
+    let profile = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+    let mut info = png::Info::with_size(photo.width as u32, photo.height as u32);
+    info.color_type = png::ColorType::Rgb;
+    info.bit_depth = png::BitDepth::Eight;
+    info.icc_profile = Some(profile.into());
+    info.exif_metadata = Some(common::camera_exif(Some(6)).into());
+    let mut png = Vec::new();
+    {
+        let encoder = png::Encoder::with_info(&mut png, info).unwrap();
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&photo.pixels).unwrap();
+    }
+    let text = [b"XML:com.adobe.xmp\0\0\0\0\0".as_slice(), xmp].concat();
+    common::png_with_chunks(&png, &[common::png_chunk(b"iTXt", &text)])
+}
+
+/// The EXIF tags of a WebP, or of an AVIF's Exif item, found by its TIFF header: kamadak-exif
+/// does not read AVIF.
+fn exif_tags(bytes: &[u8]) -> Vec<exif::Tag> {
+    if is_webp(bytes) {
+        return common::exif_tags(bytes);
+    }
+    let Some(at) = bytes.windows(4).position(|w| w == b"II\x2a\0") else {
+        return Vec::new();
+    };
+    let exif = exif::Reader::new().read_raw(bytes[at..].to_vec()).unwrap();
+    exif.fields().map(|f| f.tag).collect()
+}
+
+/// As Convert's output does: the color profile, the EXIF and XMP the policy keeps (here all but
+/// the location), and the pixels turned upright. At full size and at a smaller one.
+#[test]
+fn a_fitted_webp_or_avif_keeps_the_color_profile_and_the_metadata_the_policy_keeps() {
+    let packet = common::xmp(false);
+    let input = photo_with_metadata(&packet);
+    let profile = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+    let options = OptimizeOptions {
+        metadata: MetadataPolicy {
+            remove_location: true,
+            keep_other: true,
+        },
+        ..Default::default()
+    };
+    for format in FORMATS {
+        let converted = convert(input.clone(), format, options.clone()).unwrap();
+        for (limit, downscaled) in [(converted.len() as u64 * 7 / 10, false), (15_000, true)] {
+            let result = fit_under_as(
+                input.clone(),
+                format,
+                limit,
+                options.clone(),
+                Cancellation::new(),
+            )
+            .unwrap();
+
+            let at = format!("{format:?} under {limit}");
+            assert_eq!(result.outcome, FitOutcome::Fitted { downscaled }, "{at}");
+            let output = &result.bytes;
+            assert!(output.len() as u64 <= limit, "{at}");
+            assert!(common::contains(output, &profile), "{at}: no color profile");
+            assert!(common::contains(output, &packet), "{at}: no XMP");
+            let tags = exif_tags(output);
+            assert!(tags.contains(&exif::Tag::Make), "{at}: {tags:?}");
+            assert!(
+                tags.iter().all(|t| t.context() != exif::Context::Gps),
+                "{at}: {tags:?}"
+            );
+            // Upright: the 1920 × 1440 photo stands on its side.
+            let (w, h) = size(output);
+            assert!(w < h, "{at}: {w} × {h}");
+            if !downscaled {
+                assert_eq!((w, h), (1440, 1920), "{at}");
+            }
+        }
     }
 }
