@@ -221,4 +221,3 @@ fn a_fitted_webp_or_avif_keeps_the_color_profile_and_the_metadata_the_policy_kee
         }
     }
 }
-

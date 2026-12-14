@@ -137,7 +137,11 @@ impl Upright {
     /// A WebP encode of `image` (these pixels, or a smaller size of them) with the color
     /// profile, EXIF and XMP.
     pub(crate) fn webp(&self, output: &[u8], image: &DecodedImage) -> Result<Vec<u8>, EngineError> {
-        let (icc, exif, xmp) = (self.icc.as_deref(), self.exif.as_deref(), self.xmp.as_deref());
+        let (icc, exif, xmp) = (
+            self.icc.as_deref(),
+            self.exif.as_deref(),
+            self.xmp.as_deref(),
+        );
         if icc.is_none() && exif.is_none() && xmp.is_none() {
             return Ok(output.to_vec());
         }

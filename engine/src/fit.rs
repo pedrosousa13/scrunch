@@ -145,9 +145,14 @@ fn fit_lossy(
         AtSize::Fits(bytes) => return Some((bytes, false)),
         AtSize::TooLarge(size) => size,
     };
-    downscale_until_fits(image.width, image.height, limit, smallest, deadline, |w, h| {
-        best(&lanczos(image, w, h))
-    })
+    downscale_until_fits(
+        image.width,
+        image.height,
+        limit,
+        smallest,
+        deadline,
+        |w, h| best(&lanczos(image, w, h)),
+    )
 }
 
 fn stays(input: Vec<u8>, outcome: FitOutcome) -> FitResult {
