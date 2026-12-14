@@ -58,3 +58,25 @@ reason.
   `competitor-b`, and their JSON keys as `competitor-a` and `competitor-b`. A competitor's own
   output, such as an error message, is copied as it is: before you commit a report,
   `scripts/check-competitor-names.sh` must pass.
+
+## Run on Linux
+
+The harness and the engine also build and run on Linux (#215). Competitor A is a macOS app, so it
+is always "not measured" there.
+
+1. Install a C and C++ compiler, CMake and nasm (on Ubuntu: `sudo apt install build-essential
+   cmake nasm`), and Rust (rustup).
+2. Fetch the engine's C++ sources, which are git submodules:
+   `git submodule update --init --depth 1`. Without them the engine build stops and prints this
+   command.
+3. Build competitor B as above, if you measure it, and set `COMPETITOR_B`.
+4. Run `scripts/bench.sh --allow-missing`. It builds under `~/Library/Developer/Xcode/DerivedData`
+   unless you set `SCRUNCH_BUILD_ROOT` (see `scripts/build-dir.sh`).
+
+On Linux the engine links libstdc++, and the report's machine fields come from `/proc/cpuinfo`,
+`/proc/meminfo`, `/etc/os-release` and `uname -r`. The Setup line then says "Machine" in place of
+"Mac", with the CPU, its cores and threads, the RAM, the distribution and the kernel.
+
+The engine's tests run with `cargo test --locked -p scrunch-engine`. The tests that decode WebP and
+AVIF output call macOS `sips` (`engine/tests/common/mod.rs`), so on Linux they fail with "No such
+file or directory": run those on a Mac.
