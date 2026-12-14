@@ -9,7 +9,8 @@
 //!
 //! The lossy candidates (Balanced, Smallest) are the rebuilt frames in one palette that
 //! libimagequant makes from the frames, of fewer and fewer colors, while sampled frames meet the
-//! preset's SSIMULACRA2 target.
+//! preset's SSIMULACRA2 target: each pixel the nearest color, and the frames dithered by
+//! libimagequant (#252), which an already dithered GIF needs to meet the target.
 //!
 //! The pixels are decoded by the pure-Rust gif crate (ADR-0001). The metadata policy applies to
 //! comment and application extensions; the loop count (NETSCAPE2.0, ANIMEXTS1.0) and an ICC
@@ -42,6 +43,11 @@ const MAX_CANVAS_PIXELS: u64 = MAX_PIXELS;
 /// The palette sizes the lossy search tries, largest first. One entry of 256 stays free for the
 /// transparent index.
 const LOSSY_COLORS: [u32; 8] = [255, 128, 64, 32, 16, 8, 4, 2];
+
+/// How strongly the dithered lossy candidates dither (#252), from 0 to 1. Half of libimagequant's
+/// full error diffusion met the Balanced target where full diffusion missed it, on the app tests'
+/// animated.gif (ImageIO-dithered), and did as well on the other benchmark GIFs.
+const DITHERING_LEVEL: f32 = 0.5;
 
 /// How many frames, spread over the animation, are scored; the palette is made from 4 times as
 /// many.
@@ -668,6 +674,20 @@ fn as_rgba(rgba: &[u8]) -> &[RGBA] {
     unsafe { std::slice::from_raw_parts(chunks.as_ptr().cast::<RGBA>(), chunks.len()) }
 }
 
+/// A libimagequant progress callback that stops it when the search is cancelled.
+fn stop_when_cancelled(
+    deadline: &Deadline,
+) -> impl Fn(f32) -> imagequant::ControlFlow + Send + Sync + 'static {
+    let cancellation = deadline.cancellation();
+    move |_| {
+        if cancellation.is_cancelled() {
+            imagequant::ControlFlow::Break
+        } else {
+            imagequant::ControlFlow::Continue
+        }
+    }
+}
+
 /// A palette of at most `colors` opaque colors for every frame, from libimagequant over the
 /// sampled frames. None when it fails or the search is cancelled.
 fn lossy_palette(
@@ -678,14 +698,7 @@ fn lossy_palette(
     deadline: &Deadline,
 ) -> Option<Vec<[u8; 3]>> {
     let mut attr = imagequant::new();
-    let cancellation = deadline.cancellation();
-    attr.set_progress_callback(move |_| {
-        if cancellation.is_cancelled() {
-            imagequant::ControlFlow::Break
-        } else {
-            imagequant::ControlFlow::Continue
-        }
-    });
+    attr.set_progress_callback(stop_when_cancelled(deadline));
     attr.set_max_colors(colors).ok()?;
     attr.set_quality(0, 100).ok()?;
     let mut histogram = imagequant::Histogram::new(&attr);
@@ -710,16 +723,21 @@ fn lossy_palette(
     (!palette.is_empty()).then_some(palette)
 }
 
-/// A frame in `palette`: every opaque pixel the nearest color in it, every clear one clear.
-/// `memo` keeps the nearest color of each color found, from frame to frame.
-fn remap(frame: &[u8], palette: &[[u8; 3]], memo: &mut HashMap<[u8; 3], [u8; 3]>) -> Vec<u8> {
-    let nearest = |[r, g, b]: [u8; 3]| -> [u8; 3] {
+/// The color in `palette` nearest to `color`. `memo` keeps the nearest color of each color
+/// found, from frame to frame.
+fn nearest(color: [u8; 3], palette: &[[u8; 3]], memo: &mut HashMap<[u8; 3], [u8; 3]>) -> [u8; 3] {
+    *memo.entry(color).or_insert_with(|| {
+        let [r, g, b] = color;
         let distance = |c: &&[u8; 3]| {
             let d = |a: u8, b: u8| (i32::from(a) - i32::from(b)).pow(2);
             d(c[0], r) + d(c[1], g) + d(c[2], b)
         };
         *palette.iter().min_by_key(distance).expect("not empty")
-    };
+    })
+}
+
+/// A frame in `palette`: every opaque pixel the nearest color in it, every clear one clear.
+fn remap(frame: &[u8], palette: &[[u8; 3]], memo: &mut HashMap<[u8; 3], [u8; 3]>) -> Vec<u8> {
     frame
         .as_chunks::<4>()
         .0
@@ -728,15 +746,159 @@ fn remap(frame: &[u8], palette: &[[u8; 3]], memo: &mut HashMap<[u8; 3], [u8; 3]>
             if a == 0 {
                 return [0, 0, 0, 0];
             }
-            let [r, g, b] = *memo.entry([r, g, b]).or_insert_with(|| nearest([r, g, b]));
+            let [r, g, b] = nearest([r, g, b], palette, memo);
             [r, g, b, 255]
         })
         .collect()
 }
 
+/// libimagequant's dithered remapping into a palette that stays as it is (#252): every color is
+/// a fixed one, so each frame gets the same palette. A clear entry is fixed too, so clear pixels
+/// map to it exactly and pass no error on to their neighbors.
+struct Ditherer {
+    attr: imagequant::Attributes,
+    result: imagequant::QuantizationResult,
+    palette: Vec<[u8; 3]>,
+    /// The nearest palette color of each opaque color libimagequant maps to the clear entry.
+    memo: HashMap<[u8; 3], [u8; 3]>,
+    width: usize,
+    height: usize,
+}
+
+impl Ditherer {
+    fn new(width: u16, height: u16, palette: &[[u8; 3]], deadline: &Deadline) -> Option<Self> {
+        let attr = imagequant::new();
+        let mut colors: Vec<RGBA> = palette
+            .iter()
+            .map(|&[r, g, b]| RGBA::new(r, g, b, 255))
+            .collect();
+        colors.push(RGBA::new(0, 0, 0, 0));
+        let mut result = imagequant::QuantizationResult::from_palette(&attr, &colors, 0.0).ok()?;
+        result.set_dithering_level(DITHERING_LEVEL).ok()?;
+        result.set_progress_callback(stop_when_cancelled(deadline));
+        Some(Self {
+            attr,
+            result,
+            palette: palette.to_vec(),
+            memo: HashMap::new(),
+            width: usize::from(width),
+            height: usize::from(height),
+        })
+    }
+
+    /// `frame` dithered into the palette: every opaque pixel an opaque palette color, every
+    /// clear one clear. An opaque pixel libimagequant maps to the clear entry gets the nearest
+    /// color instead.
+    fn remap(&mut self, frame: &[u8]) -> Option<Vec<u8>> {
+        let mut image = self
+            .attr
+            .new_image_borrowed(as_rgba(frame), self.width, self.height, 0.0)
+            .ok()?;
+        let (colors, indices) = self.result.remapped(&mut image).ok()?;
+        let pixels = frame.as_chunks::<4>().0.iter().zip(indices);
+        Some(
+            pixels
+                .flat_map(|(&[r, g, b, a], index)| {
+                    let c = colors[usize::from(index)];
+                    if a == 0 {
+                        [0, 0, 0, 0]
+                    } else if c.a == 0 {
+                        let [r, g, b] = nearest([r, g, b], &self.palette, &mut self.memo);
+                        [r, g, b, 255]
+                    } else {
+                        [c.r, c.g, c.b, 255]
+                    }
+                })
+                .collect(),
+        )
+    }
+}
+
+/// What came of one way to remap the frames into a palette.
+enum Tried {
+    /// Every sampled frame met the target, the lowest score given; the candidate is added.
+    Met(f64),
+    /// A sampled frame missed the target.
+    Missed,
+    /// A step failed: the remap or the rebuild. No candidate is added.
+    Failed,
+    /// The budget ran out or the search was cancelled.
+    Stopped,
+}
+
+/// Scores the sampled frames as `remapped` makes them, and adds the rebuilt frames as a candidate
+/// when every one meets `target`. `remapped` gives None when it fails or the search is cancelled.
+#[allow(clippy::too_many_arguments)]
+fn score_and_add_remapped(
+    width: u16,
+    height: u16,
+    shown: &[Vec<u8>],
+    delays: &[u16],
+    extensions: &[Extension],
+    target: f64,
+    scorers: &[(Scorer, usize)],
+    deadline: &Deadline,
+    search: &mut Search,
+    mut remapped: impl FnMut(&[u8]) -> Option<Vec<u8>>,
+) -> Tried {
+    let failed = || {
+        if deadline.cancelled() {
+            Tried::Stopped
+        } else {
+            Tried::Failed
+        }
+    };
+    let mut lowest = f64::INFINITY;
+    for (scorer, n) in scorers {
+        let Some(frame) = remapped(&shown[*n]) else {
+            return failed();
+        };
+        let Some(score) = scorer.score_rgba(&frame, deadline) else {
+            return Tried::Stopped;
+        };
+        lowest = lowest.min(score);
+    }
+    if lowest < target {
+        return Tried::Missed;
+    }
+    if deadline.stop_if_cancelled() {
+        return Tried::Stopped;
+    }
+    // After a failed remap the result is thrown away: the frames are no longer remapped, and
+    // the rebuild goes on with them as they are.
+    let mut remap_failed = false;
+    let frame = |n: usize| {
+        let remapped = if remap_failed {
+            None
+        } else {
+            remapped(&shown[n])
+        };
+        match remapped {
+            Some(frame) => Cow::Owned(frame),
+            None => {
+                remap_failed = true;
+                Cow::Borrowed(shown[n].as_slice())
+            }
+        }
+    };
+    match rebuilt(width, height, delays, frame, extensions) {
+        _ if remap_failed => failed(),
+        Some(bytes) => {
+            search.candidates.push(Candidate {
+                bytes,
+                score: lowest,
+            });
+            Tried::Met(lowest)
+        }
+        None => Tried::Failed,
+    }
+}
+
 /// Adds the lossy candidates: the rebuilt frames in one palette of fewer and fewer colors, each
-/// while every sampled frame meets `target`. Stops at the first palette that fails, and when
-/// the budget runs out or the search is cancelled.
+/// while every sampled frame meets `target`, with every pixel the nearest color, and dithered
+/// (#252). Stops at the first palette where the nearest colors miss and the dithered try misses
+/// or fails, and when the budget runs out or the search is cancelled. A dithered try that fails
+/// after the nearest colors met goes without its candidate, and the search goes on.
 #[allow(clippy::too_many_arguments)]
 fn lossy(
     width: u16,
@@ -748,9 +910,8 @@ fn lossy(
     deadline: &Deadline,
     search: &mut Search,
 ) {
-    let sampled = sample(shown.len(), SAMPLED_FRAMES);
-    let mut scorers = Vec::with_capacity(sampled.len());
-    for &n in &sampled {
+    let mut scorers = Vec::new();
+    for n in sample(shown.len(), SAMPLED_FRAMES) {
         match Scorer::for_rgba(
             &shown[n],
             u32::from(width),
@@ -758,10 +919,17 @@ fn lossy(
             None,
             deadline,
         ) {
-            Some(scorer) => scorers.push(scorer),
+            Some(scorer) => scorers.push((scorer, n)),
             None => return,
         }
     }
+    let score_and_add =
+        |search: &mut Search, remapped: &mut dyn FnMut(&[u8]) -> Option<Vec<u8>>| {
+            score_and_add_remapped(
+                width, height, shown, delays, extensions, target, &scorers, deadline, search,
+                remapped,
+            )
+        };
     for colors in LOSSY_COLORS {
         if deadline.stop_if_cancelled() || !deadline.allows(std::time::Duration::ZERO) {
             return;
@@ -771,26 +939,61 @@ fn lossy(
             return;
         };
         let mut memo = HashMap::new();
-        let mut lowest = f64::INFINITY;
-        for (scorer, &n) in scorers.iter().zip(&sampled) {
-            let remapped = remap(&shown[n], &palette, &mut memo);
-            let Some(score) = scorer.score_rgba(&remapped, deadline) else {
-                return;
-            };
-            lowest = lowest.min(score);
-        }
-        if lowest < target {
-            return;
-        }
-        let remapped = |n: usize| Cow::Owned(remap(&shown[n], &palette, &mut memo));
-        match rebuilt(width, height, delays, remapped, extensions) {
-            Some(bytes) => search.candidates.push(Candidate {
-                bytes,
-                score: lowest,
-            }),
-            None => {
+        let nearest_outcome =
+            score_and_add(search, &mut |frame| Some(remap(frame, &palette, &mut memo)));
+        match nearest_outcome {
+            Tried::Stopped => return,
+            Tried::Failed => {
                 search.encode_failed = true;
                 return;
+            }
+            // At 100 the frames are as they were: every color is in the palette, so dithering
+            // changes nothing.
+            Tried::Met(score) if score >= 100.0 => continue,
+            _ => {}
+        }
+        if deadline.stop_if_cancelled() || !deadline.allows(std::time::Duration::ZERO) {
+            return;
+        }
+        let dithered_outcome = match Ditherer::new(width, height, &palette, deadline) {
+            Some(mut ditherer) => score_and_add(search, &mut |frame| ditherer.remap(frame)),
+            None => Tried::Failed,
+        };
+        match (nearest_outcome, dithered_outcome) {
+            (_, Tried::Stopped) | (Tried::Missed, Tried::Missed | Tried::Failed) => return,
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Deadline, Ditherer};
+
+    /// An opaque pixel far from every palette color, where libimagequant may pick the fixed
+    /// clear entry, still comes out as an opaque palette color; a clear one stays clear (#252).
+    #[test]
+    fn a_dithered_opaque_pixel_is_an_opaque_palette_color() {
+        let palette = [[255, 255, 255], [250, 240, 230]];
+        let mut frame = Vec::new();
+        for x in 0..64u8 {
+            let a = if x % 5 == 0 { 0 } else { 255 };
+            frame.extend([x, x / 2, x / 3, a]);
+        }
+        let deadline = Deadline::new(None);
+        let mut ditherer = Ditherer::new(8, 8, &palette, &deadline).expect("a ditherer");
+
+        let remapped = ditherer.remap(&frame).expect("the frame dithers");
+
+        let pixels = frame.as_chunks::<4>().0.iter();
+        for (n, (&[.., a], &[r, g, b, out_a])) in
+            pixels.zip(remapped.as_chunks::<4>().0).enumerate()
+        {
+            if a == 0 {
+                assert_eq!(out_a, 0, "pixel {n}");
+            } else {
+                assert_eq!(out_a, 255, "pixel {n}");
+                assert!(palette.contains(&[r, g, b]), "pixel {n}: {r} {g} {b}");
             }
         }
     }

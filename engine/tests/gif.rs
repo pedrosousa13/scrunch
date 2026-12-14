@@ -195,8 +195,11 @@ fn animated() -> Vec<u8> {
     animation(&[netscape_loop(3), comment(), xmp_extension(false)])
 }
 
-/// A GIF played back: each frame as it shows on the canvas, its delay, and the loop count.
+/// A GIF played back: its canvas size, each frame as it shows on the canvas, its delay, and the
+/// loop count.
 struct Played {
+    width: usize,
+    height: usize,
     frames: Vec<Vec<u8>>,
     delays: Vec<u16>,
     repeat: gif::Repeat,
@@ -244,17 +247,27 @@ fn play(bytes: &[u8]) -> Played {
         }
     }
     Played {
+        width: w,
+        height: h,
         frames,
         delays,
         repeat: decoder.repeat(),
     }
 }
 
-fn rgba(pixels: &[u8]) -> Rgba {
-    Rgba {
-        width: WIDTH as usize,
-        height: HEIGHT as usize,
-        pixels: pixels.to_vec(),
+/// Asserts that every frame of `output` played back scores at least `target` against the same
+/// frame of `input`, and that both play the same number of frames.
+fn assert_every_frame_meets(input: &[u8], output: &[u8], target: f64, label: &str) {
+    let (played, original) = (play(output), play(input));
+    assert_eq!(played.frames.len(), original.frames.len(), "{label}");
+    let rgba = |pixels: &Vec<u8>| Rgba {
+        width: played.width,
+        height: played.height,
+        pixels: pixels.clone(),
+    };
+    for (n, (frame, reference)) in played.frames.iter().zip(&original.frames).enumerate() {
+        let score = ssimulacra2_alpha(&rgba(reference), &rgba(frame));
+        assert!(score >= target, "{label}, frame {n}: {score} < {target}");
     }
 }
 
@@ -301,12 +314,42 @@ fn at_balanced_the_gif_is_smaller_and_meets_the_score_on_every_frame() {
 
         assert!(result.report.changed, "{quality:?}");
         assert!(result.bytes.len() < input.len(), "{quality:?}");
-        let (played, original) = (play(&result.bytes), play(&input));
-        for (frame, reference) in played.frames.iter().zip(&original.frames) {
-            let score = ssimulacra2_alpha(&rgba(reference), &rgba(frame));
-            assert!(score >= target, "{quality:?}: {score} < {target}");
-        }
+        assert_every_frame_meets(&input, &result.bytes, target, &format!("{quality:?}"));
     }
+}
+
+/// A GIF dithered into its palette, as most encoders write one, gets only the lossless saving
+/// from undithered palettes: each fails the target. A dithered palette meets it (#252).
+#[test]
+fn at_balanced_a_dithered_gif_is_smaller_than_at_lossless_and_meets_the_score() {
+    let (width, height) = (240, 160);
+    let input = common::gradient_gif(width, height, 6, true);
+    let lossless = shrink(&input, options(Quality::Lossless));
+
+    let result = shrink(&input, options(Quality::Balanced));
+
+    assert!(
+        result.bytes.len() < lossless.bytes.len(),
+        "{} >= {}",
+        result.bytes.len(),
+        lossless.bytes.len()
+    );
+    assert_eq!(play(&result.bytes).frames.len(), 6);
+    assert_every_frame_meets(&input, &result.bytes, BALANCED_SCORE, "Balanced");
+}
+
+/// The app tests' animated.gif, which ImageIO dithers into its palette, meets the Balanced
+/// target on every frame it plays, not only on the frames the search scores (#252).
+#[test]
+fn at_balanced_the_imageio_gif_meets_the_score_on_every_frame() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../app/Tests/ScrunchCoreTests/Fixtures/animated.gif");
+    let input = std::fs::read(path).expect("the app tests' animated.gif");
+
+    let result = shrink(&input, options(Quality::Balanced));
+
+    assert!(result.bytes.len() <= input.len());
+    assert_every_frame_meets(&input, &result.bytes, BALANCED_SCORE, "Balanced");
 }
 
 #[test]
