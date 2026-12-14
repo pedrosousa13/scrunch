@@ -45,7 +45,10 @@ reason.
 ## What it does
 
 - Copies each fixture into a new temporary folder for every app, setting and run. The originals and the clipboard are never touched.
-- Scrunch: calls the engine's `optimize` with each preset, once with the app's 1 s time budget and once with no budget. Not tuned per fixture.
+- Scrunch: calls the engine's `optimize` with each preset, once with no time budget and once
+  with a 1 s budget. The no-budget run is the app default: since #172 the app's own shrinks
+  have no budget. The 1 s budget is the one the app gives a paste target's format conversion
+  (#7, `DecoderHelper.optimizerBudget`). Not tuned per fixture.
 - Competitors A and B: their CLIs at default settings, at their most aggressive documented setting,
   and lossless where the CLI offers it.
 - Times each command from spawn to exit, 5 runs, median.

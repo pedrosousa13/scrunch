@@ -21,9 +21,10 @@ use serde_json::{Value, json};
 
 const FIXTURES: [&str; 3] = ["screenshot.png", "photo.png", "photo-12mp.jpg"];
 const RUNS: usize = 5;
-/// The app's time budget: `DecoderHelper.optimizerBudget` in
-/// app/Sources/ScrunchDecoderProtocol/DecoderXPC.swift.
-const APP_BUDGET_MS: u64 = 1000;
+/// The time budget of a paste target's format conversion (#7): `DecoderHelper.optimizerBudget`
+/// in app/Sources/ScrunchDecoderProtocol/DecoderXPC.swift. Not the app default: since #172 the
+/// app's own shrinks have no budget (`DecoderHelper.noBudget`), as the no-budget runs do.
+const PASTE_BUDGET_MS: u64 = 1000;
 /// How the report names each competitor's CLI in a command and its key in the JSON, in place of
 /// the competitor's real name.
 const COMPETITOR_A_KEY: &str = "competitor-a";
@@ -126,16 +127,16 @@ fn settings() -> Vec<Setting> {
         s(
             Default,
             "Scrunch",
-            "Balanced, 1 s budget (app default)",
+            "Balanced, 1 s paste-target budget",
             Scrunch {
                 preset: "balanced",
-                budget: Some(APP_BUDGET_MS),
+                budget: Some(PASTE_BUDGET_MS),
             },
         ),
         s(
             Default,
             "Scrunch",
-            "Balanced, no budget",
+            "Balanced, no budget (app default)",
             Scrunch {
                 preset: "balanced",
                 budget: None,
@@ -156,10 +157,10 @@ fn settings() -> Vec<Setting> {
         s(
             Aggressive,
             "Scrunch",
-            "Smallest, 1 s budget",
+            "Smallest, 1 s paste-target budget",
             Scrunch {
                 preset: "smallest",
-                budget: Some(APP_BUDGET_MS),
+                budget: Some(PASTE_BUDGET_MS),
             },
         ),
         s(
@@ -198,10 +199,10 @@ fn settings() -> Vec<Setting> {
         s(
             Lossless,
             "Scrunch",
-            "Lossless, 1 s budget",
+            "Lossless, 1 s paste-target budget",
             Scrunch {
                 preset: "lossless",
-                budget: Some(APP_BUDGET_MS),
+                budget: Some(PASTE_BUDGET_MS),
             },
         ),
         s(
@@ -301,7 +302,7 @@ fn run(report_dir: &Path, date: &str, allow_missing: bool) {
         "machine": machine(),
         "apps": app_versions(&apps),
         "runs": RUNS,
-        "scrunch_app_budget_ms": APP_BUDGET_MS,
+        "scrunch_paste_budget_ms": PASTE_BUDGET_MS,
         "metric": "SSIMULACRA2, rust-av ssimulacra2 crate 0.5.1, every output against the original fixture",
         "fixtures": fixture_results,
     });
@@ -926,14 +927,14 @@ fn markdown(report: &Value, headline: Option<String>) -> String {
         m["macos_build"].as_str().unwrap()
     );
     out += &format!(
-        "- Scrunch: engine at commit `{}`{}, release build, called through `optimize` exactly as the app's decoder helper calls it; the app's time budget is {} ms\n",
+        "- Scrunch: engine at commit `{}`{}, release build, called through `optimize` exactly as the app's decoder helper calls it, with no time budget, as the app shrinks (#172), and with the {} ms budget of a paste target's format conversion (#7)\n",
         apps["scrunch"]["commit"].as_str().unwrap(),
         if apps["scrunch"]["engine_uncommitted_changes"] == json!(true) {
             " with uncommitted engine changes"
         } else {
             ""
         },
-        report["scrunch_app_budget_ms"]
+        report["scrunch_paste_budget_ms"]
     );
     let competitor_a = &apps[COMPETITOR_A_KEY];
     out += &format!("- Competitor A: {}", version(competitor_a));

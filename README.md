@@ -79,14 +79,16 @@ not faster than them without its time budget.
   apples-to-apples.
 - At about the same quality, Scrunch Smallest ties competitor A's default on the photo PNG, is 9%
   bigger than competitor B's default there, and loses to competitor A on the synthetic screenshot
-  (22% bigger at a lower score, with the app's 1 s budget).
+  (22% bigger at a lower score, with a 1 s budget, the one a paste-target conversion gets).
 - At the most aggressive settings, competitors A and B make smaller files at much lower scores. The
   exception is the JPEG, where competitor B ignored `-q` and its file is bigger than Scrunch
   Smallest.
 - Losslessly, Scrunch and the one measured competitor are within 0.5% on PNG. On the JPEG, the
   Lossless preset now saves 6% at SSIMULACRA2 100, the same size, to the byte, as that
   competitor's lossless mode ([2026-12-07 rerun](docs/benchmarks/2026-12-07.md)).
-- Speed: with the app's 1 s budget Scrunch takes 0.05 to 1.07 s; Smallest on the PNGs hits the budget, which cuts the search short. With no budget it is slower than both competitors' defaults (1.6 to 3.2 s), except Balanced on the photo PNG.
+- Speed: with a 1 s budget (the one a paste-target conversion gets) Scrunch takes 0.05 to 1.07 s;
+  Smallest on the PNGs hits the budget, which cuts the search short. With no budget it is slower
+  than both competitors' defaults (1.6 to 3.2 s), except Balanced on the photo PNG.
 
 ## Releasing
 
