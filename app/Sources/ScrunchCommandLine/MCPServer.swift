@@ -27,13 +27,21 @@ public struct MCPServer: Sendable {
         self.newFiles = newFiles
     }
 
-    /// Answers each line of `input` on `output`, one at a time, until `input` ends. Opens no
-    /// socket: the client runs `scrunch mcp` and talks to it over its standard input and output.
+    /// Answers each line of `input` on `output`, one at a time, until `input` ends: `scrunch mcp`
+    /// on its standard input and output, through `serve(lines:write:)`.
     public func serve(input: FileHandle, output: FileHandle) async {
+        await serve(lines: input.bytes.lines) { try output.write(contentsOf: Data($0.utf8)) }
+    }
+
+    /// Answers each of `lines` with `write`, one at a time, until `lines` ends: each answer is one
+    /// line ending in "\n", and a notification gets none. Reads and writes only through these
+    /// two, so it opens no socket. An error from either ends serving: the client is gone.
+    public func serve<Lines: AsyncSequence>(lines: Lines, write: (String) throws -> Void) async
+    where Lines.Element == String {
         do {
-            for try await line in input.bytes.lines {
+            for try await line in lines {
                 guard let answer = await respond(to: line) else { continue }
-                try output.write(contentsOf: Data((answer + "\n").utf8))
+                try write(answer + "\n")
             }
         } catch {
             // Input or output closed: the client is gone.
