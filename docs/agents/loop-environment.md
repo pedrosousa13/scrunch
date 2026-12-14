@@ -81,10 +81,10 @@ machine's speed fail under load. `scripts/test.sh` keeps them apart (#6):
   code block are exempt. Each failure is printed as `file:line (N chars)`. With no merge-base,
   or on `main` itself, it passes. `scripts/typecheck.sh` runs it.
 - **Rust doc links.** `scripts/typecheck.sh` fails on a broken or ambiguous Rust doc link (#59).
-- **CI** runs only the checks that need no build, in the required `test` job on Linux (#284):
-  `cargo fmt`, the line width, competitor names, pinned actions and fuzz lockfile checks, and
-  the `cargo deny` license, advisory, ban and source checks. The full `scripts/typecheck.sh` and
-  `scripts/test.sh` run only in the Landing gate. In CI, `origin/main` is set to the first
+- **CI** runs only some of the checks that need no build, in the required `test` job on Linux
+  (#284): `cargo fmt`, the line width, competitor names, pinned actions and fuzz lockfile checks,
+  and the `cargo deny` license, advisory, ban and source checks. The full `scripts/typecheck.sh`
+  and `scripts/test.sh` run only in the Landing gate. In CI, `origin/main` is set to the first
   parent of the PR's merge commit, which is the base the width check diffs against.
 - Implementer checks: see "Implementer brief" below.
 - `scripts/typecheck.sh`, `scripts/test.sh` and `scripts/release.sh` all rebuild

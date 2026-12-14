@@ -9,8 +9,9 @@ permissions:
 
 jobs:
   test:
-    # Checks that need no build only (#284). The full scripts/typecheck.sh and scripts/test.sh
-    # run in the loop's Landing gate, on the rig and the Mac, before every push.
+    # Only a few checks that need no build (#284). The job keeps the name `test` because it is
+    # the required check on main. The full scripts/typecheck.sh and scripts/test.sh run in the
+    # loop's Landing gate before the PR merges.
     runs-on: ubuntu-latest
     steps:
       # Actions are pinned to commit SHAs (#23); scripts/check-pinned-actions.sh checks it and
@@ -48,7 +49,7 @@ jobs:
         run: scripts/check-pinned-actions.sh
       - name: Fuzz crate lockfile is current
         run: scripts/check-fuzz-lockfile.sh
-      # The cargo deny invocations below match scripts/test.sh.
+      # The cargo deny calls below match scripts/test.sh, less its `cargo deny fetch db` step.
       - name: Licenses
         run: cargo deny --locked check licenses
       - name: Advisories, bans and sources (Cargo.lock; needs network)
