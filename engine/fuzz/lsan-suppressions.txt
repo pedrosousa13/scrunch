@@ -1,0 +1,6 @@
+# LeakSanitizer suppressions for scripts/fuzz.sh. Keep this to the one entry below (#239).
+# rav1d 1.1.0 leaks 48 bytes on each AVIF decode: dav1d_picture_unref empties the picture with
+# mem::take, and the default picture allocates a new empty itut_t35 Arc that is never freed
+# (upstream memorysafety/rav1d#1522). Remove this entry, and this file, when a rav1d release or
+# revision fixes that leak and the engine moves to it.
+leak:dav1d_picture_unref

@@ -20,6 +20,16 @@ cd "$(dirname "$0")/../engine"
 
 seconds="${1:-60}"
 ../scripts/check-fuzz-lockfile.sh
+# LeakSanitizer stops on the one rav1d leak in fuzz/lsan-suppressions.txt (#239) unless it is
+# suppressed. A suppression matches function names, so the leak report must be symbolized: use
+# llvm-symbolizer from PATH, or else the newest versioned one (as on Ubuntu, llvm-symbolizer-21).
+export LSAN_OPTIONS="suppressions=$PWD/fuzz/lsan-suppressions.txt${LSAN_OPTIONS:+:$LSAN_OPTIONS}"
+if [[ -z "${ASAN_SYMBOLIZER_PATH:-}" ]] && ! command -v llvm-symbolizer >/dev/null; then
+  symbolizer="$(compgen -c llvm-symbolizer- | sort -t- -k3 -n | tail -n 1 || true)"
+  if [[ -n "$symbolizer" ]]; then
+    export ASAN_SYMBOLIZER_PATH="$(command -v "$symbolizer")"
+  fi
+fi
 for target in untrusted_input gif_input audio_input; do
   corpus="fuzz/local-corpus/$target"
   mkdir -p "$corpus"
