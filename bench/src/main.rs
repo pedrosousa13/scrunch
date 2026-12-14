@@ -1138,7 +1138,7 @@ mod tests {
         assert_eq!(kept_headline(None, None, &report(100)), None);
     }
 
-    /// Two of rig's twelve /proc/cpuinfo entries, trimmed, as the fixture for a Linux machine.
+    /// Three of rig's twelve /proc/cpuinfo entries, trimmed: processors 1 and 7 share core 1.
     const CPUINFO: &str = "\
 processor\t: 0
 vendor_id\t: AuthenticAMD
@@ -1162,7 +1162,8 @@ physical id\t: 0
 core id\t\t: 1
 ";
     const MEMINFO: &str = "MemTotal:       31386864 kB\nMemFree:         3891776 kB\n";
-    const OS_RELEASE: &str = "PRETTY_NAME=\"Ubuntu 26.04.1 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"26.04\"\n";
+    const OS_RELEASE: &str =
+        "PRETTY_NAME=\"Ubuntu 26.04.1 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"26.04\"\n";
 
     #[test]
     fn linux_machine_reads_cpu_memory_and_os_from_the_system_files() {
