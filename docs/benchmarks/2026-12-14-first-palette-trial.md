@@ -124,7 +124,7 @@ worst-case palette-trial rate and `LAST_STEP_SLACK`).
 ## Other findings
 
 - Lossless output with no refusal. After the change, `photo.png` still wrote the lossless PNG in
-  4 of 60 runs (1015 to 1050 ms), and in 3 of 60 at the low load (1010 to 1012 ms), with the
+  4 of 60 runs (1005 to 1050 ms), and in 3 of 60 at the low load (1010 to 1012 ms), with the
   first trial started and done in time. The first run with the old estimate had 7 such runs.
   The time runs out later in the search, in the trials of the binary search or before the final
   encode, not at the first trial. Estimates for later trials are outside #281.
