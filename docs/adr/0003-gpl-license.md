@@ -1,7 +1,8 @@
 # 0003: Scrunch is GPL-3.0-or-later
 
 Status: accepted (2026-11-28), amended (2026-12-01): Sparkle is built; amended (2026-12-05): AGPL
-dependencies are allowed; amended (2026-12-11): Ghostscript shrinks PDFs.
+dependencies are allowed; amended (2026-12-11): Ghostscript shrinks PDFs; amended (2026-12-14):
+a PDF keeps less metadata.
 Supersedes the license section of [ADR-0001](0001-engine-and-ui-stack.md).
 
 ## Context
@@ -124,6 +125,10 @@ it can.
   a PDF with an attachment (the name `/EmbeddedFile` or `/FileAttachment` in its bytes) is left
   as it is, as a PDF that does not get smaller is: no attachment is dropped without the user
   knowing, and none keeps a location. With Remove location off, attachments are kept.
+- **Accepted limit (maintainer decision, #134, 2026-12-14).** With "Keep other metadata" on, a
+  PDF keeps only the title, author, subject, keywords and creator of its document information.
+  Its own XMP and any other (custom) document information key are dropped: pdfwrite does not
+  copy them (it writes new XMP from those five), and Scrunch does not add them back.
 - **Fuzzing.** `engine/fuzz/fuzz_targets/pdf_input.rs` feeds input behind a PDF header to the
   engine's PDF path; in fuzz builds Ghostscript itself is built with the fuzzer's coverage and
   AddressSanitizer. `scripts/fuzz.sh` runs it after `gif_input`, and the Rust tests replay its
