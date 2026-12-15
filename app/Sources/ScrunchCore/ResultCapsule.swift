@@ -491,7 +491,7 @@ extension UnchangedReason {
         case .hdr: "HDR image"
         case .animated: "animated image"
         case .multiPage: "multi-page image"
-        case .hasAttachment: "has attachments; turn off Remove location to shrink"
+        case .hasAttachment: Self.attachmentText
         case .alreadyOptimal, .outOfTime, .encodeFailed, .hdrShrunk, .hdrFlattened: nil
         }
     }
