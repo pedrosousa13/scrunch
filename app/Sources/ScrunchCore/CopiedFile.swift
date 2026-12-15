@@ -25,7 +25,7 @@ enum CopiedFile {
     }
 
     /// How many bytes tell a video from an image: as many as `ImageType(signatureOf:)` reads.
-    private static let signatureLength = 64
+    static let signatureLength = 64
 
     /// Whether the file at `url` may be a PNG, a JPEG, a HEIC (#161), a WebP (#162), an AVIF
     /// (#163), a TIFF (#164), a GIF (#131), an MP4 or a MOV (#125) to read, from what the file

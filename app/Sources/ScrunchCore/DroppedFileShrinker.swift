@@ -404,7 +404,8 @@ public final class DroppedFileShrinker: Sendable {
             case let .image(data, type):
                 outcomes.append(await shrink(data, type, options: options, into: .open(file), run: runID).0)
             case .video:
-                // `read(_:)` never reads a video (#125): one is shrunk only from a dropped file.
+                // Video (#125) shrinks only through its file's URL (a drop, the Finder Service,
+                // watched folders, copied files), never from bytes.
                 outcomes.append(.skipped(.unsupportedImage))
             }
         }
@@ -467,10 +468,14 @@ public final class DroppedFileShrinker: Sendable {
         guard fstat(handle.fileDescriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
             info.st_size <= CopiedFile.maximumSize
         else { return .skipped(.fileNotAvailable) }
-        guard (try? handle.seek(toOffset: 0)) != nil, let data = try? handle.readToEnd() ?? Data() else {
-            return .skipped(.fileNotAvailable)
-        }
-        // A video (#125) is shrunk only through its file's URL, never from bytes.
+        guard (try? handle.seek(toOffset: 0)) != nil,
+            let head = try? handle.read(upToCount: CopiedFile.signatureLength) ?? Data()
+        else { return .skipped(.fileNotAvailable) }
+        // A video (#125) is shrunk only through its file's URL, never from bytes: only its first
+        // bytes are read.
+        if let type = ImageType(signatureOf: head), type.isVideo { return .skipped(.unsupportedImage) }
+        guard let rest = try? handle.readToEnd() ?? Data() else { return .skipped(.fileNotAvailable) }
+        let data = head + rest
         guard let type = ImageType(signatureOf: data), !type.isVideo else { return .skipped(.unsupportedImage) }
         return .image(data, type)
     }

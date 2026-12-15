@@ -164,6 +164,42 @@ import Testing
         }
     }
 
+    /// A MOV sent as an open handle (#141) is skipped as an unsupported format: a video shrinks
+    /// only through its file's URL. The engine never gets it, and nothing is written.
+    @Test func aMOVSentAsAHandleIsSkipped() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Clip.mov", Self.movie)
+            let output = try setup.file("Out.mov", Data())
+            let open = DroppedFileShrinker.OpenFile(
+                input: try FileHandle(forReadingFrom: file), output: try FileHandle(forUpdating: output)
+            )
+            let engine = VideoEngine(writes: Self.shrunk)
+
+            let outcomes = await setup.shrinker(engine).enqueue([open], options: options()).value
+
+            #expect(outcomes == [.skipped(.unsupportedImage)])
+            #expect(engine.requests.isEmpty)
+            #expect(try Data(contentsOf: output).isEmpty)
+        }
+    }
+
+    /// A MOV sent as bytes by a Shortcuts action (#142) is refused as not an image.
+    @Test func aMOVSentAsBytesIsRefused() async throws {
+        try await withTemporaryFolder { folder in
+            let engine = VideoEngine(writes: Self.shrunk)
+
+            let returned = await Setup(folder).shrinker(engine).enqueue([Self.movie], options: options()).value
+
+            guard case .refused(.notAnImage) = try #require(returned.first) else {
+                Issue.record("expected .refused(.notAnImage), got \(returned)")
+                return
+            }
+            #expect(returned.count == 1)
+            #expect(engine.requests.isEmpty)
+        }
+    }
+
     /// When the original cannot be saved as a new file, a video's bytes never go on the
     /// clipboard: nothing is written, and Undo says the original could not be restored.
     @Test func aVideoThatCannotBeSavedAsANewFileIsNotPutOnTheClipboard() async throws {
