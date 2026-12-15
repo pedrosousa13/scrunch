@@ -375,6 +375,9 @@ public enum UnchangedReason: String, Sendable {
     /// A TIFF with more than one page (#164). It stays as it is: Scrunch never keeps one page of
     /// it.
     case multiPage
+    /// A PDF with an attachment, with Remove location on (#134). It stays as it is: Ghostscript
+    /// keeps an attachment as it is, and an attached photo can hold a location.
+    case hasAttachment
 }
 
 /// Why a Fit under request (#121) left the image as it was.

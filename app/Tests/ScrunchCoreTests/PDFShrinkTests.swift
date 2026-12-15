@@ -17,12 +17,14 @@ import Testing
         try await body(folder)
     }
 
-    /// Shrinks the fixture `name` with `DecoderService`, through file handles, into a new file.
+    /// Shrinks the fixture `name`, or `pdf` under that name, with `DecoderService`, through file
+    /// handles, into a new file.
     private func shrink(
-        _ name: String, quality: QualityPreset, metadata: MetadataPolicy = MetadataPolicy(), in folder: URL
+        _ name: String, pdf: Data? = nil, quality: QualityPreset, metadata: MetadataPolicy = MetadataPolicy(),
+        in folder: URL
     ) async throws -> (PDFOutcome, input: URL, output: URL) {
         let input = folder.appending(path: "\(name).pdf")
-        try Fixture.pdf(name).write(to: input)
+        try (pdf ?? Fixture.pdf(name)).write(to: input)
         let output = folder.appending(path: "out.pdf")
         FileManager.default.createFile(atPath: output.path, contents: nil)
         let reading = try FileHandle(forReadingFrom: input)
@@ -99,6 +101,24 @@ import Testing
             let attributes = try #require(PDFDocument(url: output)).documentAttributes ?? [:]
             #expect(attributes.keys.allSatisfy { !"\($0)".contains("GPS") })
             #expect(try pageTexts(output) == pageTexts(input))
+        }
+    }
+
+    /// With Remove location on, a PDF with an attachment stays as it is (#134), and the outcome
+    /// says why, not "Already optimal". The attachment here is an embedded file added to `text`
+    /// after its end; the helper looks for it in the bytes, before Ghostscript runs.
+    @Test func withRemoveLocationOnAPDFWithAnAttachmentStaysAsItIsAndSaysWhy() async throws {
+        let attached = Fixture.pdf("text")
+            + Data("9 0 obj\n<< /Type /EmbeddedFile /Length 5 >>\nstream\nhello\nendstream\nendobj\n".utf8)
+        try await withFolder { folder in
+            let (outcome, input, output) = try await shrink(
+                "attached", pdf: attached, quality: .balanced,
+                metadata: MetadataPolicy(removeLocation: true, keepOther: false), in: folder
+            )
+
+            #expect(outcome == .unchanged(.hasAttachment))
+            #expect(try size(output) == 0)
+            #expect(try Data(contentsOf: input) == attached)
         }
     }
 

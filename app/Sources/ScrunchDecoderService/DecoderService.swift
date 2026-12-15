@@ -452,6 +452,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 switch outcome {
                 case let .shrunk(size): reply(PDFReply(.shrunk(size: Int(size))), nil)
                 case .unchanged: reply(PDFReply(.unchanged(.alreadyOptimal)), nil)
+                case .hasAttachment: reply(PDFReply(.unchanged(.hasAttachment)), nil)
                 }
             } catch {
                 reply(nil, Self.message(error))

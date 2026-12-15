@@ -27,6 +27,9 @@ pub enum PdfOutcome {
     Shrunk { size: u64 },
     /// Nothing smaller came out: the output is left empty, and the PDF stays as it is.
     Unchanged,
+    /// With Remove location on, the PDF has an attachment: nothing is written, and the PDF stays
+    /// as it is (`has_attachment`).
+    HasAttachment,
 }
 
 /// Shrinks the PDF that the file descriptor `input` reads into `output`, a file open for
@@ -42,7 +45,7 @@ pub enum PdfOutcome {
 ///
 /// Ghostscript keeps a document's attachments as they are, and an attached photo can hold a
 /// location. So with Remove location on, a PDF with an attachment is left as it is: nothing is
-/// written, and the outcome is [`PdfOutcome::Unchanged`] (`has_attachment`).
+/// written, and the outcome is [`PdfOutcome::HasAttachment`] (`has_attachment`).
 #[uniffi::export]
 pub fn shrink_pdf(
     input: i32,
@@ -67,7 +70,7 @@ pub fn shrink_pdf(
         .len();
     output_file.set_len(0).map_err(|e| invalid(e.to_string()))?;
     if policy.remove_location && has_attachment(&input_file).map_err(|e| invalid(e.to_string()))? {
-        return Ok(PdfOutcome::Unchanged);
+        return Ok(PdfOutcome::HasAttachment);
     }
     run_ghostscript(input, output, &ghostscript_args(quality, policy)).map_err(invalid)?;
     let mut pdf = Vec::new();
@@ -803,7 +806,7 @@ mod tests {
         let photo = b"\xFF\xD8\xFF\xE1 a photo with a GPS location \xFF\xD9";
         let pdf = pdf_with(Some(photo));
         let (outcome, written) = shrink(&pdf, MetadataPolicy::default());
-        assert_eq!(outcome.unwrap(), PdfOutcome::Unchanged);
+        assert_eq!(outcome.unwrap(), PdfOutcome::HasAttachment);
         assert!(written.is_empty());
 
         let (outcome, written) = shrink(
