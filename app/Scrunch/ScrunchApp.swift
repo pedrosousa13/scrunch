@@ -476,7 +476,7 @@ final class AppModel {
         underMenuBarIcon: { [weak self] in self?.icons.showsMenuBarIcon ?? true },
         undo: { [weak self] in self?.restoreOriginal() },
         cancel: { [weak self] in self?.cancelShrinking() },
-        downscale: { [weak self] in await self?.downscaleResult(toPercent: $0) },
+        downscale: { [weak self] in await self?.downscaleResult($0) },
         crop: { [weak self] in await self?.cropResult(to: $0) },
         fitUnder: { [weak self] in self?.fitUnder($0) },
         convert: { [weak self] in self?.convertResult(to: $0) },
@@ -1275,11 +1275,14 @@ final class AppModel {
         )
     }
 
-    /// The capsule's minus button (#116), one step smaller, or a number key (#117), to `percent`
+    /// The capsule's minus button (#116), one step smaller, or a number key (#117), to a share
     /// of the original; then Recent and History show it.
-    private func downscaleResult(toPercent percent: Int?) async -> ResultDownscaler.Pressed? {
+    private func downscaleResult(_ request: DownscaleRequest) async -> ResultDownscaler.Pressed? {
         let pressed: ResultDownscaler.Pressed?
-        if let percent { pressed = await downscaler?.downscale(toPercent: percent) } else { pressed = await downscaler?.press() }
+        switch request {
+        case .nextStep: pressed = await downscaler?.press()
+        case let .share(share): pressed = await downscaler?.downscale(toShare: share)
+        }
         guard let pressed else { return nil }
         refreshHistory()
         return pressed

@@ -32,10 +32,18 @@ public struct DownscaleSteps: Equatable, Sendable {
         return next
     }
 
-    /// Moves to `percent`, a share a number key picked (#117): the next press goes on from there.
-    mutating func jump(to percent: Int) {
-        self.percent = percent
+    /// Moves to `share`, a share a number key picked (#117): the next press goes on from there.
+    mutating func jump(to share: Int) {
+        percent = share
     }
+}
+
+/// What the result capsule asks to downscale: the minus button's next step (#116), or the share
+/// of the original a number key picked (#117).
+public enum DownscaleRequest: Equatable, Sendable {
+    case nextStep
+    /// A share of the original's width and height, in percent, 10 to 90.
+    case share(Int)
 }
 
 /// Keys 1 to 9 on the result capsule (#117): each downscales the result to a share of its
@@ -60,9 +68,15 @@ public enum DownscaleKey {
     }
 
     /// The share the key with `keyCode` downscales to; nil when it is not 1 to 9, or when the
-    /// minus button is off (no step left, or a step is running).
-    public static func percent(forKeyCode keyCode: UInt16, minusEnabled: Bool) -> Int? {
-        minusEnabled ? share(forKeyCode: keyCode) : nil
+    /// minus button is not ready (no step left, or a step is running).
+    public static func share(forKeyCode keyCode: UInt16, minusReady: Bool) -> Int? {
+        minusReady ? share(forKeyCode: keyCode) : nil
+    }
+
+    /// Whether keys 1 to 9 can downscale what the capsule shows: only a Shrunk result. Not
+    /// Shrinking, which shows while the next run goes, and not any other capsule.
+    public static func offers(_ content: ResultCapsule?) -> Bool {
+        if case .shrunk = content { true } else { false }
     }
 
     /// Whether the capsule's panel takes the keyboard: the pointer is over the capsule and the
@@ -266,19 +280,19 @@ public actor ResultDownscaler {
     /// clipboard or the file changed since the run.
     public func press() async -> Pressed? {
         guard let percent = steps.next else { return nil }
-        return await downscale(toPercent: percent)
+        return await downscale(toShare: percent)
     }
 
-    /// A number key (#117): downscales to `percent` (10 to 90) of the original's width and height
-    /// and writes the result, as a press does. The next press goes on from `percent`. Nil, and no
-    /// change, when another step is running, the engine fails, or the write finds the clipboard
-    /// or the file changed since the run.
-    public func downscale(toPercent percent: Int) async -> Pressed? {
+    /// A number key (#117): downscales to `share` (10 to 90) percent of the original's width and
+    /// height and writes the result, as a press does. The next press goes on from `share`. Nil,
+    /// and no change, when another step is running, the engine fails, or the write finds the
+    /// clipboard or the file changed since the run.
+    public func downscale(toShare share: Int) async -> Pressed? {
         guard !isPressing else { return nil }
         isPressing = true
         defer { isPressing = false }
-        guard let image = await renderAndWrite(crop: crop, percent: percent) else { return nil }
-        steps.jump(to: percent)
+        guard let image = await renderAndWrite(crop: crop, percent: share) else { return nil }
+        steps.jump(to: share)
         return pressed(image)
     }
 

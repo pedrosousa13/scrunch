@@ -20,9 +20,9 @@ final class ResultCapsulePresenter {
     private let undo: () -> Void
     /// Shrinking's Cancel (#172): stops the run in progress.
     private let cancel: () -> Void
-    /// The minus button (#116), with nil, downscales the shown result one step; a number key
-    /// (#117), with a percent, to that share of the original. Nil when it did not.
-    private let downscale: (Int?) async -> ResultDownscaler.Pressed?
+    /// The minus button (#116) downscales the shown result one step; a number key (#117), to a
+    /// share of the original. Nil when it did not.
+    private let downscale: (DownscaleRequest) async -> ResultDownscaler.Pressed?
     /// Crop (#118): crops the shown result to a ratio; nil when it did not.
     private let crop: (CropRatio) async -> ResultDownscaler.Pressed?
     /// Fit under (#121): shrinks the clipboard again, to at most this many bytes.
@@ -45,7 +45,7 @@ final class ResultCapsulePresenter {
     /// - Parameter isEnabled: the "Show result capsule" setting.
     init(
         isEnabled: @escaping () -> Bool, underMenuBarIcon: @escaping () -> Bool, undo: @escaping () -> Void,
-        cancel: @escaping () -> Void, downscale: @escaping (Int?) async -> ResultDownscaler.Pressed?,
+        cancel: @escaping () -> Void, downscale: @escaping (DownscaleRequest) async -> ResultDownscaler.Pressed?,
         crop: @escaping (CropRatio) async -> ResultDownscaler.Pressed?, fitUnder: @escaping (Int) -> Void,
         convert: @escaping (ImageType) -> Void, compareEntry: @escaping (ClipboardOutcome) async -> HistoryEntry.ID?
     ) {
@@ -143,17 +143,17 @@ final class ResultCapsulePresenter {
     /// large photo, and its time starts again when the step ends, so the user can press again.
     private func pressMinus() {
         guard state.minus == .ready else { return }
-        runDownscale(toPercent: nil)
+        runDownscale(.nextStep)
     }
 
-    /// Downscales the result one step, with nil, or to `percent` of the original (#117), as the
-    /// minus button does.
-    private func runDownscale(toPercent percent: Int?) {
+    /// Downscales the result one step, or to a share of the original (#117), as the minus button
+    /// does.
+    private func runDownscale(_ request: DownscaleRequest) {
         guard let id = shownID else { return }
         state.minus = .running
         timeout.hold(.downscale, true)
         Task { [weak self, downscale] in
-            let pressed = await downscale(percent)
+            let pressed = await downscale(request)
             guard let self else { return }
             timeout.hold(.downscale, false)
             if shownID == id {
@@ -233,6 +233,9 @@ final class ResultCapsulePresenter {
         }
         // Shrinking stays until the run ends, so it has no timer. Only the result is announced:
         // it says what happened, and Shrinking would only come before it.
+        // Shrinking for the next run takes the keyboard back: keys must not downscale the result
+        // before it.
+        updateKeys()
         guard shown.content != .shrinking else { return }
         checkCompare()
         NSAccessibility.post(
@@ -260,12 +263,20 @@ final class ResultCapsulePresenter {
         holdOrHideLater()
     }
 
+    /// The minus button (#116) of a Shrunk result on screen, for keys 1 to 9 (#117); nil for any
+    /// other capsule, as Shrinking, even while `state.minus` stays for the result after it. While
+    /// it is set, the panel takes keys over the capsule; only while it is ready, a key downscales.
+    private var keyMinus: Minus? {
+        guard shownID != nil, DownscaleKey.offers(state.content) else { return nil }
+        return state.minus
+    }
+
     /// Keys 1 to 9 (#117) come to the capsule only while the pointer is over a capsule that
     /// offers Downscale. The panel is key then, without activating Scrunch, so every key comes to
     /// it and no other app sees it. Otherwise it gives the keyboard back to the app the user is in.
     private func updateKeys() {
         guard let panel else { return }
-        let takesKeys = DownscaleKey.takesKeys(hovered: isHovered, offered: shownID != nil && state.minus != nil)
+        let takesKeys = DownscaleKey.takesKeys(hovered: isHovered, offered: keyMinus != nil)
         panel.acceptsKeys = takesKeys
         if takesKeys, !panel.isKeyWindow {
             panel.makeKey()
@@ -278,12 +289,12 @@ final class ResultCapsulePresenter {
     }
 
     /// A key while the panel is key (#117): 1 to 9 downscale, with no Command, Control or
-    /// Option, while the minus button is on. Any other key does nothing.
+    /// Option, while the minus button is ready. Any other key does nothing.
     private func key(_ event: NSEvent) {
-        guard isHovered, shownID != nil, event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
-              let percent = DownscaleKey.percent(forKeyCode: event.keyCode, minusEnabled: state.minus == .ready)
+        guard isHovered, event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+              let share = DownscaleKey.share(forKeyCode: event.keyCode, minusReady: keyMinus == .ready)
         else { return }
-        runDownscale(toPercent: percent)
+        runDownscale(.share(share))
     }
 
     /// The Fit under (#121), Crop (#118) or Convert (#122) menu opened or closed: held while it

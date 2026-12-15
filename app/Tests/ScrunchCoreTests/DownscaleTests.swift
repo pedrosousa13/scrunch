@@ -216,16 +216,24 @@ import UniformTypeIdentifiers
     /// Shift, and it still picks 10%. The mapping takes only the key code, the same on every
     /// layout: 0x12 for the 1 key on the number row.
     @Test func numberKeysGoByKeyCodeNotCharacter() {
-        #expect(kVK_ANSI_1 == 0x12)
         #expect(DownscaleKey.share(forKeyCode: 0x12) == 10)
     }
 
-    /// A key acts only while the minus button is on: not while a step runs or after the last
+    /// A key acts only while the minus button is ready: not while a step runs or after the last
     /// step.
-    @Test func numberKeysActOnlyWhileTheMinusButtonIsOn() {
-        #expect(DownscaleKey.percent(forKeyCode: UInt16(kVK_ANSI_5), minusEnabled: true) == 50)
-        #expect(DownscaleKey.percent(forKeyCode: UInt16(kVK_ANSI_5), minusEnabled: false) == nil)
-        #expect(DownscaleKey.percent(forKeyCode: UInt16(kVK_ANSI_A), minusEnabled: true) == nil)
+    @Test func numberKeysActOnlyWhileTheMinusButtonIsReady() {
+        #expect(DownscaleKey.share(forKeyCode: UInt16(kVK_ANSI_5), minusReady: true) == 50)
+        #expect(DownscaleKey.share(forKeyCode: UInt16(kVK_ANSI_5), minusReady: false) == nil)
+        #expect(DownscaleKey.share(forKeyCode: UInt16(kVK_ANSI_A), minusReady: true) == nil)
+    }
+
+    /// Keys downscale only a Shrunk result: not Shrinking, which shows while the next run goes,
+    /// even though the result before it had the minus button, and not any other capsule.
+    @Test func numberKeysAreOfferedOnlyForAShrunkResult() {
+        #expect(DownscaleKey.offers(.shrunk(before: "2 MB", after: "1 MB", change: "−50%")))
+        #expect(!DownscaleKey.offers(.shrinking))
+        #expect(!DownscaleKey.offers(.shrunkFiles(shrunk: 2, of: 2, saved: "1 MB")))
+        #expect(!DownscaleKey.offers(nil))
     }
 
     /// The panel takes the keyboard only while the pointer is over a capsule that offers
@@ -249,8 +257,8 @@ import UniformTypeIdentifiers
         let source = try #require(original.downscaleSource)
         let downscaler = ResultDownscaler(source: source, target: .clipboard(original), engine: LocalEngine(), settings: settings)
 
-        let share = try #require(DownscaleKey.percent(forKeyCode: UInt16(kVK_ANSI_5), minusEnabled: true))
-        let pressed = try #require(await downscaler.downscale(toPercent: share))
+        let share = try #require(DownscaleKey.share(forKeyCode: UInt16(kVK_ANSI_5), minusReady: true))
+        let pressed = try #require(await downscaler.downscale(toShare: share))
 
         #expect(pressed.width == 1000 && pressed.height == 500)
         let image = try #require(await pasteboard.image)
