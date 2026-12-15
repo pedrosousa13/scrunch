@@ -1,8 +1,9 @@
 import Foundation
+import ScrunchServiceProtocol
 
 /// What the **Watched folders** run (#108), decided from each folder's listing: a new PNG, JPEG,
-/// HEIC, WebP, AVIF, TIFF, GIF or PDF (#134) file, or WAV, AIFF or FLAC sound (#139), at a
-/// folder's top level runs once it has settled, its size
+/// HEIC, WebP, AVIF, TIFF, GIF or PDF (#134) file, WAV, AIFF or FLAC sound (#139), or MOV (#124),
+/// at a folder's top level runs once it has settled, its size
 /// and modification date unchanged for `settleTime`. No file system and no clock of its own: the
 /// adapter calls `folderChanged` when the folder's entries change, and `check` at the `next`
 /// instant a step returns, so idle costs nothing (ADR-0002).
@@ -62,6 +63,7 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
 
     private let list: (URL) -> [Entry]?
     private let isScrunchsOwn: (URL) -> Bool
+    private let signature: (URL) -> ImageType?
     private var folders: [URL: Folder] = [:]
     public private(set) var isPaused = false
     /// Folders that could not be listed or opened, or went away. Each was reported once, in a
@@ -73,9 +75,15 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
     ///   - list: the entries at a folder's top level; nil when the folder is gone.
     ///   - isScrunchsOwn: whether Scrunch wrote a file or Restore put it back
     ///     (`FolderWatcher.isScrunchsOwn`).
-    public init(list: @escaping (URL) -> [Entry]?, isScrunchsOwn: @escaping (URL) -> Bool) {
+    ///   - signature: what a settled file's first bytes say it is (`ImageType(signatureOf:)`),
+    ///     asked only of a ".mov" file (`FolderWatcher.signature`).
+    public init(
+        list: @escaping (URL) -> [Entry]?, isScrunchsOwn: @escaping (URL) -> Bool,
+        signature: @escaping (URL) -> ImageType?
+    ) {
         self.list = list
         self.isScrunchsOwn = isScrunchsOwn
+        self.signature = signature
     }
 
     /// Starts watching `folder`. What is in it now is left alone. A folder that is not there is
@@ -170,7 +178,9 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
                 let file = folder.appending(path: entry.name, directoryHint: .notDirectory)
                 // Scrunch wrote it: skipped with no capsule, whatever "Skip files Scrunch already
                 // shrank" says, so a watched folder never runs its own writes again.
-                if !isScrunchsOwn(file) { step.run.append(file) }
+                if !isScrunchsOwn(file), !Self.isMOVName(entry.name) || signature(file) == .mov {
+                    step.run.append(file)
+                }
             }
         }
         folders[folder] = state
@@ -185,12 +195,18 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
     private static func order(_ a: URL, _ b: URL) -> Bool { a.path < b.path }
 
     /// A PNG, JPEG, HEIC (#161), WebP (#162), AVIF (#163), TIFF (#164), GIF (#131) or PDF (#134)
-    /// file, or a WAV, AIFF or FLAC sound (#139), at the top level, by its name, not hidden. The
-    /// MP3 or M4A a sound becomes is not one, so it is not shrunk again. A file still being
-    /// written under a temporary name (a screenshot before its rename, a download) does not count.
+    /// file, a WAV, AIFF or FLAC sound (#139), or a MOV (#124), at the top level, by its name, not
+    /// hidden. The MP3 or M4A a sound becomes is not one, so it is not shrunk again. A file still
+    /// being written under a temporary name (a screenshot before its rename, a download) does not
+    /// count. Other videos, such as MP4, do not either: a MOV runs only when its first bytes say
+    /// MOV too.
     private static func isImage(_ entry: Entry) -> Bool {
         guard entry.isFile, !entry.name.hasPrefix(".") else { return false }
-        return ["png", "jpg", "jpeg", "heic", "heif", "webp", "avif", "tiff", "tif", "gif", "pdf", "wav", "aiff", "aif", "aifc", "flac"].contains((entry.name as NSString).pathExtension.lowercased())
+        return isMOVName(entry.name) || ["png", "jpg", "jpeg", "heic", "heif", "webp", "avif", "tiff", "tif", "gif", "pdf", "wav", "aiff", "aif", "aifc", "flac"].contains((entry.name as NSString).pathExtension.lowercased())
+    }
+
+    private static func isMOVName(_ name: String) -> Bool {
+        (name as NSString).pathExtension.lowercased() == "mov"
     }
 
     private func nextCheck() -> Instant? {

@@ -10,6 +10,8 @@ import Testing
     private final class FakeFolders {
         var entries: [URL: [FolderWatch<TestClock.Instant>.Entry]] = [:]
         var marked: Set<URL> = []
+        /// What each file's first bytes say it is (`ImageType(signatureOf:)`).
+        var types: [URL: ImageType] = [:]
 
         func put(_ name: String, in folder: URL, size: Int64, modified: TimeInterval = 0, isFile: Bool = true) {
             var list = entries[folder] ?? []
@@ -29,7 +31,10 @@ import Testing
 
     private func makeWatch() -> FolderWatch<TestClock.Instant> {
         folders.entries[folder] = folders.entries[folder] ?? []
-        return FolderWatch(list: { [folders] in folders.entries[$0] }, isScrunchsOwn: { [folders] in folders.marked.contains($0) })
+        return FolderWatch(
+            list: { [folders] in folders.entries[$0] }, isScrunchsOwn: { [folders] in folders.marked.contains($0) },
+            signature: { [folders] in folders.types[$0] }
+        )
     }
 
     private func file(_ name: String) -> URL { folder.appending(path: name, directoryHint: .notDirectory) }
@@ -170,7 +175,7 @@ import Testing
         folders.put(".hidden.png", in: folder, size: 100)
         folders.put("Album.png", in: folder, size: 0, isFile: false)
         folders.put("Notes.txt", in: folder, size: 100)
-        folders.put("Clip.mov", in: folder, size: 100)
+        folders.put("Clip.mp4", in: folder, size: 100)
         folders.put("Photo.JPEG", in: folder, size: 100)
         folders.put("Photo 2.jpg", in: folder, size: 100)
         _ = watch.folderChanged(folder, at: clock.now)
@@ -266,5 +271,29 @@ import Testing
 
         folders.put("Empty.png", in: folder, size: 500, modified: 1)
         #expect(watch.folderChanged(folder, at: clock.now).next == clock.now.advanced(by: .seconds(1)))
+    }
+
+    /// A MOV (#124), such as a screen recording, runs alongside images: by its name, and only
+    /// when its first bytes say MOV (#125). Other videos do not run: an MP4 or M4V by its name,
+    /// nor an MP4 named ".mov".
+    @Test func aMOVRunsAlongsideImagesAndOtherVideosDoNot() {
+        let watch = makeWatch()
+        watch.watch(folder)
+
+        folders.put("Screen Recording.mov", in: folder, size: 100)
+        folders.types[file("Screen Recording.mov")] = .mov
+        folders.put("Shot.png", in: folder, size: 100)
+        folders.put("Clip.MOV", in: folder, size: 100)
+        folders.types[file("Clip.MOV")] = .mov
+        folders.put("Renamed.mov", in: folder, size: 100)
+        folders.types[file("Renamed.mov")] = .mp4
+        folders.put("Clip.mp4", in: folder, size: 100)
+        folders.types[file("Clip.mp4")] = .mp4
+        folders.put("Clip.m4v", in: folder, size: 100)
+        folders.types[file("Clip.m4v")] = .mp4
+        _ = watch.folderChanged(folder, at: clock.now)
+        clock.advance(by: .seconds(1))
+
+        #expect(Set(watch.check(at: clock.now).run) == [file("Screen Recording.mov"), file("Shot.png"), file("Clip.MOV")])
     }
 }

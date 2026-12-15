@@ -8,7 +8,9 @@ import ScrunchServiceProtocol
 @MainActor
 public final class FolderWatcher {
     private let clock = ContinuousClock()
-    private let model = FolderWatch<ContinuousClock.Instant>(list: FolderWatcher.list, isScrunchsOwn: FolderWatcher.isScrunchsOwn)
+    private let model = FolderWatch<ContinuousClock.Instant>(
+        list: FolderWatcher.list, isScrunchsOwn: FolderWatcher.isScrunchsOwn, signature: FolderWatcher.signature
+    )
     private let onRun: @MainActor ([URL]) -> Void
     private let onGone: @MainActor (URL) -> Void
     private var sources: [URL: any DispatchSourceFileSystemObject] = [:]
@@ -116,6 +118,14 @@ public final class FolderWatcher {
     /// does not run it.
     nonisolated static func isScrunchsOwn(_ file: URL) -> Bool {
         ShrunkMark.isMarked(file) || ShrunkMark.isRestored(file)
+    }
+
+    /// What `file`'s first bytes say it is (#124), as a drop reads them (`CopiedFile`); nil when
+    /// it cannot be read or is no format Scrunch knows.
+    nonisolated static func signature(_ file: URL) -> ImageType? {
+        guard let opened = CopiedFile.openRegularFile(file),
+              let head = try? opened.handle.read(upToCount: CopiedFile.signatureLength) else { return nil }
+        return ImageType(signatureOf: head)
     }
 
     /// The entries at `folder`'s top level; nil when it is gone. Reads names, sizes and dates
