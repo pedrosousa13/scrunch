@@ -170,12 +170,13 @@ public actor HistoryStore {
         return off ? nil : id
     }
 
-    /// As `recordLater`, for a shrunk MP4 or MOV (#125): written over a user file or into the
-    /// output folder with `backup`, or a copied file's shrunk copy (`originalFile`). History
-    /// keeps its sizes, not copies of the videos, so it has no Compare or thumbnail; Restore puts
-    /// the original back from the backup, or the copied file's URL while it is there.
+    /// As `recordLater`, for a shrunk MP4 or MOV (#125) or PDF (#134) of `type`: written over a
+    /// user file or into the output folder with `backup`, or a copied video's shrunk copy
+    /// (`originalFile`). History keeps its sizes, not copies of the files, so it has no Compare
+    /// or thumbnail; Restore puts the original back from the backup, or the copied file's URL
+    /// while it is there.
     @discardableResult
-    public nonisolated func recordVideoLater(
+    public nonisolated func recordSizesLater(
         originalSize: Int, type: ImageType, optimizedSize: Int, preset: QualityPreset, originalFile: URL? = nil,
         backup: BackupStore.ID? = nil, run: RunID? = nil
     ) -> HistoryEntry.ID? {
@@ -189,29 +190,6 @@ public actor HistoryStore {
                 await self.record(
                     sizes: (originalSize, optimizedSize), images: nil, originalType: type, optimizedType: type,
                     preset: preset, score: nil, hdr: nil, originalFile: originalFile, backup: backup, run: run, id: id
-                )
-            }
-        }
-        return off ? nil : id
-    }
-
-    /// As `recordLater`, for a shrunk PDF (#134), written over a user file or into the output
-    /// folder with `backup`. History keeps its sizes, not copies of the PDFs, so it has no Compare
-    /// or thumbnail; Restore puts the original back from the backup.
-    @discardableResult
-    public nonisolated func recordPDFLater(
-        originalSize: Int, optimizedSize: Int, preset: QualityPreset, backup: BackupStore.ID, run: RunID? = nil
-    ) -> HistoryEntry.ID? {
-        let off = isOff.withLock { $0 }
-        guard !off || backups != nil else { return nil }
-        let id = UUID()
-        writes.withLock { last in
-            let previous = last
-            last = Task {
-                await previous?.value
-                await self.record(
-                    sizes: (originalSize, optimizedSize), images: nil, originalType: .pdf, optimizedType: .pdf,
-                    preset: preset, score: nil, hdr: nil, originalFile: nil, backup: backup, run: run, id: id
                 )
             }
         }

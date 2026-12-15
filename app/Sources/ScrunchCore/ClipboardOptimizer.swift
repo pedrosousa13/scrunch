@@ -262,7 +262,7 @@ public struct ClipboardOptimizer: Sendable {
             run.changeCount = written
             run.store.commit(onClipboard.values.map(\.url), wroteAt: written)
             original?.keep(kept, wroteAt: written)
-            history?.recordVideoLater(originalSize: originalSize, type: type, optimizedSize: size, preset: quality, originalFile: file)
+            history?.recordSizesLater(originalSize: originalSize, type: type, optimizedSize: size, preset: quality, originalFile: file)
             return .replaced(before: originalSize, after: size)
         }
         run.store.discard(copy)

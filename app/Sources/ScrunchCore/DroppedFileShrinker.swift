@@ -728,7 +728,7 @@ public final class DroppedFileShrinker: Sendable {
         case let .success(id)?: backup = id
         case .failure?: return (.failed(reason: "could not write the file"), nil)
         }
-        history?.recordVideoLater(
+        history?.recordSizesLater(
             originalSize: originalSize, type: type, optimizedSize: size, preset: options.quality, backup: backup, run: runID
         )
         // No History entry in the outcome: the capsule offers no Compare for a video.
@@ -788,8 +788,8 @@ public final class DroppedFileShrinker: Sendable {
         case let .success(id)?: backup = id
         case .failure?: return (.failed(reason: "could not write the file"), nil)
         }
-        history?.recordPDFLater(
-            originalSize: originalSize, optimizedSize: size, preset: options.quality, backup: backup, run: runID
+        history?.recordSizesLater(
+            originalSize: originalSize, type: .pdf, optimizedSize: size, preset: options.quality, backup: backup, run: runID
         )
         // No History entry in the outcome: the capsule offers no Compare for a PDF.
         return (.replaced(before: originalSize, after: size), HistoryStore.UserFileRun(backup: backup, originalType: .pdf))
