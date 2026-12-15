@@ -10,8 +10,16 @@ import Testing
     private final class FakeFolders {
         var entries: [URL: [FolderWatch<TestClock.Instant>.Entry]] = [:]
         var marked: Set<URL> = []
+        /// What each file's first bytes say it is (`ImageType(signatureOf:)`).
+        var types: [URL: ImageType] = [:]
 
-        func put(_ name: String, in folder: URL, size: Int64, modified: TimeInterval = 0, isFile: Bool = true) {
+        /// Puts a file in `folder`; `type` is what its first bytes say it is.
+        func put(
+            _ name: String, in folder: URL, size: Int64, modified: TimeInterval = 0, isFile: Bool = true,
+            type: ImageType? = nil
+        ) {
+            let url = folder.appending(path: name, directoryHint: .notDirectory)
+            types[url] = type ?? types[url]
             var list = entries[folder] ?? []
             list.removeAll { $0.name == name }
             list.append(.init(name: name, isFile: isFile, size: size, modified: Date(timeIntervalSince1970: modified)))
@@ -29,7 +37,10 @@ import Testing
 
     private func makeWatch() -> FolderWatch<TestClock.Instant> {
         folders.entries[folder] = folders.entries[folder] ?? []
-        return FolderWatch(list: { [folders] in folders.entries[$0] }, isScrunchsOwn: { [folders] in folders.marked.contains($0) })
+        return FolderWatch(
+            list: { [folders] in folders.entries[$0] }, isScrunchsOwn: { [folders] in folders.marked.contains($0) },
+            signature: { [folders] in folders.types[$0] }
+        )
     }
 
     private func file(_ name: String) -> URL { folder.appending(path: name, directoryHint: .notDirectory) }
@@ -170,7 +181,7 @@ import Testing
         folders.put(".hidden.png", in: folder, size: 100)
         folders.put("Album.png", in: folder, size: 0, isFile: false)
         folders.put("Notes.txt", in: folder, size: 100)
-        folders.put("Clip.mov", in: folder, size: 100)
+        folders.put("Clip.mp4", in: folder, size: 100)
         folders.put("Photo.JPEG", in: folder, size: 100)
         folders.put("Photo 2.jpg", in: folder, size: 100)
         _ = watch.folderChanged(folder, at: clock.now)
@@ -250,21 +261,152 @@ import Testing
         #expect(watch.unwatchable.isEmpty)
     }
 
-    /// An empty file that stays empty is checked for a minute, then no more until the folder
-    /// changes, so it cannot keep Scrunch busy (ADR-0002).
-    @Test func anEmptyFileThatStaysEmptyStopsBeingCheckedAfterAMinute() {
+    /// An empty file that stays empty is checked every second for a minute, then only every
+    /// minute, so it cannot keep Scrunch busy (ADR-0002).
+    @Test func anEmptyFileThatStaysEmptyIsCheckedEveryMinuteAfterAMinute() {
         let watch = makeWatch()
         watch.watch(folder)
         folders.put("Empty.png", in: folder, size: 0)
         var step = watch.folderChanged(folder, at: clock.now)
-        for _ in 0..<60 {
-            guard let next = step.next else { break }
+        let start = clock.now
+        while let next = step.next, next <= start.advanced(by: .seconds(60)) {
             clock.advance(by: clock.now.duration(to: next))
             step = watch.check(at: clock.now)
         }
-        #expect(step.next == nil)
+        #expect(step.next == clock.now.advanced(by: .seconds(60)))
 
         folders.put("Empty.png", in: folder, size: 500, modified: 1)
         #expect(watch.folderChanged(folder, at: clock.now).next == clock.now.advanced(by: .seconds(1)))
+    }
+
+    /// A MOV (#124), such as a screen recording, runs alongside images: by its name, and only
+    /// when its first bytes say MOV. Other videos do not run: an MP4 or M4V by its name,
+    /// nor an MP4 named ".mov".
+    @Test func aMOVRunsAlongsideImagesAndOtherVideosDoNot() {
+        let watch = makeWatch()
+        watch.watch(folder)
+
+        folders.put("Screen Recording.mov", in: folder, size: 100, type: .mov)
+        folders.put("Shot.png", in: folder, size: 100)
+        folders.put("Clip.MOV", in: folder, size: 100, type: .mov)
+        folders.put("Renamed.mov", in: folder, size: 100, type: .mp4)
+        folders.put("Clip.mp4", in: folder, size: 100, type: .mp4)
+        folders.put("Clip.m4v", in: folder, size: 100, type: .mp4)
+        _ = watch.folderChanged(folder, at: clock.now)
+        clock.advance(by: .seconds(1))
+        #expect(watch.check(at: clock.now).run == [file("Shot.png")])
+        clock.advance(by: .seconds(4))
+
+        #expect(Set(watch.check(at: clock.now).run) == [file("Screen Recording.mov"), file("Clip.MOV")])
+    }
+
+    /// A screen recording (#124) that keeps growing does not run while it grows; once its size
+    /// stops changing for 5 s it runs, exactly once, also when the folder changes again later.
+    @Test func aGrowingMOVRunsOnceAfterItStopsGrowing() {
+        let watch = makeWatch()
+        watch.watch(folder)
+        let recording = file("Screen Recording.mov")
+
+        for second in 0..<5 {
+            folders.put("Screen Recording.mov", in: folder, size: Int64(1_000 * (second + 1)), modified: Double(second), type: .mov)
+            #expect(watch.folderChanged(folder, at: clock.now).run.isEmpty)
+            clock.advance(by: .milliseconds(800))
+            #expect(watch.check(at: clock.now).run.isEmpty)
+        }
+        clock.advance(by: .milliseconds(4_200))
+        #expect(watch.check(at: clock.now).run == [recording])
+
+        folders.put("Other.txt", in: folder, size: 10)
+        #expect(watch.folderChanged(folder, at: clock.now).run.isEmpty)
+        clock.advance(by: .seconds(6))
+        let step = watch.check(at: clock.now)
+        #expect(step.run.isEmpty)
+        #expect(step.next == nil)
+    }
+
+    /// A recorder that stops writing for 2 s mid-recording (#124) has not finished: the MOV
+    /// waits 5 s unchanged, not an image's 1 s, so it runs once, after the recording ends.
+    @Test func aMOVThatStallsForTwoSecondsMidWriteDoesNotRun() {
+        let watch = makeWatch()
+        watch.watch(folder)
+
+        folders.put("Screen Recording.mov", in: folder, size: 1_000, type: .mov)
+        #expect(watch.folderChanged(folder, at: clock.now).next == clock.now.advanced(by: .seconds(5)))
+        clock.advance(by: .seconds(2))
+        #expect(watch.check(at: clock.now).run.isEmpty)
+
+        folders.put("Screen Recording.mov", in: folder, size: 9_000, modified: 2, type: .mov)
+        #expect(watch.folderChanged(folder, at: clock.now).run.isEmpty)
+        clock.advance(by: .seconds(5))
+        #expect(watch.check(at: clock.now).run == [file("Screen Recording.mov")])
+    }
+
+    /// A MOV whose first bytes cannot be read or do not say what it is yet (#124) is not given
+    /// up: it runs once they say MOV and it has settled. Its first bytes are read again at each
+    /// check, for as long as an empty file is.
+    @Test func aMOVWhoseFirstBytesAreUnreadableAtFirstRunsOnceTheySayMOV() {
+        let watch = makeWatch()
+        watch.watch(folder)
+
+        folders.put("Screen Recording.mov", in: folder, size: 1_000)
+        _ = watch.folderChanged(folder, at: clock.now)
+        clock.advance(by: .seconds(5))
+        var step = watch.check(at: clock.now)
+        #expect(step.run.isEmpty)
+        #expect(step.next == clock.now.advanced(by: .seconds(5)))
+
+        folders.types[file("Screen Recording.mov")] = .mov
+        clock.advance(by: .seconds(5))
+        step = watch.check(at: clock.now)
+        #expect(step.run == [file("Screen Recording.mov")])
+        #expect(step.next == nil)
+    }
+
+    /// A settled MOV whose first bytes never say what it is is read every 5 s for a minute,
+    /// then only every minute.
+    @Test func aMOVWhoseFirstBytesNeverSayWhatItIsIsGivenUpAfterAMinute() {
+        let watch = makeWatch()
+        watch.watch(folder)
+
+        folders.put("Unknown.mov", in: folder, size: 1_000)
+        var step = watch.folderChanged(folder, at: clock.now)
+        for _ in 1...20 {
+            guard let next = step.next else { break }
+            clock.advance(by: clock.now.duration(to: next))
+            step = watch.check(at: clock.now)
+            #expect(step.run.isEmpty)
+        }
+        #expect(step.next == clock.now.advanced(by: .seconds(60)))
+    }
+
+    /// A MOV given up after a minute (#124) is still looked at every minute while it is there:
+    /// a recorder writes in place, which does not change the folder's entries, so once its first
+    /// bytes say MOV it settles and runs, once, with no `folderChanged`.
+    @Test func aGivenUpMOVRunsOnceItsFirstBytesSayMOVWithNoFolderChange() {
+        let watch = makeWatch()
+        watch.watch(folder)
+        let recording = file("Screen Recording.mov")
+
+        folders.put("Screen Recording.mov", in: folder, size: 1_000)
+        var step = watch.folderChanged(folder, at: clock.now)
+        let start = clock.now
+        while let next = step.next, next <= start.advanced(by: .seconds(60)) {
+            clock.advance(by: clock.now.duration(to: next))
+            step = watch.check(at: clock.now)
+            #expect(step.run.isEmpty)
+        }
+        let givenUpAt = clock.now
+        #expect(step.next == givenUpAt.advanced(by: .seconds(60)))
+
+        folders.types[recording] = .mov
+        var runs: [URL] = []
+        for _ in 1...5 {
+            guard let next = step.next else { break }
+            clock.advance(by: clock.now.duration(to: next))
+            step = watch.check(at: clock.now)
+            runs += step.run
+        }
+        #expect(runs == [recording])
+        #expect(step.next == nil)
     }
 }

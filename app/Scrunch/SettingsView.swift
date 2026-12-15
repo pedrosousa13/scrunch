@@ -179,10 +179,13 @@ struct GeneralPane: View {
                     }
                 }
                 LabeledContent {
-                    Button("Add…") { model.addWatchedFolder() }
+                    HStack {
+                        Button("Watch Screenshots Folder…") { model.addWatchedFolder(.screenshots) }
+                        Button("Add…") { model.addWatchedFolder(.add) }
+                    }
                 } label: {
                     Text("Watched folders")
-                    Text("New PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF images, and WAV, AIFF and FLAC sounds, in these folders shrink in place, like a drop. Pause Automatic Mode pauses them.")
+                    Text("\(WatchedFolders.newFiles) in these folders shrink in place, like a drop. Pause Automatic Mode pauses them.")
                 }
                 ForEach(model.watchedFolderRows) { row in
                     HStack {

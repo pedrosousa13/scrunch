@@ -547,8 +547,13 @@ output format in its row (#108, #144); every other behavior is a setting in Adva
   are skipped, and the button reads "Choose…"; a drop or the Service then shows "Skipped: output
   folder not found". Saving in place, the warning says "Holding ⌘ while dropping shrinks in place.
   Choose the folder again." Watched folders (#108): "New PNG, JPEG,
-  HEIC, WebP, AVIF, TIFF and GIF images in these folders shrink in place, like a drop. Pause
-  Automatic Mode pauses them.", with "Add…", which opens a folder picker at the Desktop; the list is
+  HEIC, WebP, AVIF, TIFF and GIF images, PDF files, WAV, AIFF and FLAC sounds, and MOV videos in
+  these folders shrink in place, like a drop. Pause Automatic Mode pauses them.", with "Watch
+  Screenshots Folder…" (#124) and "Add…". Both open a folder picker at the Desktop, where
+  screenshots and screen recordings go unless the user moved them; "Add…"'s message names the same
+  files, and the first one's message asks for the folder they are saved in, so the user only
+  confirms it. Scrunch does not read where
+  screenshots are saved. The list is
   empty by default, and the screenshot folder is watched only if the user adds it. Each folder is a
   row with its name, a preset popup (Default, Lossless, Balanced, Smallest), an output format popup
   (Default, Same as original, WebP, AVIF, JPEG, PNG) and "Remove" (#144). "Default" follows Quality
@@ -686,6 +691,10 @@ One glass window, three steps and a finish screen, with page dots. It opens once
    2.4 MB → **380 KB** example. Continue only.
 2. **Privacy promise.** "Your images stay on your Mac": Sandboxed, No uploads, No telemetry. "No uploads" says Scrunch goes online only to check for updates, if the user lets it. Below them, "Check for updates automatically" (unchecked, #4). Back and Continue.
 3. **Preset and hotkey.** "Choose how small": the three presets (Balanced selected), the hotkey recorder, "Open Scrunch at login" (checked).
+   Above the checkbox, a Screenshots row with "Watch Screenshots Folder…" (#124), which opens the
+   folder picker at the Desktop, as in Settings. Once the folder picked there, or the Desktop, is
+   watched, the row says "Watching" and the folder's name instead; another watched folder does not
+   count.
 4. **Finish.** "Copy an image to try it". Shows the menu bar glyph and a capsule preview. Done.
 
 The finish screen tells the user about the paste permission (#22). Use: "If macOS asks whether Scrunch may read the clipboard, choose Always Allow. Otherwise macOS asks each time you copy." This replaces the "choose Allow" line in the mockups.

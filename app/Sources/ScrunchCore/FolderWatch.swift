@@ -1,11 +1,12 @@
 import Foundation
+import ScrunchServiceProtocol
 
 /// What the **Watched folders** run (#108), decided from each folder's listing: a new PNG, JPEG,
-/// HEIC, WebP, AVIF, TIFF, GIF or PDF (#134) file, or WAV, AIFF or FLAC sound (#139), at a
-/// folder's top level runs once it has settled, its size
-/// and modification date unchanged for `settleTime`. No file system and no clock of its own: the
-/// adapter calls `folderChanged` when the folder's entries change, and `check` at the `next`
-/// instant a step returns, so idle costs nothing (ADR-0002).
+/// HEIC, WebP, AVIF, TIFF, GIF or PDF (#134) file, WAV, AIFF or FLAC sound (#139), or MOV (#124),
+/// at a folder's top level runs once it has settled, its size and modification date unchanged for
+/// a while (`SettlingFile`). No file system and no clock of its own: the adapter calls
+/// `folderChanged` when the folder's entries change, and `check` at the `next` instant a step
+/// returns, so idle costs nothing (ADR-0002) beyond one check a minute while a given-up file stays.
 public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration == Duration {
     /// One entry of a folder's listing.
     public struct Entry: Equatable, Sendable {
@@ -31,37 +32,20 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
         public var next: Instant?
     }
 
-    /// How long a new file's size and modification date must stay the same before it runs.
-    public static var settleTime: Duration { .seconds(1) }
-
-    /// How long an empty file that stays empty is checked: after that, only a change in the
-    /// folder looks at it again, so a stray empty file cannot keep Scrunch busy.
-    public static var emptyFileTime: Duration { .seconds(60) }
-
-    /// A new file waiting to settle: how it looked, when that last changed, and since when it has
-    /// not changed (`since` moves on while an empty file waits for its bytes).
-    private struct Pending {
-        var size: Int64
-        var modified: Date
-        var since: Instant
-        var unchangedSince: Instant
-
-        init(_ entry: Entry, at now: Instant) {
-            size = entry.size
-            modified = entry.modified
-            since = now
-            unchangedSince = now
-        }
-    }
+    /// How long a MOV's size and modification date must stay the same before it runs, where an
+    /// image waits `SettlingFile.settleTime`. A screen recorder writes in place and can stop
+    /// writing for a second or more mid-recording; a MOV run then would be cut short.
+    public static var movSettleTime: Duration { .seconds(5) }
 
     private struct Folder {
         /// Names that do not run: there when watching started, or already run.
         var known: Set<String>
-        var pending: [String: Pending] = [:]
+        var pending: [String: SettlingFile<Instant>] = [:]
     }
 
     private let list: (URL) -> [Entry]?
     private let isScrunchsOwn: (URL) -> Bool
+    private let signature: (URL) -> ImageType?
     private var folders: [URL: Folder] = [:]
     public private(set) var isPaused = false
     /// Folders that could not be listed or opened, or went away. Each was reported once, in a
@@ -73,9 +57,16 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
     ///   - list: the entries at a folder's top level; nil when the folder is gone.
     ///   - isScrunchsOwn: whether Scrunch wrote a file or Restore put it back
     ///     (`FolderWatcher.isScrunchsOwn`).
-    public init(list: @escaping (URL) -> [Entry]?, isScrunchsOwn: @escaping (URL) -> Bool) {
+    ///   - signature: what a settled file's first bytes say it is (`ImageType(signatureOf:)`),
+    ///     asked only of a ".mov" file (`FolderWatcher.signature`); nil while they cannot be read
+    ///     or say nothing Scrunch knows.
+    public init(
+        list: @escaping (URL) -> [Entry]?, isScrunchsOwn: @escaping (URL) -> Bool,
+        signature: @escaping (URL) -> ImageType?
+    ) {
         self.list = list
         self.isScrunchsOwn = isScrunchsOwn
+        self.signature = signature
     }
 
     /// Starts watching `folder`. What is in it now is left alone. A folder that is not there is
@@ -153,27 +144,40 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
         // A name that went away runs again when it comes back, as a new file.
         state.known.formIntersection(names)
         state.pending = state.pending.filter { names.contains($0.key) }
-        for entry in entries where Self.isImage(entry) && !state.known.contains(entry.name) {
-            guard var pending = state.pending[entry.name], pending.size == entry.size, pending.modified == entry.modified
-            else {
-                state.pending[entry.name] = Pending(entry, at: now)
+        for entry in entries where Self.isWatchable(entry) && !state.known.contains(entry.name) {
+            guard var pending = state.pending[entry.name] else {
+                let settleTime = Self.isMOVName(entry.name) ? Self.movSettleTime : SettlingFile<Instant>.settleTime
+                state.pending[entry.name] = SettlingFile(
+                    size: entry.size, modified: entry.modified, at: now, settleTime: settleTime
+                )
                 continue
             }
-            guard pending.since.advanced(by: Self.settleTime) <= now else { continue }
-            if entry.size == 0 {
-                // Still being written: an empty file runs only once it has bytes.
-                pending.since = now
+            guard pending.isComplete(size: entry.size, modified: entry.modified, at: now) else {
                 state.pending[entry.name] = pending
-            } else {
+                continue
+            }
+            let file = folder.appending(path: entry.name, directoryHint: .notDirectory)
+            switch runs(file) {
+            case nil:
+                pending.notReady(at: now)
+                state.pending[entry.name] = pending
+            case let runs?:
                 state.pending[entry.name] = nil
                 state.known.insert(entry.name)
-                let file = folder.appending(path: entry.name, directoryHint: .notDirectory)
-                // Scrunch wrote it: skipped with no capsule, whatever "Skip files Scrunch already
-                // shrank" says, so a watched folder never runs its own writes again.
-                if !isScrunchsOwn(file) { step.run.append(file) }
+                if runs { step.run.append(file) }
             }
         }
         folders[folder] = state
+    }
+
+    /// Whether a complete `file` runs; nil while its first bytes cannot say yet. Scrunch's own
+    /// file is skipped with no capsule, whatever "Skip files Scrunch already shrank" says, so a
+    /// watched folder never runs its own writes again. A ".mov" runs only when its first bytes
+    /// say MOV; while they cannot be read or say nothing Scrunch knows, it waits.
+    private func runs(_ file: URL) -> Bool? {
+        if isScrunchsOwn(file) { return false }
+        guard Self.isMOVName(file.lastPathComponent) else { return true }
+        return signature(file).map { $0 == .mov }
     }
 
     private func finish(_ step: Step) -> Step {
@@ -185,20 +189,22 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
     private static func order(_ a: URL, _ b: URL) -> Bool { a.path < b.path }
 
     /// A PNG, JPEG, HEIC (#161), WebP (#162), AVIF (#163), TIFF (#164), GIF (#131) or PDF (#134)
-    /// file, or a WAV, AIFF or FLAC sound (#139), at the top level, by its name, not hidden. The
-    /// MP3 or M4A a sound becomes is not one, so it is not shrunk again. A file still being
-    /// written under a temporary name (a screenshot before its rename, a download) does not count.
-    private static func isImage(_ entry: Entry) -> Bool {
+    /// file, a WAV, AIFF or FLAC sound (#139), or a MOV (#124), at the top level, by its name, not
+    /// hidden. The MP3 or M4A a sound becomes is not one, so it is not shrunk again. A file still
+    /// being written under a temporary name (a screenshot before its rename, a download) does not
+    /// count. Other videos, such as MP4, do not either: a MOV runs only when its first bytes say
+    /// MOV too.
+    private static func isWatchable(_ entry: Entry) -> Bool {
         guard entry.isFile, !entry.name.hasPrefix(".") else { return false }
-        return ["png", "jpg", "jpeg", "heic", "heif", "webp", "avif", "tiff", "tif", "gif", "pdf", "wav", "aiff", "aif", "aifc", "flac"].contains((entry.name as NSString).pathExtension.lowercased())
+        return isMOVName(entry.name) || ["png", "jpg", "jpeg", "heic", "heif", "webp", "avif", "tiff", "tif", "gif", "pdf", "wav", "aiff", "aif", "aifc", "flac"].contains((entry.name as NSString).pathExtension.lowercased())
+    }
+
+    private static func isMOVName(_ name: String) -> Bool {
+        (name as NSString).pathExtension.lowercased() == "mov"
     }
 
     private func nextCheck() -> Instant? {
         guard !isPaused else { return nil }
-        return folders.values.flatMap(\.pending.values).compactMap { pending in
-            let next = pending.since.advanced(by: Self.settleTime)
-            let givenUp = pending.size == 0 && next > pending.unchangedSince.advanced(by: Self.emptyFileTime)
-            return givenUp ? nil : next
-        }.min()
+        return folders.values.flatMap(\.pending.values).map(\.next).min()
     }
 }
