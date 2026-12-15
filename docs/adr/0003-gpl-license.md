@@ -123,8 +123,8 @@ it can.
   rather than copied. Ghostscript keeps a document's attachments (embedded files) as they are,
   and an attached photo can hold a location that nothing here reads. So with Remove location on,
   a PDF with an attachment (the name `/EmbeddedFile` or `/FileAttachment` in its bytes) is left
-  as it is, as a PDF that does not get smaller is: no attachment is dropped without the user
-  knowing, and none keeps a location. With Remove location off, attachments are kept.
+  as it is, with its own outcome that says why (below): no attachment is dropped without the
+  user knowing, and none keeps a location. With Remove location off, attachments are kept.
 - **Accepted limit (maintainer decision, #134, 2026-12-14).** With "Keep other metadata" on, a
   PDF keeps only the title, author, subject, keywords and creator of its document information.
   Its own XMP and any other (custom) document information key are dropped: pdfwrite does not

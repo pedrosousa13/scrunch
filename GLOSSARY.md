@@ -41,8 +41,8 @@ _Avoid_: Strip GPS
 **Keep other metadata**:
 The **Metadata policy** setting that keeps all **Metadata** except the **Location** and the **Orientation**, which follow their own rules. Off by default. One exception: the XMP of an **HDR image** JPEG keeps all but its **Location** even when this setting is off, because the gain map's own settings are in the XMP. For the same reason, the EXIF maker note of an **HDR image** JPEG with an Apple gain map is kept too: it holds the gain map's headroom.
 A PDF (#134) keeps less even with this setting on: only the title, author, subject, keywords and
-creator of its document information. Ghostscript drops its own XMP, writing new XMP from those
-five, and its other document information keys.
+creator of its document information. Ghostscript drops the PDF's XMP and its other document
+information keys, writing new XMP from those five.
 _Avoid_: Keep EXIF, keep all
 
 **Sound tags**:

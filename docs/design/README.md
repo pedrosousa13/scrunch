@@ -314,6 +314,8 @@ capsule"). That setting does not cover Restored (#87).
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
   An animated image (a HEIC, WebP or AVIF) shows "Skipped: animated image", and a TIFF with more
   than one page "Skipped: multi-page image" (#164): Scrunch keeps no single frame or page.
+  A PDF with attachments while Remove location is on shows "Skipped: has attachments; turn off
+  Remove location to shrink" (#134): a shrink would drop the attachments.
   A file to save in another format (#159) is skipped with "Skipped: has transparency" (JPEG
   output of an image with transparency), "Skipped: new file not written" (the file in the new
   format could not be written beside its original) or "Skipped: lossy format at Lossless" (JPEG
@@ -345,7 +347,8 @@ capsule"). That setting does not cover Restored (#87).
 - **Several copied files (#73).** Each PNG, JPEG, HEIC, WebP, AVIF, TIFF or GIF file is shrunk into
   a new copy, one after another, each with its own full search. The clipboard keeps one item per
   file, in the same order: a shrunk file's item holds its copy as above, and every other file (a
-  PDF, a folder, an unsupported image, a file Scrunch cannot read) keeps its item as it was. The
+  PDF, which shrinks only when dropped, sent or watched (#134), a folder, an unsupported image, a
+  file Scrunch cannot read) keeps its item as it was. The
   capsule shows the total: "Shrunk 3 of 5", "**3.7 MB** saved", then Undo. No Compare; each shrunk
   file is its own entry in Recent and History, and each counts in the totals. Undo puts every
   original file URL back. A file that does not get smaller, an HDR image whose metadata would be
@@ -406,11 +409,11 @@ second; a normal drag, a slow wiggle and small jitter do not count. The zone sta
 A drop on it does what a drop on the menu bar icon does (#103). It goes away when the drag ends,
 dropped on it or not.
 
-- Only a drag whose files include an image Scrunch can shrink counts: today a PNG or a JPEG, as
-  `ClipboardPolicy.decideFile` decides, so the list grows with the formats. The type comes from each
-  dragged URL's extension, and a URL that ends in a slash is a folder; no file is read. A drag of
-  PDFs, documents, folders, videos, other images, text or a window shows nothing on a shake or on
-  Option, and the menu bar icon does not highlight for it.
+- Only a drag whose files include a file Scrunch can shrink counts: an image, a video, a sound or
+  a PDF (#134), as `ClipboardPolicy.decideFile` decides, so the list grows with the formats. The
+  type comes from each dragged URL's extension, and a URL that ends in a slash is a folder; no
+  file is read. A drag of documents, folders, other images, text or a window shows nothing on a
+  shake or on Option, and the menu bar icon does not highlight for it.
 - Native interactive glass (`.glassEffect(.regular.interactive())`), corner radius 20, 132 × 96:
   the Scrunch glyph in the Scrunch tint and one label, "Drop to shrink", which changes only while
   ⌘ is held (below). No buttons.
@@ -743,7 +746,7 @@ The approved mockups came before these changes. Build from this note, not from t
   with system motion: a Core Animation fade on the icon's window at the default duration. With
   Reduce Motion it changes at once. While such a drag is over the icon, the highlight replaces a
   running run's fill progress; the progress shows again when the drag leaves. A drag with no
-  file Scrunch can shrink (text, a PDF, a folder) leaves the glyph as it is. `MenuBarExtra` gives
+  file Scrunch can shrink (text, a folder) leaves the glyph as it is. `MenuBarExtra` gives
   no status bar button, so `appearsDisabled` is not available: the glyph is drawn at 50% opacity,
   or 70% with Increase Contrast, and redrawn when that setting changes. The fill is drawn into the
   image, clipped to the pane's outline, in whole pixel rows inside the stroke. The run's fill
