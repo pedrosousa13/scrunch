@@ -24,7 +24,7 @@ import Testing
         #expect(service["NSSendFileTypes"] as? [String] == [
             "public.png", "public.jpeg", "public.heic", "public.heif", "org.webmproject.webp", "public.avif", "public.tiff",
             "com.compuserve.gif", "public.mpeg-4", "com.apple.quicktime-movie", "com.microsoft.waveform-audio",
-            "public.aiff-audio", "public.aifc-audio", "org.xiph.flac",
+            "public.aiff-audio", "public.aifc-audio", "org.xiph.flac", "com.adobe.pdf",
         ])
         // Uppercase: ⌘⇧J.
         #expect((service["NSKeyEquivalent"] as? [String: String])?["default"] == "J")

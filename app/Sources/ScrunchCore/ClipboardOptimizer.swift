@@ -262,7 +262,7 @@ public struct ClipboardOptimizer: Sendable {
             run.changeCount = written
             run.store.commit(onClipboard.values.map(\.url), wroteAt: written)
             original?.keep(kept, wroteAt: written)
-            history?.recordVideoLater(originalSize: originalSize, type: type, optimizedSize: size, preset: quality, originalFile: file)
+            history?.recordSizesLater(originalSize: originalSize, type: type, optimizedSize: size, preset: quality, originalFile: file)
             return .replaced(before: originalSize, after: size)
         }
         run.store.discard(copy)
@@ -288,9 +288,16 @@ public struct ClipboardOptimizer: Sendable {
             return nil
         }
         guard !unchanged.isEmpty else { return outcomes.first ?? .clipboardChanged }
-        // A reason every file shares, such as HDR when all are HDR images; else Already optimal.
+        // A reason every file shares, such as HDR when all are HDR images; else a PDF's attachments
+        // (#134) when any has them, since that reason says how to shrink it; else Already optimal.
         let first = unchanged[0].reason
-        let reason = unchanged.allSatisfy { $0.reason == first } ? first : .alreadyOptimal
+        let reason: UnchangedReason = if unchanged.allSatisfy({ $0.reason == first }) {
+            first
+        } else if unchanged.contains(where: { $0.reason == .hasAttachment }) {
+            .hasAttachment
+        } else {
+            .alreadyOptimal
+        }
         return .unchanged(size: unchanged.map(\.size).reduce(0, +), reason: reason)
     }
 

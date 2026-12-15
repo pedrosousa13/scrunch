@@ -41,6 +41,8 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     private let searchLimits: Limits
     /// For a video shrink (#125): a hang guard.
     private let videoLimits = Limits(timeout: DecoderHelper.videoTimeout, watchdog: DecoderHelper.videoWatchdogTimeout)
+    /// For a PDF shrink (#134): a hang guard.
+    private let pdfLimits = Limits(timeout: DecoderHelper.pdfTimeout, watchdog: DecoderHelper.pdfWatchdogTimeout)
     private let makeConnection: @Sendable () -> NSXPCConnection
     private let lock = NSLock()
     private var current: NSXPCConnection?
@@ -267,6 +269,21 @@ public final class XPCEngine: Engine, @unchecked Sendable {
                     finish(.success(reply.outcome))
                 } else {
                     finish(.failure(.rejected(error ?? "the decoder sent no video")))
+                }
+            }
+        }
+    }
+
+    public func shrinkPDF(
+        input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> PDFOutcome {
+        let request = PDFRequest(input: input, output: output, quality: quality, metadata: metadata)
+        return try await call(limits: pdfLimits) { helper, finish in
+            helper.shrinkPDF(request) { reply, error in
+                if let reply {
+                    finish(.success(reply.outcome))
+                } else {
+                    finish(.failure(.rejected(error ?? "the decoder sent no PDF")))
                 }
             }
         }

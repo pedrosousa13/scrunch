@@ -187,6 +187,7 @@ extension UnchangedReason {
         case .hdr, .hdrShrunk, .hdrFlattened: "HDR image"
         case .animated: "animated image"
         case .multiPage: "multi-page image"
+        case .hasAttachment: Self.attachmentText
         }
     }
 }

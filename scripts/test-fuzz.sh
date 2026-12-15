@@ -31,7 +31,7 @@ run_fuzz() {
     scripts/fuzz.sh 1 2>&1)" || status=$?
 }
 
-all="$(printf '%s\n' untrusted_input gif_input audio_input)"
+all="$(printf '%s\n' untrusted_input gif_input audio_input pdf_input)"
 
 run_fuzz untrusted_input
 if [[ "$(cat "$tmp/ran" 2>/dev/null)" == "$all" ]]; then

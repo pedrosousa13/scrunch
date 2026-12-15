@@ -484,12 +484,14 @@ public final class ResultCapsuleModel {
 
 extension UnchangedReason {
     /// The short reason the Skipped capsule shows for an image the engine left as it is, never
-    /// flattened or cut to one frame or page: "Skipped: HDR image". Nil for any other reason.
+    /// flattened or cut to one frame or page: "Skipped: HDR image"; or for a PDF left as it is for
+    /// its attachments (#134), with how to shrink it. Nil for any other reason.
     var capsuleLabel: String? {
         switch self {
         case .hdr: "HDR image"
         case .animated: "animated image"
         case .multiPage: "multi-page image"
+        case .hasAttachment: Self.attachmentText
         case .alreadyOptimal, .outOfTime, .encodeFailed, .hdrShrunk, .hdrFlattened: nil
         }
     }

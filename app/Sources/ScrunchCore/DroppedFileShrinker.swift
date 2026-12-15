@@ -5,12 +5,13 @@ import Synchronization
 
 /// Shrinks the files dropped on the menu bar icon, in place (#103). Each dropped item gets the
 /// same decision as a copied file (`CopiedFile`, `ClipboardPolicy.decideCopiedFiles`): each
-/// PNG or JPEG shrinks, every other item is skipped. A shrunk file is written over in the same
-/// file (same inode), only when it got smaller, after its original is saved in the backup
-/// store. Drops run one after another, in the order they came, each file in drop order with its
-/// own full search; there is no cap on the number of files. With an output format (#159), a file
-/// is saved in that format under its extension instead: beside its original, which goes to the
-/// backup store and is removed, or in the output folder.
+/// PNG or JPEG shrinks, every other item is skipped. A PDF (#134) shrinks too, through file
+/// handles (`shrinkThroughHandles`), as an MP4 or MOV (#125) does. A shrunk file is written
+/// over in the same file (same inode), only when it got smaller, after its original is saved in
+/// the backup store. Drops run one after another, in the order they came, each file in drop
+/// order with its own full search; there is no cap on the number of files. With an output format
+/// (#159), a file is saved in that format under its extension instead: beside its original,
+/// which goes to the backup store and is removed, or in the output folder.
 ///
 /// A drop has no source app, so no app rule applies, and paused automatic mode does not stop
 /// it: a drop is the user's own action.
@@ -382,7 +383,23 @@ public final class DroppedFileShrinker: Sendable {
             }
             return outcome
         } video: { index, type in
-            let (outcome, run) = await self.shrinkVideo(urls[index], type, options: options, into: folder, run: runID)
+            let (outcome, run) = await self.shrinkThroughHandles(
+                urls[index], type, options: options, into: folder, run: runID
+            ) { input, output throws(EngineFailure) in
+                HandleOutcome(try await self.engine.shrinkVideo(
+                    input: input, output: output, type: type, quality: options.quality, metadata: options.metadata
+                ))
+            }
+            if let run { runs.append(run) }
+            return outcome
+        } pdf: { index in
+            let (outcome, run) = await self.shrinkThroughHandles(
+                urls[index], .pdf, options: options, into: folder, run: runID
+            ) { input, output throws(EngineFailure) in
+                HandleOutcome(try await self.engine.shrinkPDF(
+                    input: input, output: output, quality: options.quality, metadata: options.metadata
+                ))
+            }
             if let run { runs.append(run) }
             return outcome
         }
@@ -403,9 +420,9 @@ public final class DroppedFileShrinker: Sendable {
                 outcomes.append(.skipped(reason))
             case let .image(data, type):
                 outcomes.append(await shrink(data, type, options: options, into: .open(file), run: runID).0)
-            case .video:
-                // Video (#125) shrinks only through its file's URL (a drop, the Finder Service,
-                // watched folders, copied files), never from bytes.
+            case .video, .pdf:
+                // Video (#125) and PDF (#134) shrink only through their file's URL (a drop, the
+                // Finder Service, watched folders, copied files), never from bytes.
                 outcomes.append(.skipped(.unsupportedImage))
             }
         }
@@ -426,7 +443,7 @@ public final class DroppedFileShrinker: Sendable {
     private func returning(_ data: Data, options: Options, run runID: HistoryStore.RunID) async -> Returned {
         guard data.count <= CopiedFile.maximumSize else { return .unchanged(.skipped(.fileNotAvailable)) }
         guard let type = ImageType(signatureOf: data) else { return .unchanged(.skipped(.unsupportedImage)) }
-        guard !type.isAudio, !type.isVideo else { return .refused(.notAnImage) }
+        guard !type.isAudio, !type.isVideo, !type.isPDF else { return .refused(.notAnImage) }
         if let format = options.outputFormat.imageType, options.outputFormat.type(for: type) != format {
             return .refused(.notConvertible(to: format))
         }
@@ -471,12 +488,14 @@ public final class DroppedFileShrinker: Sendable {
         guard (try? handle.seek(toOffset: 0)) != nil,
             let head = try? handle.read(upToCount: CopiedFile.signatureLength) ?? Data()
         else { return .skipped(.fileNotAvailable) }
-        // A video (#125) is shrunk only through its file's URL, never from bytes: only its first
-        // bytes are read.
-        if let type = ImageType(signatureOf: head), type.isVideo { return .skipped(.unsupportedImage) }
+        // A video (#125) or a PDF (#134) is shrunk only through its file's URL, never from bytes:
+        // only its first bytes are read.
+        if let type = ImageType(signatureOf: head), type.isVideo || type.isPDF { return .skipped(.unsupportedImage) }
         guard let rest = try? handle.readToEnd() ?? Data() else { return .skipped(.fileNotAvailable) }
         let data = head + rest
-        guard let type = ImageType(signatureOf: data), !type.isVideo else { return .skipped(.unsupportedImage) }
+        guard let type = ImageType(signatureOf: data), !type.isVideo, !type.isPDF else {
+            return .skipped(.unsupportedImage)
+        }
         return .image(data, type)
     }
 
@@ -544,10 +563,10 @@ public final class DroppedFileShrinker: Sendable {
         }
     }
 
-    /// Writes a shrunk video (#125), the file at `result`, for `file` as `place` writes an
-    /// image's bytes: over it after a backup, or as a new file in `folder`. The bytes are copied
-    /// from file to file, never all in memory.
-    private func placeVideo(
+    /// Writes a shrunk video (#125) or PDF (#134), the file at `result`, for `file` as `place`
+    /// writes an image's bytes: over it after a backup, or as a new file in `folder`. The bytes
+    /// are copied from file to file, never all in memory.
+    private func placeFile(
         _ result: URL, for file: URL, into folder: OutputTarget?, keepFileAttributes: Bool
     ) throws -> BackupStore.ID {
         guard let folder else {
@@ -662,57 +681,77 @@ public final class DroppedFileShrinker: Sendable {
         return (outcome, run, capped ? best.data : nil)
     }
 
-    /// Shrinks one MP4 or MOV (#125): the helper reads it through a file handle and writes the
-    /// result into a temporary file through another, so no video bytes go to the helper and none
-    /// are held in memory. The result is written for `file` (`placeVideo`) only when it is
-    /// smaller, in the same container: the output format (#159) and Maximum size (#119) are for
-    /// images. History records its sizes.
-    private func shrinkVideo(
-        _ file: URL, _ type: ImageType, options: Options, into folder: OutputTarget?, run runID: HistoryStore.RunID
+    /// What the helper did with a file it shrinks through file handles: wrote a result of `size`
+    /// bytes, or left the file as it is.
+    private enum HandleOutcome {
+        case shrunk(size: Int)
+        case unchanged(UnchangedReason)
+
+        init(_ outcome: VideoOutcome) {
+            switch outcome {
+            case let .shrunk(result): self = .shrunk(size: result.size)
+            case let .unchanged(reason): self = .unchanged(reason)
+            }
+        }
+
+        init(_ outcome: PDFOutcome) {
+            switch outcome {
+            case let .shrunk(size): self = .shrunk(size: size)
+            case let .unchanged(reason): self = .unchanged(reason)
+            }
+        }
+    }
+
+    /// Shrinks one MP4 or MOV (#125), or one PDF (#134), of `type`: `shrink` has the helper read
+    /// it through a file handle and write the result into a temporary file through another, so
+    /// none of its bytes go to the helper and none are held in memory. It is opened as an image
+    /// file is: never through a symbolic link, and only a regular file. The result is written for
+    /// `file` (`placeFile`) only when it is smaller, as the same type: the output format (#159)
+    /// and Maximum size (#119) are for images. History records its sizes.
+    private func shrinkThroughHandles(
+        _ file: URL, _ type: ImageType, options: Options, into folder: OutputTarget?, run runID: HistoryStore.RunID,
+        shrink: (_ input: FileHandle, _ output: FileHandle) async throws(EngineFailure) -> HandleOutcome
     ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
         let temporary = FileManager.default.temporaryDirectory
-            .appending(path: "scrunch-video-\(UUID().uuidString).\(type.fileExtension)", directoryHint: .notDirectory)
+            .appending(path: "scrunch-\(UUID().uuidString).\(type.fileExtension)", directoryHint: .notDirectory)
         defer { try? FileManager.default.removeItem(at: temporary) }
-        let input: FileHandle
+        guard let opened = CopiedFile.openRegularFile(file) else { return (.skipped(.fileNotAvailable), nil) }
+        let input = opened.handle
         let output: FileHandle
         do {
-            input = try FileHandle(forReadingFrom: file)
             guard FileManager.default.createFile(atPath: temporary.path(percentEncoded: false), contents: nil) else {
                 throw CocoaError(.fileWriteUnknown)
             }
-            output = try FileHandle(forWritingTo: temporary)
+            output = try FileHandle(forUpdating: temporary)
         } catch {
             return (.skipped(.fileNotAvailable), nil)
         }
-        var info = stat()
-        let originalSize = fstat(input.fileDescriptor, &info) == 0 ? Int(info.st_size) : 0
-        let outcome: VideoOutcome
+        let originalSize = Int(opened.info.st_size)
+        let outcome: HandleOutcome
         do throws(EngineFailure) {
             defer {
                 try? input.close()
                 try? output.close()
             }
-            outcome = try await engine.shrinkVideo(
-                input: input, output: output, type: type, quality: options.quality, metadata: options.metadata
-            )
+            outcome = try await shrink(input, output)
         } catch {
             return (error == .cancelled || Task.isCancelled ? .cancelled : .failed(reason: error.reason), nil)
         }
         if Task.isCancelled { return (.cancelled, nil) }
-        let result: VideoResult
+        let reported: Int
         switch outcome {
-        case let .shrunk(shrunk): result = shrunk
+        case let .shrunk(size): reported = size
         case let .unchanged(reason): return (.unchanged(size: originalSize, reason: reason), nil)
         }
         // Never a larger file, whatever the helper says: the size on disk decides.
         let size = (try? temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? nil
-        guard let size, size == result.size, size < originalSize else {
+        guard let size, size == reported, size < originalSize else {
             return (.unchanged(size: originalSize, reason: .alreadyOptimal), nil)
         }
         let written = writing.withLock { _ -> Swift.Result<BackupStore.ID, any Error>? in
             guard !Task.isCancelled else { return nil }
             return Swift.Result {
-                try placeVideo(temporary, for: file, into: folder, keepFileAttributes: options.keepFileAttributes)
+                try placeFile(temporary, for: file, into: folder, keepFileAttributes: options.keepFileAttributes)
             }
         }
         let backup: BackupStore.ID
@@ -721,10 +760,10 @@ public final class DroppedFileShrinker: Sendable {
         case let .success(id)?: backup = id
         case .failure?: return (.failed(reason: "could not write the file"), nil)
         }
-        history?.recordVideoLater(
+        history?.recordSizesLater(
             originalSize: originalSize, type: type, optimizedSize: size, preset: options.quality, backup: backup, run: runID
         )
-        // No History entry in the outcome: the capsule offers no Compare for a video.
+        // No History entry in the outcome: the capsule offers no Compare for a video or a PDF.
         return (.replaced(before: originalSize, after: size), HistoryStore.UserFileRun(backup: backup, originalType: type))
     }
 

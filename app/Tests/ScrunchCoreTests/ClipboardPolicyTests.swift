@@ -118,7 +118,9 @@ import Testing
         ("public.directory", .skip(.folder)),
         ("com.apple.application-bundle", .skip(.notImageFile)),
         ("public.plain-text", .skip(.notImageFile)),
-        ("com.adobe.pdf", .skip(.notImageFile)),
+        // PDF files too (#134); the helper shrinks them from a file handle.
+        ("com.adobe.pdf", .optimize),
+        ("public.rtf", .skip(.notImageFile)),
     ])
     func copiedFileDecision(_ type: String, _ expected: ClipboardDecision) {
         #expect(ClipboardPolicy.decideFile(contentType: type) == expected)
@@ -126,7 +128,7 @@ import Testing
 
     /// A PNG or JPEG with Scrunch's mark that still matches is skipped (#115). With "Skip files
     /// Scrunch already shrank" off, the mark is not read (`CopiedFileTests`).
-    @Test(arguments: ["public.png", "public.jpeg", "public.heic", "public.heif", "org.webmproject.webp", "public.avif", "public.tiff", "com.compuserve.gif"])
+    @Test(arguments: ["public.png", "public.jpeg", "public.heic", "public.heif", "org.webmproject.webp", "public.avif", "public.tiff", "com.compuserve.gif", "com.adobe.pdf"])
     func aMarkedImageFileIsSkipped(_ type: String) {
         #expect(ClipboardPolicy.decideFile(contentType: type, isMarked: true) == .skip(.alreadyShrunk))
         #expect(ClipboardPolicy.decideFile(contentType: type, isMarked: false) == .optimize)
@@ -134,7 +136,7 @@ import Testing
 
     /// The mark decides only for a PNG or a JPEG: any other file keeps its own reason.
     @Test func aMarkedFileThatIsNotAnImageKeepsItsReason() {
-        let decision = ClipboardPolicy.decideFile(contentType: "com.adobe.pdf", isMarked: true)
+        let decision = ClipboardPolicy.decideFile(contentType: "public.rtf", isMarked: true)
         #expect(decision == .skip(.notImageFile))
     }
 
@@ -159,20 +161,20 @@ import Testing
     }
 
     @Test func inAMixedCopyEveryFileThatIsNotAPNGOrJPEGIsKeptInItsPlace() {
-        #expect(Self.decide(["public.png", "com.adobe.pdf", "public.folder", "com.microsoft.bmp", "public.jpeg"]) == .shrink([
+        #expect(Self.decide(["public.png", "public.rtf", "public.folder", "com.microsoft.bmp", "public.jpeg"]) == .shrink([
             .optimize, .skip(.notImageFile), .skip(.folder), .skip(.unsupportedImage), .optimize,
         ]))
     }
 
     /// With no PNG or JPEG, the copy is skipped with #65's reasons.
     @Test(arguments: [
-        (["com.adobe.pdf"], SkipReason.notImageFile),
+        (["public.rtf"], SkipReason.notImageFile),
         (["public.folder"], .folder),
         (["com.microsoft.bmp"], .unsupportedImage),
         ([nil], .fileNotAvailable),
-        (["com.adobe.pdf", "public.plain-text"], .notImageFile),
+        (["public.rtf", "public.plain-text"], .notImageFile),
         (["public.folder", "public.folder"], .folder),
-        (["com.adobe.pdf", "public.folder", "com.microsoft.bmp"], .noImageFiles),
+        (["public.rtf", "public.folder", "com.microsoft.bmp"], .noImageFiles),
     ] as [([String?], SkipReason)])
     func whenNoFileIsAnImageTheCopyIsSkipped(_ types: [String?], _ reason: SkipReason) {
         #expect(Self.decide(types) == .skip(reason))

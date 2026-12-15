@@ -1,6 +1,9 @@
-//! Scrunch engine: decodes and optimizes image bytes. It never touches files, the clipboard or
-//! the network. Every input is untrusted: the app calls the engine only from its sandboxed
-//! decoder helper, and the engine rejects oversized images before it allocates their pixels.
+//! Scrunch engine: decodes and optimizes image bytes. It never touches the clipboard or the
+//! network. It opens no file of the user's: a PDF (#134) it reads and writes only through the
+//! file descriptors it is given ([`shrink_pdf`]). The only files it opens are the scratch files
+//! Ghostscript writes in the helper's temporary folder while it shrinks a PDF. Every input is
+//! untrusted: the app calls the engine only from its sandboxed decoder helper, and the engine
+//! rejects oversized images before it allocates their pixels.
 
 uniffi::setup_scaffolding!();
 
@@ -23,6 +26,7 @@ mod hdr;
 mod jpeg;
 mod jpeg_encode;
 mod metadata;
+mod pdf;
 mod png_search;
 mod quality_search;
 mod quantize;
@@ -46,6 +50,7 @@ pub use convert::convert;
 pub use foreign::search_foreign_from_bytes;
 pub use foreign::{ForeignCodec, ForeignImage, ForeignSearch, search_foreign};
 use jpeg_encode::JpegEncoder;
+pub use pdf::{PdfOutcome, shrink_pdf};
 #[doc(hidden)]
 pub use png_search::{compressions_running, palette_trial};
 #[doc(hidden)]
@@ -280,6 +285,9 @@ pub enum EngineError {
     InvalidJpeg { reason: String },
     #[error("input is not a valid GIF: {reason}")]
     InvalidGif { reason: String },
+    /// [`shrink_pdf`] could not read or write the PDF (#134).
+    #[error("cannot shrink the PDF: {reason}")]
+    InvalidPdf { reason: String },
     /// A sound file (#139) whose container is not valid, or that LAME cannot encode.
     #[error("input is not a valid sound file: {reason}")]
     InvalidAudio { reason: String },

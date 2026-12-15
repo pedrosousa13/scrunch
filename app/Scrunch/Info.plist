@@ -91,6 +91,7 @@
 				<string>public.aiff-audio</string>
 				<string>public.aifc-audio</string>
 				<string>org.xiph.flac</string>
+				<string>com.adobe.pdf</string>
 			</array>
 		</dict>
 	</array>

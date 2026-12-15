@@ -77,8 +77,8 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// The image data this entry keeps on disk, for Maximum stored. A video's entry keeps none
-    /// (#125): its backup counts on its own.
-    public var storedSize: Int { originalType.isVideo ? 0 : originalSize + optimizedSize }
+    /// (#125), nor does a PDF's (#134): its backup counts on its own.
+    public var storedSize: Int { originalType.isVideo || originalType.isPDF ? 0 : originalSize + optimizedSize }
 
     /// The run wrote a file, a user file in place or a new file in the output folder, and kept a
     /// record so Restore can undo the write on disk. Recent shows its Restore button for these
@@ -170,12 +170,13 @@ public actor HistoryStore {
         return off ? nil : id
     }
 
-    /// As `recordLater`, for a shrunk MP4 or MOV (#125): written over a user file or into the
-    /// output folder with `backup`, or a copied file's shrunk copy (`originalFile`). History
-    /// keeps its sizes, not copies of the videos, so it has no Compare or thumbnail; Restore puts
-    /// the original back from the backup, or the copied file's URL while it is there.
+    /// As `recordLater`, for a shrunk MP4 or MOV (#125) or PDF (#134) of `type`: written over a
+    /// user file or into the output folder with `backup`, or a copied video's shrunk copy
+    /// (`originalFile`). History keeps its sizes, not copies of the files, so it has no Compare
+    /// or thumbnail; Restore puts the original back from the backup, or the copied file's URL
+    /// while it is there.
     @discardableResult
-    public nonisolated func recordVideoLater(
+    public nonisolated func recordSizesLater(
         originalSize: Int, type: ImageType, optimizedSize: Int, preset: QualityPreset, originalFile: URL? = nil,
         backup: BackupStore.ID? = nil, run: RunID? = nil
     ) -> HistoryEntry.ID? {
@@ -258,7 +259,8 @@ public actor HistoryStore {
         )
     }
 
-    /// `record`, with the images to keep, or none for a video (#125), which keeps only `sizes`.
+    /// `record`, with the images to keep, or none for a video (#125) or a PDF (#134), which keeps
+    /// only `sizes`.
     @discardableResult
     private func record(
         sizes: (original: Int, optimized: Int), images: (original: Data, optimized: Data)?, originalType: ImageType,

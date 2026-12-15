@@ -55,6 +55,17 @@ import Testing
         #expect(animated == .skipped(reason: "animated image"))
     }
 
+    /// A PDF with an attachment, left as it is because Remove location is on (#134), does not
+    /// say "Already optimal": the capsule and the status line say why, and how to shrink it.
+    @Test func aPDFLeftAsItIsForItsAttachmentsSaysWhy() {
+        let outcome = ClipboardOutcome.unchanged(size: 1_000, reason: .hasAttachment)
+        let capsule = ResultCapsule(outcome)
+
+        #expect(capsule == .skipped(reason: "has attachments; turn off Remove location to shrink"))
+        #expect(capsule?.accessibilityLabel == "Skipped: has attachments; turn off Remove location to shrink")
+        #expect(outcome.summary == "Has attachments; turn off Remove location to shrink")
+    }
+
     /// Restore Original (#79): a quiet confirmation, or a message when the original is gone.
     @Test func aRestoreSaysTheOriginalIsOnTheClipboardOrIsGone() {
         let restored = ResultCapsule(HistoryStore.RestoreResult.restored)

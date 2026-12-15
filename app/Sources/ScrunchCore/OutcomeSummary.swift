@@ -19,6 +19,8 @@ extension ClipboardOutcome {
         case .unchanged(_, .hdrShrunk): return "HDR image; clipboard left as is"
         case .unchanged(_, .animated): return "Animated image; left as is"
         case .unchanged(_, .multiPage): return "Multi-page image; left as is"
+        case .unchanged(_, .hasAttachment): return UnchangedReason.attachmentText.prefix(1).uppercased()
+            + UnchangedReason.attachmentText.dropFirst()
         case .hdrMetadataRemoved: return "HDR image; metadata removed"
         case .hdrFlattened: return "HDR image; metadata removed, HDR lost"
         case .noImage: return "No PNG, JPEG, HEIC or AVIF on the clipboard"
@@ -30,6 +32,12 @@ extension ClipboardOutcome {
         case .accessDenied: return "Scrunch can't read the clipboard"
         }
     }
+}
+
+extension UnchangedReason {
+    /// Why a PDF was left as it is for its attachments (#134), with how to shrink it: the one
+    /// text the capsule, the status line and the local interface each show.
+    static let attachmentText = "has attachments; turn off Remove location to shrink"
 }
 
 extension SkipReason {

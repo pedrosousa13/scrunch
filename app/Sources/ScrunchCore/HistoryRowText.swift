@@ -93,6 +93,7 @@ extension ImageType {
         case .flac: return "FLAC"
         case .mp3: return "MP3"
         case .m4a: return "AAC"
+        case .pdf: return "PDF"
         }
     }
 
@@ -113,6 +114,7 @@ extension ImageType {
         case .flac: return "flac"
         case .mp3: return "mp3"
         case .m4a: return "m4a"
+        case .pdf: return "pdf"
         }
     }
 }

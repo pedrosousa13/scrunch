@@ -102,6 +102,12 @@ import Testing
         }
     }
 
+    /// A PDF left for its attachments (#134) tells the caller why, in lower case, and how to
+    /// shrink it.
+    @Test func aPDFLeftForItsAttachmentsSaysWhyInLowerCase() {
+        #expect(UnchangedReason.hasAttachment.text == "has attachments; turn off Remove location to shrink")
+    }
+
     @Test func theRequestsPresetWinsOverSettings() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)

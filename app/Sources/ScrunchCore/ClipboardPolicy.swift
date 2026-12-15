@@ -177,8 +177,8 @@ public enum ClipboardPolicy {
 
     /// For `.optimizeFile`, and for a dropped file: decides from the type of the file, or nil
     /// when it cannot be read. `.optimize` means a PNG, a JPEG, a HEIC (#161), a WebP (#162), an
-    /// AVIF (#163), a TIFF (#164), a GIF (#131), an MP4 or a MOV (#125) file, or a WAV, AIFF or
-    /// FLAC sound (#139); reading the file then decides its format from its bytes
+    /// AVIF (#163), a TIFF (#164), a GIF (#131), an MP4 or a MOV (#125) file, a WAV, AIFF or
+    /// FLAC sound (#139), or a PDF (#134); reading the file then decides its format from its bytes
     /// (`CopiedFile.read`). A file of these types that `isMarked` (`ShrunkMark`, #115) is skipped.
     /// The caller reads the mark only while "Skip files Scrunch already shrank" is on, so with it
     /// off `isMarked` is false.
@@ -187,7 +187,8 @@ public enum ClipboardPolicy {
         // A package, such as an app, shows as one file in Finder.
         if type.conforms(to: .directory) && !type.conforms(to: .package) { return .skip(.folder) }
         // UniformTypeIdentifiers names no AVIF type.
-        if [.png, .jpeg, .heic, .heif, .webP, UTType(ImageType.avif.rawValue), .tiff, .gif, .mpeg4Movie, .quickTimeMovie].contains(type) {
+        if [.png, .jpeg, .heic, .heif, .webP, UTType(ImageType.avif.rawValue), .tiff, .gif, .mpeg4Movie, .quickTimeMovie, .pdf]
+            .contains(type) {
             return isMarked ? .skip(.alreadyShrunk) : .optimize
         }
         // A WAV, AIFF or FLAC sound (#139).

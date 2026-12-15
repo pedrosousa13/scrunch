@@ -11,6 +11,8 @@ public typealias MetadataPolicy = ScrunchDecoderProtocol.MetadataPolicy
 public typealias VideoOutcome = ScrunchDecoderProtocol.VideoOutcome
 /// A shrunk video (#125); see `ScrunchDecoderProtocol.VideoResult`.
 public typealias VideoResult = ScrunchDecoderProtocol.VideoResult
+/// What shrinking a PDF gave (#134); see `ScrunchDecoderProtocol.PDFOutcome`.
+public typealias PDFOutcome = ScrunchDecoderProtocol.PDFOutcome
 
 /// What optimizing one image gave.
 public enum OptimizeOutcome: Equatable, Sendable {
@@ -164,6 +166,13 @@ public protocol Engine: Sendable {
     func shrinkVideo(
         input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy
     ) async throws(EngineFailure) -> VideoOutcome
+    /// Shrinks the PDF that `input` reads into `output`, an empty file open for reading and
+    /// writing, at `quality` and with the metadata `metadata` keeps (#134). The helper reads and
+    /// writes through the handles: no PDF bytes cross XPC. `output` holds the result only when
+    /// the outcome is `.shrunk`. No time limit but a hang guard.
+    func shrinkPDF(
+        input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> PDFOutcome
 }
 
 public extension Engine {
@@ -180,6 +189,13 @@ public extension Engine {
         input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy
     ) async throws(EngineFailure) -> VideoOutcome {
         throw .rejected("this engine does not shrink videos")
+    }
+
+    /// By default, no PDF: for engines that only shrink images.
+    func shrinkPDF(
+        input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> PDFOutcome {
+        throw .rejected("this engine does not shrink PDFs")
     }
 
     /// By default, no size: for engines that only shrink.

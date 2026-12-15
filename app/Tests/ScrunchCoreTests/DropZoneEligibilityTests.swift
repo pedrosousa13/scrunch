@@ -13,8 +13,13 @@ import Testing
         #expect(DropZone.isEligible(fileURLs: [URL(fileURLWithPath: "/tmp/photo.jpg")]))
     }
 
-    @Test func aPDFIsNotEligible() {
-        #expect(!DropZone.isEligible(fileURLs: [URL(fileURLWithPath: "/tmp/report.pdf")]))
+    /// A PDF is eligible (#134): a drop shrinks it.
+    @Test func aPDFIsEligible() {
+        #expect(DropZone.isEligible(fileURLs: [URL(fileURLWithPath: "/tmp/report.pdf")]))
+    }
+
+    @Test func aTextFileIsNotEligible() {
+        #expect(!DropZone.isEligible(fileURLs: [URL(fileURLWithPath: "/tmp/notes.rtf")]))
     }
 
     @Test func aFolderIsNotEligible() {
@@ -25,8 +30,8 @@ import Testing
         #expect(!DropZone.isEligible(fileURLs: [URL(fileURLWithPath: "/tmp/Shots.png", isDirectory: true)]))
     }
 
-    @Test func aPNGWithAPDFIsEligible() {
-        let urls = [URL(fileURLWithPath: "/tmp/report.pdf"), URL(fileURLWithPath: "/tmp/shot.png")]
+    @Test func aPNGWithATextFileIsEligible() {
+        let urls = [URL(fileURLWithPath: "/tmp/notes.rtf"), URL(fileURLWithPath: "/tmp/shot.png")]
         #expect(DropZone.isEligible(fileURLs: urls))
     }
 

@@ -217,14 +217,14 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     /// The engine's format for an `ImageType` raw value that `convert` and `fitUnder` make. Nil for
     /// any other: HEIC, TIFF and GIF are not output formats (#161, #164, #131), and Settings >
-    /// Formats offers none of them. A video (#125) is not an image.
+    /// Formats offers none of them. A video (#125) is not an image, nor is a PDF (#134).
     private static func imageFormat(_ format: String) -> ImageFormat? {
         switch ImageType(rawValue: format) {
         case .png: .png
         case .jpeg: .jpeg
         case .webp: .webP
         case .avif: .avif
-        case .heic, .tiff, .gif, .mp4, .mov, .wav, .aiff, .flac, .mp3, .m4a, nil: nil
+        case .heic, .tiff, .gif, .mp4, .mov, .wav, .aiff, .flac, .mp3, .m4a, .pdf, nil: nil
         }
     }
 
@@ -441,6 +441,25 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         }
     }
 
+    public func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) {
+        watched(for: DecoderHelper.pdfWatchdogTimeout) {
+            do {
+                let outcome = try ScrunchEngine.shrinkPdf(
+                    input: request.input.fileDescriptor, output: request.output.fileDescriptor,
+                    quality: request.quality.engineQuality,
+                    policy: Self.metadata(removeLocation: request.metadata.removeLocation, keepOther: request.metadata.keepOther)
+                )
+                switch outcome {
+                case let .shrunk(size): reply(PDFReply(.shrunk(size: Int(size))), nil)
+                case .unchanged: reply(PDFReply(.unchanged(.alreadyOptimal)), nil)
+                case .hasAttachment: reply(PDFReply(.unchanged(.hasAttachment)), nil)
+                }
+            } catch {
+                reply(nil, Self.message(error))
+            }
+        }
+    }
+
     #if DEBUG
     public func crashForTesting(reply: @escaping @Sendable () -> Void) {
         fatalError("crash requested for testing")
@@ -489,6 +508,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         case let EngineError.InvalidPng(reason): return "not a valid PNG: \(reason)"
         case let EngineError.InvalidJpeg(reason): return "not a valid JPEG: \(reason)"
         case let EngineError.InvalidGif(reason): return "not a valid GIF: \(reason)"
+        case let EngineError.InvalidPdf(reason): return "cannot shrink the PDF: \(reason)"
         case EngineError.UnsupportedFormat: return "not an image format Scrunch decodes"
         case let EngineError.ImageTooLarge(width, height): return "image is \(width)×\(height), too large"
         case let EngineError.CannotConvert(reason): return "cannot convert: \(reason)"

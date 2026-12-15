@@ -97,6 +97,11 @@ import Foundation
     /// the helper reads and writes through the handles. Replies with the outcome, or with an
     /// error alone. It has no time limit but `DecoderHelper.videoWatchdogTimeout`.
     func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void)
+    /// Shrinks a PDF (#134) from `request`'s input file handle into its output file handle, with
+    /// Ghostscript, at its preset and with what its metadata policy keeps. No PDF bytes cross XPC:
+    /// the helper reads and writes through the handles. Replies with the outcome, or with an error
+    /// alone. It has no time limit but `DecoderHelper.pdfWatchdogTimeout`.
+    func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void)
     #if DEBUG
     // Test hooks, never compiled into release builds.
     /// Makes the helper crash, to test that the app recovers.
@@ -168,6 +173,11 @@ public enum DecoderHelper {
     public static let videoTimeout: Duration = .seconds(60 * 60)
     /// The helper's watchdog for a video shrink: as `watchdogTimeout`, past `videoTimeout`.
     public static let videoWatchdogTimeout: Duration = videoTimeout + .seconds(1)
+    /// How long the app waits for the reply to a PDF shrink (#134) before it fails the request.
+    /// Not a time limit: a hang guard, for a document of thousands of scanned pages.
+    public static let pdfTimeout: Duration = .seconds(30 * 60)
+    /// The helper's watchdog for a PDF shrink: as `watchdogTimeout`, past `pdfTimeout`.
+    public static let pdfWatchdogTimeout: Duration = pdfTimeout + .seconds(1)
     /// How long the app sends no request before it asks the helper to exit, to free the memory
     /// the helper keeps after a run (#75). The first copy after that pays the helper's launch:
     /// see ADR-0002's amendment of 2026-12-04.
@@ -180,7 +190,8 @@ public enum DecoderHelper {
 /// (#159). HEIC, WebP, AVIF, TIFF and GIF are read from files only, never from a clipboard image
 /// (#114). MP4 and MOV videos (#125) are read from files only too, and shrink in their own
 /// container. The sound formats (#139) are read from files only too: a WAV becomes an MP3, and
-/// an AIFF or a FLAC an AAC file (M4A). MP3 and M4A are never read.
+/// an AIFF or a FLAC an AAC file (M4A). MP3 and M4A are never read. PDF files (#134) are read
+/// from files only too, and stay PDFs.
 public enum ImageType: String, CaseIterable, Codable, Sendable {
     case png = "public.png"
     case jpeg = "public.jpeg"
@@ -196,15 +207,20 @@ public enum ImageType: String, CaseIterable, Codable, Sendable {
     case flac = "org.xiph.flac"
     case mp3 = "public.mp3"
     case m4a = "com.apple.m4a-audio"
+    case pdf = "com.adobe.pdf"
 
     /// An MP4 or MOV video (#125): the helper shrinks it from a file handle, never from bytes.
     public var isVideo: Bool { self == .mp4 || self == .mov }
+
+    /// A PDF (#134): the helper shrinks it from a file handle, never from bytes.
+    public var isPDF: Bool { self == .pdf }
 }
 
 extension ImageType {
     /// The format Scrunch reads that `data` is in, from its first bytes: PNG, JPEG, HEIC, WebP,
-    /// AVIF, TIFF, GIF, MP4 or MOV, or a WAV, AIFF or FLAC sound (#139). Nil for anything else.
-    /// It reads only the signature, never the image, the video or the sound: the helper decodes it.
+    /// AVIF, TIFF, GIF, MP4 or MOV, a WAV, AIFF or FLAC sound (#139), or a PDF (#134). Nil for
+    /// anything else. It reads only the signature, never the image, the video, the sound or the
+    /// document: the helper decodes it.
     public init?(signatureOf data: Data) {
         let bytes = [UInt8](data.prefix(Self.signatureBytes))
         if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
@@ -230,6 +246,9 @@ extension ImageType {
             self = .tiff
         } else if Self.gifSignatures.contains(where: bytes.starts(with:)) {
             self = .gif
+        } else if bytes.starts(with: Array("%PDF-".utf8)) {
+            // The PDF header; the version after it and the file behind it are the helper's to read.
+            self = .pdf
         } else if let video = Self.videoType(bytes) {
             self = video
         } else {
@@ -356,6 +375,9 @@ public enum UnchangedReason: String, Sendable {
     /// A TIFF with more than one page (#164). It stays as it is: Scrunch never keeps one page of
     /// it.
     case multiPage
+    /// A PDF with an attachment, with Remove location on (#134). It stays as it is: Ghostscript
+    /// keeps an attachment as it is, and an attached photo can hold a location.
+    case hasAttachment
 }
 
 /// Why a Fit under request (#121) left the image as it was.

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Fuzzes the engine's untrusted-input entry points (decode and optimize) with cargo-fuzz: the
 # untrusted_input target, then gif_input, GIF input only (#131), then audio_input, sound input
-# only (#139), each for the given time. A failing target does not stop the others: the script runs
-# them all, then names the ones that failed and exits non-zero (#249).
+# only (#139), then pdf_input, PDF input through Ghostscript (#134), each for the given time. A
+# failing target does not stop the others: the script runs them all, then names the ones that
+# failed and exits non-zero (#249).
 # Usage: scripts/fuzz.sh [seconds]   (default 60, per target)
 # Needs the nightly toolchain and cargo-fuzz:
 #   rustup toolchain install nightly --profile minimal && cargo install cargo-fuzz --locked
@@ -32,7 +33,7 @@ if [[ -z "${ASAN_SYMBOLIZER_PATH:-}" ]] && ! command -v llvm-symbolizer >/dev/nu
   fi
 fi
 failed=()
-for target in untrusted_input gif_input audio_input; do
+for target in untrusted_input gif_input audio_input pdf_input; do
   corpus="fuzz/local-corpus/$target"
   mkdir -p "$corpus"
   # -timeout matches the app's per-request timeout; -rss_limit_mb stays above MAX_PIXELS as RGBA.
