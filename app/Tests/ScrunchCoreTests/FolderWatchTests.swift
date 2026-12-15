@@ -13,7 +13,13 @@ import Testing
         /// What each file's first bytes say it is (`ImageType(signatureOf:)`).
         var types: [URL: ImageType] = [:]
 
-        func put(_ name: String, in folder: URL, size: Int64, modified: TimeInterval = 0, isFile: Bool = true) {
+        /// Puts a file in `folder`; `type` is what its first bytes say it is.
+        func put(
+            _ name: String, in folder: URL, size: Int64, modified: TimeInterval = 0, isFile: Bool = true,
+            type: ImageType? = nil
+        ) {
+            let url = folder.appending(path: name, directoryHint: .notDirectory)
+            types[url] = type ?? types[url]
             var list = entries[folder] ?? []
             list.removeAll { $0.name == name }
             list.append(.init(name: name, isFile: isFile, size: size, modified: Date(timeIntervalSince1970: modified)))
@@ -274,51 +280,101 @@ import Testing
     }
 
     /// A MOV (#124), such as a screen recording, runs alongside images: by its name, and only
-    /// when its first bytes say MOV (#125). Other videos do not run: an MP4 or M4V by its name,
+    /// when its first bytes say MOV (#124). Other videos do not run: an MP4 or M4V by its name,
     /// nor an MP4 named ".mov".
     @Test func aMOVRunsAlongsideImagesAndOtherVideosDoNot() {
         let watch = makeWatch()
         watch.watch(folder)
 
-        folders.put("Screen Recording.mov", in: folder, size: 100)
-        folders.types[file("Screen Recording.mov")] = .mov
+        folders.put("Screen Recording.mov", in: folder, size: 100, type: .mov)
         folders.put("Shot.png", in: folder, size: 100)
-        folders.put("Clip.MOV", in: folder, size: 100)
-        folders.types[file("Clip.MOV")] = .mov
-        folders.put("Renamed.mov", in: folder, size: 100)
-        folders.types[file("Renamed.mov")] = .mp4
-        folders.put("Clip.mp4", in: folder, size: 100)
-        folders.types[file("Clip.mp4")] = .mp4
-        folders.put("Clip.m4v", in: folder, size: 100)
-        folders.types[file("Clip.m4v")] = .mp4
+        folders.put("Clip.MOV", in: folder, size: 100, type: .mov)
+        folders.put("Renamed.mov", in: folder, size: 100, type: .mp4)
+        folders.put("Clip.mp4", in: folder, size: 100, type: .mp4)
+        folders.put("Clip.m4v", in: folder, size: 100, type: .mp4)
         _ = watch.folderChanged(folder, at: clock.now)
         clock.advance(by: .seconds(1))
+        #expect(watch.check(at: clock.now).run == [file("Shot.png")])
+        clock.advance(by: .seconds(4))
 
-        #expect(Set(watch.check(at: clock.now).run) == [file("Screen Recording.mov"), file("Shot.png"), file("Clip.MOV")])
+        #expect(Set(watch.check(at: clock.now).run) == [file("Screen Recording.mov"), file("Clip.MOV")])
     }
 
     /// A screen recording (#124) that keeps growing does not run while it grows; once its size
-    /// stops changing it runs, exactly once, also when the folder changes again later.
+    /// stops changing for 5 s it runs, exactly once, also when the folder changes again later.
     @Test func aGrowingMOVRunsOnceAfterItStopsGrowing() {
         let watch = makeWatch()
         watch.watch(folder)
         let recording = file("Screen Recording.mov")
-        folders.types[recording] = .mov
 
         for second in 0..<5 {
-            folders.put("Screen Recording.mov", in: folder, size: Int64(1_000 * (second + 1)), modified: Double(second))
+            folders.put("Screen Recording.mov", in: folder, size: Int64(1_000 * (second + 1)), modified: Double(second), type: .mov)
             #expect(watch.folderChanged(folder, at: clock.now).run.isEmpty)
             clock.advance(by: .milliseconds(800))
             #expect(watch.check(at: clock.now).run.isEmpty)
         }
-        clock.advance(by: .milliseconds(200))
+        clock.advance(by: .milliseconds(4_200))
         #expect(watch.check(at: clock.now).run == [recording])
 
         folders.put("Other.txt", in: folder, size: 10)
         #expect(watch.folderChanged(folder, at: clock.now).run.isEmpty)
-        clock.advance(by: .seconds(2))
+        clock.advance(by: .seconds(6))
         let step = watch.check(at: clock.now)
         #expect(step.run.isEmpty)
+        #expect(step.next == nil)
+    }
+
+    /// A recorder that stops writing for 2 s mid-recording (#124) has not finished: the MOV
+    /// waits 5 s unchanged, not an image's 1 s, so it runs once, after the recording ends.
+    @Test func aMOVThatStallsForTwoSecondsMidWriteDoesNotRun() {
+        let watch = makeWatch()
+        watch.watch(folder)
+
+        folders.put("Screen Recording.mov", in: folder, size: 1_000, type: .mov)
+        #expect(watch.folderChanged(folder, at: clock.now).next == clock.now.advanced(by: .seconds(5)))
+        clock.advance(by: .seconds(2))
+        #expect(watch.check(at: clock.now).run.isEmpty)
+
+        folders.put("Screen Recording.mov", in: folder, size: 9_000, modified: 2, type: .mov)
+        #expect(watch.folderChanged(folder, at: clock.now).run.isEmpty)
+        clock.advance(by: .seconds(5))
+        #expect(watch.check(at: clock.now).run == [file("Screen Recording.mov")])
+    }
+
+    /// A MOV whose first bytes cannot be read or do not say what it is yet (#124) is not given
+    /// up: it runs once they say MOV and it has settled. Its first bytes are read again at each
+    /// check, for as long as an empty file is.
+    @Test func aMOVWhoseFirstBytesAreUnreadableAtFirstRunsOnceTheySayMOV() {
+        let watch = makeWatch()
+        watch.watch(folder)
+
+        folders.put("Screen Recording.mov", in: folder, size: 1_000)
+        _ = watch.folderChanged(folder, at: clock.now)
+        clock.advance(by: .seconds(5))
+        var step = watch.check(at: clock.now)
+        #expect(step.run.isEmpty)
+        #expect(step.next == clock.now.advanced(by: .seconds(5)))
+
+        folders.types[file("Screen Recording.mov")] = .mov
+        clock.advance(by: .seconds(5))
+        step = watch.check(at: clock.now)
+        #expect(step.run == [file("Screen Recording.mov")])
+        #expect(step.next == nil)
+    }
+
+    /// A settled MOV whose first bytes never say what it is stops being read after a minute.
+    @Test func aMOVWhoseFirstBytesNeverSayWhatItIsIsGivenUpAfterAMinute() {
+        let watch = makeWatch()
+        watch.watch(folder)
+
+        folders.put("Unknown.mov", in: folder, size: 1_000)
+        var step = watch.folderChanged(folder, at: clock.now)
+        for _ in 1...20 {
+            guard let next = step.next else { break }
+            clock.advance(by: clock.now.duration(to: next))
+            step = watch.check(at: clock.now)
+            #expect(step.run.isEmpty)
+        }
         #expect(step.next == nil)
     }
 }

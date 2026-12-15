@@ -1,26 +1,31 @@
 import Foundation
 
 /// Whether a new file of a **Watched folder** is complete (#108, #124): its size and modification
-/// date have stayed the same for `settleTime`, and it has bytes. A screen recording or a copy
+/// date have stayed the same for its settle time, and it has bytes. A screen recording or a copy
 /// still being written keeps changing, so it is not. No clock and no file system of its own: the
 /// caller passes each look at the file, and looks again at `next`.
 public struct SettlingFile<Instant: InstantProtocol>: Sendable where Instant.Duration == Duration {
-    /// How long a file's size and modification date must stay the same.
+    /// How long a file's size and modification date must stay the same, unless the caller gives
+    /// another time.
     public static var settleTime: Duration { .seconds(1) }
 
-    /// How long an empty file that stays empty is looked at: after that, `next` is nil, so a
-    /// stray empty file cannot keep Scrunch busy.
+    /// How long an empty file, or one `notReady`, that stays the same is looked at: after that,
+    /// `next` is nil, so a stray file cannot keep Scrunch busy.
     public static var emptyFileTime: Duration { .seconds(60) }
 
+    private let settleTime: Duration
     private var size: Int64
     private var modified: Date
     /// Since when the file has looked the same; moves on while an empty file waits for bytes.
     private var since: Instant
     /// Since when the file has not changed.
     private var unchangedSince: Instant
+    /// The caller found the complete file not ready (`notReady`); a change makes it ready again.
+    private var isReady = true
 
-    /// A new file, as it looks `now`.
-    public init(size: Int64, modified: Date, at now: Instant) {
+    /// A new file, as it looks `now`, complete once it stays the same for `settleTime`.
+    public init(size: Int64, modified: Date, at now: Instant, settleTime: Duration = Self.settleTime) {
+        self.settleTime = settleTime
         self.size = size
         self.modified = modified
         since = now
@@ -30,10 +35,10 @@ public struct SettlingFile<Instant: InstantProtocol>: Sendable where Instant.Dur
     /// Looks at the file again `now`: true once it is complete. A change starts the wait again.
     public mutating func isComplete(size: Int64, modified: Date, at now: Instant) -> Bool {
         guard size == self.size, modified == self.modified else {
-            self = Self(size: size, modified: modified, at: now)
+            self = Self(size: size, modified: modified, at: now, settleTime: settleTime)
             return false
         }
-        guard since.advanced(by: Self.settleTime) <= now else { return false }
+        guard since.advanced(by: settleTime) <= now else { return false }
         // Still being written: an empty file is complete only once it has bytes.
         guard size > 0 else {
             since = now
@@ -42,10 +47,19 @@ public struct SettlingFile<Instant: InstantProtocol>: Sendable where Instant.Dur
         return true
     }
 
-    /// When to look again; nil for an empty file that stayed empty for `emptyFileTime`.
+    /// The caller found the complete file not ready yet, such as a recording whose first bytes
+    /// do not say what it is yet: it is complete again after another `settleTime`, so the caller
+    /// looks again, and like an empty file it is given up after `emptyFileTime` unchanged.
+    public mutating func notReady(at now: Instant) {
+        since = now
+        isReady = false
+    }
+
+    /// When to look again; nil for an empty or `notReady` file that stayed the same for
+    /// `emptyFileTime`.
     public var next: Instant? {
-        let next = since.advanced(by: Self.settleTime)
-        let givenUp = size == 0 && next > unchangedSince.advanced(by: Self.emptyFileTime)
+        let next = since.advanced(by: settleTime)
+        let givenUp = (size == 0 || !isReady) && next > unchangedSince.advanced(by: Self.emptyFileTime)
         return givenUp ? nil : next
     }
 }
