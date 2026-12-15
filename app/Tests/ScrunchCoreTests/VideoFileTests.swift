@@ -129,6 +129,31 @@ import Testing
         }
     }
 
+    /// A new MOV in a **Watched folder** (#124), such as a screen recording, shrinks as a drop
+    /// does, in place and at the folder's preset, not Settings'; the capsule shows its result.
+    @Test func aMOVInAWatchedFolderShrinksAtTheFoldersPreset() async throws {
+        let name = "scrunch-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = Settings(defaults: defaults)
+        settings.quality = .balanced
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Screen Recording.mov", Self.movie)
+            let engine = VideoEngine(writes: Self.shrunk)
+            let watched = WatchedFolder(bookmark: Data([1]), preset: .smallest, format: .webp)
+
+            let result = await setup.shrinker(engine).enqueue([file], settings: settings, watchedFolder: watched).value
+
+            #expect(engine.requests.map(\.type) == [.mov])
+            #expect(engine.requests.first?.quality == .smallest)
+            #expect(try Data(contentsOf: file) == Self.shrunk)
+            #expect(result.outcome == .replaced(before: Self.movie.count, after: Self.shrunk.count))
+            #expect(ResultCapsule(result.outcome) != nil)
+            #expect(result.userFileRuns.map(\.originalType) == [.mov])
+        }
+    }
+
     /// A video the helper leaves as it is, or a result that is not smaller, is never written, and
     /// nothing is backed up.
     @Test(arguments: [VideoEngine.Answer.unchanged, .larger])
