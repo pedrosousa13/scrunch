@@ -67,12 +67,12 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
         copiedFile = isFromCopiedFile ? true : nil
     }
 
-    /// This entry with a new optimized size, after a downscale (#116). The engine does not score
-    /// a downscale, so the entry has no score.
-    func withOptimizedSize(_ size: Int) -> HistoryEntry {
+    /// This entry with a new optimized size, after a downscale (#116), and a new type, after
+    /// Convert (#122). The engine does not score a downscale, so the entry has no score.
+    func withOptimizedSize(_ size: Int, type: ImageType? = nil) -> HistoryEntry {
         HistoryEntry(
             id: id, date: date, preset: preset, originalType: originalType, originalSize: originalSize,
-            optimizedType: optimizedType, optimizedSize: size, hdr: hdr, backup: backup, isFromCopiedFile: isFromCopiedFile
+            optimizedType: type ?? optimizedType, optimizedSize: size, hdr: hdr, backup: backup, isFromCopiedFile: isFromCopiedFile
         )
     }
 
@@ -275,13 +275,14 @@ public actor HistoryStore {
 
     /// The capsule's minus button wrote `optimized` in place of the entry's result (#116): the
     /// entry keeps its id, date and original, and gets the new result, its size and, once made
-    /// again, its thumbnail. Nothing when the entry is not in History.
-    public func replaceOptimized(of id: HistoryEntry.ID, with optimized: Data) {
+    /// again, its thumbnail; and `type`, the result's type after Convert (#122). Nothing when the
+    /// entry is not in History.
+    public func replaceOptimized(of id: HistoryEntry.ID, with optimized: Data, type: ImageType? = nil) {
         var entries = load()
         guard let index = entries.firstIndex(where: { $0.id == id }),
               (try? optimized.write(to: file(id, .optimized), options: .atomic)) != nil else { return }
         try? FileManager.default.removeItem(at: file(id, .thumbnail))
-        entries[index] = entries[index].withOptimizedSize(optimized.count)
+        entries[index] = entries[index].withOptimizedSize(optimized.count, type: type)
         loaded = entries
         try? save()
         applyRetention()

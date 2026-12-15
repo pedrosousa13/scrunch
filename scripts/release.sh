@@ -178,14 +178,19 @@ sign() {
   codesign --force --timestamp --options runtime --sign "$identity" "$@" \
     || die "codesign failed on ${*: -1}"
 }
-# The app's Mach lookup names hold $(PRODUCT_BUNDLE_IDENTIFIER), which only Xcode's own signing
-# expands; codesign would sign it as written (#25). Sign with the built app's bundle id in its
-# place.
+# The app's Mach lookup names hold $(PRODUCT_BUNDLE_IDENTIFIER), and its and the broker's
+# application group $(SCRUNCH_APP_GROUP) (#141), which only Xcode's own signing expands; codesign
+# would sign them as written (#25). Sign with the built app's bundle id and group in their place.
 bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" \
   || die "the built app has no CFBundleIdentifier"
+app_group="$(/usr/libexec/PlistBuddy -c 'Print :ScrunchAppGroup' "$app/Contents/Info.plist")" \
+  || die "the built app has no ScrunchAppGroup"
 app_entitlements="$out/Scrunch.entitlements"
-expand_entitlements app/Scrunch/Scrunch.entitlements "$bundle_id" "$app_entitlements" \
+expand_entitlements app/Scrunch/Scrunch.entitlements "$bundle_id" "$app_group" "$app_entitlements" \
   || die "cannot expand the app's entitlements for $bundle_id"
+broker_entitlements="$out/Broker.entitlements"
+expand_entitlements app/Broker/Broker.entitlements "$bundle_id" "$app_group" "$broker_entitlements" \
+  || die "cannot expand the broker's entitlements for $app_group"
 # signed_code lists the app last, after everything nested in it. Saved once, so a failure to
 # list stops the release and both loops below read the same list.
 signed_list="$out/signed-code"
@@ -196,6 +201,10 @@ while IFS= read -r -d '' path; do
       sign --entitlements "$app_entitlements" "$path" ;;
     */ScrunchDecoder.xpc)
       sign --entitlements app/Decoder/Decoder.entitlements "$path" ;;
+    # The scrunch command's broker (#141): the App Sandbox and the application group. The
+    # command itself gets none, below.
+    */Contents/Helpers/ScrunchBroker)
+      sign --entitlements "$broker_entitlements" "$path" ;;
     # Sparkle's downloader: the App Sandbox and the network client, the only network
     # entitlement in the app (#4). Sparkle's other services and tools get none.
     */Sparkle.framework/Versions/B/XPCServices/Downloader.xpc)

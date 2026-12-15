@@ -8,7 +8,7 @@ import Testing
 /// `ResultDownscaler`, made for the run as the app makes it.
 @Suite struct FitUnderTests {
     private let settings = ResultDownscaler.Settings(
-        metadata: MetadataPolicy(), pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false, keepFileAttributes: true
+        metadata: MetadataPolicy(), encoders: EncoderSwitches(), keepFileAttributes: true
     )
 
     /// A clipboard run on `Fixture.photoJPEG` and the capsule's downscaler for it, as the app
@@ -25,7 +25,7 @@ import Testing
         let pasteboard = FakePasteboard(jpeg: Fixture.photoJPEG)
         let original = OriginalKeeper(pasteboard: pasteboard)
         let outcome = await ClipboardOptimizer(
-            pasteboard: pasteboard, engine: LocalEngine(), pasteContext: pasteTargets ? PasteContext(pureRustWebP: false) { nil } : nil,
+            pasteboard: pasteboard, engine: LocalEngine(), pasteContext: pasteTargets ? PasteContext { nil } : nil,
             clock: TestClock(), original: original, metadata: MetadataPolicy()
         ).run(quality: .balanced)
         guard case let .replaced(_, after, _, _, _) = outcome else { throw Unexpected(outcome) }
@@ -63,6 +63,28 @@ import Testing
             #expect(await run.original.restore())
 
             #expect(await run.pasteboard.image == Fixture.photoJPEG)
+        }
+    }
+
+    /// After Convert to WebP or AVIF (#122), Fit under fits in that format (#246): the clipboard
+    /// holds a WebP or an AVIF at or under the limit, below the converted result.
+    @Test(arguments: [ImageType.webp, .avif])
+    func afterConvertToWebPOrAVIFFitUnderFitsInThatFormat(_ format: ImageType) async throws {
+        try await withTemporaryFolder { folder in
+            let run = try await clipboardRun(in: folder)
+            guard case let .converted(_, converted, _, _, _) = await run.downscaler.convert(to: format) else {
+                Issue.record("not converted")
+                return
+            }
+            let limit = converted * 7 / 10
+
+            let result = await run.downscaler.fit(under: limit)
+
+            let image = try #require(await run.pasteboard.image)
+            #expect(result == .fitted(before: Fixture.photoJPEG.count, after: image.count, limit: limit, downscaled: false))
+            #expect(image.count <= limit)
+            #expect(await run.pasteboard.imageType == format)
+            #expect(ImageType(signatureOf: image) == format)
         }
     }
 
@@ -206,8 +228,7 @@ import Testing
             }
             let shrinker = DroppedFileShrinker(engine: LocalEngine(), backups: backups, history: history)
             let result = await shrinker.enqueue([file], options: DroppedFileShrinker.Options(
-                quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
-                pureRustJPEG: false, destination: destination
+                quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(), destination: destination
             )).value
             guard case let .replaced(_, shrunkSize, entry?, _, _) = result.outcome else {
                 Issue.record("not shrunk: \(result.outcome)")

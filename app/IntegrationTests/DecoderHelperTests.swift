@@ -49,6 +49,22 @@ import UniformTypeIdentifiers
         #expect(image.width == 256 && image.height == 192)
     }
 
+    /// A WAV becomes an MP3 and a FLAC an AAC file in the sandboxed helper (#139), which decodes
+    /// them from a temporary file in its own container.
+    @Test(arguments: [("song.wav", ScrunchDecoderProtocol.ImageType.mp3), ("song.flac", .m4a)])
+    func aSoundShrinksInTheSandboxedHelper(_ name: String, _ target: ScrunchDecoderProtocol.ImageType) async throws {
+        let input = try Self.resource("Fixtures", name)
+
+        let output = try await engine.convert(
+            input, to: target, quality: .balanced, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: nil,
+            encoders: EncoderSwitches()
+        )
+
+        #expect(output.count < input.count)
+        // An ID3 tag before the MP3 frames; an MPEG-4 file type box for the M4A.
+        #expect(target == .mp3 ? output.starts(with: Array("ID3".utf8)) : output.dropFirst(4).starts(with: Array("ftyp".utf8)))
+    }
+
     @Test(arguments: ["truncated.png", "huge-header-100000x100000.png", "truncated.jpg", "huge-header-60000x60000.jpg"])
     func malformedAndHugeInputsAreRejected(_ name: String) async throws {
         let input = try Self.resource("untrusted_input", name)
@@ -182,6 +198,35 @@ import UniformTypeIdentifiers
     @Test func aCancelledSearchEndsInTheHelperWithoutEndingTheHelper() async throws {
         _ = try await cancelASearchThenRequest(Self.noisyPNG(width: 4000, height: 3000), quality: .lossless, on: Self.patientEngine())
         try await untilCompressionsEnd(waitingUpTo: .seconds(60))
+    }
+
+    /// The user's Cancel during a long conversion, as a large image to AVIF with no budget
+    /// (#207): the helper answers it at once while the conversion runs on, and the next request
+    /// reaches the same helper. Cancels a conversion of `png` 200 ms in. Returns how long the
+    /// next request took.
+    func cancelAConversionThenRequest(_ png: Data, on engine: XPCEngine) async throws -> Duration {
+        let next = try Self.resource("Fixtures", "compressible.png")
+        let helper = try await engine.helperProcessIDForTesting()
+        let task = Task {
+            try await engine.convert(
+                png, to: .avif, quality: .balanced, metadata: ScrunchDecoderProtocol.MetadataPolicy(), budget: nil,
+                encoders: EncoderSwitches()
+            )
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        task.cancel()
+        #expect(await failure(of: { try await task.value }) == .cancelled)
+
+        let start = ContinuousClock.now
+        _ = try await engine.optimizeFast(next, metadata: ScrunchDecoderProtocol.MetadataPolicy())
+        let waited = ContinuousClock.now - start
+        #expect(try await engine.helperProcessIDForTesting() == helper)
+        print("After a cancelled conversion, the next request took \(waited)")
+        return waited
+    }
+
+    @Test func aCancelledConversionEndsInTheHelperWithoutEndingTheHelper() async throws {
+        _ = try await cancelAConversionThenRequest(Self.noisyPNG(width: 4000, height: 3000), on: Self.patientEngine())
     }
 
     /// ADR-0002: the first result is on the clipboard within 150 ms of the copy.
@@ -449,6 +494,13 @@ private func failure<T>(of body: () async throws -> T) async -> EngineFailure? {
         #expect(try await tests.cancelASearchThenRequest(png, on: engine) < .milliseconds(250))
     }
 
+    @Test func aCancelledConversionEndsInTheHelperSoTheNextRequestStartsAtOnce() async throws {
+        // Measured on a 12 MP PNG of noise to AVIF: about 2 ms; 7.5 s before #207, when the next
+        // request waited for the cancelled conversion to end.
+        let png = try DecoderHelperTests.noisyPNG(width: 4000, height: 3000)
+        #expect(try await tests.cancelAConversionThenRequest(png, on: DecoderHelperTests.patientEngine()) < .milliseconds(250))
+    }
+
     @Test func aCancelWhileOxipngCompressesIsAnsweredWithin50Milliseconds() async throws {
         // Measured from the cancel, so it includes the cancel's own XPC connection, the
         // search's reply and this request's round trip, with no margin added: about 0.5 ms
@@ -513,30 +565,23 @@ private func failure<T>(of body: () async throws -> T) async -> EngineFailure? {
     }
 }
 
-// The app always passes the user's settings; these leave "Shrink HDR images" (#171) on and
-// "Pure-Rust PNG compression" (#183), "Own PNG quantizer" (#184) and "Pure-Rust WebP encoder"
-// (#185) off, their defaults.
+// The app always passes the user's encoder choices (#198); these leave each at its default.
 extension XPCEngine {
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: ScrunchDecoderProtocol.MetadataPolicy, budget: Duration?,
-        shrinkHDR: Bool = true
+        _ image: Data, quality: QualityPreset, metadata: ScrunchDecoderProtocol.MetadataPolicy, budget: Duration?
     ) async throws(EngineFailure) -> OptimizeOutcome {
-        try await optimize(
-            image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: false,
-            ownPNGQuantizer: false, pureRustJPEG: false
-        )
+        try await optimize(image, quality: quality, metadata: metadata, budget: budget, encoders: EncoderSwitches())
     }
 
     func optimizeFast(_ image: Data, metadata: ScrunchDecoderProtocol.MetadataPolicy) async throws(EngineFailure) -> OptimizeOutcome {
-        try await optimizeFast(image, metadata: metadata, pureRustPNG: false)
+        try await optimizeFast(image, metadata: metadata, encoders: EncoderSwitches())
     }
 
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: ScrunchDecoderProtocol.MetadataPolicy
     ) async throws(EngineFailure) -> Data {
         try await convert(
-            image, to: format, quality: quality, metadata: metadata, pureRustPNG: false, ownPNGQuantizer: false,
-            pureRustWebP: false, pureRustJPEG: false
+            image, to: format, quality: quality, metadata: metadata, encoders: EncoderSwitches()
         )
     }
 }

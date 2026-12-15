@@ -222,6 +222,7 @@ fn blue(p: &[u8]) -> bool {
 /// WebP and AVIF viewers do not all apply an EXIF orientation (AVIF's ignore it), so the pixels
 /// are turned upright and the EXIF orientation, when carried, says 1.
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs sips, which is macOS-only")]
 fn a_rotated_photo_is_upright_in_webp_and_avif() {
     for format in [ImageFormat::WebP, ImageFormat::Avif] {
         let output = convert(rotated_photo_png(), format, options(Quality::Lossless)).unwrap();
@@ -302,6 +303,7 @@ fn quadrant_colors(image: &common::Rgb) -> String {
 /// Every orientation is turned upright. The expected quadrants follow the EXIF standard's
 /// description of each orientation, with the stored image "rg/bw".
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs sips, which is macOS-only")]
 fn every_orientation_is_turned_upright_in_webp_and_avif() {
     let upright = [
         (2, "grwb"),
@@ -330,6 +332,7 @@ fn every_orientation_is_turned_upright_in_webp_and_avif() {
 /// An orientation stored as a LONG, not the SHORT the standard says, is not read, so the pixels
 /// stay as they are; the EXIF that goes with them must not say to turn them.
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs sips, which is macOS-only")]
 fn an_orientation_that_is_not_a_short_does_not_turn_the_pixels_twice() {
     let keep_other = OptimizeOptions {
         metadata: MetadataPolicy {

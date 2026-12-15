@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 @testable import ScrunchCore
+import ScrunchServiceProtocol
 import Synchronization
 import Testing
 
@@ -105,7 +106,7 @@ import Testing
             let start = Date()
 
             _ = await setup.shrinker().enqueue(
-                [file], quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false,
+                [file], quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(),
                 keepFileAttributes: false
             ).value
 
@@ -148,8 +149,7 @@ import Testing
 
             _ = await setup.shrinker(engine: engine)
                 .enqueue([file], options: DroppedFileShrinker.Options(
-                    quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: pureRustPNG,
-                    ownPNGQuantizer: false, pureRustJPEG: false, destination: .inPlace
+                    quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(pureRustPNG: pureRustPNG), destination: .inPlace
                 )).value
 
             #expect(await engine.pureRustPNG == [pureRustPNG, pureRustPNG])
@@ -224,6 +224,107 @@ import Testing
         }
     }
 
+    /// ⌘ while dropping (#209), files saved in place: the drop goes to the output folder last
+    /// chosen, and the original stays. The setting does not change.
+    @Test func aDropWithCommandGoesToTheOutputFolderWhileSavingInPlace() async throws {
+        try await withSettings { settings in
+            try await withTemporaryFolder { folder in
+                let setup = Setup(folder)
+                let file = try setup.file("Screenshot.png", Fixture.compressible)
+                let (output, destination) = try outputFolder("Out", in: folder)
+                settings.destination = destination
+                settings.destination = .inPlace
+
+                let result = await setup.shrinker().enqueue(
+                    [file], settings: settings, commandHeld: true, outputFolder: settings.outputFolder
+                ).value
+
+                #expect(try Data(contentsOf: file) == Fixture.compressible)
+                #expect(try Data(contentsOf: output.appending(path: "Screenshot.png")).count < Fixture.compressible.count)
+                #expect(result.userFileRuns.count == 1)
+                #expect(settings.destination == .inPlace)
+            }
+        }
+    }
+
+    /// ⌘ while dropping (#209), files saved in the output folder: the drop shrinks in place after
+    /// a backup, the folder gets nothing, and Undo puts the original back.
+    @Test func aDropWithCommandShrinksInPlaceWhileSavingToTheFolder() async throws {
+        try await withSettings { settings in
+            try await withTemporaryFolder { folder in
+                let setup = Setup(folder)
+                let file = try setup.file("Screenshot.png", Fixture.compressible)
+                let (output, destination) = try outputFolder("Out", in: folder)
+                settings.destination = destination
+
+                let result = await setup.shrinker().enqueue(
+                    [file], settings: settings, commandHeld: true, outputFolder: settings.outputFolder
+                ).value
+
+                #expect(try Data(contentsOf: file).count < Fixture.compressible.count)
+                #expect(folders(in: setup.backups.directory).count == 1)
+                #expect(try FileManager.default.contentsOfDirectory(atPath: output.path).isEmpty)
+                #expect(settings.destination == destination)
+                await setup.history.finishWrites()
+
+                let undo = await setup.history.undo(result.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+
+                #expect(undo == .restoredInFile)
+                #expect(try Data(contentsOf: file) == Fixture.compressible)
+            }
+        }
+    }
+
+    /// ⌘ while dropping (#209), files saved in place, and the output folder last chosen is gone
+    /// since: the drop shrinks in place, as with no key, and is not skipped.
+    @Test func aDropWithCommandShrinksInPlaceWhenTheOutputFolderIsGone() async throws {
+        try await withSettings { settings in
+            try await withTemporaryFolder { folder in
+                let setup = Setup(folder)
+                let file = try setup.file("Screenshot.png", Fixture.compressible)
+                let (output, destination) = try outputFolder("Out", in: folder)
+                settings.destination = destination
+                settings.destination = .inPlace
+                try FileManager.default.removeItem(at: output)
+
+                let result = await setup.shrinker().enqueue(
+                    [file], settings: settings, commandHeld: true, outputFolder: settings.outputFolder
+                ).value
+
+                #expect(result.outcome != .skipped(.outputFolderNotFound))
+                #expect(try Data(contentsOf: file).count < Fixture.compressible.count)
+                #expect(folders(in: setup.backups.directory).count == 1)
+            }
+        }
+    }
+
+    /// Shrink with Scrunch (#107) takes no ⌘ (#209): files saved in place stay in place, also
+    /// with an output folder chosen before.
+    @Test func filesSentByShrinkWithScrunchIgnoreCommandAndFollowTheSetting() async throws {
+        try await withSettings { settings in
+            try await withTemporaryFolder { folder in
+                let setup = Setup(folder)
+                let file = try setup.file("Screenshot.png", Fixture.compressible)
+                let (output, destination) = try outputFolder("Out", in: folder)
+                settings.destination = destination
+                settings.destination = .inPlace
+
+                _ = await setup.shrinker().enqueue([file], settings: settings).value
+
+                #expect(try Data(contentsOf: file).count < Fixture.compressible.count)
+                #expect(try FileManager.default.contentsOfDirectory(atPath: output.path).isEmpty)
+            }
+        }
+    }
+
+    /// Settings in a private suite, removed after `body`.
+    private func withSettings(_ body: (Settings) async throws -> Void) async throws {
+        let name = "scrunch-test-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        try await body(Settings(defaults: defaults))
+    }
+
     /// "Own PNG quantizer" (#184) reaches the final search, on or off.
     @Test(arguments: [true, false])
     func ownPNGQuantizerReachesTheFinalSearch(ownPNGQuantizer: Bool) async throws {
@@ -235,8 +336,7 @@ import Testing
 
             _ = await setup.shrinker(engine: engine)
                 .enqueue([file], options: DroppedFileShrinker.Options(
-                    quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false,
-                    ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: false, keepFileAttributes: true, destination: .inPlace
+                    quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(ownPNGQuantizer: ownPNGQuantizer), keepFileAttributes: true, destination: .inPlace
                 )).value
 
             #expect(await engine.ownPNGQuantizer == [ownPNGQuantizer])
@@ -254,8 +354,7 @@ import Testing
 
             _ = await setup.shrinker(engine: engine)
                 .enqueue([file], options: DroppedFileShrinker.Options(
-                    quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false,
-                    ownPNGQuantizer: false, pureRustJPEG: pureRustJPEG, keepFileAttributes: true, destination: .inPlace
+                    quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(pureRustJPEG: pureRustJPEG), keepFileAttributes: true, destination: .inPlace
                 )).value
 
             #expect(await engine.pureRustJPEG == [pureRustJPEG])
@@ -273,7 +372,7 @@ import Testing
             let engine = HDRFileEngine(hdr: Fixture.photoJPEG, answer: .hdrShrunk(shrunk), fast: .hdrMetadataRemoved(blanked))
 
             let result = await setup.shrinker(engine: engine)
-                .enqueue([file], quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: false).value
+                .enqueue([file], quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(shrinkHDR: false)).value
 
             #expect(try Data(contentsOf: file) == Fixture.photoJPEG)
             #expect(result.outcome == .unchanged(size: Fixture.photoJPEG.count, reason: .hdr))
@@ -304,7 +403,7 @@ import Testing
     @Test(arguments: [
         ("folder", SkipReason.folder),
         ("text", SkipReason.notImageFile),
-        ("gif", SkipReason.unsupportedImage),
+        ("bmp", SkipReason.unsupportedImage),
         ("unreadable", SkipReason.fileNotAvailable),
     ])
     func anUnsupportedItemIsSkippedWithItsReason(_ kind: String, _ reason: SkipReason) async throws {
@@ -317,7 +416,7 @@ import Testing
                 try FileManager.default.createDirectory(at: item, withIntermediateDirectories: false)
                 try Fixture.compressible.write(to: item.appending(path: "Inside.png"))
             case "text": item = try setup.file("Notes.txt", Data("hello".utf8))
-            case "gif": item = try setup.file("Anim.gif", Data("GIF89a".utf8))
+            case "bmp": item = try setup.file("Scan.bmp", Data("BM".utf8))
             default:
                 item = try setup.file("Locked.png", Fixture.compressible)
                 try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: item.path(percentEncoded: false))
@@ -592,7 +691,7 @@ import Testing
         _ urls: [URL], on shrinker: DroppedFileShrinker, to destination: ShrunkFileDestination, keepFileAttributes: Bool = true
     ) async -> DroppedFileShrinker.Result {
         let options = DroppedFileShrinker.Options(
-            quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false,
+            quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(),
             keepFileAttributes: keepFileAttributes, destination: destination
         )
         return await shrinker.enqueue(urls, options: options).value
@@ -786,7 +885,7 @@ import Testing
 
             let firstRun = shrinker.enqueue([first], quality: .balanced, metadata: MetadataPolicy())
             let queuedRun = shrinker.enqueue([queued], options: DroppedFileShrinker.Options(
-                quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false,
+                quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(),
                 destination: destination
             ))
             await engine.firstCallStarted()
@@ -1014,7 +1113,7 @@ import Testing
         to destination: ShrunkFileDestination = .inPlace
     ) async -> DroppedFileShrinker.Result {
         let options = DroppedFileShrinker.Options(
-            quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false,
+            quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(),
             keepFileAttributes: true, destination: destination, skipShrunkFiles: skipShrunkFiles
         )
         return await shrinker.enqueue(urls, options: options).value
@@ -1176,28 +1275,25 @@ private final class RecordingEngine: Engine, Sendable {
     }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> OptimizeOutcome {
         calls.withLock { $0.append(image) }
         await waitIfHeld()
         return try await engine.optimize(
-            image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG,
-            ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG
+            image, quality: quality, metadata: metadata, budget: budget, encoders: encoders
         )
     }
 
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
-        try await engine.optimizeFast(image, metadata: metadata, pureRustPNG: pureRustPNG)
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome {
+        try await engine.optimizeFast(image, metadata: metadata, encoders: encoders)
     }
 
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
         try await engine.convert(
-            image, to: format, quality: quality, metadata: metadata, pureRustPNG: pureRustPNG,
-            ownPNGQuantizer: ownPNGQuantizer, pureRustWebP: pureRustWebP, pureRustJPEG: pureRustJPEG
+            image, to: format, quality: quality, metadata: metadata, encoders: encoders
         )
     }
 

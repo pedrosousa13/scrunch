@@ -19,6 +19,7 @@ fn options(quality: Quality) -> OptimizeOptions {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs sips, which is macOS-only")]
 fn a_photo_becomes_an_avif_that_meets_the_quality_target() {
     for (name, quality, target) in [
         ("photo.png", Quality::Balanced, BALANCED_SCORE),
@@ -57,6 +58,7 @@ fn a_lower_quality_preset_makes_a_smaller_avif() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs sips, which is macOS-only")]
 fn at_lossless_an_avif_is_at_the_highest_quality_of_the_search() {
     let input = fixture("screenshots/code@2x.png");
 
@@ -68,6 +70,7 @@ fn at_lossless_an_avif_is_at_the_highest_quality_of_the_search() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs sips, which is macOS-only")]
 fn transparency_survives_in_avif() {
     // 64 × 64: a color gradient with alpha rising from left to right.
     let (width, height) = (64u32, 64u32);
@@ -107,6 +110,7 @@ fn transparency_survives_in_avif() {
 /// trial at 100, the top of ravif's range, can: on this screenshot 95 scores about 89 and 100
 /// about 91.
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs sips, which is macOS-only")]
 fn when_the_search_range_misses_the_target_the_top_of_ravifs_range_is_tried() {
     let input = fixture("screenshots/code@2x.png");
     let at = |quality| convert(input.clone(), ImageFormat::Avif, options(quality)).unwrap();

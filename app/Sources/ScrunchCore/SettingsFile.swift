@@ -3,7 +3,8 @@ import ScrunchDecoderProtocol
 
 /// Settings > Advanced > Export Settings… and Import Settings… (#148): every user-visible
 /// setting in `Settings`, as one JSON file with a format version, to move to another Mac.
-/// History, backups, the totals, onboarding and update checks stay on this Mac.
+/// History, backups, the totals, onboarding, update checks and the command line switch stay on
+/// this Mac.
 ///
 /// A folder (the output folder, watched folders) is kept by its path: a security-scoped bookmark
 /// works only on the Mac that made it. On import, the user grants each folder again.
@@ -31,6 +32,9 @@ public struct SettingsFile: Codable, Equatable, Sendable {
     public var outputFolder: String?
     /// The watched folders' paths, in the order the user added them.
     public var watchedFolders: [String]
+    /// The preset and output format of each watched folder not at Default for both (#144), by
+    /// path; nil when every folder is at Default. Files from before #144 lack it: Default.
+    public var watchedFolderChoices: [String: WatchedFolderChoice]?
     public var showResultCapsule: Bool
     public var showInMenuBar: Bool
     public var showInDock: Bool
@@ -40,6 +44,8 @@ public struct SettingsFile: Codable, Equatable, Sendable {
     public var pasteTargetFormats: Bool
     public var appRules: [AppRule]
     // Settings > Advanced.
+    /// Maximum size (#119); nil is Off. Version 1 files from before it lack it: Off.
+    public var maximumSize: MaximumSize?
     public var removeLocation: Bool
     public var keepOtherMetadata: Bool
     public var shrinkHDRImages: Bool
@@ -66,11 +72,22 @@ public struct SettingsFile: Codable, Equatable, Sendable {
         if case let .folder(bookmark) = settings.destination {
             outputFolder = folderPath(bookmark)
         }
-        watchedFolders = settings.watchedFolders.compactMap(folderPath)
+        var paths: [String] = []
+        var choices: [String: WatchedFolderChoice] = [:]
+        for folder in settings.watchedFolders {
+            guard let path = folderPath(folder.bookmark) else { continue }
+            paths.append(path)
+            if folder.preset != nil || folder.format != nil {
+                choices[path] = WatchedFolderChoice(preset: folder.preset, format: folder.format)
+            }
+        }
+        watchedFolders = paths
+        watchedFolderChoices = choices.isEmpty ? nil : choices
         showResultCapsule = settings.showResultCapsule
         showInMenuBar = settings.showInMenuBar
         showInDock = settings.showInDock
         quality = settings.quality
+        maximumSize = settings.maximumSize
         outputFormats = settings.outputFormats
         pasteTargetFormats = settings.pasteTargetFormats
         appRules = settings.appRules
@@ -133,11 +150,17 @@ public struct SettingsFile: Codable, Equatable, Sendable {
         settings.optionShowsDropZone = optionShowsDropZone
         settings.shrinkWithScrunchService = shrinkWithScrunchService
         settings.destination = outputFolder.flatMap { granted[$0] }.map { .folder(bookmark: $0) } ?? .inPlace
-        settings.watchedFolders = watchedFolders.compactMap { granted[$0] }
+        settings.watchedFolders = watchedFolders.compactMap { path in
+            granted[path].map { bookmark in
+                let choice = watchedFolderChoices?[path]
+                return WatchedFolder(bookmark: bookmark, preset: choice?.preset, format: choice?.format)
+            }
+        }
         settings.showResultCapsule = showResultCapsule
         settings.showInMenuBar = showInMenuBar
         settings.showInDock = showInDock
         settings.quality = quality
+        settings.maximumSize = maximumSize
         for preset in QualityPreset.allCases {
             settings.setOutputFormat(outputFormats[preset] ?? .sameAsOriginal, for: preset)
         }
@@ -173,10 +196,12 @@ public struct SettingsFile: Codable, Equatable, Sendable {
         name(\.shrinkWithScrunchService, "Shrink with Scrunch in Finder")
         name(\.outputFolder, "Save shrunk files")
         name(\.watchedFolders, "Watched folders")
+        name(\.watchedFolderChoices, "Watched folder presets and formats")
         name(\.showResultCapsule, "Show result capsule")
         name(\.showInMenuBar, "Show in menu bar")
         name(\.showInDock, "Show in Dock")
         name(\.quality, "Quality preset")
+        name(\.maximumSize, "Maximum size")
         name(\.outputFormats, "Output formats")
         name(\.pasteTargetFormats, "Give each app the best format it accepts")
         name(\.appRules, "App rules")
@@ -210,6 +235,17 @@ public struct SettingsFile: Codable, Equatable, Sendable {
             if folderExists(path) { plan.toGrant.append(path) } else { plan.missing.append(path) }
         }
         return plan
+    }
+}
+
+/// A watched folder's own preset and output format in an exported file (#144); nil is Default.
+public struct WatchedFolderChoice: Codable, Equatable, Sendable {
+    public var preset: QualityPreset?
+    public var format: OutputFormat?
+
+    public init(preset: QualityPreset? = nil, format: OutputFormat? = nil) {
+        self.preset = preset
+        self.format = format
     }
 }
 
@@ -262,4 +298,5 @@ public enum SettingsFileError: Error, Equatable {
 extension OutputFormat: Codable {}
 extension HistoryRetention: Codable {}
 extension HistoryMaximumSize: Codable {}
+extension MaximumSize: Codable {}
 extension QualityPreset: CodingKeyRepresentable {}

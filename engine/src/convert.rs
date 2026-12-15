@@ -53,6 +53,17 @@ pub fn convert(
     format: ImageFormat,
     options: OptimizeOptions,
 ) -> Result<Vec<u8>, EngineError> {
+    let deadline = Deadline::new(options.time_budget_ms.map(std::time::Duration::from_millis));
+    convert_with(input, format, options, &deadline)
+}
+
+/// [`convert`] under `deadline`, which a cancel ends too: Fit under's first step (#246).
+pub(crate) fn convert_with(
+    input: Vec<u8>,
+    format: ImageFormat,
+    options: OptimizeOptions,
+    deadline: &Deadline,
+) -> Result<Vec<u8>, EngineError> {
     let source = input_format(&input)?;
     if source == format {
         return optimize(input, options).map(|result| result.bytes);
@@ -63,73 +74,105 @@ pub fn convert(
         ));
     }
     let input = metadata::strip(source, &input, options.metadata)?.unwrap_or(input);
-    let deadline = Deadline::new(options.time_budget_ms.map(std::time::Duration::from_millis));
     let target = options.quality.min_score();
     match format {
         ImageFormat::Jpeg => {
             let encoder = JpegEncoder::new(options.pure_rust_jpeg);
-            png_to_jpeg(&input, target, encoder, &deadline)
+            png_to_jpeg(&input, target, encoder, deadline)
         }
         ImageFormat::Png => jpeg_to_png(
             &input,
             target,
             options.pure_rust_png,
             options.own_png_quantizer,
-            &deadline,
+            deadline,
         ),
         ImageFormat::WebP => {
-            let (image, icc, exif) = upright_rgba(&input, source)?;
-            if image.width.max(image.height) > webp::MAX_DIMENSION {
+            let upright = Upright::of(&input, source)?;
+            if upright.image.width.max(upright.image.height) > webp::MAX_DIMENSION {
                 return Err(cannot(&format!(
                     "WebP images are at most {} pixels wide and high",
                     webp::MAX_DIMENSION
                 )));
             }
             let encoder = webp::LossyEncoder::new(options.pure_rust_webp);
-            let output = to_webp(&image, icc.as_deref(), target, encoder, &deadline)?;
-            // Upright as the EXIF is: WebP output never asks a viewer to turn it.
-            let xmp = metadata::xmp(source, &input).map(|xmp| metadata::upright_xmp(&xmp));
-            if icc.is_none() && exif.is_none() && xmp.is_none() {
-                return Ok(output);
-            }
-            let alpha = image.rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 255);
-            let (width, height) = (image.width, image.height);
-            webp::with_metadata(
-                &output,
-                icc.as_deref(),
-                exif.as_deref(),
-                xmp.as_deref(),
-                width,
-                height,
-                alpha,
-            )
-            .ok_or_else(|| cannot("the color profile, EXIF or XMP could not be added to the WebP"))
+            let icc = upright.icc.as_deref();
+            let output = to_webp(&upright.image, icc, target, encoder, deadline)?;
+            upright.webp(&output, &upright.image)
         }
         ImageFormat::Avif => {
-            let (image, icc, exif) = upright_rgba(&input, source)?;
-            let output = to_avif(&image, icc.as_deref(), exif.as_deref(), target, &deadline)?;
-            let output = match icc {
-                Some(icc) => avif::with_icc(&output, &icc)
-                    .ok_or_else(|| cannot("the color profile could not be added to the AVIF"))?,
-                None => output,
-            };
-            // Upright as the EXIF is, as for WebP: ravif writes no XMP itself.
-            match metadata::xmp(source, &input).map(|xmp| metadata::upright_xmp(&xmp)) {
-                Some(xmp) => avif::with_xmp(&output, &xmp)
-                    .ok_or_else(|| cannot("the XMP could not be added to the AVIF")),
-                None => Ok(output),
-            }
+            let upright = Upright::of(&input, source)?;
+            let (icc, exif) = (upright.icc.as_deref(), upright.exif.as_deref());
+            let output = to_avif(&upright.image, icc, exif, target, deadline)?;
+            upright.avif(output)
+        }
+        // A GIF is never made from another format (#131).
+        ImageFormat::Gif => Err(cannot("GIF is not an output format")),
+    }
+}
+
+/// A PNG or JPEG made ready for WebP or AVIF output: its pixels as RGBA8 turned upright, and
+/// the color profile, EXIF and XMP that output carries. Convert and Fit under (#246) share it.
+pub(crate) struct Upright {
+    pub(crate) image: DecodedImage,
+    icc: Option<Vec<u8>>,
+    pub(crate) exif: Option<Vec<u8>>,
+    xmp: Option<Vec<u8>>,
+}
+
+impl Upright {
+    /// From a stripped PNG or JPEG, in `source`.
+    pub(crate) fn of(input: &[u8], source: ImageFormat) -> Result<Self, EngineError> {
+        let (image, icc, exif) = upright_rgba(input, source)?;
+        // Upright as the EXIF is: WebP and AVIF output never asks a viewer to turn it.
+        let xmp = metadata::xmp(source, input).map(|xmp| metadata::upright_xmp(&xmp));
+        Ok(Self {
+            image,
+            icc,
+            exif,
+            xmp,
+        })
+    }
+
+    /// A WebP encode of `image` (these pixels, or a smaller size of them) with the color
+    /// profile, EXIF and XMP.
+    pub(crate) fn webp(&self, output: &[u8], image: &DecodedImage) -> Result<Vec<u8>, EngineError> {
+        let (icc, exif, xmp) = (
+            self.icc.as_deref(),
+            self.exif.as_deref(),
+            self.xmp.as_deref(),
+        );
+        if icc.is_none() && exif.is_none() && xmp.is_none() {
+            return Ok(output.to_vec());
+        }
+        let alpha = image.rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 255);
+        webp::with_metadata(output, icc, exif, xmp, image.width, image.height, alpha)
+            .ok_or_else(|| cannot("the color profile, EXIF or XMP could not be added to the WebP"))
+    }
+
+    /// An AVIF encode, which carries the EXIF already, with the color profile and the XMP.
+    pub(crate) fn avif(&self, output: Vec<u8>) -> Result<Vec<u8>, EngineError> {
+        let output = match &self.icc {
+            Some(icc) => avif::with_icc(&output, icc)
+                .ok_or_else(|| cannot("the color profile could not be added to the AVIF"))?,
+            None => output,
+        };
+        // ravif writes no XMP itself.
+        match &self.xmp {
+            Some(xmp) => avif::with_xmp(&output, xmp)
+                .ok_or_else(|| cannot("the XMP could not be added to the AVIF")),
+            None => Ok(output),
         }
     }
 }
 
 /// Pixels as RGBA8, an ICC profile and an EXIF block.
-type Upright = (DecodedImage, Option<Vec<u8>>, Option<Vec<u8>>);
+type Decoded = (DecodedImage, Option<Vec<u8>>, Option<Vec<u8>>);
 
 /// The pixels of a PNG or JPEG as RGBA8 turned upright by its EXIF orientation, its ICC profile
 /// when it describes color pixels, and its EXIF with the orientation set to 1
 /// ([`metadata::upright_exif`]), for WebP and AVIF output to carry.
-fn upright_rgba(input: &[u8], source: ImageFormat) -> Result<Upright, EngineError> {
+fn upright_rgba(input: &[u8], source: ImageFormat) -> Result<Decoded, EngineError> {
     let (image, icc, exif) = rgba(input, source)?;
     let orientation = exif.as_deref().and_then(metadata::exif_orientation);
     let image = match orientation {
@@ -173,7 +216,7 @@ fn turn_upright(image: DecodedImage, orientation: u16) -> DecodedImage {
 
 /// The pixels of a PNG or JPEG as RGBA8, its ICC profile when it describes color pixels, and
 /// its EXIF block (a TIFF file), as the stripped input has them.
-fn rgba(input: &[u8], source: ImageFormat) -> Result<Upright, EngineError> {
+fn rgba(input: &[u8], source: ImageFormat) -> Result<Decoded, EngineError> {
     let color = |profile: &Vec<u8>| profile_fits(profile, false);
     if source == ImageFormat::Png {
         let (image, facts) = decode_png(input)?;

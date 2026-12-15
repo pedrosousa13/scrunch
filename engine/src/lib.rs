@@ -10,6 +10,7 @@ pub const MAX_DIMENSION: u32 = 65_535;
 /// memory, because macOS gives XPC services no reliable hard memory limit.
 pub const MAX_PIXELS: u64 = 100_000_000;
 
+mod audio;
 mod avif;
 mod budget;
 mod color;
@@ -17,6 +18,7 @@ mod content;
 mod convert;
 mod fit;
 mod foreign;
+mod gif_search;
 mod hdr;
 mod jpeg;
 mod jpeg_encode;
@@ -34,6 +36,9 @@ mod webp;
 
 use std::sync::Arc;
 
+#[doc(hidden)]
+pub use audio::fuzz_audio;
+pub use audio::{AudioFile, AudioTags, Mp3Encoder, read_audio};
 pub use budget::Cancellation;
 use budget::Deadline;
 pub use convert::convert;
@@ -45,7 +50,7 @@ use jpeg_encode::JpegEncoder;
 pub use png_search::{compressions_running, palette_trial};
 #[doc(hidden)]
 pub use quantize::{Quantized, quantize};
-pub use resize::{Resize, ResizedImage};
+pub use resize::{CropRect, Resize, ResizedImage, ShownSize};
 
 /// The SSIMULACRA2 score [`Quality::Balanced`] must reach: the middle of the competitors' default
 /// scores (78.2 to 82.0, #92), below the #29 calibration's 85.
@@ -177,6 +182,8 @@ pub enum ImageFormat {
     WebP,
     /// Output only: [`convert()`] makes AVIF, nothing decodes it.
     Avif,
+    /// Input and output of [`optimize`] only (#131): a GIF stays a GIF, every frame kept.
+    Gif,
 }
 
 /// What an image shows, from its pixels (#6). It picks the encoder within a format: lossless for
@@ -271,6 +278,11 @@ pub enum EngineError {
     InvalidPng { reason: String },
     #[error("input is not a valid JPEG: {reason}")]
     InvalidJpeg { reason: String },
+    #[error("input is not a valid GIF: {reason}")]
+    InvalidGif { reason: String },
+    /// A sound file (#139) whose container is not valid, or that LAME cannot encode.
+    #[error("input is not a valid sound file: {reason}")]
+    InvalidAudio { reason: String },
     #[error("input is not an image format the engine decodes")]
     UnsupportedFormat,
     #[error("image is {width}x{height}, larger than the engine accepts")]
@@ -436,6 +448,9 @@ pub(crate) fn decode_png(input: &[u8]) -> Result<(DecodedImage, PngFacts), Engin
 /// smaller passes, the output is the input, without the metadata the policy removes, and when
 /// the policy removes nothing either, the report says why the input stays.
 ///
+/// A GIF (#131), animated or not, stays a GIF with every frame, its delay, the loop count and
+/// transparency.
+///
 /// An HDR PNG gets lossless compression only. An HDR JPEG has its primary image and gain map
 /// re-encoded and stays HDR ([`UnchangedReason::HdrShrunk`]); when that is not possible, not
 /// smaller, or [`OptimizeOptions::shrink_hdr`] is off, it stays as it is, but for the metadata
@@ -461,6 +476,10 @@ pub fn optimize_cancellable(
         cancellation,
     );
     let target = options.quality.min_score();
+    if gif_search::is_gif(&input) {
+        let search = gif_search::optimize(&input, target, options.metadata, &deadline)?;
+        return Ok(smallest(input, None, ImageFormat::Gif, search, &deadline));
+    }
     let format = input_format(&input)?;
     let hdr = metadata::is_hdr(format, &input);
     let jpeg_encoder = JpegEncoder::new(options.pure_rust_jpeg);
@@ -552,13 +571,41 @@ pub fn fit_under(
     fit::fit(input, max_bytes, options, &deadline)
 }
 
-/// Downscales a PNG or JPEG (#116), then optimizes the smaller image as [`optimize`] does, in the
+/// [`fit_under`] in `format` (#246): the best output in `format` of at most `max_bytes` bytes,
+/// from a PNG or JPEG. In the input's own format it is [`fit_under`]. To WebP or AVIF it is
+/// the result as [`convert()`] makes it when that fits; otherwise the highest lossy quality in
+/// that encoder's range that fits, at full size; and only when the lowest quality is still too
+/// large, smaller sizes, as [`fit_under`] takes them. The output keeps what [`convert()`]'s
+/// does: upright pixels, the color profile, and the metadata `options.metadata` keeps. An HDR
+/// image does not fit, and the input stays as it is when nothing fits or on a cancel, which
+/// the search checks between encodes. Under `options.time_budget_ms`, it tries a higher
+/// quality only while the budget has room for one more encode. Refuses PNG and JPEG across
+/// each other, and GIF.
+#[uniffi::export]
+pub fn fit_under_as(
+    input: Vec<u8>,
+    format: ImageFormat,
+    max_bytes: u64,
+    options: OptimizeOptions,
+    cancellation: Arc<Cancellation>,
+) -> Result<FitResult, EngineError> {
+    let deadline = Deadline::cancellable(
+        options.time_budget_ms.map(std::time::Duration::from_millis),
+        cancellation,
+    );
+    fit::fit_as(input, format, max_bytes, options, &deadline)
+}
+
+/// Crops (#118) and downscales (#116) a PNG or JPEG, its longest side at most
+/// `resize.max_side` (#119), then optimizes the smaller image as [`optimize`] does, in the
 /// input's format: the output meets `options.quality` against the resized pixels, and keeps the
-/// color profile, the EXIF orientation and the other metadata `options.metadata` keeps. The
-/// stored pixels are resized with a Lanczos3 filter and the orientation stays as it is. A JPEG is
-/// encoded again whatever the preset: at Lossless, or when nothing passes, at the highest quality
-/// the search uses. A 16-bit PNG comes out 8-bit. Refuses an HDR image, an animated PNG and a
-/// CMYK JPEG rather than flatten them, and a scale outside 1 to 100 percent: no upscaling.
+/// color profile, the EXIF orientation and the other metadata `options.metadata` keeps. The crop
+/// is in the image as it shows, by its EXIF orientation; the stored pixels it covers are kept,
+/// then resized with a Lanczos3 filter, and the orientation stays as it is. A JPEG is encoded
+/// again whatever the preset: at Lossless, or when nothing passes, at the highest quality the
+/// search uses. A 16-bit PNG comes out 8-bit. Refuses an HDR image, an animated PNG and a CMYK
+/// JPEG rather than flatten them, a crop that is empty or not inside the image, a scale outside
+/// 1 to 100 percent and a maximum size of 0: no upscaling.
 #[uniffi::export]
 pub fn optimize_resized(
     input: Vec<u8>,
@@ -566,6 +613,14 @@ pub fn optimize_resized(
     options: OptimizeOptions,
 ) -> Result<ResizedImage, EngineError> {
     resize::optimize_resized(input, resize, options)
+}
+
+/// The size a PNG or JPEG shows at (#118), from its headers: the stored width and height,
+/// swapped when its EXIF orientation turns it a quarter turn. A crop for
+/// [`optimize_resized`] is in this size.
+#[uniffi::export]
+pub fn shown_size(input: Vec<u8>) -> Result<ShownSize, EngineError> {
+    resize::shown_size(&input)
 }
 
 /// PNG or JPEG, from the first bytes; the engine decodes nothing else.
@@ -608,13 +663,24 @@ fn hdr_jpeg(input: Vec<u8>, policy: MetadataPolicy) -> OptimizeResult {
 /// fast oxipng compression. A JPEG has no fast lossless step, so it only loses the metadata
 /// `metadata` removes. The first result is what is pasted first, so it follows the metadata
 /// policy as [`optimize`] does. Never returns anything larger than the input. `pure_rust_png`
-/// is [`OptimizeOptions::pure_rust_png`], with no default in the bindings.
+/// is [`OptimizeOptions::pure_rust_png`], with no default in the bindings. A GIF (#131) has no
+/// fast step: it stays as it is, already optimal, until the second tier.
 #[uniffi::export]
 pub fn optimize_fast(
     input: Vec<u8>,
     metadata: MetadataPolicy,
     pure_rust_png: bool,
 ) -> Result<OptimizeResult, EngineError> {
+    if gif_search::is_gif(&input) {
+        let no_budget = Deadline::new(None);
+        return Ok(smallest(
+            input,
+            None,
+            ImageFormat::Gif,
+            Search::default(),
+            &no_budget,
+        ));
+    }
     let format = input_format(&input)?;
     if format == ImageFormat::Jpeg && metadata::is_hdr(format, &input) {
         return Ok(hdr_jpeg(input, metadata));

@@ -1,5 +1,6 @@
 import Foundation
 import ScrunchCore
+import ScrunchServiceProtocol
 import Testing
 
 /// The size and modification date of `file`, to the nanosecond, as `stat` reads them.

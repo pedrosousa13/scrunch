@@ -20,8 +20,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     private let onOverrun: @Sendable () -> Void
     private let search: Search
     private let conversion: Conversion
-    /// The `optimize` searches running now, and the cancels that came first, for
-    /// `cancelOptimize` (#28, #42).
+    /// The `optimize`, `fitUnder` and `convert` requests running now, and the cancels that came
+    /// first, for `cancelOptimize` (#28, #42, #207).
     private let searches = Searches()
     private let requests: RequestsInFlight
 
@@ -69,8 +69,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     public func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
+        encoders: Int, reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {
         guard let preset = QualityPreset(rawValue: quality) else {
             return reply(nil, false, nil, nil, "unknown quality preset \(quality)")
@@ -83,21 +82,18 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         // The app's timeout runs from when it sent the request, so any wait comes off a
         // budget, and the request still ends within the budget plus the last step. With nothing
         // left the engine searches nothing, but still removes the metadata the policy removes.
-        let waitedMilliseconds = Int(waited / .milliseconds(1))
+        let budget = engineBudget(budgetMilliseconds, waited: waited)
         // With no budget the full search runs to its end (#172), under the search's hang guard.
         let unlimited = budgetMilliseconds == DecoderHelper.noBudget
         watched(for: unlimited ? searchWatchdog : watchdog) {
             do {
-                // Never more than the watchdog allows for.
-                let most = Int(budgetLimit / .milliseconds(1))
-                let budget = unlimited ? nil : UInt64(max(min(budgetMilliseconds, most) - waitedMilliseconds, 0))
                 let metadata = Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
                 // A WebP is encoded again with libwebp: the spec names the existing libwebp encoder
-                // (#162), and the optimize call does not carry the Pure-Rust WebP setting.
+                // (#162), so an optimize never reads the Pure-Rust WebP setting.
+                var switches = EncoderSwitches(bitmask: encoders)
+                switches.pureRustWebP = false
                 let options = OptimizeOptions(
-                    quality: preset.engineQuality, timeBudgetMs: budget, metadata: metadata, shrinkHdr: shrinkHDR,
-                    pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer,
-                    pureRustWebp: false, pureRustJpeg: pureRustJPEG
+                    quality: preset.engineQuality, timeBudgetMs: budget, metadata: metadata, encoders: switches
                 )
                 switch ImageIOInput.format(of: image) {
                 case .heic?:
@@ -135,9 +131,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func fitUnder(
-        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        _ image: Data, id: UUID, maxBytes: Int, format: String, quality: String, removeLocation: Bool,
+        keepOtherMetadata: Bool, encoders: Int, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         guard let preset = QualityPreset(rawValue: quality) else {
             return reply(nil, false, nil, "unknown quality preset \(quality)")
@@ -150,13 +145,17 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         // No time limit, as a full search (#172): only the search's hang guard ends it.
         watched(for: searchWatchdog) {
             do {
+                // Fit under always shrinks an HDR JPEG, and encodes WebP with libwebp as an
+                // optimize does.
+                var switches = EncoderSwitches(bitmask: encoders)
+                (switches.shrinkHDR, switches.pureRustWebP) = (true, false)
                 let options = OptimizeOptions(
                     quality: preset.engineQuality, timeBudgetMs: nil,
-                    metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata), shrinkHdr: true,
-                    pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer, pureRustWebp: false, pureRustJpeg: pureRustJPEG
+                    metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata), encoders: switches
                 )
-                // The engine fits the formats it decodes itself, PNG and JPEG; the others are
-                // fitted here and written again in their format, as a shrink writes them.
+                // The engine fits the formats it decodes itself, PNG and JPEG, in their own format
+                // or in WebP or AVIF (#246); the others are fitted here and written again in their
+                // format, as a shrink writes them.
                 if let format = ImageIOInput.format(of: image) {
                     let outcome = try ImageIOFit.fit(
                         image, as: format, maxBytes: maxBytes, options: options, conversion: conversion,
@@ -170,8 +169,11 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                     }
                     return
                 }
-                let result = try ScrunchEngine.fitUnder(
-                    input: image, maxBytes: UInt64(maxBytes), options: options, cancellation: cancellation
+                guard let target = Self.imageFormat(format) else {
+                    return reply.send(nil, false, nil, nil, "unknown image format \(format)")
+                }
+                let result = try ScrunchEngine.fitUnderAs(
+                    input: image, format: target, maxBytes: UInt64(maxBytes), options: options, cancellation: cancellation
                 )
                 switch result.outcome {
                 case let .fitted(downscaled): reply.send(result.bytes, downscaled, nil, nil, nil)
@@ -186,7 +188,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {
         watched {
@@ -203,11 +205,26 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 // encodes it again. Nor has a TIFF (#164): its compression takes longer than the
                 // first tier allows on a 12 MP image.
                 case .webp?, .avif?, .tiff?: Self.reply(ImageIOInput.Outcome.unchanged(.alreadyOptimal), reply)
-                case nil: Self.reply(try ScrunchEngine.optimizeFast(input: image, metadata: metadata, pureRustPng: pureRustPNG), reply)
+                case nil:
+                    let pureRustPNG = EncoderSwitches(bitmask: encoders).pureRustPNG
+                    Self.reply(try ScrunchEngine.optimizeFast(input: image, metadata: metadata, pureRustPng: pureRustPNG), reply)
                 }
             } catch {
                 reply(nil, false, nil, nil, Self.message(error))
             }
+        }
+    }
+
+    /// The engine's format for an `ImageType` raw value that `convert` and `fitUnder` make. Nil for
+    /// any other: HEIC, TIFF and GIF are not output formats (#161, #164, #131), and Settings >
+    /// Formats offers none of them.
+    private static func imageFormat(_ format: String) -> ImageFormat? {
+        switch ImageType(rawValue: format) {
+        case .png: .png
+        case .jpeg: .jpeg
+        case .webp: .webP
+        case .avif: .avif
+        case .heic, .tiff, .gif, .wav, .aiff, .flac, .mp3, .m4a, nil: nil
         }
     }
 
@@ -240,26 +257,40 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func convert(
-        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, String?, String?) -> Void
+        _ image: Data, id: UUID, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool,
+        keepOtherMetadata: Bool, encoders: Int, reply: @escaping @Sendable (Data?, String?, String?) -> Void
     ) {
+        // `cancelOptimize` ends a conversion as it ends a search (#207): the reply goes at once,
+        // and the engine's conversion runs on under the watchdog, draining as a search's step does.
+        let reply = OptimizeReply { data, _, _, reason, error in reply(data, reason, error) }
+        guard let (_, waited) = searches.start(id, reply) else { return reply.outOfTime() }
+        defer { searches.end(id) }
+        // Any wait for draining searches comes off the budget, as for `optimize`.
+        let budget = engineBudget(budgetMilliseconds, waited: waited)
         // With no budget the conversion runs to its end (#159), under the search's hang guard.
         let unlimited = budgetMilliseconds == DecoderHelper.noBudget
         watched(for: unlimited ? searchWatchdog : watchdog) {
             guard let preset = QualityPreset(rawValue: quality) else {
-                reply(nil, nil, "unknown quality preset \(quality)")
+                reply.send(nil, false, nil, nil, "unknown quality preset \(quality)")
                 return
             }
-            let target: ImageFormat
-            switch ImageType(rawValue: format) {
-            case .png: target = .png
-            case .jpeg: target = .jpeg
-            case .webp: target = .webP
-            case .avif: target = .avif
-            // HEIC and TIFF are not output formats (#161, #164): Settings > Formats offers neither.
-            case .heic, .tiff, nil:
-                reply(nil, nil, "unknown image format \(format)")
+            // A WAV, AIFF or FLAC becomes an MP3 or an AAC file here (#139), never an image.
+            let input = ImageType(signatureOf: image)
+            let sound = input.map { [.wav, .aiff, .flac].contains($0) } ?? false
+            if let audio = ImageType(rawValue: format), [.mp3, .m4a].contains(audio) || sound {
+                guard sound, [.mp3, .m4a].contains(audio) else {
+                    return reply.send(nil, false, nil, nil, "cannot convert \(input?.rawValue ?? "this file") to \(format)")
+                }
+                do {
+                    let policy = Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata)
+                    reply.send(try Audio.convert(image, to: audio, quality: preset, policy: policy), false, nil, nil, nil)
+                } catch {
+                    reply.send(nil, false, nil, nil, Self.message(error))
+                }
+                return
+            }
+            guard let target = Self.imageFormat(format) else {
+                reply.send(nil, false, nil, nil, "unknown image format \(format)")
                 return
             }
             do {
@@ -271,21 +302,29 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 if let format = ImageIOInput.format(of: image) {
                     switch try ImageIOInput.png(of: image, as: format, policy: metadata) {
                     case let .png(png): image = png
-                    case let .unchanged(reason): return reply(nil, reason.rawValue, nil)
+                    case let .unchanged(reason): return reply.send(nil, false, nil, reason.rawValue, nil)
                     }
                 }
-                let most = Int(budgetLimit / .milliseconds(1))
-                let budget = unlimited ? nil : UInt64(max(min(budgetMilliseconds, most), 0))
+                // A conversion does not read "Shrink HDR images": the engine's default stays.
+                var switches = EncoderSwitches(bitmask: encoders)
+                switches.shrinkHDR = true
                 let options = OptimizeOptions(
-                    quality: preset.engineQuality, timeBudgetMs: budget, metadata: metadata,
-                    pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer,
-                    pureRustWebp: pureRustWebP, pureRustJpeg: pureRustJPEG
+                    quality: preset.engineQuality, timeBudgetMs: budget, metadata: metadata, encoders: switches
                 )
-                reply(try conversion(image, target, options), nil, nil)
+                reply.send(try conversion(image, target, options), false, nil, nil, nil)
             } catch {
-                reply(nil, nil, Self.message(error))
+                reply.send(nil, false, nil, nil, Self.message(error))
             }
         }
+    }
+
+    /// The engine's budget for a request that asked for `budgetMilliseconds` and waited `waited`
+    /// for draining searches: never more than the watchdog allows for, less the wait. Nil for
+    /// no budget.
+    private func engineBudget(_ budgetMilliseconds: Int, waited: Duration) -> UInt64? {
+        guard budgetMilliseconds != DecoderHelper.noBudget else { return nil }
+        let most = Int(budgetLimit / .milliseconds(1))
+        return UInt64(max(min(budgetMilliseconds, most) - Int(waited / .milliseconds(1)), 0))
     }
 
     public func exitIfIdle() {
@@ -313,35 +352,70 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func downscale(
-        _ image: Data, percent: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
+        _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, longestSide: Int,
+        quality: String, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
+        reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
     ) {
         watched(for: searchWatchdog) {
             guard let preset = QualityPreset(rawValue: quality) else {
-                return reply(nil, 0, 0, "unknown quality preset \(quality)")
+                return reply(nil, 0, 0, false, "unknown quality preset \(quality)")
             }
             guard let percent = UInt8(exactly: percent), (1...100).contains(percent) else {
-                return reply(nil, 0, 0, "the scale must be 1 to 100 percent")
+                return reply(nil, 0, 0, false, "the scale must be 1 to 100 percent")
+            }
+            var crop: CropRect?
+            if cropWidth != 0 {
+                guard let x = UInt32(exactly: cropX), let y = UInt32(exactly: cropY), let width = UInt32(exactly: cropWidth),
+                      let height = UInt32(exactly: cropHeight)
+                else { return reply(nil, 0, 0, false, "the crop is not inside the image") }
+                crop = CropRect(x: x, y: y, width: width, height: height)
+            }
+            // Maximum size (#119); 0 is no limit.
+            var side: UInt32?
+            if longestSide != 0 {
+                guard let exact = UInt32(exactly: longestSide) else {
+                    return reply(nil, 0, 0, false, "the maximum size is out of range")
+                }
+                side = exact
             }
             do {
+                // A downscale refuses an HDR image, and encodes WebP with libwebp, as an optimize.
+                var switches = EncoderSwitches(bitmask: encoders)
+                (switches.shrinkHDR, switches.pureRustWebP) = (true, false)
                 let options = OptimizeOptions(
                     quality: preset.engineQuality, timeBudgetMs: nil,
-                    metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata),
-                    pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer, pureRustWebp: false,
-                    pureRustJpeg: pureRustJPEG
+                    metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata), encoders: switches
                 )
                 // The engine resizes the formats it decodes itself, PNG and JPEG; the others are
                 // resized here and written again in their format, as a shrink writes them.
                 if let format = ImageIOInput.format(of: image) {
                     let resized = try ImageIODownscale.downscale(
-                        image, as: format, percent: Int(percent), options: options, conversion: conversion
+                        image, as: format, crop: crop, percent: Int(percent), longestSide: side.map(Int.init),
+                        options: options, conversion: conversion
                     )
-                    return reply(resized.data, resized.width, resized.height, nil)
+                    return reply(resized.data, resized.width, resized.height, resized.transparent, nil)
                 }
-                let resized = try optimizeResized(input: image, resize: .scale(percent: percent), options: options)
-                reply(resized.bytes, Int(resized.width), Int(resized.height), nil)
+                let resized = try optimizeResized(
+                    input: image, resize: Resize(crop: crop, percent: percent, maxSide: side), options: options
+                )
+                reply(resized.bytes, Int(resized.width), Int(resized.height), resized.transparent, nil)
             } catch {
-                reply(nil, 0, 0, Self.message(error))
+                reply(nil, 0, 0, false, Self.message(error))
+            }
+        }
+    }
+
+    public func shownSize(_ image: Data, reply: @escaping @Sendable (Int, Int, String?) -> Void) {
+        watched {
+            do {
+                if let format = ImageIOInput.format(of: image) {
+                    let (width, height) = try ImageIODownscale.shownSize(of: image, as: format)
+                    return reply(width, height, nil)
+                }
+                let size = try ScrunchEngine.shownSize(input: image)
+                reply(Int(size.width), Int(size.height), nil)
+            } catch {
+                reply(0, 0, Self.message(error))
             }
         }
     }
@@ -393,11 +467,14 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         switch error {
         case let EngineError.InvalidPng(reason): return "not a valid PNG: \(reason)"
         case let EngineError.InvalidJpeg(reason): return "not a valid JPEG: \(reason)"
+        case let EngineError.InvalidGif(reason): return "not a valid GIF: \(reason)"
         case EngineError.UnsupportedFormat: return "not an image format Scrunch decodes"
         case let EngineError.ImageTooLarge(width, height): return "image is \(width)×\(height), too large"
         case let EngineError.CannotConvert(reason): return "cannot convert: \(reason)"
         case let EngineError.CannotResize(reason): return "cannot downscale: \(reason)"
         case let failure as ImageIOInput.Failure: return failure.message
+        case let EngineError.InvalidAudio(reason): return "not a valid sound file: \(reason)"
+        case let failure as AudioInput.Failure: return failure.description
         default: return "engine error: \(error.localizedDescription)"
         }
     }
@@ -572,5 +649,17 @@ public final class DecoderListenerDelegate: NSObject, NSXPCListenerDelegate {
     public func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
         DecoderService.configure(connection, exporting: service)
         return true
+    }
+}
+
+extension OptimizeOptions {
+    /// The engine's options with each of `encoders`' switches (#198): the one place a switch
+    /// becomes an engine option.
+    init(quality: Quality, timeBudgetMs: UInt64?, metadata: ScrunchEngine.MetadataPolicy, encoders: EncoderSwitches) {
+        self.init(
+            quality: quality, timeBudgetMs: timeBudgetMs, metadata: metadata, shrinkHdr: encoders.shrinkHDR,
+            pureRustPng: encoders.pureRustPNG, ownPngQuantizer: encoders.ownPNGQuantizer,
+            pureRustWebp: encoders.pureRustWebP, pureRustJpeg: encoders.pureRustJPEG
+        )
     }
 }

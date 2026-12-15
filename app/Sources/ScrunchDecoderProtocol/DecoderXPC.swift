@@ -7,8 +7,8 @@ import Foundation
     /// `UnchangedReason` raw value and no error when the image stays as it is; or with an error
     /// alone. An HDR JPEG comes with both the image and a reason: `hdr` when its metadata was
     /// blanked in place, `hdrShrunk` when it got smaller and is still HDR (#171), `hdrFlattened`
-    /// when the blanking took the HDR. With `shrinkHDR` off ("Shrink HDR images"), never
-    /// `hdrShrunk`: an HDR JPEG only has its metadata blanked in place, as before #171. The
+    /// when the blanking took the HDR. With `encoders`' `shrinkHDR` off ("Shrink HDR images"),
+    /// never `hdrShrunk`: an HDR JPEG only has its metadata blanked in place, as before #171. The
     /// `Bool` is true when the image has a pixel that is not fully opaque (never for a JPEG).
     /// The `NSNumber` is the engine's SSIMULACRA2 score of a changed image against the input, 100
     /// when the pixels are the same (#153); nil when the engine did not score it (a HEIC, WebP,
@@ -18,52 +18,52 @@ import Foundation
     /// a cancelled search to end comes off it (#42). With `DecoderHelper.noBudget` it has no time
     /// limit and runs to its end (#172); any other negative value is no time. `removeLocation` and
     /// `keepOtherMetadata` are the two halves of a `MetadataPolicy`, here and in `optimizeFast`
-    /// and `convert`. `pureRustPNG` is "Pure-Rust PNG compression" (#183): oxipng deflates with
-    /// zenflate in place of libdeflate, here and in `optimizeFast` and `convert`.
-    /// `ownPNGQuantizer` is "Own PNG quantizer" (#184): lossy PNG palettes come from the engine's
-    /// own quantizer instead of libimagequant, here and in `convert`. `pureRustJPEG` is "Pure-Rust
-    /// JPEG encoder" (#186): JPEGs come from zenjpeg instead of jpegli and mozjpeg, here and in
-    /// `convert`. `id` names the request for `cancelOptimize`; send a new one with each request.
+    /// and `convert`. `encoders` is an `EncoderSwitches.bitmask` (#198), here and in every other
+    /// request that encodes; the helper reads the switches each request needs, as `Engine` says.
+    /// `id` names the request for `cancelOptimize`; send a new one with each request.
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
+        encoders: Int, reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     )
     /// Ends the `optimize` request with this `id`, as if its budget ran out, then replies. The
     /// request returns at once, unchanged, even in a step the engine cannot interrupt (#42). That
     /// step runs on in the helper, and a later `optimize` starts only once it ends.
     /// When it has not reached the helper yet, it returns so without searching when it does.
-    /// Other requests and `optimizeFast` are not affected. The helper answers one connection's
-    /// requests in order, so send this on another connection than the search's (#28).
+    /// It ends a `fitUnder` or a `convert` request with this `id` the same way (#207): one cancel
+    /// for every request with an `id`. Other requests and `optimizeFast` are not affected. The
+    /// helper answers one connection's requests in order, so send this on another connection
+    /// than the search's (#28).
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void)
     /// Like `optimize`, for the first tier (#28): one fast lossless step, with no quality search.
     func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     )
-    /// Fit under (#121): replies with the best image in the same format (any format `optimize`
-    /// keeps in its own) of at most `maxBytes` bytes, and with true when it took a smaller size;
+    /// Fit under (#121): replies with the best image in `format` (an `ImageType` raw value) of at
+    /// most `maxBytes` bytes, and with true when it took a smaller size. `format` is the image's
+    /// own (any format `optimize` keeps in its own), or WebP or AVIF for a PNG or a JPEG (#246);
     /// or with no data and a `FitReason` raw value when the image stays as it is; or with an
     /// error alone. It has no time limit, like an `optimize` request with
     /// `DecoderHelper.noBudget`, and `cancelOptimize` with its `id` ends it. The other arguments
     /// are as for `optimize`.
     func fitUnder(
-        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
-        reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
+        _ image: Data, id: UUID, maxBytes: Int, format: String, quality: String, removeLocation: Bool,
+        keepOtherMetadata: Bool, encoders: Int, reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     )
     /// Replies with the smallest image in `format` (an `ImageType` raw value) that meets
     /// `quality`, converting when the input is in another format; or with no data and an
     /// `UnchangedReason` raw value when the image stays as it is: an HDR HEIC or AVIF (`hdr`),
     /// which another format would flatten, or an animated HEIC, WebP or AVIF (`animated`, #161,
     /// #162, #163); or with an error alone.
-    /// `pureRustWebP` is "Pure-Rust WebP encoder" (#185): lossy WebP comes from zenwebp.
     /// `budgetMilliseconds` as for `optimize`, at most `DecoderHelper.optimizerBudget`: a paste
     /// target's format (#7) has the budget, and a shrunk file's output format (#159) has
     /// `DecoderHelper.noBudget`, so its search runs to its end, as a file's shrink does.
+    /// `id` names the request for `cancelOptimize`, as for `optimize` (#207): a cancelled
+    /// conversion replies at once with no image and an `outOfTime` reason, so the app writes
+    /// nothing. The engine's conversion runs on in the helper to its end, as a cancelled search's
+    /// last step does. Send a new `id` with each request.
     func convert(
-        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
+        _ image: Data, id: UUID, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, String?, String?) -> Void
     )
     /// Exits the helper when it has no request in flight, and otherwise does nothing; there is
@@ -72,15 +72,26 @@ import Foundation
     func exitIfIdle()
     /// Replies with RGBA8 pixels and the image width and height.
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void)
-    /// Replies with an image downscaled to `percent` (1 to 100) of its width and height and
-    /// optimized at `quality` in its format, and its width and height as it shows; or with an
-    /// error alone (#116). The color profile, the orientation and the metadata the policy keeps
-    /// stay. No time limit, under the search's hang guard. An HDR, animated, multi-page or CMYK
-    /// image is refused. The other arguments are `optimize`'s.
+    /// Replies with an image cropped (#118) and downscaled to `percent` (1 to 100) of the crop's
+    /// width and height, its longest side at most `longestSide` pixels (Maximum size, #119; 0 for
+    /// no limit), and optimized at `quality` in its format; its width and height as it shows; and
+    /// a transparency flag. For a PNG, which the engine resizes, the flag is whether the result
+    /// has a pixel that is not fully opaque; for a JPEG it is false. For a HEIC, TIFF, WebP or
+    /// AVIF, which ImageIO resizes, it is whether the image has an alpha channel, even when every
+    /// pixel is opaque, as `optimize` says of those formats. Or with an error alone (#116). The
+    /// crop is the rectangle at `cropX`, `cropY` of `cropWidth` × `cropHeight` pixels, in the
+    /// image as it shows (`shownSize`); a `cropWidth` of 0 is no crop. The color profile, the
+    /// orientation and the metadata the policy keeps stay. No time limit, under the search's hang
+    /// guard. An HDR, animated, multi-page or CMYK image is refused, and so is a
+    /// crop that is not inside the image. The other arguments are `optimize`'s.
     func downscale(
-        _ image: Data, percent: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
+        _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, longestSide: Int,
+        quality: String, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
+        reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
     )
+    /// Replies with the width and height the image shows at, by its orientation (#118), read
+    /// from its headers; or with an error alone.
+    func shownSize(_ image: Data, reply: @escaping @Sendable (Int, Int, String?) -> Void)
     #if DEBUG
     // Test hooks, never compiled into release builds.
     /// Makes the helper crash, to test that the app recovers.
@@ -153,9 +164,11 @@ public enum DecoderHelper {
 }
 
 /// The image formats Scrunch works with, by pasteboard type identifier.
-/// PNG, JPEG, HEIC (#161), WebP (#162), AVIF (#163) and TIFF (#164) are read; WebP and AVIF are
-/// also what a shrunk file becomes with an output format chosen in Settings > Formats (#159).
-/// HEIC, WebP, AVIF and TIFF are read from files only, never from a clipboard image (#114).
+/// PNG, JPEG, HEIC (#161), WebP (#162), AVIF (#163), TIFF (#164) and GIF (#131) are read; WebP and
+/// AVIF are also what a shrunk file becomes with an output format chosen in Settings > Formats
+/// (#159). HEIC, WebP, AVIF, TIFF and GIF are read from files only, never from a clipboard image
+/// (#114). The sound formats (#139) are read from files only too: a WAV becomes an MP3, and an
+/// AIFF or a FLAC an AAC file (M4A). MP3 and M4A are never read.
 public enum ImageType: String, CaseIterable, Codable, Sendable {
     case png = "public.png"
     case jpeg = "public.jpeg"
@@ -163,12 +176,18 @@ public enum ImageType: String, CaseIterable, Codable, Sendable {
     case avif = "public.avif"
     case heic = "public.heic"
     case tiff = "public.tiff"
+    case gif = "com.compuserve.gif"
+    case wav = "com.microsoft.waveform-audio"
+    case aiff = "public.aiff-audio"
+    case flac = "org.xiph.flac"
+    case mp3 = "public.mp3"
+    case m4a = "com.apple.m4a-audio"
 }
 
 extension ImageType {
     /// The format Scrunch reads that `data` is in, from its first bytes: PNG, JPEG, HEIC, WebP,
-    /// AVIF or TIFF. Nil for anything else. It reads only the signature, never the image: the
-    /// helper decodes it.
+    /// AVIF, TIFF or GIF, or a WAV, AIFF or FLAC sound (#139). Nil for anything else. It reads only
+    /// the signature, never the image or the sound: the helper decodes it.
     public init?(signatureOf data: Data) {
         let bytes = [UInt8](data.prefix(Self.signatureBytes))
         if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
@@ -180,10 +199,20 @@ extension ImageType {
         } else if bytes.count >= 12, bytes.starts(with: Array("RIFF".utf8)), bytes[8..<12].elementsEqual("WEBP".utf8) {
             // A RIFF file whose form type is WebP; the size between them is the helper's to check.
             self = .webp
+        } else if bytes.count >= 12, bytes.starts(with: Array("RIFF".utf8)), bytes[8..<12].elementsEqual("WAVE".utf8) {
+            self = .wav
+        } else if bytes.count >= 12, bytes.starts(with: Array("FORM".utf8)),
+            ["AIFF", "AIFC"].contains(where: { bytes[8..<12].elementsEqual($0.utf8) }) {
+            // An IFF file whose form type is AIFF, or AIFC for a compressed or little-endian AIFF.
+            self = .aiff
+        } else if bytes.starts(with: Array("fLaC".utf8)) {
+            self = .flac
         } else if Self.hasBrand(bytes, in: Self.avifBrands) {
             self = .avif
         } else if Self.tiffHeaders.contains(where: bytes.starts(with:)) {
             self = .tiff
+        } else if Self.gifSignatures.contains(where: bytes.starts(with:)) {
+            self = .gif
         } else {
             return nil
         }
@@ -198,6 +227,10 @@ extension ImageType {
         [0x49, 0x49, 0x2A, 0x00], [0x4D, 0x4D, 0x00, 0x2A], [0x49, 0x49, 0x2B, 0x00], [0x4D, 0x4D, 0x00, 0x2B],
     ]
 
+    /// A GIF's first 6 bytes: "GIF" and its version, 87a or 89a. The blocks behind them are the
+    /// helper's to check.
+    private static let gifSignatures: [[UInt8]] = [Array("GIF87a".utf8), Array("GIF89a".utf8)]
+
     /// The HEVC brands of a HEIF file type box (ISO/IEC 23008-12): a HEIC image, or an image
     /// sequence (an animated HEIC).
     private static let heicBrands: Set<String> = ["heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs"]
@@ -205,6 +238,9 @@ extension ImageType {
     /// The AV1 brands of a HEIF file type box (AV1 Image File Format): an AVIF image, or an image
     /// sequence (an animated AVIF).
     private static let avifBrands: Set<String> = ["avif", "avis"]
+
+    /// Whether this is a sound format (#139), not an image.
+    public var isAudio: Bool { [.wav, .aiff, .flac, .mp3, .m4a].contains(self) }
 
     /// Whether `bytes` start with an ISO base media file type box ("ftyp") whose major brand is a
     /// HEIC brand, or the general HEIF brand ("mif1", "msf1") with a HEIC brand among the

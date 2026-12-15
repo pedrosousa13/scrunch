@@ -46,6 +46,8 @@ final class DropZonePresenter {
     private var zone: DropZone
     private let drop: StatusItemDrop
     private let iconHighlight: @MainActor (Bool) -> Void
+    /// The zone's label with ⌘ held or not (#209); nil keeps it.
+    private let caption: @MainActor (Bool) -> String?
     /// Read only on its own queue (ADR-0002).
     private let dragPasteboard = SystemPasteboard(name: .drag)
     /// The drag pasteboard's change count when the last drag started: a new count is a new drag.
@@ -65,10 +67,14 @@ final class DropZonePresenter {
     private lazy var panel = makePanel()
 
     /// - Parameter zone: the drop zone model, made with the settings that turn its parts on.
-    init(drop: StatusItemDrop, zone: DropZone, iconHighlight: @escaping @MainActor (Bool) -> Void) {
+    init(
+        drop: StatusItemDrop, zone: DropZone, iconHighlight: @escaping @MainActor (Bool) -> Void,
+        caption: @escaping @MainActor (Bool) -> String?
+    ) {
         self.zone = zone
         self.drop = drop
         self.iconHighlight = iconHighlight
+        self.caption = caption
     }
 
     /// "Shake while dragging to show drop zone" changed: applies at once.
@@ -169,6 +175,7 @@ final class DropZonePresenter {
     private func dragStarted(isEligible: Bool) {
         wasOptionDown = NSEvent.modifierFlags.contains(.option)
         shake = ShakeDetector()
+        checkCommand()
         update { $0.dragStarted(isEligible: isEligible) }
         guard isEligible else { return }
         dragCheck.startOnMainActor { [weak self] in
@@ -178,6 +185,7 @@ final class DropZonePresenter {
             } else {
                 checkShake()
                 checkOption()
+                checkCommand()
             }
         }
     }
@@ -196,6 +204,11 @@ final class DropZonePresenter {
         defer { wasOptionDown = isOptionDown }
         guard isOptionDown, !wasOptionDown else { return }
         if zone.optionTapped() { place(zone.placement) }
+    }
+
+    /// Shows the destination a drop now uses in the label: ⌘ held picks the other one (#209).
+    private func checkCommand() {
+        if let text = caption(NSEvent.modifierFlags.contains(.command)), text != look.caption { look.caption = text }
     }
 
     /// Whether the left mouse button is down now. Safe on any thread.
@@ -312,10 +325,12 @@ private final class PollReported: @unchecked Sendable {
 private final class DropZoneLook {
     var isShown = false
     var isHovered = false
+    var caption = DropZone.defaultCaption
 }
 
 /// The drop zone's look: the Scrunch glyph and one short label on interactive Liquid Glass
-/// (docs/design/README.md, "Drop zone"). The glass materializes in and out
+/// (docs/design/README.md, "Drop zone"); while ⌘ is held, the label names the other destination
+/// (#209). The glass materializes in and out
 /// (`glassEffectTransition(.materialize)`) in a `GlassEffectContainer`. While a drag is over it,
 /// the glass takes the Scrunch tint (#173) and grows a little. With Reduce Motion the glass
 /// appears and goes without the materialize effect, and does not grow.
@@ -332,7 +347,7 @@ private struct DropZoneView: View {
                         .frame(width: 32, height: 32)
                         // On the tinted glass, the tinted glyph would not stand out.
                         .foregroundStyle(look.isHovered ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
-                    Text("Drop to shrink")
+                    Text(look.caption)
                         .font(.callout.weight(.medium))
                 }
                 .frame(width: DropZonePresenter.zoneSize.width, height: DropZonePresenter.zoneSize.height)

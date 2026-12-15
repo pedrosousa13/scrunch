@@ -18,8 +18,8 @@
 # Usage: scripts/timing-step.sh <command> [<command>...]   (each command is run by bash -c)
 #
 # Environment:
-#   SCRUNCH_SKIP_TIMING=1     skip the timing tests and do not fail (CI: its runners are too
-#                             slow and too shared for wall-clock budgets)
+#   SCRUNCH_SKIP_TIMING=1     skip the timing tests and do not fail (for a machine too slow or
+#                             too shared for wall-clock budgets)
 #   SCRUNCH_TIMING_MAX_LOAD   the load threshold; default 10
 #   SCRUNCH_TIMING_WAIT_CAP   how long to wait for the load to drop, in seconds; default 600
 #   SCRUNCH_TIMING_POLL       how often to read the load, in seconds (at least 1); default 30

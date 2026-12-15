@@ -1,4 +1,7 @@
+import AppIntents
+import os
 import ScrunchCore
+import ScrunchServiceProtocol
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -78,6 +81,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Then quit if a newer Scrunch already runs, or else ask every other Scrunch to quit. An
     /// XCTest host skips all of it (#180): `SingleInstance.takesPart(environment:)`.
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // The Shortcuts actions (#142), before any of them runs.
+        let runner = model.shortcutsRunner()
+        AppDependencyManager.shared.add(dependency: runner)
+        // URL actions (#147). Here, so a URL that launches Scrunch is handled too. Scrunch's own
+        // handler takes the event from SwiftUI, which would open a window for the URL. A build
+        // with no URL scheme in its Info.plist has none: no guessed scheme, so a Debug build never
+        // answers the Release app's (#7).
+        if urlActions != nil {
+            NSAppleEventManager.shared().setEventHandler(
+                self, andSelector: #selector(openURL(_:withReplyEvent:)),
+                forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL)
+            )
+        }
         guard SingleInstance.takesPart(environment: ProcessInfo.processInfo.environment) else { return }
         let own = Self.runningApp(.current)
         let center = DistributedNotificationCenter.default()
@@ -107,6 +123,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Runs the URL action of a `scrunch://` URL another app or a script opened (#147).
+    @objc private func openURL(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
+        guard let string = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
+              let url = URL(string: string)
+        else {
+            Self.urlLog.notice("Ignored an open-URL event with no URL")
+            return
+        }
+        urlActions?.open(url)
+    }
+
+    private static let urlLog = Logger(subsystem: "me.pedrosousa.scrunch", category: "url-actions")
+    /// The menu's commands: Optimize Clipboard, Pause Automatic Mode and Settings….
+    /// Nil when Info.plist declares no URL scheme.
+    private lazy var urlActions: URLActionDispatcher? = URLAction.scheme().map { [model] scheme in
+        URLActionDispatcher(
+            scheme: scheme,
+            shrinkClipboard: { model.optimizeClipboard() },
+            setAutomaticMode: { model.automaticMode = $0 },
+            showSettings: { model.showSettings() },
+            // The URL may name a file of the user's: private in the log.
+            ignored: { Self.urlLog.notice("Ignored \($0.absoluteString, privacy: .private): not a URL action") }
+        )
+    }
+
     private static func runningApp(_ app: NSRunningApplication) -> RunningApp {
         RunningApp(bundleID: app.bundleIdentifier, pid: app.processIdentifier, launchDate: app.launchDate)
     }
@@ -118,6 +159,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // only name the App Sandbox lets it register, so Info.plist's NSPortName is the bundle
         // ID too.
         NSApp.servicesProvider = shrinkService
+        // The scrunch command (#141). Not in a test host, which would register the broker of a
+        // build that is gone when the test ends.
+        if SingleInstance.takesPart(environment: ProcessInfo.processInfo.environment) {
+            model.startLocalInterface()
+        }
         model.watchDrags()
         // The open-application event is the current one while launching finishes.
         let atLogin = AppPresence.launchedAtLogin(NSAppleEventManager.shared().currentAppleEvent)
@@ -180,6 +226,11 @@ final class AppModel {
     var quality: QualityPreset {
         didSet { settings.quality = quality }
     }
+    /// Settings > Advanced: Maximum size (#119), the longest side of every image Scrunch shrinks;
+    /// nil is Off. Applies from the next copy or drop.
+    var maximumSize: MaximumSize? {
+        didSet { settings.maximumSize = maximumSize }
+    }
     /// Settings > Formats: give each app the best format it accepts. Applies from the next copy.
     var pasteTargetFormats: Bool {
         didSet { settings.pasteTargetFormats = pasteTargetFormats }
@@ -217,26 +268,33 @@ final class AppModel {
     /// Set while `refreshOutputFolder` or `refreshWatchedFolders` saves a new bookmark for a stale
     /// one, so the save does not look the folder up again, and is not taken for the user's change.
     @ObservationIgnored private var savingRefreshedBookmark = false
-    /// The chosen output folder's name; nil when files are saved in place, or when the folder
-    /// cannot be found (`OutputFolder.find`).
+    /// The name of the output folder last chosen, also while files are saved in place (#209); nil
+    /// when none was chosen, or when the folder cannot be found (`OutputFolder.find`).
     private(set) var outputFolderName: String?
-    /// A folder is chosen but cannot be found: drops are skipped, and Settings warns.
-    var outputFolderMissing: Bool { destination != .inPlace && outputFolderName == nil }
-    /// Settings > General: Watched folders (#108), each as its bookmark, in the order added.
-    var watchedFolders: [Data] {
+    /// A folder is chosen but cannot be found: Settings warns. Saving to the folder, drops are
+    /// skipped; saving in place, ⌘ while dropping changes nothing (#209).
+    var outputFolderMissing: Bool { settings.outputFolder != nil && outputFolderName == nil }
+    /// Settings > General: Watched folders (#108), each as its bookmark with its preset and
+    /// output format (#144), in the order added.
+    var watchedFolders: [WatchedFolder] {
         didSet {
             settings.watchedFolders = watchedFolders
             // The user changed the list: a folder that could not be watched is tried again.
             if !savingRefreshedBookmark { refreshWatchedFolders(retryingFailed: true) }
         }
     }
-    /// One row of Watched folders: the folder's name; nil when it cannot be found.
+    /// One row of Watched folders: the folder's name, nil when it cannot be found, and its
+    /// preset and output format (#144).
     struct WatchedFolderRow: Identifiable {
-        let bookmark: Data
+        let folder: WatchedFolder
         let name: String?
+        var bookmark: Data { folder.bookmark }
         var id: Data { bookmark }
     }
     private(set) var watchedFolderRows: [WatchedFolderRow] = []
+    /// The watched folders found, at their locations, for the preset and format of each new file
+    /// (#144).
+    @ObservationIgnored private var watchedFolderLocations: [(url: URL, folder: WatchedFolder)] = []
     /// Settings > General: shake while dragging to show the drop zone (#104). Applies at once.
     var shakeToShowDropZone: Bool {
         didSet {
@@ -276,6 +334,16 @@ final class AppModel {
     /// Settings > General: open Scrunch at login. Shows the real login item status, read again
     /// when the pane appears.
     let launchAtLogin: LaunchAtLoginSetting
+    /// Settings > Advanced: let the scrunch command reach Scrunch (#141). Off until the user turns
+    /// it on; on registers the broker's launch agent.
+    let commandLine = CommandLineSetting(agent: SystemBrokerAgent())
+    /// Settings > Advanced: let AI agents use Scrunch through `scrunch mcp` (#146). Off until the
+    /// user turns it on. The local interface reads it for each request.
+    let agents = AgentsSetting()
+    /// `agents`, for the switch in Settings.
+    var allowAgents: Bool {
+        didSet { agents.isOn = allowAgents }
+    }
     /// Settings > Advanced: remove where a photo was taken. Applies from the next copy.
     var removeLocation: Bool {
         didSet { settings.removeLocation = removeLocation }
@@ -380,7 +448,7 @@ final class AppModel {
     /// The drag destination on the menu bar icon.
     @ObservationIgnored private lazy var statusItemDrop: StatusItemDrop = {
         let drop = StatusItemDrop(
-            onDrop: { [weak self] in self?.shrinkFiles($0) }, onIconDrag: { [weak self] in self?.dropZone.iconDrag($0) }
+            onDrop: { [weak self] in self?.shrinkDroppedFiles($0, commandHeld: $1) }, onIconDrag: { [weak self] in self?.dropZone.iconDrag($0) }
         )
         drop.acceptsIconDrops = shrinkFilesDroppedOnIcon
         return drop
@@ -390,7 +458,8 @@ final class AppModel {
     @ObservationIgnored private lazy var dropZone: DropZonePresenter = DropZonePresenter(
         drop: statusItemDrop,
         zone: DropZone(shakeToShow: shakeToShowDropZone, optionShows: optionShowsDropZone),
-        iconHighlight: { [weak self] in self?.highlightIcon($0) }
+        iconHighlight: { [weak self] in self?.highlightIcon($0) },
+        caption: { [weak self] in self?.dropZoneCaption(commandHeld: $0) }
     )
     /// Runs in progress: the gate's, and each drop queued or running. The glyph fills while any
     /// is, and the menu shows Cancel Shrinking.
@@ -408,14 +477,16 @@ final class AppModel {
         undo: { [weak self] in self?.restoreOriginal() },
         cancel: { [weak self] in self?.cancelShrinking() },
         downscale: { [weak self] in await self?.downscaleResult(toPercent: $0) },
+        crop: { [weak self] in await self?.cropResult(to: $0) },
         fitUnder: { [weak self] in self?.fitUnder($0) },
+        convert: { [weak self] in self?.convertResult(to: $0) },
         compareEntry: { [history] in await ResultCapsule.compare($0, in: history) }
     )
     @ObservationIgnored private var watcher: ClipboardWatcher?
     /// Watches the watched folders (#108): a new image in one takes the drop's path, and a folder
     /// that is gone shows "Folder not found" in Settings.
     @ObservationIgnored private lazy var folderWatcher = FolderWatcher(
-        onRun: { [weak self] in self?.shrinkFiles($0, alwaysInPlace: true) },
+        onRun: { [weak self] in self?.shrinkWatchedFiles($0) },
         onGone: { [weak self] _ in
             // After the watcher's own step: finding the folders again may watch one again.
             Task { @MainActor [weak self] in self?.refreshWatchedFolders() }
@@ -436,6 +507,7 @@ final class AppModel {
     init() {
         automaticMode = settings.automaticMode
         quality = settings.quality
+        maximumSize = settings.maximumSize
         pasteTargetFormats = settings.pasteTargetFormats
         outputFormats = settings.outputFormats
         appRules = settings.appRules
@@ -461,6 +533,7 @@ final class AppModel {
         icons = PresenceController(settings: settings) { [application] policy in
             application.setActivationPolicy(policy)
         }
+        allowAgents = agents.isOn
         removeLocation = settings.removeLocation
         keepOtherMetadata = settings.keepOtherMetadata
         shrinkHDRImages = settings.shrinkHDRImages
@@ -542,6 +615,7 @@ final class AppModel {
                     // A change in System Settings > General > Login Items shows when Scrunch
                     // comes back.
                     self?.launchAtLogin.refresh()
+                    self?.commandLine.refresh()
                 }
             }
         }
@@ -697,16 +771,14 @@ final class AppModel {
         _ history: HistoryStore, _ copies: ShrunkCopyStore
     ) -> ClipboardOptimizer {
         // At paste time the frontmost app is the paste target; macOS does not say which app asked.
-        let encoders = settings.encoderSwitches()
-        let context = PasteContext(pureRustWebP: encoders.pureRustWebP) {
+        let context = PasteContext {
             NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         }
         return ClipboardOptimizer(
             pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil, original: original,
             metadata: settings.metadata, history: history, copies: settings.shrinkCopiedFiles ? copies : nil,
-            shrinkHDR: settings.shrinkHDRImages, pureRustPNG: encoders.pureRustPNG,
-            ownPNGQuantizer: encoders.ownPNGQuantizer, pureRustJPEG: encoders.pureRustJPEG,
-            skipShrunkFiles: settings.skipShrunkFiles
+            encoders: settings.encoderSwitches(), skipShrunkFiles: settings.skipShrunkFiles,
+            maximumSize: settings.maximumSize
         )
     }
 
@@ -742,27 +814,55 @@ final class AppModel {
         }
     }
 
-    /// Settings > General > "In a folder you choose…" (#109): a folder picker with read-write
-    /// access; the folder is kept as an app-scoped bookmark. Cancel keeps the current choice.
-    func chooseOutputFolder() {
+    /// The capsule's Convert (#122): converts the last run's original to `format`, at the run's
+    /// preset, where the run put its result, as a run: Shrinking shows, and Cancel stops it, as
+    /// for Fit under. The capsule says what it did; Undo then puts the original back.
+    func convertResult(to format: ImageType) {
+        guard let downscaler else { return }
+        gate.start { [weak self] in
+            let result = await downscaler.convert(to: format)
+            guard let self else { return }
+            capsule.show(result)
+            if case .converted = result { refreshHistory() }
+        }
+    }
+
+    /// Settings > General > Save shrunk files (#109): a folder picker with read-write access for
+    /// the output folder, kept as an app-scoped bookmark. Cancel keeps the current choice.
+    /// `saveThere` ("In a folder you choose…"): Save shrunk files becomes that folder. Otherwise
+    /// ("Choose…" or "Change…" in the Folder row) the choice stays; while files are saved in place,
+    /// the folder is the one ⌘ while dropping saves to (#209).
+    func chooseOutputFolder(saveThere: Bool) {
+        let asSetting = saveThere || destination != .inPlace
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Choose"
-        panel.message = "Shrunk files are saved in this folder. The originals stay as they are."
+        panel.message = asSetting
+            ? "Shrunk files are saved in this folder. The originals stay as they are."
+            : "Holding ⌘ while dropping saves shrunk files in this folder. The originals stay as they are."
         NSApp.activate()
         guard panel.runModal() == .OK, let url = panel.url,
               let bookmark = try? SecurityScopedFileAccess().bookmark(for: url) else { return }
-        destination = .folder(bookmark: bookmark)
+        storeOutputFolder(bookmark, asSetting: asSetting)
+        // Setting `destination` finds the folder itself.
+        if !asSetting { refreshOutputFolder() }
+    }
+
+    /// Keeps `bookmark` as the output folder: as Save shrunk files' folder when `asSetting`, or
+    /// else only as the folder ⌘ while dropping saves to (#209).
+    private func storeOutputFolder(_ bookmark: Data, asSetting: Bool) {
+        if asSetting { destination = .folder(bookmark: bookmark) } else { settings.outputFolder = bookmark }
     }
 
     /// Finds the output folder again from its bookmark: at launch, when Settings opens, after a
     /// choice, and after a drop found the folder gone. A stale bookmark to a folder that is
-    /// still there is made again and saved.
+    /// still there is made again and saved. The folder is found also while files are saved in
+    /// place, for ⌘ while dropping (#209).
     func refreshOutputFolder() {
-        guard case let .folder(bookmark) = destination else {
+        guard let bookmark = settings.outputFolder else {
             outputFolderName = nil
             return
         }
@@ -770,7 +870,7 @@ final class AppModel {
         outputFolderName = found?.name
         if let fresh = found?.refreshedBookmark {
             savingRefreshedBookmark = true
-            destination = .folder(bookmark: fresh)
+            storeOutputFolder(fresh, asSetting: destination != .inPlace)
             savingRefreshedBookmark = false
         }
     }
@@ -785,7 +885,7 @@ final class AppModel {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Watch"
-        panel.message = "New PNG, JPEG, HEIC, WebP, AVIF and TIFF images in this folder shrink in place. The originals are backed up."
+        panel.message = "New PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF images, and WAV, AIFF and FLAC sounds, in this folder shrink in place. The originals are backed up."
         // The real Desktop, not the sandbox container's.
         if let home = getpwuid(getuid())?.pointee.pw_dir {
             panel.directoryURL = URL(filePath: String(cString: home), directoryHint: .isDirectory).appending(path: "Desktop")
@@ -795,11 +895,22 @@ final class AppModel {
               let bookmark = try? SecurityScopedFileAccess().bookmark(for: url) else { return }
         let found = watchedFolderRows.compactMap { row in OutputFolder.find(row.bookmark)?.url.standardizedFileURL }
         guard !found.contains(url.standardizedFileURL) else { return }
-        watchedFolders.append(bookmark)
+        watchedFolders.append(WatchedFolder(bookmark: bookmark))
     }
 
     func removeWatchedFolder(_ bookmark: Data) {
-        watchedFolders.removeAll { $0 == bookmark }
+        watchedFolders.removeAll { $0.bookmark == bookmark }
+    }
+
+    /// A watched folder's preset or output format changed in its row (#144). Applies from the
+    /// next new file in it.
+    func setWatchedFolder(_ bookmark: Data, preset: QualityPreset?, format: OutputFormat?) {
+        guard let index = watchedFolders.firstIndex(where: { $0.bookmark == bookmark }) else { return }
+        // One change, so the list is saved and watched again once.
+        var folder = watchedFolders[index]
+        folder.preset = preset
+        folder.format = format
+        watchedFolders[index] = folder
     }
 
     /// Finds the watched folders again from their bookmarks and watches the ones found: at
@@ -808,20 +919,23 @@ final class AppModel {
     /// be watched shows "Folder not found", and is tried again only after a relaunch or, with
     /// `retryingFailed`, when the user changed the list, so a failure never loops.
     func refreshWatchedFolders(retryingFailed: Bool = false) {
-        var bookmarks = watchedFolders
-        let found = bookmarks.map { OutputFolder.find($0) }
+        var folders = watchedFolders
+        let found = folders.map { OutputFolder.find($0.bookmark) }
         for (index, folder) in found.enumerated() {
-            if let fresh = folder?.refreshedBookmark { bookmarks[index] = fresh }
+            if let fresh = folder?.refreshedBookmark { folders[index].bookmark = fresh }
         }
-        if bookmarks != watchedFolders {
+        if folders != watchedFolders {
             savingRefreshedBookmark = true
-            watchedFolders = bookmarks
+            watchedFolders = folders
             savingRefreshedBookmark = false
         }
         folderWatcher.watch(found.compactMap { $0?.url }, retryingFailed: retryingFailed)
-        watchedFolderRows = zip(bookmarks, found).map { bookmark, folder in
+        watchedFolderLocations = zip(folders, found).compactMap { folder, location in
+            location.map { ($0.url, folder) }
+        }
+        watchedFolderRows = zip(folders, found).map { record, folder in
             let watchable = folder.map { !folderWatcher.isUnwatchable($0.url) } ?? false
-            return WatchedFolderRow(bookmark: bookmark, name: watchable ? folder?.name : nil)
+            return WatchedFolderRow(folder: record, name: watchable ? folder?.name : nil)
         }
     }
 
@@ -953,6 +1067,7 @@ final class AppModel {
         if importedPresence != presenceBefore { icons.request(importedPresence) }
         automaticMode = settings.automaticMode
         quality = settings.quality
+        maximumSize = settings.maximumSize
         pasteTargetFormats = settings.pasteTargetFormats
         outputFormats = settings.outputFormats
         appRules = settings.appRules
@@ -995,21 +1110,99 @@ final class AppModel {
         isIconDragHighlighted = isOn
     }
 
-    /// Files the user sent Scrunch, by a drop on the menu bar icon (#103) or Shrink with Scrunch
-    /// (#107): queued behind any earlier such request, at the same settings for both
-    /// (`DroppedFileShrinker.enqueue(_:settings:)`). Paused automatic mode does not stop them:
-    /// it is the user's own action. Returns at once; the engine and the file writes run off the
-    /// main actor. `alwaysInPlace`: new images in a watched folder (#108), written in place
-    /// whatever Save shrunk files says.
-    func shrinkFiles(_ urls: [URL], alwaysInPlace: Bool = false) {
+    /// Files the user sent Scrunch, by Shrink with Scrunch (#107), or by a drop through
+    /// `shrinkDroppedFiles(_:commandHeld:)` (#103): queued behind any earlier such request, at the
+    /// same settings for both (`DroppedFileShrinker.enqueue(_:settings:)`). Paused automatic mode
+    /// does not stop them: it is the user's own action. Returns at once; the engine and the file
+    /// writes run off the main actor.
+    func shrinkFiles(_ urls: [URL]) {
         runStarted()
-        let run = sentFileShrinker.enqueue(urls, settings: settings, alwaysInPlace: alwaysInPlace)
+        finishWhenDone(sentFileShrinker.enqueue(urls, settings: settings))
+    }
+
+    /// Files dropped on the menu bar icon or the drop zone (#103, #104), as `shrinkFiles(_:)`,
+    /// saved in the other destination with ⌘ held at the drop (#209). Shrink with Scrunch never
+    /// comes here. The shrinker looks the output folder up at the drop; with ⌘ held, so does
+    /// Settings, so its name and warning are current.
+    func shrinkDroppedFiles(_ urls: [URL], commandHeld: Bool) {
+        if commandHeld { refreshOutputFolder() }
+        runStarted()
+        finishWhenDone(
+            sentFileShrinker.enqueue(urls, settings: settings, commandHeld: commandHeld, outputFolder: settings.outputFolder)
+        )
+    }
+
+    /// The output folder last chosen, when it was last found (`refreshOutputFolder()`): what the
+    /// drop zone's label shows ⌘ saving to while dragging (#209), with no lookup on each check.
+    /// Nil when there is none or it was not found.
+    private var foundOutputFolder: Data? {
+        outputFolderName == nil ? nil : settings.outputFolder
+    }
+
+    /// The drop zone's label (#209), with ⌘ held or not.
+    private func dropZoneCaption(commandHeld: Bool) -> String {
+        DropZone.caption(setting: destination, commandHeld: commandHeld, outputFolder: foundOutputFolder)
+    }
+
+    /// Shows `run`'s result once it ends; the caller called `runStarted()`.
+    private func finishWhenDone(_ run: Task<DroppedFileShrinker.Result, Never>) {
         Task { [weak self] in
             let result = await run.value
             guard let self else { return }
             finish(result.outcome, userFileRuns: result.userFileRuns, downscaleSource: result.downscaleSource)
             if result.outcome == .skipped(.outputFolderNotFound) { refreshOutputFolder() }
             runEnded()
+        }
+    }
+
+    /// New files of the watched folders (#108), each run at its folder's preset and output format
+    /// (#144), in place. A file whose folder is no longer in the list follows Settings.
+    func shrinkWatchedFiles(_ urls: [URL]) {
+        for (folder, files) in WatchedFolder.group(urls, in: watchedFolderLocations) {
+            runStarted()
+            finishWhenDone(
+                folder.map { sentFileShrinker.enqueue(files, settings: settings, watchedFolder: $0) }
+                    ?? sentFileShrinker.enqueue(files, settings: settings, alwaysInPlace: true)
+            )
+        }
+    }
+
+    /// The Shortcuts actions' runner (#142): their files take the drop's queue, at the drop's
+    /// settings, and History shows them once each action ends.
+    func shortcutsRunner() -> ShortcutsRunner {
+        ShortcutsRunner(shrinker: sentFileShrinker) { [settings] in
+            .init(settings: settings)
+        } afterRun: { [weak self] in
+            await self?.refreshHistory()
+        }
+    }
+
+    /// At launch: registers the broker's launch agent again while the command line is on (#141),
+    /// and serves the local interface if so.
+    func startLocalInterface() {
+        commandLine.interface = makeLocalInterface()
+        commandLine.start()
+    }
+
+    /// Settings > Advanced: the command line switch (#141). On registers the broker's launch
+    /// agent, which macOS lists in System Settings > General > Login Items, and serves the local
+    /// interface; off unregisters the agent and stops it, so no caller reaches the app.
+    func setCommandLine(_ on: Bool) {
+        commandLine.set(on)
+    }
+
+    /// The local interface (#141): the scrunch command's files take the drop's queue, at the
+    /// drop's settings (`ShrinkRequestHandler`), and History shows them once each request ends.
+    /// The command line setting starts and stops it.
+    private func makeLocalInterface() -> LocalInterfaceHost? {
+        guard let group = LocalInterface.appGroup() else { return nil }
+        let handler = ShrinkRequestHandler(shrinker: sentFileShrinker, allowsAgents: { [agents] in agents.isOn }) { [settings] in
+            .init(settings: settings, alwaysInPlace: true)
+        }
+        return LocalInterfaceHost(handler: RefreshingHistory(handler: handler) { [weak self] in
+            await self?.refreshHistory()
+        }) {
+            NSXPCConnection(machServiceName: LocalInterface.appServiceName(appGroup: group))
         }
     }
 
@@ -1054,7 +1247,7 @@ final class AppModel {
         statistics.record(outcome)
         imagesOptimized = statistics.imagesOptimized
         bytesSaved = statistics.bytesSaved
-        capsule.show(outcome, canDownscale: downscaler != nil)
+        capsule.show(outcome, downscaling: downscaler?.runResultFormat, offersFitUnder: downscaler?.offersFitUnder ?? false)
         refreshRestore()
         switch outcome {
         case .replaced, .filesReplaced: refreshHistory()
@@ -1067,15 +1260,14 @@ final class AppModel {
         pruneCopies()
     }
 
-    /// The minus button's and Fit under's downscaler for a run's result (#116, #121):
-    /// `ResultDownscaler.init(for:...)` says which results have one.
+    /// The minus button's, Crop's, Fit under's and Convert's downscaler for a run's result (#116,
+    /// #118, #121, #122): `ResultDownscaler.init(for:...)` says which results have one.
     private func makeDownscaler(
         for outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun], fileSource: DownscaleSource?
     ) -> ResultDownscaler? {
-        let encoders = settings.encoderSwitches()
         let settings = ResultDownscaler.Settings(
-            metadata: settings.metadata, pureRustPNG: encoders.pureRustPNG, ownPNGQuantizer: encoders.ownPNGQuantizer,
-            pureRustJPEG: encoders.pureRustJPEG, keepFileAttributes: settings.keepFileDatesAndTags
+            metadata: settings.metadata, encoders: settings.encoderSwitches(),
+            keepFileAttributes: settings.keepFileDatesAndTags
         )
         return ResultDownscaler(
             for: outcome, userFileRuns: userFileRuns, fileSource: fileSource, clipboard: original, backups: backups,
@@ -1091,6 +1283,13 @@ final class AppModel {
         guard let pressed else { return nil }
         refreshHistory()
         return pressed
+    }
+
+    /// The capsule's Crop (#118): the result cropped to `ratio`, then Recent and History show it.
+    private func cropResult(to ratio: CropRatio) async -> ResultDownscaler.Pressed? {
+        guard let cropped = await downscaler?.crop(to: ratio) else { return nil }
+        refreshHistory()
+        return cropped
     }
 
     /// Deletes the shrunk copies the clipboard no longer refers to, off the main actor. Checks
@@ -1414,4 +1613,20 @@ extension AppModel {
 extension UTType {
     /// An exported settings file (#148): JSON inside, declared in Info.plist.
     static let scrunchSettings = UTType(exportedAs: "me.pedrosousa.scrunch.settings", conformingTo: .json)
+}
+
+/// A request over the local interface (#141), then History refreshed, so the files it shrank show.
+private struct RefreshingHistory: ShrinkRequestHandling {
+    let handler: any ShrinkRequestHandling
+    let refresh: @Sendable () async -> Void
+
+    func handle(_ request: ShrinkRequest, handles: [FileHandle]) async -> ShrinkResponse {
+        let response = await handler.handle(request, handles: handles)
+        await refresh()
+        return response
+    }
+
+    func settings() async -> SettingsResponse {
+        await handler.settings()
+    }
 }

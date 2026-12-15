@@ -21,9 +21,10 @@ use serde_json::{Value, json};
 
 const FIXTURES: [&str; 3] = ["screenshot.png", "photo.png", "photo-12mp.jpg"];
 const RUNS: usize = 5;
-/// The app's time budget: `DecoderHelper.optimizerBudget` in
-/// app/Sources/ScrunchDecoderProtocol/DecoderXPC.swift.
-const APP_BUDGET_MS: u64 = 1000;
+/// The time budget of a paste target's format conversion (#7): `DecoderHelper.optimizerBudget`
+/// in app/Sources/ScrunchDecoderProtocol/DecoderXPC.swift. Not the app default: since #172 the
+/// app's own shrinks have no budget (`DecoderHelper.noBudget`), as the no-budget runs do.
+const PASTE_BUDGET_MS: u64 = 1000;
 /// How the report names each competitor's CLI in a command and its key in the JSON, in place of
 /// the competitor's real name.
 const COMPETITOR_A_KEY: &str = "competitor-a";
@@ -126,16 +127,16 @@ fn settings() -> Vec<Setting> {
         s(
             Default,
             "Scrunch",
-            "Balanced, 1 s budget (app default)",
+            "Balanced, 1 s paste-target budget",
             Scrunch {
                 preset: "balanced",
-                budget: Some(APP_BUDGET_MS),
+                budget: Some(PASTE_BUDGET_MS),
             },
         ),
         s(
             Default,
             "Scrunch",
-            "Balanced, no budget",
+            "Balanced, no budget (app default)",
             Scrunch {
                 preset: "balanced",
                 budget: None,
@@ -156,10 +157,10 @@ fn settings() -> Vec<Setting> {
         s(
             Aggressive,
             "Scrunch",
-            "Smallest, 1 s budget",
+            "Smallest, 1 s paste-target budget",
             Scrunch {
                 preset: "smallest",
-                budget: Some(APP_BUDGET_MS),
+                budget: Some(PASTE_BUDGET_MS),
             },
         ),
         s(
@@ -198,10 +199,10 @@ fn settings() -> Vec<Setting> {
         s(
             Lossless,
             "Scrunch",
-            "Lossless, 1 s budget",
+            "Lossless, 1 s paste-target budget",
             Scrunch {
                 preset: "lossless",
-                budget: Some(APP_BUDGET_MS),
+                budget: Some(PASTE_BUDGET_MS),
             },
         ),
         s(
@@ -301,7 +302,7 @@ fn run(report_dir: &Path, date: &str, allow_missing: bool) {
         "machine": machine(),
         "apps": app_versions(&apps),
         "runs": RUNS,
-        "scrunch_app_budget_ms": APP_BUDGET_MS,
+        "scrunch_paste_budget_ms": PASTE_BUDGET_MS,
         "metric": "SSIMULACRA2, rust-av ssimulacra2 crate 0.5.1, every output against the original fixture",
         "fixtures": fixture_results,
     });
@@ -781,12 +782,65 @@ fn shell(program: &str, args: &[&str]) -> String {
 }
 
 fn machine() -> Value {
+    if cfg!(target_os = "linux") {
+        let read = |path| std::fs::read_to_string(path).unwrap_or_default();
+        return linux_machine(
+            &read("/proc/cpuinfo"),
+            &read("/proc/meminfo"),
+            &read("/etc/os-release"),
+            &shell("uname", &["-r"]),
+        );
+    }
     let ram: u64 = shell("sysctl", &["-n", "hw.memsize"]).parse().unwrap_or(0);
     json!({
         "chip": shell("sysctl", &["-n", "machdep.cpu.brand_string"]),
         "ram_gb": ram / (1 << 30),
         "macos": shell("sw_vers", &["-productVersion"]),
         "macos_build": shell("sw_vers", &["-buildVersion"]),
+    })
+}
+
+/// The machine on Linux, from the text of /proc/cpuinfo, /proc/meminfo and /etc/os-release, and
+/// the kernel release (`uname -r`). Cores are the distinct (physical id, core id) pairs; threads
+/// are the processor entries. A missing field is empty, or 0.
+fn linux_machine(cpuinfo: &str, meminfo: &str, os_release: &str, kernel: &str) -> Value {
+    let field = |line: &str, key: &str| {
+        let (k, v) = line.split_once(':')?;
+        (k.trim() == key).then(|| v.trim().to_string())
+    };
+    let mut cpu = String::new();
+    let mut threads = 0;
+    let mut cores = std::collections::BTreeSet::new();
+    for entry in cpuinfo.split("\n\n") {
+        let value = |key| entry.lines().find_map(|line| field(line, key));
+        if value("processor").is_none() {
+            continue;
+        }
+        threads += 1;
+        if cpu.is_empty() {
+            cpu = value("model name").unwrap_or_default();
+        }
+        if let Some(core) = value("core id") {
+            cores.insert((value("physical id"), core));
+        }
+    }
+    let ram_kb: u64 = meminfo
+        .lines()
+        .find_map(|line| field(line, "MemTotal"))
+        .and_then(|v| v.trim_end_matches("kB").trim().parse().ok())
+        .unwrap_or(0);
+    let os = os_release
+        .lines()
+        .find_map(|line| line.strip_prefix("PRETTY_NAME="))
+        .map(|v| v.trim_matches('"').to_string())
+        .unwrap_or_default();
+    json!({
+        "cpu": cpu,
+        "cores": cores.len(),
+        "threads": threads,
+        "ram_gb": ram_kb * 1024 / (1 << 30),
+        "os": os,
+        "kernel": kernel,
     })
 }
 
@@ -895,8 +949,31 @@ const METHOD: &str = "\
 - Scores are computed by one SSIMULACRA2 implementation for all three apps, against the original.
 - Anything that cannot be measured (a Pro-only mode, a missing CLI) is reported as \"not measured\" with the reason, never estimated.";
 
+/// The Setup line that names the machine: a Mac's fields if it has a `chip`, or else a Linux
+/// machine's ([`linux_machine`]). A missing text field is empty.
+fn machine_line(m: &Value) -> String {
+    let text = |key: &str| m[key].as_str().unwrap_or_default();
+    if m.get("chip").is_none() {
+        return format!(
+            "- Machine: {} ({} cores, {} threads), {} GB RAM, {}, Linux {}\n",
+            text("cpu"),
+            m["cores"],
+            m["threads"],
+            m["ram_gb"],
+            text("os"),
+            text("kernel")
+        );
+    }
+    format!(
+        "- Mac: {}, {} GB RAM, macOS {} ({})\n",
+        text("chip"),
+        m["ram_gb"],
+        text("macos"),
+        text("macos_build")
+    )
+}
+
 fn markdown(report: &Value, headline: Option<String>) -> String {
-    let m = &report["machine"];
     let apps = &report["apps"];
     let version = |app: &Value| {
         app["version"]
@@ -918,22 +995,16 @@ fn markdown(report: &Value, headline: Option<String>) -> String {
     out +=
         &headline.unwrap_or_else(|| "Write the headline by hand after reading the tables.".into());
     out += "\n\n## Setup\n\n";
+    out += &machine_line(&report["machine"]);
     out += &format!(
-        "- Mac: {}, {} GB RAM, macOS {} ({})\n",
-        m["chip"].as_str().unwrap(),
-        m["ram_gb"],
-        m["macos"].as_str().unwrap(),
-        m["macos_build"].as_str().unwrap()
-    );
-    out += &format!(
-        "- Scrunch: engine at commit `{}`{}, release build, called through `optimize` exactly as the app's decoder helper calls it; the app's time budget is {} ms\n",
+        "- Scrunch: engine at commit `{}`{}, release build, called through `optimize` exactly as the app's decoder helper calls it, with no time budget, as the app shrinks (#172), and with the {} ms budget of a paste target's format conversion (#7)\n",
         apps["scrunch"]["commit"].as_str().unwrap(),
         if apps["scrunch"]["engine_uncommitted_changes"] == json!(true) {
             " with uncommitted engine changes"
         } else {
             ""
         },
-        report["scrunch_app_budget_ms"]
+        report["scrunch_paste_budget_ms"]
     );
     let competitor_a = &apps[COMPETITOR_A_KEY];
     out += &format!("- Competitor A: {}", version(competitor_a));
@@ -1066,6 +1137,80 @@ mod tests {
     #[test]
     fn no_earlier_report_means_no_kept_headline() {
         assert_eq!(kept_headline(None, None, &report(100)), None);
+    }
+
+    /// Three of a 6-core, 12-thread Ryzen's /proc/cpuinfo entries, trimmed: processors 1 and 7
+    /// share core 1.
+    const CPUINFO: &str = "\
+processor\t: 0
+vendor_id\t: AuthenticAMD
+model name\t: AMD Ryzen 5 7600 6-Core Processor
+physical id\t: 0
+siblings\t: 12
+core id\t\t: 0
+cpu cores\t: 6
+
+processor\t: 1
+vendor_id\t: AuthenticAMD
+model name\t: AMD Ryzen 5 7600 6-Core Processor
+physical id\t: 0
+siblings\t: 12
+core id\t\t: 1
+cpu cores\t: 6
+
+processor\t: 7
+model name\t: AMD Ryzen 5 7600 6-Core Processor
+physical id\t: 0
+core id\t\t: 1
+";
+    const MEMINFO: &str = "MemTotal:       31386864 kB\nMemFree:         3891776 kB\n";
+    const OS_RELEASE: &str =
+        "PRETTY_NAME=\"Ubuntu 26.04.1 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"26.04\"\n";
+
+    #[test]
+    fn linux_machine_reads_cpu_memory_and_os_from_the_system_files() {
+        let machine = linux_machine(CPUINFO, MEMINFO, OS_RELEASE, "7.0.0-48-generic");
+        assert_eq!(
+            machine,
+            json!({
+                "cpu": "AMD Ryzen 5 7600 6-Core Processor",
+                "cores": 2,
+                "threads": 3,
+                "ram_gb": 29,
+                "os": "Ubuntu 26.04.1 LTS",
+                "kernel": "7.0.0-48-generic",
+            })
+        );
+    }
+
+    #[test]
+    fn setup_names_a_mac_as_before() {
+        let mac = json!({
+            "chip": "Apple M4 Pro", "ram_gb": 48, "macos": "26.1", "macos_build": "25B78",
+        });
+        assert_eq!(
+            machine_line(&mac),
+            "- Mac: Apple M4 Pro, 48 GB RAM, macOS 26.1 (25B78)\n"
+        );
+    }
+
+    #[test]
+    fn setup_names_a_mac_by_its_chip_even_without_the_macos_version() {
+        let mac = json!({ "chip": "Apple M4 Pro", "ram_gb": 48 });
+        assert_eq!(
+            machine_line(&mac),
+            "- Mac: Apple M4 Pro, 48 GB RAM, macOS  ()\n"
+        );
+    }
+
+    #[test]
+    fn setup_names_a_linux_machine() {
+        let linux = linux_machine(CPUINFO, MEMINFO, OS_RELEASE, "7.0.0-48-generic");
+        assert_eq!(
+            machine_line(&linux),
+            "- Machine: AMD Ryzen 5 7600 6-Core Processor (2 cores, 3 threads), 29 GB RAM, \
+             Ubuntu 26.04.1 LTS, Linux 7.0.0-48-generic\n"
+        );
     }
 
     #[test]

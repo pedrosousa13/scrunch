@@ -139,7 +139,7 @@ impl MetadataPolicy {
 
     /// Whether a block of other metadata stays: when other metadata is kept, unless it may hold
     /// a location and the location goes.
-    fn keeps_other(self, may_hold_location: bool) -> bool {
+    pub(crate) fn keeps_other(self, may_hold_location: bool) -> bool {
         self.keep_other && !(self.remove_location && may_hold_location)
     }
 }
@@ -727,7 +727,7 @@ fn find(bytes: &[u8], needle: &[u8]) -> Option<usize> {
     bytes.windows(needle.len()).position(|w| w == needle)
 }
 
-fn contains(bytes: &[u8], needle: &[u8]) -> bool {
+pub(crate) fn contains(bytes: &[u8], needle: &[u8]) -> bool {
     find(bytes, needle).is_some()
 }
 

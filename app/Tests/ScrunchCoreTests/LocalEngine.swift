@@ -9,14 +9,14 @@ import ScrunchEngine
 /// depend on how fast the test machine is.
 struct LocalEngine: Engine {
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy, budget: Duration?,
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> OptimizeOutcome {
         do {
             let options = OptimizeOptions(
-                quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata), shrinkHdr: shrinkHDR,
-                pureRustPng: pureRustPNG, ownPngQuantizer: ownPNGQuantizer,
-                pureRustWebp: false, pureRustJpeg: pureRustJPEG
+                quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata),
+                shrinkHdr: encoders.shrinkHDR, pureRustPng: encoders.pureRustPNG,
+                ownPngQuantizer: encoders.ownPNGQuantizer, pureRustWebp: false, pureRustJpeg: encoders.pureRustJPEG
             )
             let result = try ScrunchEngine.optimize(input: image, options: options)
             guard result.report.changed else {
@@ -28,9 +28,13 @@ struct LocalEngine: Engine {
         }
     }
 
-    func optimizeFast(_ image: Data, metadata: ScrunchCore.MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimizeFast(
+        _ image: Data, metadata: ScrunchCore.MetadataPolicy, encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> OptimizeOutcome {
         do {
-            let result = try ScrunchEngine.optimizeFast(input: image, metadata: Self.engine(metadata), pureRustPng: pureRustPNG)
+            let result = try ScrunchEngine.optimizeFast(
+                input: image, metadata: Self.engine(metadata), pureRustPng: encoders.pureRustPNG
+            )
             guard result.report.changed else {
                 return .unchanged(ScrunchDecoderProtocol.UnchangedReason(result.report.unchangedReason))
             }
@@ -42,20 +46,14 @@ struct LocalEngine: Engine {
 
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
-        let target: ImageFormat
-        switch format {
-        case .png: target = .png
-        case .jpeg: target = .jpeg
-        case .webp: target = .webP
-        case .avif: target = .avif
-        case .heic, .tiff: throw .rejected("\(format.name) is not an output format")
-        }
+        let target = try Self.imageFormat(format)
         do {
             let options = OptimizeOptions(
-                quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata), pureRustPng: pureRustPNG,
-                ownPngQuantizer: ownPNGQuantizer, pureRustWebp: pureRustWebP, pureRustJpeg: pureRustJPEG
+                quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata),
+                pureRustPng: encoders.pureRustPNG, ownPngQuantizer: encoders.ownPNGQuantizer,
+                pureRustWebp: encoders.pureRustWebP, pureRustJpeg: encoders.pureRustJPEG
             )
             return try ScrunchEngine.convert(input: image, format: target, options: options)
         } catch {
@@ -64,16 +62,18 @@ struct LocalEngine: Engine {
     }
 
     func fit(
-        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, under maxBytes: Int, as format: ImageType, quality: QualityPreset,
+        metadata: ScrunchCore.MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> ScrunchCore.FitOutcome {
         do {
             let options = OptimizeOptions(
-                quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata), pureRustPng: pureRustPNG,
-                ownPngQuantizer: ownPNGQuantizer, pureRustWebp: false, pureRustJpeg: pureRustJPEG
+                quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata),
+                pureRustPng: encoders.pureRustPNG, ownPngQuantizer: encoders.ownPNGQuantizer, pureRustWebp: false,
+                pureRustJpeg: encoders.pureRustJPEG
             )
-            let result = try ScrunchEngine.fitUnder(
-                input: image, maxBytes: UInt64(maxBytes), options: options, cancellation: Cancellation()
+            let result = try ScrunchEngine.fitUnderAs(
+                input: image, format: try Self.imageFormat(format), maxBytes: UInt64(maxBytes), options: options,
+                cancellation: Cancellation()
             )
             switch result.outcome {
             case let .fitted(downscaled): return .fitted(result.bytes, downscaled: downscaled)
@@ -98,18 +98,48 @@ struct LocalEngine: Engine {
     }
 
     func downscale(
-        _ image: Data, toPercent percent: Int, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, longestSide: Int?, quality: QualityPreset,
+        metadata: ScrunchCore.MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> DownscaledImage {
         do {
             let options = OptimizeOptions(
-                quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata), pureRustPng: pureRustPNG,
-                ownPngQuantizer: ownPNGQuantizer, pureRustWebp: false, pureRustJpeg: pureRustJPEG
+                quality: quality.engineQuality, timeBudgetMs: nil, metadata: Self.engine(metadata),
+                pureRustPng: encoders.pureRustPNG, ownPngQuantizer: encoders.ownPNGQuantizer, pureRustWebp: false,
+                pureRustJpeg: encoders.pureRustJPEG
             )
-            let resized = try ScrunchEngine.optimizeResized(input: image, resize: .scale(percent: UInt8(percent)), options: options)
-            return DownscaledImage(data: resized.bytes, width: Int(resized.width), height: Int(resized.height))
+            let rect = crop.map {
+                ScrunchEngine.CropRect(x: UInt32($0.x), y: UInt32($0.y), width: UInt32($0.width), height: UInt32($0.height))
+            }
+            let resized = try ScrunchEngine.optimizeResized(
+                input: image, resize: Resize(crop: rect, percent: UInt8(percent), maxSide: longestSide.map(UInt32.init)),
+                options: options
+            )
+            return DownscaledImage(
+                data: resized.bytes, width: Int(resized.width), height: Int(resized.height), transparent: resized.transparent
+            )
         } catch {
             throw .rejected("\(error)")
+        }
+    }
+
+    func shownSize(of image: Data) async throws(EngineFailure) -> PixelSize {
+        do {
+            let size = try ScrunchEngine.shownSize(input: image)
+            return PixelSize(width: Int(size.width), height: Int(size.height))
+        } catch {
+            throw .rejected("\(error)")
+        }
+    }
+
+    /// The engine's format for an image output format.
+    private static func imageFormat(_ format: ImageType) throws(EngineFailure) -> ImageFormat {
+        switch format {
+        case .png: .png
+        case .jpeg: .jpeg
+        case .webp: .webP
+        case .avif: .avif
+        case .heic, .tiff, .gif, .wav, .aiff, .flac, .mp3, .m4a:
+            throw .rejected("\(format.name) is not an image output format")
         }
     }
 
@@ -122,8 +152,8 @@ extension Engine {
     /// The test engines that only shrink do not fit (#121); `LocalEngine` does, with the real
     /// engine.
     func fit(
-        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, under maxBytes: Int, as format: ImageType, quality: QualityPreset,
+        metadata: ScrunchCore.MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> ScrunchCore.FitOutcome {
         throw .rejected("this test engine does not fit")
     }

@@ -22,9 +22,11 @@ public struct Settings: @unchecked Sendable {
     private static let showInDockKey = "showInDock"
     private static let historyRetentionKey = "historyRetention"
     private static let historyMaximumSizeKey = "historyMaximumSize"
+    private static let maximumSizeKey = "maximumSize"
     private static let shrinkCopiedFilesKey = "shrinkCopiedFiles"
     private static let shrinkWithScrunchServiceKey = "shrinkWithScrunchService"
     private static let destinationKey = "destination"
+    private static let outputFolderKey = "outputFolder"
     private static let watchedFoldersKey = "watchedFolders"
     private static let shakeToShowDropZoneKey = "shakeToShowDropZone"
     private static let optionShowsDropZoneKey = "optionShowsDropZone"
@@ -46,6 +48,20 @@ public struct Settings: @unchecked Sendable {
     public var quality: QualityPreset {
         get { defaults.string(forKey: Self.qualityKey).flatMap(QualityPreset.init) ?? .balanced }
         nonmutating set { defaults.set(newValue.rawValue, forKey: Self.qualityKey) }
+    }
+
+    /// Settings > Advanced: Maximum size (#119), the longest side of every image Scrunch shrinks.
+    /// Off (nil) unless the user chose one, and Off when the stored value is not one of the
+    /// choices.
+    public var maximumSize: MaximumSize? {
+        get { (defaults.object(forKey: Self.maximumSizeKey) as? Int).flatMap(MaximumSize.init) }
+        nonmutating set {
+            if let newValue {
+                defaults.set(newValue.rawValue, forKey: Self.maximumSizeKey)
+            } else {
+                defaults.removeObject(forKey: Self.maximumSizeKey)
+            }
+        }
     }
 
     /// "Give each app the best format it accepts": promise every format, made for the app
@@ -87,22 +103,62 @@ public struct Settings: @unchecked Sendable {
     }
 
     /// Settings > General: Save shrunk files (#109). In place unless the user chose a folder; the
-    /// folder is kept as its bookmark.
+    /// folder is kept as its bookmark, and as `outputFolder`.
     public var destination: ShrunkFileDestination {
         get { defaults.data(forKey: Self.destinationKey).map { .folder(bookmark: $0) } ?? .inPlace }
         nonmutating set {
             switch newValue {
-            case .inPlace: defaults.removeObject(forKey: Self.destinationKey)
-            case let .folder(bookmark): defaults.set(bookmark, forKey: Self.destinationKey)
+            case .inPlace:
+                keepLegacyFolder()
+                defaults.removeObject(forKey: Self.destinationKey)
+            case let .folder(bookmark):
+                outputFolder = bookmark
+                defaults.set(bookmark, forKey: Self.destinationKey)
             }
         }
     }
 
-    /// Settings > General: Watched folders (#108), each kept as its app-scoped bookmark, in the
-    /// order the user added them. None unless the user added some.
-    public var watchedFolders: [Data] {
-        get { defaults.array(forKey: Self.watchedFoldersKey)?.compactMap { $0 as? Data } ?? [] }
-        nonmutating set { defaults.set(newValue, forKey: Self.watchedFoldersKey) }
+    /// A folder saved before #209 is only under the destination key, which `.inPlace` removes:
+    /// copies it to `outputFolder`'s own key first, so ⌘ while dropping still finds it. Does
+    /// nothing when that key holds a folder already, or there is none.
+    private func keepLegacyFolder() {
+        guard defaults.data(forKey: Self.outputFolderKey) == nil,
+              let legacy = defaults.data(forKey: Self.destinationKey) else { return }
+        defaults.set(legacy, forKey: Self.outputFolderKey)
+    }
+
+    /// The last output folder the user chose, as its bookmark, also while Save shrunk files is in
+    /// place: ⌘ while dropping saves there (#209). Nil until the user chooses one. A folder saved
+    /// before #209 is Save shrunk files' own.
+    public var outputFolder: Data? {
+        get { defaults.data(forKey: Self.outputFolderKey) ?? defaults.data(forKey: Self.destinationKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.outputFolderKey) }
+    }
+
+    /// Settings > General: Watched folders (#108), in the order the user added them, each with
+    /// its preset and output format (#144). None unless the user added some. A folder stored
+    /// before #144, as its bookmark alone, is at Default for both.
+    public var watchedFolders: [WatchedFolder] {
+        get {
+            defaults.array(forKey: Self.watchedFoldersKey)?.compactMap { item in
+                if let bookmark = item as? Data { return WatchedFolder(bookmark: bookmark) }
+                guard let record = item as? [String: Any], let bookmark = record["bookmark"] as? Data else { return nil }
+                return WatchedFolder(
+                    bookmark: bookmark,
+                    preset: (record["preset"] as? String).flatMap(QualityPreset.init),
+                    format: (record["format"] as? String).flatMap(OutputFormat.init)
+                )
+            } ?? []
+        }
+        nonmutating set {
+            let records = newValue.map { folder -> [String: Any] in
+                var record: [String: Any] = ["bookmark": folder.bookmark]
+                record["preset"] = folder.preset?.rawValue
+                record["format"] = folder.format?.rawValue
+                return record
+            }
+            defaults.set(records, forKey: Self.watchedFoldersKey)
+        }
     }
 
     /// Settings > Formats > "When you shrink files" (#159): the format files shrunk at `preset`

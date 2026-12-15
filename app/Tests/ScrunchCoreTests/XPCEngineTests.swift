@@ -133,22 +133,21 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        encoders: Int,
         reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {
         answer {
             self.real.optimize(
                 image, id: id, quality: quality, budgetMilliseconds: budgetMilliseconds, removeLocation: removeLocation,
-                keepOtherMetadata: keepOtherMetadata, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG,
-                ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG, reply: reply
+                keepOtherMetadata: keepOtherMetadata, encoders: encoders, reply: reply
             )
         }
     }
 
     /// Fit under (#121) is not part of what this fake helper tests.
     func fitUnder(
-        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        _ image: Data, id: UUID, maxBytes: Int, format: String, quality: String, removeLocation: Bool,
+        keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         reply(nil, false, nil, "not in this fake")
@@ -159,36 +158,36 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {
         answer {
             self.real.optimizeFast(
-                image, removeLocation: removeLocation, keepOtherMetadata: keepOtherMetadata, pureRustPNG: pureRustPNG, reply: reply
+                image, removeLocation: removeLocation, keepOtherMetadata: keepOtherMetadata, encoders: encoders, reply: reply
             )
         }
     }
 
     func convert(
-        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
+        _ image: Data, id: UUID, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, String?, String?) -> Void
     ) {
         answer {
             self.real.convert(
-                image, format: format, quality: quality, budgetMilliseconds: budgetMilliseconds, removeLocation: removeLocation,
-                keepOtherMetadata: keepOtherMetadata, pureRustPNG: pureRustPNG, ownPNGQuantizer: ownPNGQuantizer,
-                pureRustWebP: pureRustWebP, pureRustJPEG: pureRustJPEG, reply: reply
+                image, id: id, format: format, quality: quality, budgetMilliseconds: budgetMilliseconds, removeLocation: removeLocation,
+                keepOtherMetadata: keepOtherMetadata, encoders: encoders, reply: reply
             )
         }
     }
 
     func downscale(
-        _ image: Data, percent: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
+        _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, longestSide: Int,
+        quality: String, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int, reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
     ) {
-        reply(nil, 0, 0, "unused")
+        reply(nil, 0, 0, false, "unused")
     }
+
+    func shownSize(_ image: Data, reply: @escaping @Sendable (Int, Int, String?) -> Void) { reply(0, 0, "unused") }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
         answer { self.real.decode(image, reply: reply) }
@@ -334,7 +333,7 @@ extension XPCEngineTests {
     @Test(arguments: [Fixture.isoGainMapJPEG, Fixture.appleGainMapJPEG])
     func withShrinkHDROffAnHDRPhotoComesBackBlankedInPlace(input: Data) async throws {
         let outcome = try await InProcessHelper().engine()
-            .optimize(input, quality: .balanced, metadata: MetadataPolicy(), budget: nil, shrinkHDR: false)
+            .optimize(input, quality: .balanced, metadata: MetadataPolicy(), budget: nil, encoders: EncoderSwitches(shrinkHDR: false))
 
         guard case let .hdrMetadataRemoved(blanked) = outcome else {
             Issue.record("expected the metadata blanked in place, got \(outcome)")
@@ -539,66 +538,83 @@ extension XPCEngineTests {
     }
 }
 
-/// Holds each `optimize` until a `cancelOptimize` names its ID, then answers it out of time.
-/// Records the IDs of both, in the order they arrive.
+/// Holds each `optimize` and `convert` until a `cancelOptimize` names its ID, then answers it
+/// out of time. Records the IDs of each, in the order they arrive, and the connection each
+/// arrived on.
 final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     private let lock = NSLock()
-    private var pending: [UUID: @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void] = [:]
+    private var pending: [UUID: @Sendable () -> Void] = [:]
     private var searched: [UUID] = []
+    private var converted: [UUID] = []
     private var cancelled: [UUID] = []
+    private var arrivedOn: [UUID: [ObjectIdentifier?]] = [:]
     var searches: [UUID] { lock.withLock { searched } }
+    var conversions: [UUID] { lock.withLock { converted } }
     var cancels: [UUID] { lock.withLock { cancelled } }
+    /// The connections the requests with this ID arrived on: the request's, then its cancel's.
+    func connections(of id: UUID) -> [ObjectIdentifier?] { lock.withLock { arrivedOn[id, default: []] } }
+
+    private func record(_ id: UUID) {
+        arrivedOn[id, default: []].append(NSXPCConnection.current().map(ObjectIdentifier.init))
+    }
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        encoders: Int,
         reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {
         lock.withLock {
             searched.append(id)
-            pending[id] = reply
+            record(id)
+            pending[id] = { reply(nil, false, nil, UnchangedReason.outOfTime.rawValue, nil) }
         }
     }
 
     /// Fit under (#121) is not part of what this fake helper tests.
     func fitUnder(
-        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        _ image: Data, id: UUID, maxBytes: Int, format: String, quality: String, removeLocation: Bool,
+        keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         reply(nil, false, nil, "not in this fake")
     }
 
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) {
-        let search = lock.withLock {
+        let request = lock.withLock {
             cancelled.append(id)
+            record(id)
             return pending.removeValue(forKey: id)
         }
-        search?(nil, false, nil, UnchangedReason.outOfTime.rawValue, nil)
+        request?()
         reply()
     }
 
     func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {
         reply(nil, false, nil, UnchangedReason.alreadyOptimal.rawValue, nil)
     }
 
     func convert(
-        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
+        _ image: Data, id: UUID, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, String?, String?) -> Void
     ) {
-        reply(nil, nil, "unused")
+        lock.withLock {
+            converted.append(id)
+            record(id)
+            pending[id] = { reply(nil, UnchangedReason.outOfTime.rawValue, nil) }
+        }
     }
 
     func downscale(
-        _ image: Data, percent: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
+        _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, longestSide: Int,
+        quality: String, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int, reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
     ) {
-        reply(nil, 0, 0, "unused")
+        reply(nil, 0, 0, false, "unused")
     }
+
+    func shownSize(_ image: Data, reply: @escaping @Sendable (Int, Int, String?) -> Void) { reply(0, 0, "unused") }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
         reply(nil, 0, 0, "unused")
@@ -648,6 +664,27 @@ extension XPCEngineTests {
         try await Self.eventually { helper.cancels.count == 2 }
         #expect(helper.cancels == [ids[1], ids[0]])
     }
+
+    /// A cancelled conversion asks the helper to end it by its ID, as a search (#207), on another
+    /// connection than the conversion's: the helper answers one connection's requests in order.
+    @Test func cancellingAConversionAsksTheHelperToEndItOnAnotherConnection() async throws {
+        let helper = AnswersWhenCancelled()
+        let engine = InProcessHelper(helper).engine(helperWatchdog: InProcessHelper.hangGuard)
+        let conversion = Task {
+            try await engine.convert(
+                Fixture.minimal, to: .avif, quality: .balanced, metadata: MetadataPolicy(), budget: nil, encoders: EncoderSwitches()
+            )
+        }
+        try await Self.eventually { helper.conversions.count == 1 }
+
+        conversion.cancel()
+        await #expect(throws: EngineFailure.cancelled) { try await conversion.value }
+        try await Self.eventually { helper.cancels.count == 1 }
+        let id = try #require(helper.conversions.first)
+        #expect(helper.cancels == [id])
+        let connections = helper.connections(of: id)
+        #expect(connections.count == 2 && connections[0] != nil && connections[0] != connections[1])
+    }
 }
 
 /// Stands in for the helper process, which serves every connection: a conversion stalls for
@@ -674,8 +711,7 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func convert(
-        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
+        _ image: Data, id: UUID, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, String?, String?) -> Void
     ) {
         let connection = arrive()
@@ -689,7 +725,7 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        encoders: Int,
         reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {
         _ = arrive()
@@ -698,8 +734,8 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
 
     /// Fit under (#121) is not part of what this fake helper tests.
     func fitUnder(
-        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        _ image: Data, id: UUID, maxBytes: Int, format: String, quality: String, removeLocation: Bool,
+        keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         reply(nil, false, nil, "not in this fake")
@@ -710,7 +746,7 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {
         _ = arrive()
@@ -718,11 +754,13 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func downscale(
-        _ image: Data, percent: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
+        _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, longestSide: Int,
+        quality: String, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int, reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
     ) {
-        reply(nil, 0, 0, "unused")
+        reply(nil, 0, 0, false, "unused")
     }
+
+    func shownSize(_ image: Data, reply: @escaping @Sendable (Int, Int, String?) -> Void) { reply(0, 0, "unused") }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
         _ = arrive()
@@ -835,11 +873,13 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
     }
 
     func downscale(
-        _ image: Data, percent: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void
+        _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, longestSide: Int,
+        quality: String, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int, reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
     ) {
-        reply(nil, 0, 0, "unused")
+        reply(nil, 0, 0, false, "unused")
     }
+
+    func shownSize(_ image: Data, reply: @escaping @Sendable (Int, Int, String?) -> Void) { reply(0, 0, "unused") }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
         let answer: @Sendable () -> Void = { reply(Data(count: 4), 1, 1, nil) }
@@ -855,13 +895,13 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
 
     func optimize(
         _ image: Data, id: UUID, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool,
-        shrinkHDR: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        encoders: Int,
         reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {}
     /// Fit under (#121) is not part of what this fake helper tests.
     func fitUnder(
-        _ image: Data, id: UUID, maxBytes: Int, quality: String, removeLocation: Bool, keepOtherMetadata: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool,
+        _ image: Data, id: UUID, maxBytes: Int, format: String, quality: String, removeLocation: Bool,
+        keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, Bool, String?, String?) -> Void
     ) {
         reply(nil, false, nil, "not in this fake")
@@ -869,12 +909,11 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
 
     func cancelOptimize(id: UUID, reply: @escaping @Sendable () -> Void) { reply() }
     func optimizeFast(
-        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
+        _ image: Data, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, Bool, NSNumber?, String?, String?) -> Void
     ) {}
     func convert(
-        _ image: Data, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool,
+        _ image: Data, id: UUID, format: String, quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, String?, String?) -> Void
     ) {}
 

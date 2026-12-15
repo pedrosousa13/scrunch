@@ -370,6 +370,39 @@ import Testing
         }
     }
 
+    @Test func theMaximumSizeIsOffByDefault() {
+        withPrivateDefaults { defaults in
+            #expect(Settings(defaults: defaults).maximumSize == nil)
+        }
+    }
+
+    @Test func theChosenMaximumSizeIsRemembered() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).maximumSize = .pixels2560
+
+            #expect(Settings(defaults: defaults).maximumSize == .pixels2560)
+            #expect(Settings(defaults: defaults).maximumSize?.longestSide == 2560)
+
+            Settings(defaults: defaults).maximumSize = nil
+
+            #expect(Settings(defaults: defaults).maximumSize == nil)
+        }
+    }
+
+    /// The choices Settings offers besides Off (#119).
+    @Test func theMaximumSizesAre1280To3840Pixels() {
+        #expect(MaximumSize.allCases.map(\.longestSide) == [1280, 1920, 2560, 3840])
+        #expect(MaximumSize.pixels1920.title == "1920 px")
+    }
+
+    @Test func anUnknownStoredMaximumSizeFallsBackToOff() {
+        withPrivateDefaults { defaults in
+            defaults.set(1000, forKey: "maximumSize")
+
+            #expect(Settings(defaults: defaults).maximumSize == nil)
+        }
+    }
+
     @Test func shrunkFilesAreSavedInPlaceByDefault() {
         withPrivateDefaults { defaults in
             #expect(Settings(defaults: defaults).destination == .inPlace)
@@ -389,6 +422,47 @@ import Testing
         }
     }
 
+    /// ⌘ while dropping (#209) needs the output folder while files are saved in place: the last
+    /// chosen folder stays after Save shrunk files goes back to in place.
+    @Test func theOutputFolderStaysAfterSwitchingToInPlace() {
+        withPrivateDefaults { defaults in
+            let bookmark = Data([1, 2, 3])
+            #expect(Settings(defaults: defaults).outputFolder == nil)
+
+            Settings(defaults: defaults).destination = .folder(bookmark: bookmark)
+            Settings(defaults: defaults).destination = .inPlace
+
+            #expect(Settings(defaults: defaults).destination == .inPlace)
+            #expect(Settings(defaults: defaults).outputFolder == bookmark)
+        }
+    }
+
+    @Test func aFolderChosenWhileInPlaceKeepsFilesInPlace() {
+        withPrivateDefaults { defaults in
+            let bookmark = Data([4, 5])
+            Settings(defaults: defaults).outputFolder = bookmark
+
+            #expect(Settings(defaults: defaults).destination == .inPlace)
+            #expect(Settings(defaults: defaults).outputFolder == bookmark)
+        }
+    }
+
+    /// A folder saved before #209, as Save shrunk files' bookmark alone, is both the setting and
+    /// the remembered folder, and stays remembered after switching to in place.
+    @Test func aFolderSavedBefore209IsTheOutputFolder() {
+        withPrivateDefaults { defaults in
+            let bookmark = Data([7, 8, 9])
+            defaults.set(bookmark, forKey: "destination")
+
+            #expect(Settings(defaults: defaults).destination == .folder(bookmark: bookmark))
+            #expect(Settings(defaults: defaults).outputFolder == bookmark)
+
+            Settings(defaults: defaults).destination = .inPlace
+
+            #expect(Settings(defaults: defaults).outputFolder == bookmark)
+        }
+    }
+
     @Test func noFolderIsWatchedByDefault() {
         withPrivateDefaults { defaults in
             #expect(Settings(defaults: defaults).watchedFolders.isEmpty)
@@ -399,13 +473,55 @@ import Testing
         withPrivateDefaults { defaults in
             let first = Data([1, 2, 3])
             let second = Data([4, 5])
-            Settings(defaults: defaults).watchedFolders = [first, second]
+            Settings(defaults: defaults).watchedFolders = [WatchedFolder(bookmark: first), WatchedFolder(bookmark: second)]
 
-            #expect(Settings(defaults: defaults).watchedFolders == [first, second])
+            #expect(Settings(defaults: defaults).watchedFolders.map(\.bookmark) == [first, second])
 
             Settings(defaults: defaults).watchedFolders = []
 
             #expect(Settings(defaults: defaults).watchedFolders.isEmpty)
+        }
+    }
+
+    /// A folder watched before #144 was stored as its bookmark alone: it follows Settings, both
+    /// choices Default.
+    @Test func aWatchedFolderStoredBeforeItHadChoicesFollowsSettings() {
+        withPrivateDefaults { defaults in
+            defaults.set([Data([1, 2, 3]), Data([4, 5])], forKey: "watchedFolders")
+
+            #expect(Settings(defaults: defaults).watchedFolders == [
+                WatchedFolder(bookmark: Data([1, 2, 3]), preset: nil, format: nil),
+                WatchedFolder(bookmark: Data([4, 5]), preset: nil, format: nil),
+            ])
+        }
+    }
+
+    /// Each watched folder's preset and output format (#144) are kept with its bookmark, and
+    /// read back after a relaunch.
+    @Test func aWatchedFoldersPresetAndFormatAreRemembered() {
+        withPrivateDefaults { defaults in
+            let folders = [
+                WatchedFolder(bookmark: Data([1]), preset: .smallest, format: .webp),
+                WatchedFolder(bookmark: Data([2])),
+                WatchedFolder(bookmark: Data([3]), preset: .lossless, format: nil),
+                WatchedFolder(bookmark: Data([4]), preset: nil, format: .sameAsOriginal),
+            ]
+            Settings(defaults: defaults).watchedFolders = folders
+
+            #expect(Settings(defaults: defaults).watchedFolders == folders)
+        }
+    }
+
+    /// The choices belong to the folder's entry: removed and added again, a folder is at Default.
+    @Test func aWatchedFolderRemovedAndAddedAgainIsAtDefault() {
+        withPrivateDefaults { defaults in
+            let bookmark = Data([7, 8])
+            Settings(defaults: defaults).watchedFolders = [WatchedFolder(bookmark: bookmark, preset: .smallest, format: .avif)]
+
+            Settings(defaults: defaults).watchedFolders = []
+            Settings(defaults: defaults).watchedFolders = [WatchedFolder(bookmark: bookmark)]
+
+            #expect(Settings(defaults: defaults).watchedFolders == [WatchedFolder(bookmark: bookmark, preset: nil, format: nil)])
         }
     }
 

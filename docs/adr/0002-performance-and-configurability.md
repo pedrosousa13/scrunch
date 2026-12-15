@@ -11,7 +11,9 @@ from their pasteboard, and General's switches are not in Advanced; amended (2026
 output folder the user chooses is kept as a bookmark; amended (2026-12-06): the watched folders are
 kept as bookmarks, the only paths watched folders store; amended (2026-12-09): a settings export
 the user starts may carry folder paths; amended (2026-12-09): History stores each result's quality
-score
+score; amended (2026-12-10): an image over Maximum size gets no first tier; amended (2026-12-11):
+sound output formats and bitrates are fixed, and a sound gets no first tier; amended (2026-12-12):
+watched folders, with each folder's preset and output format, are in General
 
 ## Context
 
@@ -87,6 +89,22 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   encode and the rebuild add at most 15% to the final search of the same base image as a plain
   JPEG (`engine/tests/benchmark.rs`), and the split and rebuild alone take under 5 ms on a
   12 MP file (`engine/src/hdr.rs`, `split_and_rebuild_take_under_5_ms_on_12_mp`).
+- Amendment (2026-12-10): the maintainer decided (#119) that an image over **Maximum size** gets
+  no first tier, only the capped final tier, for copied images, copied files and dropped files
+  alike. The final tier resizes it so its longest side is the limit and optimizes it at the
+  preset. The reason: no result on the clipboard may exceed the limit, and a fast result keeps the
+  original's pixel size, so for 150 ms or more the clipboard would hold an image over the
+  limit. The capped image replaces the original even when it is not smaller in bytes. An image
+  whose size cannot be read gets no first tier either while a limit is set. An image that the
+  engine does not resize (HDR, animated, multi-page or CMYK) gets the full search, with no
+  first tier, and keeps its size. This replaces "Copied files and dropped files use the same two
+  tiers" above for such images.
+- Amendment (2026-12-11): a **sound** (#139), a WAV, AIFF or FLAC file, gets no first tier, for
+  copied files, dropped files, Shrink with Scrunch and watched folders alike. As for a GIF (#131,
+  ADR-0001's 2026-12-10 amendment), there is no fast step: the conversion to MP3 or AAC is the
+  only result, and it is not on the clipboard within 150 ms. Budget: that conversion is the final
+  tier, with no time limit, in the decoder helper, and the user can cancel it (#172). It is kept
+  only when it is smaller.
 
 ### Configurability
 
@@ -96,7 +114,18 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   when and where Scrunch works: Launch at login, Automatic mode, the Optimize Clipboard hotkey,
   Shrink copied image files, Shrink with Scrunch in Finder (#107), Show result capsule, Show in
   menu bar and Show in Dock. Every other behavior is in the Advanced pane.
+- Amendment (2026-12-12): Watched folders is also in General. The maintainer
+  put the list there (#108), and decided (#144) that each folder's preset and output format popups
+  are in its row in that list, not in Advanced. They say what Scrunch does with new files in that
+  folder, so they stay beside the folder.
 - Agents never hard-code a policy that a user could want to change. Examples are quality targets, formats, per-app rules, history limits and time budgets. Put the value behind a setting with a default.
+- Amendment (2026-12-11): the maintainer decided (#139) that a sound's output format and
+  bitrate are fixed and have no setting. A WAV becomes an MP3 (LAME VBR, about V2 at Balanced and
+  V5 at Smallest), and an AIFF or a FLAC becomes an AAC file in M4A (256 kbps at Balanced,
+  160 kbps at Smallest). Settings > Formats does not apply to a sound. The issue's brief puts "a
+  bitrate setting" out of scope, and the maintainer confirmed the Lossless rule and these
+  bitrates on 2026-12-10. The preset still chooses the bitrate, and at Lossless a sound stays as
+  it is. This is an exception to the rule above that agents never hard-code a format.
 
 ### Privacy
 
