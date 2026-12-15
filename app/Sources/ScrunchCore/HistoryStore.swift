@@ -440,6 +440,13 @@ public actor HistoryStore {
         /// The clipboard changed while Restore wrote: nothing was written.
         case clipboardChanged
 
+        /// Nothing was written: no original could be saved as a new file, and a video's bytes
+        /// never go on the clipboard (#125).
+        var isNotWritten: Bool {
+            if case .restoredFiles(0, 0, _) = self { return true }
+            return false
+        }
+
         /// The original went on the clipboard as a new file, a shrunk copy (#105).
         public var putsNewFile: Bool {
             if case let .restoredFiles(_, onClipboard, _) = self { return onClipboard > 0 }
@@ -497,11 +504,15 @@ public actor HistoryStore {
         if copiesNotDeleted > 0, originals.isEmpty { return .copiesNotDeleted(count: copiesNotDeleted) }
         if inFile == runs.count { return copiesKept > 0 ? .restoredCopyKept : .restoredInFile }
         if originals.isEmpty { return inFile == 0 ? .originalMissing : .restoredFiles(inFile: inFile, onClipboard: 0, lost: lost) }
-        if await writeNewFiles(originals, to: pasteboard) != .clipboardChanged {
+        switch await writeNewFiles(originals, to: pasteboard) {
+        case .clipboardChanged:
+            if inFile == 0 { return .clipboardChanged }
+            return .restoredFiles(inFile: inFile, onClipboard: 0, lost: lost + originals.count)
+        case let .restoredFiles(0, 0, notWritten):
+            return .restoredFiles(inFile: inFile, onClipboard: 0, lost: lost + notWritten)
+        default:
             return .restoredFiles(inFile: inFile, onClipboard: originals.count, lost: lost)
         }
-        if inFile == 0 { return .clipboardChanged }
-        return .restoredFiles(inFile: inFile, onClipboard: 0, lost: lost + originals.count)
     }
 
     /// History > Restore, Recent > Restore and Compare > Restore Original: the entry's original
@@ -552,14 +563,14 @@ public actor HistoryStore {
             return await writeNewFile(data, type: originalType, to: pasteboard)
         case let .fileChanged(data):
             let result = await writeNewFile(data, type: originalType, to: pasteboard)
-            return result == .clipboardChanged ? result : .fileChanged
+            return result == .clipboardChanged || result.isNotWritten ? result : .fileChanged
         case let .writeFailed(data):
             let result = await writeNewFile(data, type: originalType, to: pasteboard)
-            return result == .clipboardChanged ? result : .fileNotWritten
+            return result == .clipboardChanged || result.isNotWritten ? result : .fileNotWritten
         case .backupMissing, nil:
             guard let original else { return .originalMissing }
             let result = await writeNewFile(original, type: originalType, to: pasteboard)
-            return result == .clipboardChanged ? result : .backupMissing
+            return result == .clipboardChanged || result.isNotWritten ? result : .backupMissing
         }
     }
 
@@ -570,7 +581,9 @@ public actor HistoryStore {
     }
 
     /// Each original as a new file, as `writeNewFile`, all on the clipboard in one write, one item
-    /// each. When a file cannot be saved, the images themselves.
+    /// each. When a file cannot be saved, the images themselves; but a video's bytes never go on
+    /// the clipboard (#125): with a video among the originals, nothing is written, and the
+    /// result is `.restoredFiles` with every original lost.
     private func writeNewFiles(_ originals: [(data: Data, type: ImageType)], to pasteboard: any Pasteboard) async -> RestoreResult {
         var files: [URL] = []
         for original in originals {
@@ -580,6 +593,9 @@ public actor HistoryStore {
         }
         guard let copies, files.count == originals.count else {
             files.forEach { copies?.discard($0) }
+            if originals.contains(where: { $0.type.isVideo }) {
+                return .restoredFiles(inFile: 0, onClipboard: 0, lost: originals.count)
+            }
             let items = originals.map { [PasteboardEntry(type: $0.type.rawValue, data: $0.data)] }
             return await write(items, to: pasteboard) ? .restored : .clipboardChanged
         }
