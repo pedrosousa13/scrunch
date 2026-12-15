@@ -875,27 +875,32 @@ final class AppModel {
         }
     }
 
-    /// Settings > General > Watched folders > Add… (#108): a folder picker with read-write access,
-    /// at the Desktop, where screenshots go unless the user moved them; nothing is watched until
-    /// the user picks a folder. The folder is kept as an app-scoped bookmark.
-    func addWatchedFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Watch"
-        panel.message = "New PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF images, and WAV, AIFF and FLAC sounds, in this folder shrink in place. The originals are backed up."
-        // The real Desktop, not the sandbox container's.
-        if let home = getpwuid(getuid())?.pointee.pw_dir {
-            panel.directoryURL = URL(filePath: String(cString: home), directoryHint: .isDirectory).appending(path: "Desktop")
-        }
-        NSApp.activate()
-        guard panel.runModal() == .OK, let url = panel.url,
-              let bookmark = try? SecurityScopedFileAccess().bookmark(for: url) else { return }
-        let found = watchedFolderRows.compactMap { row in OutputFolder.find(row.bookmark)?.url.standardizedFileURL }
-        guard !found.contains(url.standardizedFileURL) else { return }
-        watchedFolders.append(WatchedFolder(bookmark: bookmark))
+    /// Settings > General > Watched folders > Add… (#108), or "Watch Screenshots Folder…" in
+    /// Settings and onboarding (`screenshots`, #124): a folder picker with read-write access, at
+    /// the Desktop, where screenshots go unless the user moved them; nothing is watched until the
+    /// user confirms a folder. The folder is kept as an app-scoped bookmark.
+    func addWatchedFolder(screenshots: Bool = false) {
+        // The real home folder, not the sandbox container's.
+        guard let home = getpwuid(getuid())?.pointee.pw_dir else { return }
+        let homeURL = URL(filePath: String(cString: home), directoryHint: .isDirectory)
+        let picker = WatchedFolderPicker(
+            pick: { request in
+                let panel = NSOpenPanel()
+                panel.canChooseFiles = false
+                panel.canChooseDirectories = true
+                panel.canCreateDirectories = true
+                panel.allowsMultipleSelection = false
+                panel.prompt = "Watch"
+                panel.message = request.message
+                panel.directoryURL = request.directory
+                NSApp.activate()
+                return panel.runModal() == .OK ? panel.url : nil
+            },
+            bookmark: { try? SecurityScopedFileAccess().bookmark(for: $0) }
+        )
+        let found = watchedFolderRows.compactMap { row in OutputFolder.find(row.bookmark)?.url }
+        let request: WatchedFolderPicker.Request = screenshots ? .screenshots(home: homeURL) : .add(home: homeURL)
+        if let folders = picker.add(request, to: watchedFolders, watching: found) { watchedFolders = folders }
     }
 
     func removeWatchedFolder(_ bookmark: Data) {
