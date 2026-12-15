@@ -21,8 +21,9 @@ enum CopiedFile {
         if case let .skip(reason) = check(url, skipShrunkFiles: skipShrunkFiles) { return .skipped(reason) }
         guard let head = contents(of: url, upTo: signatureLength) else { return .skipped(.fileNotAvailable) }
         // The format the bytes are in, which the engine keeps; the name's extension can be wrong.
-        if let type = ImageType(signatureOf: head), type.isVideo { return .video(type) }
-        if ImageType(signatureOf: head) == .pdf { return .pdf }
+        let signature = ImageType(signatureOf: head)
+        if let signature, signature.isVideo { return .video(signature) }
+        if signature == .pdf { return .pdf }
         guard let data = contents(of: url) else { return .skipped(.fileNotAvailable) }
         // The file can be replaced by a video or a PDF between the two reads: neither is an image.
         guard let type = ImageType(signatureOf: data), !type.isVideo, !type.isPDF else {
