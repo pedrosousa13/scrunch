@@ -237,6 +237,23 @@ capsule"). That setting does not cover Restored (#87).
   several files, an HDR image or a GIF (#131), which stays a GIF with every frame: the capsule of a
   GIF has no minus button, Crop, Convert or Fit under, and no Compare. A file saved in another
   format (#159) keeps that format, as after Convert.
+- **Downscale keys (#117).** While the pointer is over a capsule whose minus button is on, keys 1
+  to 9, on the number row or the keypad, downscale the result to 10% to 90% of the original's
+  width and height (1 is 10%, 5 is 50%, 9 is 90%), by the minus button's path, at the run's
+  preset. A key is read by its place on the keyboard, not by the character it types, so the keys
+  work on AZERTY and other layouts. With Command, Control or Option, or while the minus button is
+  off (a press runs, or after the last step), they do nothing. The next press goes on from the
+  key's size (after 5, "−" gives 40%). Undo puts the original back. The capsule's panel becomes
+  key only while the pointer is over a capsule with the minus button, without bringing Scrunch to
+  the front, and gives the keyboard back to the app the user is in when the pointer leaves. With
+  the pointer elsewhere, every key goes to that app. No permission is asked and no global shortcut
+  is registered.
+- **Trade-off of the downscale keys (#117).** While the pointer is over a capsule with the minus
+  button, every other key the user types is swallowed, with no beep: it does not reach the app the
+  user is in, and Scrunch cannot pass it on without the Accessibility permission. Moving the
+  pointer over the capsule can also close a popover or an autocomplete list in that app, because
+  that app loses the keyboard. The capsule sits at the edge of the screen, under the menu bar, so
+  typing with the pointer over it is rare.
 - **Fit under (#121).** Fit under shows where the minus button shows, after Undo and Compare:
   "Fit under", a capsule button that opens a menu of 1 MB, 8 MB, 10 MB and 25 MB, in the units
   the capsule shows sizes in (1 MB is 1,000,000 bytes). While the menu is open, the capsule

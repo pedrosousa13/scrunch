@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Foundation
 
 /// The steps of the result capsule's minus button (#116): each press makes the result a smaller
@@ -29,6 +30,59 @@ public struct DownscaleSteps: Equatable, Sendable {
         guard let next else { return nil }
         percent = next
         return next
+    }
+
+    /// Moves to `share`, a share a number key picked (#117): the next press goes on from there.
+    mutating func jump(to share: Int) {
+        percent = share
+    }
+}
+
+/// What the result capsule asks to downscale: the minus button's next step (#116), or the share
+/// of the original a number key picked (#117).
+public enum DownscaleRequest: Equatable, Sendable {
+    case nextStep
+    /// A share of the original's width and height, in percent, 10 to 90.
+    case share(Int)
+}
+
+/// Keys 1 to 9 on the result capsule (#117): each downscales the result to a share of its
+/// original's width and height, 1 to 10%, 9 to 90%, by the minus button's path. The capsule's
+/// panel takes the keyboard while the pointer is over a capsule that offers Downscale; a key
+/// acts only while the minus button is on.
+public enum DownscaleKey {
+    /// The digit of each key 1 to 9, on the number row and the keypad. A key code names the key's
+    /// place on the keyboard, not the character it types, so the keys work on AZERTY and other
+    /// layouts.
+    private static let digits: [Int: Int] = [
+        kVK_ANSI_1: 1, kVK_ANSI_2: 2, kVK_ANSI_3: 3, kVK_ANSI_4: 4, kVK_ANSI_5: 5,
+        kVK_ANSI_6: 6, kVK_ANSI_7: 7, kVK_ANSI_8: 8, kVK_ANSI_9: 9,
+        kVK_ANSI_Keypad1: 1, kVK_ANSI_Keypad2: 2, kVK_ANSI_Keypad3: 3, kVK_ANSI_Keypad4: 4,
+        kVK_ANSI_Keypad5: 5, kVK_ANSI_Keypad6: 6, kVK_ANSI_Keypad7: 7, kVK_ANSI_Keypad8: 8,
+        kVK_ANSI_Keypad9: 9,
+    ]
+
+    /// The share, in percent, the key with `keyCode` picks; nil for any other key.
+    public static func share(forKeyCode keyCode: UInt16) -> Int? {
+        digits[Int(keyCode)].map { $0 * 10 }
+    }
+
+    /// The share the key with `keyCode` downscales to; nil when it is not 1 to 9, or when the
+    /// minus button is not ready (no step left, or a step is running).
+    public static func share(forKeyCode keyCode: UInt16, minusReady: Bool) -> Int? {
+        minusReady ? share(forKeyCode: keyCode) : nil
+    }
+
+    /// Whether keys 1 to 9 can downscale what the capsule shows: only a Shrunk result. Not
+    /// Shrinking, which shows while the next run goes, and not any other capsule.
+    public static func offers(_ content: ResultCapsule?) -> Bool {
+        if case .shrunk = content { true } else { false }
+    }
+
+    /// Whether the capsule's panel takes the keyboard: the pointer is over the capsule and the
+    /// capsule offers Downscale. While it does, every key goes to the capsule and no further.
+    public static func takesKeys(hovered: Bool, offered: Bool) -> Bool {
+        hovered && offered
     }
 }
 
@@ -225,11 +279,20 @@ public actor ResultDownscaler {
     /// no next step, another press is running, the engine fails, or the write finds the
     /// clipboard or the file changed since the run.
     public func press() async -> Pressed? {
-        guard !isPressing, let percent = steps.next else { return nil }
+        guard let percent = steps.next else { return nil }
+        return await downscale(toShare: percent)
+    }
+
+    /// A number key (#117): downscales to `share` (10 to 90) percent of the original's width and
+    /// height and writes the result, as a press does. The next press goes on from `share`. Nil,
+    /// and no change, when another step is running, the engine fails, or the write finds the
+    /// clipboard or the file changed since the run.
+    public func downscale(toShare share: Int) async -> Pressed? {
+        guard !isPressing else { return nil }
         isPressing = true
         defer { isPressing = false }
-        guard let image = await renderAndWrite(crop: crop, percent: percent) else { return nil }
-        steps.press()
+        guard let image = await renderAndWrite(crop: crop, percent: share) else { return nil }
+        steps.jump(to: share)
         return pressed(image)
     }
 

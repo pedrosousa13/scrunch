@@ -5,8 +5,9 @@ import SwiftUI
 /// The result capsule (docs/design/README.md): drops from under the menu bar icon, stays about
 /// 2 seconds, or while the pointer or VoiceOver focus is on it, then fades. A slow run shows
 /// "Shrinking…" first, and its result takes that capsule's place (#64): `ResultCapsuleModel`
-/// decides what shows. It lives in its own borderless panel, which never takes focus from the
-/// app the user is in.
+/// decides what shows. It lives in its own borderless panel, which takes no focus from the app
+/// the user is in, except while the pointer is over a capsule that offers Downscale: then keys
+/// 1 to 9 downscale (#117), and focus goes back when the pointer leaves.
 @MainActor
 final class ResultCapsulePresenter {
     /// Room for the capsule and the drop, centered under the icon: the widest capsule, a
@@ -19,8 +20,9 @@ final class ResultCapsulePresenter {
     private let undo: () -> Void
     /// Shrinking's Cancel (#172): stops the run in progress.
     private let cancel: () -> Void
-    /// The minus button (#116): downscales the shown result one step; nil when it did not.
-    private let downscale: () async -> ResultDownscaler.Pressed?
+    /// The minus button (#116) downscales the shown result one step; a number key (#117), to a
+    /// share of the original. Nil when it did not.
+    private let downscale: (DownscaleRequest) async -> ResultDownscaler.Pressed?
     /// Crop (#118): crops the shown result to a ratio; nil when it did not.
     private let crop: (CropRatio) async -> ResultDownscaler.Pressed?
     /// Fit under (#121): shrinks the clipboard again, to at most this many bytes.
@@ -32,7 +34,9 @@ final class ResultCapsulePresenter {
     private let compareEntry: (ClipboardOutcome) async -> HistoryEntry.ID?
     /// False when the menu bar icon is hidden (#23): the capsule shows where the icon would be.
     private let underMenuBarIcon: () -> Bool
-    private var panel: NSPanel?
+    private var panel: CapsulePanel?
+    /// The pointer is over the capsule.
+    private var isHovered = false
     /// How long the capsule stays, and what holds it.
     private let timeout = CapsuleTimeout()
     /// The capsule on screen, as `model` last reported it.
@@ -41,7 +45,7 @@ final class ResultCapsulePresenter {
     /// - Parameter isEnabled: the "Show result capsule" setting.
     init(
         isEnabled: @escaping () -> Bool, underMenuBarIcon: @escaping () -> Bool, undo: @escaping () -> Void,
-        cancel: @escaping () -> Void, downscale: @escaping () async -> ResultDownscaler.Pressed?,
+        cancel: @escaping () -> Void, downscale: @escaping (DownscaleRequest) async -> ResultDownscaler.Pressed?,
         crop: @escaping (CropRatio) async -> ResultDownscaler.Pressed?, fitUnder: @escaping (Int) -> Void,
         convert: @escaping (ImageType) -> Void, compareEntry: @escaping (ClipboardOutcome) async -> HistoryEntry.ID?
     ) {
@@ -86,6 +90,7 @@ final class ResultCapsulePresenter {
             state.offersFitUnder = offersFitUnder
             state.convertFrom = format
         }
+        updateKeys()
     }
 
     /// A Convert run ended (#122): shows what it did, if it did anything. A converted result
@@ -120,6 +125,7 @@ final class ResultCapsulePresenter {
         setControls()
         show()
         state.offersFitUnder = offersFitUnder
+        updateKeys()
     }
 
     /// Restore Original's confirmation or message (#79).
@@ -128,6 +134,7 @@ final class ResultCapsulePresenter {
         state.offersFitUnder = false
         state.convertFrom = nil
         model.show(content)
+        updateKeys()
     }
 
     /// The minus button (#116): one step smaller. The new size takes the result's place in the
@@ -135,11 +142,18 @@ final class ResultCapsulePresenter {
     /// or a step that did not write. The step holds the capsule, which can take seconds on a
     /// large photo, and its time starts again when the step ends, so the user can press again.
     private func pressMinus() {
-        guard state.minus == .ready, let id = shownID else { return }
+        guard state.minus == .ready else { return }
+        runDownscale(.nextStep)
+    }
+
+    /// Downscales the result one step, or to a share of the original (#117), as the minus button
+    /// does.
+    private func runDownscale(_ request: DownscaleRequest) {
+        guard let id = shownID else { return }
         state.minus = .running
         timeout.hold(.downscale, true)
         Task { [weak self, downscale] in
-            let pressed = await downscale()
+            let pressed = await downscale(request)
             guard let self else { return }
             timeout.hold(.downscale, false)
             if shownID == id {
@@ -184,6 +198,9 @@ final class ResultCapsulePresenter {
         guard let shown else {
             shownID = nil
             timeout.cancel()
+            // The capsule goes, so the pointer is no longer over it.
+            isHovered = false
+            updateKeys()
             guard state.isShown else { return }
             withAnimation {
                 state.isShown = false
@@ -216,6 +233,9 @@ final class ResultCapsulePresenter {
         }
         // Shrinking stays until the run ends, so it has no timer. Only the result is announced:
         // it says what happened, and Shrinking would only come before it.
+        // Shrinking for the next run takes the keyboard back: keys must not downscale the result
+        // before it.
+        updateKeys()
         guard shown.content != .shrinking else { return }
         checkCompare()
         NSAccessibility.post(
@@ -237,8 +257,45 @@ final class ResultCapsulePresenter {
     }
 
     private func hover(_ isHovered: Bool) {
+        self.isHovered = isHovered
+        updateKeys()
         timeout.hold(.pointer, isHovered)
         holdOrHideLater()
+    }
+
+    /// The minus button (#116) of a Shrunk result on screen, for keys 1 to 9 (#117); nil for any
+    /// other capsule, as Shrinking, even while `state.minus` stays for the result after it. While
+    /// it is set, the panel takes keys over the capsule; only while it is ready, a key downscales.
+    private var keyMinus: Minus? {
+        guard shownID != nil, DownscaleKey.offers(state.content) else { return nil }
+        return state.minus
+    }
+
+    /// Keys 1 to 9 (#117) come to the capsule only while the pointer is over a capsule that
+    /// offers Downscale. The panel is key then, without activating Scrunch, so every key comes to
+    /// it and no other app sees it. Otherwise it gives the keyboard back to the app the user is in.
+    private func updateKeys() {
+        guard let panel else { return }
+        let takesKeys = DownscaleKey.takesKeys(hovered: isHovered, offered: keyMinus != nil)
+        panel.acceptsKeys = takesKeys
+        if takesKeys, !panel.isKeyWindow {
+            panel.makeKey()
+        } else if !takesKeys, panel.isKeyWindow {
+            // A panel of an app that is not active stops being key when it leaves the screen;
+            // the active app's window is key again. It comes back at once, where it was.
+            panel.orderOut(nil)
+            panel.orderFrontRegardless()
+        }
+    }
+
+    /// A key while the panel is key (#117): 1 to 9 downscale, with no Command, Control or
+    /// Option, while the minus button is ready. A held key does not repeat. Any other key does
+    /// nothing.
+    private func key(_ event: NSEvent) {
+        guard isHovered, !event.isARepeat, event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+              let share = DownscaleKey.share(forKeyCode: event.keyCode, minusReady: keyMinus == .ready)
+        else { return }
+        runDownscale(.share(share))
     }
 
     /// The Fit under (#121), Crop (#118) or Convert (#122) menu opened or closed: held while it
@@ -260,8 +317,8 @@ final class ResultCapsulePresenter {
         if state.content == .shrinking { timeout.cancel() } else { timeout.restart() }
     }
 
-    private func makePanel() -> NSPanel {
-        let panel = NSPanel(
+    private func makePanel() -> CapsulePanel {
+        let panel = CapsulePanel(
             contentRect: CGRect(origin: .zero, size: Self.panelSize),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true
         )
@@ -272,6 +329,7 @@ final class ResultCapsulePresenter {
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.onKeyDown = { [weak self] in self?.key($0) }
         panel.contentView = NSHostingView(
             rootView: ResultCapsuleView(
                 state: state, undo: undo, cancel: cancel, downscale: { [weak self] in self?.pressMinus() },
@@ -306,6 +364,28 @@ final class ResultCapsulePresenter {
             mouse: NSEvent.mouseLocation, mainScreen: NSScreen.main?.frame
         )
         return index.map { windows[$0] }
+    }
+}
+
+/// The capsule's panel: borderless and non-activating, so it becomes key only while
+/// `acceptsKeys` (#117), and then Scrunch stays in the background. While it is key, every key
+/// stops here, with no beep and no shortcut of Scrunch's menus: key presses go to `onKeyDown`.
+private final class CapsulePanel: NSPanel {
+    var acceptsKeys = false
+    var onKeyDown: ((NSEvent) -> Void)?
+
+    override var canBecomeKey: Bool { acceptsKeys }
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .keyDown: onKeyDown?(event)
+        case .keyUp: break
+        default: super.sendEvent(event)
+        }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        isKeyWindow || super.performKeyEquivalent(with: event)
     }
 }
 
