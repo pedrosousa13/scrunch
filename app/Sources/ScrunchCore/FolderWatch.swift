@@ -32,33 +32,18 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
         public var next: Instant?
     }
 
-    /// How long a new file's size and modification date must stay the same before it runs.
-    public static var settleTime: Duration { .seconds(1) }
+    /// How long a new file's size and modification date must stay the same before it runs
+    /// (`SettlingFile`).
+    public static var settleTime: Duration { SettlingFile<Instant>.settleTime }
 
     /// How long an empty file that stays empty is checked: after that, only a change in the
     /// folder looks at it again, so a stray empty file cannot keep Scrunch busy.
-    public static var emptyFileTime: Duration { .seconds(60) }
-
-    /// A new file waiting to settle: how it looked, when that last changed, and since when it has
-    /// not changed (`since` moves on while an empty file waits for its bytes).
-    private struct Pending {
-        var size: Int64
-        var modified: Date
-        var since: Instant
-        var unchangedSince: Instant
-
-        init(_ entry: Entry, at now: Instant) {
-            size = entry.size
-            modified = entry.modified
-            since = now
-            unchangedSince = now
-        }
-    }
+    public static var emptyFileTime: Duration { SettlingFile<Instant>.emptyFileTime }
 
     private struct Folder {
         /// Names that do not run: there when watching started, or already run.
         var known: Set<String>
-        var pending: [String: Pending] = [:]
+        var pending: [String: SettlingFile<Instant>] = [:]
     }
 
     private let list: (URL) -> [Entry]?
@@ -162,18 +147,13 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
         state.known.formIntersection(names)
         state.pending = state.pending.filter { names.contains($0.key) }
         for entry in entries where Self.isImage(entry) && !state.known.contains(entry.name) {
-            guard var pending = state.pending[entry.name], pending.size == entry.size, pending.modified == entry.modified
-            else {
-                state.pending[entry.name] = Pending(entry, at: now)
+            guard var pending = state.pending[entry.name] else {
+                state.pending[entry.name] = SettlingFile(size: entry.size, modified: entry.modified, at: now)
                 continue
             }
-            guard pending.since.advanced(by: Self.settleTime) <= now else { continue }
-            if entry.size == 0 {
-                // Still being written: an empty file runs only once it has bytes.
-                pending.since = now
-                state.pending[entry.name] = pending
-            } else {
-                state.pending[entry.name] = nil
+            let isComplete = pending.isComplete(size: entry.size, modified: entry.modified, at: now)
+            state.pending[entry.name] = isComplete ? nil : pending
+            if isComplete {
                 state.known.insert(entry.name)
                 let file = folder.appending(path: entry.name, directoryHint: .notDirectory)
                 // Scrunch wrote it: skipped with no capsule, whatever "Skip files Scrunch already
@@ -211,10 +191,6 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
 
     private func nextCheck() -> Instant? {
         guard !isPaused else { return nil }
-        return folders.values.flatMap(\.pending.values).compactMap { pending in
-            let next = pending.since.advanced(by: Self.settleTime)
-            let givenUp = pending.size == 0 && next > pending.unchangedSince.advanced(by: Self.emptyFileTime)
-            return givenUp ? nil : next
-        }.min()
+        return folders.values.flatMap(\.pending.values).compactMap(\.next).min()
     }
 }

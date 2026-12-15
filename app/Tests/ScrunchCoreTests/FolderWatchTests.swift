@@ -296,4 +296,29 @@ import Testing
 
         #expect(Set(watch.check(at: clock.now).run) == [file("Screen Recording.mov"), file("Shot.png"), file("Clip.MOV")])
     }
+
+    /// A screen recording (#124) that keeps growing does not run while it grows; once its size
+    /// stops changing it runs, exactly once, also when the folder changes again later.
+    @Test func aGrowingMOVRunsOnceAfterItStopsGrowing() {
+        let watch = makeWatch()
+        watch.watch(folder)
+        let recording = file("Screen Recording.mov")
+        folders.types[recording] = .mov
+
+        for second in 0..<5 {
+            folders.put("Screen Recording.mov", in: folder, size: Int64(1_000 * (second + 1)), modified: Double(second))
+            #expect(watch.folderChanged(folder, at: clock.now).run.isEmpty)
+            clock.advance(by: .milliseconds(800))
+            #expect(watch.check(at: clock.now).run.isEmpty)
+        }
+        clock.advance(by: .milliseconds(200))
+        #expect(watch.check(at: clock.now).run == [recording])
+
+        folders.put("Other.txt", in: folder, size: 10)
+        #expect(watch.folderChanged(folder, at: clock.now).run.isEmpty)
+        clock.advance(by: .seconds(2))
+        let step = watch.check(at: clock.now)
+        #expect(step.run.isEmpty)
+        #expect(step.next == nil)
+    }
 }
