@@ -51,7 +51,7 @@ public struct WatchedFolderPicker {
         }
 
         /// The user's real Desktop: `home` is their home folder, not the sandbox container.
-        private static func desktop(_ home: URL) -> URL {
+        fileprivate static func desktop(_ home: URL) -> URL {
             home.appending(path: "Desktop", directoryHint: .isDirectory)
         }
     }
@@ -81,7 +81,7 @@ public struct WatchedFolderPicker {
     /// folder last confirmed through "Watch Screenshots Folder…", or else the Desktop, whichever
     /// is in `watching` first; nil when neither is, so an unrelated watched folder is never shown.
     public static func screenshotsFolder(in watching: [URL], picked: URL?, home: URL) -> URL? {
-        let wanted = [picked, Request.screenshots(home: home).directory].compactMap { $0?.standardizedFileURL }
+        let wanted = [picked, Request.desktop(home)].compactMap { $0?.standardizedFileURL }
         return wanted.lazy.compactMap { folder in watching.first { $0.standardizedFileURL == folder } }.first
     }
 }
