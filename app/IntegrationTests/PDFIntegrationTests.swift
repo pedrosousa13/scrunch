@@ -19,8 +19,8 @@ import Testing
 
     private func options() -> DroppedFileShrinker.Options {
         DroppedFileShrinker.Options(
-            quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
-            pureRustJPEG: false, keepFileAttributes: true, destination: .inPlace
+            quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(), keepFileAttributes: true,
+            destination: .inPlace
         )
     }
 
