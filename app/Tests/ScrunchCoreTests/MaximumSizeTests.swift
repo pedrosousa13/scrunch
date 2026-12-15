@@ -7,7 +7,8 @@ import Testing
 /// recorded in order. With `refusesDownscale`, a downscale fails as for an HDR or animated image.
 /// With `largerResults`, the capped and the converted image are larger in bytes than the original,
 /// as a resized screenshot can be. With `knowsNoSize`, the engine cannot read the size an image
-/// shows at. With `convertFailure`, a conversion fails with it (#122).
+/// shows at. With `convertFailure`, a conversion fails with it (#122). The encoder switches of
+/// every downscale, conversion and Fit under are recorded in order (#251).
 actor CappingEngine: Engine {
     enum Request: Equatable {
         case fast(Data)
@@ -15,7 +16,7 @@ actor CappingEngine: Engine {
         case shownSize(Data)
         case downscale(Data, crop: PixelRect?, percent: Int, longestSide: Int?, quality: QualityPreset)
         case convert(Data, to: ImageType)
-        case fit(Data)
+        case fit(Data, as: ImageType)
     }
 
     static let fast = Data(repeating: 2, count: 60)
@@ -32,6 +33,7 @@ actor CappingEngine: Engine {
     private let knowsNoSize: Bool
     private let convertFailure: EngineFailure?
     private(set) var requests: [Request] = []
+    private(set) var encoders: [EncoderSwitches] = []
 
     init(
         size: PixelSize, refusesDownscale: Bool = false, largerResults: Bool = false, knowsNoSize: Bool = false,
@@ -44,24 +46,23 @@ actor CappingEngine: Engine {
         self.convertFailure = convertFailure
     }
 
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome {
         requests.append(.fast(image))
         return .changed(Self.fast, transparent: false)
     }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> OptimizeOutcome {
         requests.append(.optimize(image))
         return .changed(Self.optimized, transparent: false)
     }
 
     func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
         requests.append(.convert(image, to: format))
+        self.encoders.append(encoders)
         if let convertFailure { throw convertFailure }
         return largerResults ? Self.largerConverted : Self.converted
     }
@@ -71,10 +72,11 @@ actor CappingEngine: Engine {
     }
 
     func fit(
-        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, under maxBytes: Int, as format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> FitOutcome {
-        requests.append(.fit(image))
+        requests.append(.fit(image, as: format))
+        self.encoders.append(encoders)
         return .fitted(Self.fitted, downscaled: false)
     }
 
@@ -86,9 +88,10 @@ actor CappingEngine: Engine {
 
     func downscale(
         _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, longestSide: Int?, quality: QualityPreset,
-        metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        metadata: MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> DownscaledImage {
         requests.append(.downscale(image, crop: crop, percent: percent, longestSide: longestSide, quality: quality))
+        self.encoders.append(encoders)
         if refusesDownscale { throw .rejected("cannot resize the image: it is an HDR image") }
         return DownscaledImage(
             data: largerResults ? Self.largerCapped : Self.capped, width: 2560, height: 1600, transparent: false
@@ -110,7 +113,7 @@ actor CappingEngine: Engine {
     ) -> ClipboardOptimizer {
         ClipboardOptimizer(
             pasteboard: pasteboard, engine: engine, original: original, metadata: MetadataPolicy(), copies: copies,
-            shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false, maximumSize: maximumSize
+            encoders: EncoderSwitches(), maximumSize: maximumSize
         )
     }
 
@@ -236,7 +239,7 @@ actor CappingEngine: Engine {
     }
 
     private static let downscaleSettings = ResultDownscaler.Settings(
-        metadata: MetadataPolicy(), pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false, keepFileAttributes: false
+        metadata: MetadataPolicy(), encoders: EncoderSwitches(), keepFileAttributes: false
     )
 
     /// The minus button and Fit under start from the capped result, not the original over the
@@ -259,7 +262,7 @@ actor CappingEngine: Engine {
         #expect(fitted == .fitted(before: Self.original.count, after: CappingEngine.fitted.count, limit: 25, downscaled: false))
         #expect(await engine.requests.suffix(2) == [
             .downscale(CappingEngine.capped, crop: nil, percent: 75, longestSide: nil, quality: .balanced),
-            .fit(CappingEngine.capped),
+            .fit(CappingEngine.capped, as: .png),
         ])
     }
 
@@ -295,6 +298,30 @@ actor CappingEngine: Engine {
                     before: Self.original.count, after: CappingEngine.largerCapped.count, historyEntry: nil
                 ))
                 #expect(try Data(contentsOf: file) == CappingEngine.largerCapped)
+            }
+        }
+    }
+
+    /// A file that came as an open handle (#141) has no backup to restore: a capped image larger
+    /// in bytes than the original is not written.
+    @Test func aFileThatCameAsAHandleIsNotCappedWhenItWouldGetLarger() async throws {
+        try await withPrivateSettings { settings in
+            try await withTemporaryFolder { folder in
+                settings.maximumSize = .pixels2560
+                let file = folder.appending(path: "Shot.png")
+                try Self.original.write(to: file)
+                let engine = CappingEngine(size: Self.screenshot, largerResults: true)
+                let shrinker = DroppedFileShrinker(engine: engine, backups: BackupStore(directory: folder.appending(path: "Backups")))
+                let output = folder.appending(path: "Out.png")
+                try Data().write(to: output)
+                let open = DroppedFileShrinker.OpenFile(
+                    input: try FileHandle(forReadingFrom: file), output: try FileHandle(forUpdating: output)
+                )
+
+                let outcomes = await shrinker.enqueue([open], options: .init(settings: settings)).value
+
+                #expect(outcomes == [.unchanged(size: Self.original.count, reason: .alreadyOptimal)])
+                #expect(try Data(contentsOf: output).isEmpty)
             }
         }
     }

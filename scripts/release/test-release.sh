@@ -37,6 +37,18 @@ fi
 if command -v ruby >/dev/null; then
   if ruby -c "$tmp/scrunch.rb" >/dev/null; then pass "cask parses as Ruby"; else flunk "cask does not parse as Ruby"; fi
 fi
+# The scrunch command (#141): Homebrew links the binary inside the app onto the PATH, where the
+# project puts it (app/project.yml: the ScrunchCommand target, copied into Contents/Helpers).
+if grep -qxF '  binary "#{appdir}/Scrunch.app/Contents/Helpers/scrunch"' "$tmp/scrunch.rb"; then
+  pass "the cask links the scrunch command inside the app"
+else
+  flunk "the cask has no binary stanza for Scrunch.app/Contents/Helpers/scrunch"
+fi
+if grep -q 'PRODUCT_NAME: scrunch' app/project.yml && grep -q 'subpath: Contents/Helpers' app/project.yml; then
+  pass "the project puts the scrunch command where the cask links it"
+else
+  flunk "app/project.yml does not build scrunch into Contents/Helpers"
+fi
 
 echo "--> The appcast matches the golden file"
 golden=scripts/release/testdata/appcast-1.2.3.xml
@@ -48,6 +60,21 @@ else
   flunk "appcast differs from $golden"
 fi
 if xmllint --noout "$tmp/appcast.xml" 2>/dev/null; then pass "appcast is well-formed XML"; else flunk "appcast is not well-formed XML"; fi
+# The app sets SURequireFeedBundleIdentifier (#271): Sparkle 2.11 reads sparkle:bundleIdentifier
+# from the channel's children only, and rejects a feed whose identifiers miss the app's.
+sparkle_ns=http://www.andymatuschak.org/xml-namespaces/sparkle
+bundle_id_xpath="string(/rss/channel/*[local-name()='bundleIdentifier' and namespace-uri()='$sparkle_ns'])"
+bundle_id="$(xmllint --xpath "$bundle_id_xpath" "$tmp/appcast.xml" 2>/dev/null || true)"
+if [[ "$bundle_id" == me.pedrosousa.scrunch ]]; then
+  pass "the appcast's channel carries sparkle:bundleIdentifier me.pedrosousa.scrunch"
+else
+  flunk "the appcast's channel has no sparkle:bundleIdentifier me.pedrosousa.scrunch, got: $bundle_id"
+fi
+if grep -qE '^[[:space:]]+PRODUCT_BUNDLE_IDENTIFIER: me\.pedrosousa\.scrunch$' app/project.yml; then
+  pass "the app's bundle identifier is the one the appcast names"
+else
+  flunk "app/project.yml no longer builds the app as me.pedrosousa.scrunch"
+fi
 for bad in "1.2.3 not-base64! 4567890" "1.2.3 $signature 12ab"; do
   # shellcheck disable=SC2086 # one argument per word
   if scripts/release/render-appcast.sh $bad "Tue, 01 Dec 2026 12:00:00 +0000" >/dev/null 2>&1; then
@@ -403,23 +430,31 @@ echo "--> The app is signed with its Mach lookup names expanded"
 # codesign signs \$(PRODUCT_BUNDLE_IDENTIFIER) as written; only Xcode expands it.
 mkdir -p "$sig/Expanded.app/Contents/MacOS"
 info "$sig/Expanded.app/Contents" Expanded
-expand_entitlements app/Scrunch/Scrunch.entitlements me.example.app "$sig/expanded.entitlements"
+expand_entitlements app/Scrunch/Scrunch.entitlements me.example.app ABCDE12345.me.example.app "$sig/expanded.entitlements"
 codesign --force --sign - --entitlements "$sig/expanded.entitlements" "$sig/Expanded.app" 2>/dev/null
 signed="$(codesign -d --entitlements - --xml "$sig/Expanded.app" 2>/dev/null | plutil -p - 2>/dev/null)"
 if grep -q '"me.example.app-spks"' <<<"$signed" && grep -q '"me.example.app-spki"' <<<"$signed" \
-  && ! grep -qF '$(' <<<"$signed"; then
-  pass "the signed app carries me.example.app-spks and -spki"
+  && grep -q '"ABCDE12345.me.example.app"' <<<"$signed" && ! grep -qF '$(' <<<"$signed"; then
+  pass "the signed app carries me.example.app-spks and -spki, and its application group"
 else
   flunk "the signed app's entitlements: $signed"
 fi
 printf '<plist version="1.0"><dict><key>k</key><string>$(OTHER)</string></dict></plist>\n' >"$sig/other.entitlements"
 refuses "a placeholder other than PRODUCT_BUNDLE_IDENTIFIER" 'unexpanded \$\(OTHER\)' \
-  expand_entitlements "$sig/other.entitlements" me.example.app "$sig/other-out.entitlements"
+  expand_entitlements "$sig/other.entitlements" me.example.app ABCDE12345.me.example.app "$sig/other-out.entitlements"
 if grep -q 'expand_entitlements app/Scrunch/Scrunch.entitlements' scripts/release.sh \
   && ! grep -qE 'sign .*--entitlements app/Scrunch/Scrunch.entitlements' scripts/release.sh; then
   pass "release.sh signs the app with the expanded entitlements"
 else
   flunk "release.sh signs the app with the source entitlements and their placeholders"
+fi
+# The broker (#141) holds $(SCRUNCH_APP_GROUP) too.
+if grep -q 'expand_entitlements app/Broker/Broker.entitlements' scripts/release.sh \
+  && grep -qE '\*/Contents/Helpers/ScrunchBroker\)' scripts/release.sh \
+  && ! grep -qE 'sign .*--entitlements app/Broker/Broker.entitlements' scripts/release.sh; then
+  pass "release.sh signs the broker with its expanded entitlements"
+else
+  flunk "release.sh does not sign the broker with its expanded entitlements"
 fi
 
 exit $fail

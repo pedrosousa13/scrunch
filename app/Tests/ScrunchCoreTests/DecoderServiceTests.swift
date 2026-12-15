@@ -32,8 +32,7 @@ import Testing
             DispatchQueue.global().async {
                 service.optimize(
                     image, id: id, quality: quality.rawValue, budgetMilliseconds: budget,
-                    removeLocation: true, keepOtherMetadata: false, shrinkHDR: true, pureRustPNG: false,
-                    ownPNGQuantizer: false, pureRustJPEG: false
+                    removeLocation: true, keepOtherMetadata: false, encoders: EncoderSwitches().bitmask
                 ) {
                     done.resume(returning: ($0, $3, $4))
                 }
@@ -41,14 +40,30 @@ import Testing
         }
     }
 
-    /// Runs `fitUnder` (#121) on `service`. Returns its reply: the image, whether it was
-    /// downscaled, the reason and the error.
-    static func fit(_ image: Data, under maxBytes: Int, on service: DecoderService) async -> (Data?, Bool, String?, String?) {
+    /// Runs `convert` of `image` to PNG on `service` with `budget` (#207). Returns its reply.
+    static func convert(_ image: Data, budget: Duration, on service: DecoderService) async -> (Data?, String?, String?) {
         await withCheckedContinuation { done in
             DispatchQueue.global().async {
+                service.convert(
+                    image, id: UUID(), format: ImageType.png.rawValue, quality: QualityPreset.balanced.rawValue,
+                    budgetMilliseconds: Int(budget / .milliseconds(1)), removeLocation: true, keepOtherMetadata: false,
+                    encoders: EncoderSwitches().bitmask
+                ) { done.resume(returning: ($0, $1, $2)) }
+            }
+        }
+    }
+
+    /// Runs `fitUnder` (#121) on `service`, in `format`, by default the image's own. Returns its
+    /// reply: the image, whether it was downscaled, the reason and the error.
+    static func fit(
+        _ image: Data, under maxBytes: Int, as format: ImageType? = nil, on service: DecoderService
+    ) async -> (Data?, Bool, String?, String?) {
+        let format = format ?? ImageType(signatureOf: image)
+        return await withCheckedContinuation { done in
+            DispatchQueue.global().async {
                 service.fitUnder(
-                    image, id: UUID(), maxBytes: maxBytes, quality: QualityPreset.balanced.rawValue, removeLocation: true,
-                    keepOtherMetadata: false, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false
+                    image, id: UUID(), maxBytes: maxBytes, format: format?.rawValue ?? "", quality: QualityPreset.balanced.rawValue,
+                    removeLocation: true, keepOtherMetadata: false, encoders: EncoderSwitches().bitmask
                 ) {
                     done.resume(returning: ($0, $1, $2, $3))
                 }
@@ -67,7 +82,7 @@ import Testing
                 DecoderService().downscale(
                     image, cropX: crop.0, cropY: crop.1, cropWidth: crop.2, cropHeight: crop.3, percent: percent,
                     longestSide: longestSide, quality: QualityPreset.balanced.rawValue, removeLocation: true,
-                    keepOtherMetadata: false, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false
+                    keepOtherMetadata: false, encoders: EncoderSwitches().bitmask
                 ) { data, width, height, _, error in done.resume(returning: (data, width, height, error)) }
             }
         }
@@ -389,6 +404,40 @@ import Testing
         await withCheckedContinuation { done in service.cancelOptimize(id: id) { done.resume() } }
     }
 
+    /// `cancelOptimize` ends a conversion too (#207): a long one, as a large image to AVIF with
+    /// no budget, replies at once with no image, while the engine's conversion still runs.
+    @Test func cancelOptimizeEndsAConversionInFlightWithNoImage() async {
+        let (entered, release) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0))
+        let running = Mutex(false)
+        // Holds the conversion in the engine until the test lets it go, or a hang guard.
+        let service = DecoderService(watchdog: InProcessHelper.hangGuard, conversion: { input, _, _ in
+            running.withLock { $0 = true }
+            entered.signal()
+            _ = release.wait(timeout: .now() + .seconds(30))
+            running.withLock { $0 = false }
+            return input
+        })
+        let id = UUID()
+        async let conversion = withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                service.convert(
+                    Fixture.compressible, id: id, format: ImageType.avif.rawValue, quality: QualityPreset.balanced.rawValue,
+                    budgetMilliseconds: DecoderHelper.noBudget, removeLocation: true, keepOtherMetadata: false,
+                    encoders: EncoderSwitches().bitmask
+                ) { data, reason, error in done.resume(returning: (data, reason, error, running.withLock { $0 })) }
+            }
+        }
+        await withCheckedContinuation { done in DispatchQueue.global().async { entered.wait(); done.resume() } }
+
+        await Self.cancel(id, on: service)
+        let (data, reason, error, stillRunning) = await conversion
+        release.signal()
+
+        #expect(data == nil && error == nil)
+        #expect(reason == UnchangedReason.outOfTime.rawValue)
+        #expect(stillRunning)
+    }
+
     /// The cancel can reach the helper before its search, on its own connection (#42).
     /// Cancels a search before it arrives. Returns how long the search took.
     static func cancelASearchBeforeItArrives() async -> Duration {
@@ -431,8 +480,7 @@ import Testing
         DispatchQueue.global().async {
             service.optimize(
                 image, id: id, quality: QualityPreset.lossless.rawValue, budgetMilliseconds: 1000,
-                removeLocation: true, keepOtherMetadata: false, shrinkHDR: true, pureRustPNG: false,
-                ownPNGQuantizer: false, pureRustJPEG: false
+                removeLocation: true, keepOtherMetadata: false, encoders: EncoderSwitches().bitmask
             ) { _, _, _, _, _ in }
             left.record()
         }
@@ -449,7 +497,7 @@ import Testing
 
     /// An engine for `DecoderService` whose searches the test holds in the engine until it lets
     /// them go. It records each search's budget, and answers every search with its input,
-    /// unchanged.
+    /// unchanged. A conversion is held and recorded as a search of its image (#207).
     final class HeldEngine: @unchecked Sendable {
         private let lock = NSLock()
         private var gates: [Data: DispatchSemaphore] = [:]
@@ -477,6 +525,10 @@ import Testing
             return OptimizeResult(bytes: image, report: report, transparent: false)
         }
 
+        func conversion(_ image: Data, _: ImageFormat, _ options: OptimizeOptions) -> Data {
+            search(image, options, Cancellation()).bytes
+        }
+
         /// Waits until a search of `image` is in the engine. False if none came. Gives up only
         /// after a hang guard, so it does not depend on the machine's speed: on a 3-core CI
         /// runner, other tests can hold every thread for seconds (#164).
@@ -492,7 +544,7 @@ import Testing
 
     /// A service over `engine`, whose watchdog outlasts any search the test holds.
     static func service(over engine: HeldEngine) -> DecoderService {
-        DecoderService(watchdog: .seconds(60), search: engine.search)
+        DecoderService(watchdog: .seconds(60), search: engine.search, conversion: engine.conversion)
     }
 
     /// Distinct images, to tell the held engine's searches apart.
@@ -530,10 +582,11 @@ import Testing
     /// Two searches cancelled while in the engine, then a third: it enters only once one of the
     /// two has finished draining, so that at most two cancelled searches drain at once (#11).
     /// The time it waited comes off its budget, as the app's request timeout runs from when it
-    /// sent the request (#42). Returns the engine, the third search's image and whether it
-    /// entered the engine while both cancelled searches were still there.
+    /// sent the request (#42). With `converting`, the third request is a conversion (#207).
+    /// Returns the engine, the third search's image and whether it entered the engine while both
+    /// cancelled searches were still there.
     static func searchWhileTwoCancelledSearchesDrain(
-        budget: Duration, waiting wait: Duration
+        budget: Duration, waiting wait: Duration, converting: Bool = false
     ) async throws -> (HeldEngine, Data, Bool) {
         let engine = HeldEngine()
         let service = Self.service(over: engine)
@@ -541,7 +594,11 @@ import Testing
         _ = try await Self.cancelAHeldSearch(first, engine: engine, on: service)
         _ = try await Self.cancelAHeldSearch(second, engine: engine, on: service)
 
-        let thirdSearch = Task { await Self.optimize(third, budget: budget, on: service) }
+        let thirdSearch = Task {
+            converting
+                ? await Self.convert(third, budget: budget, on: service)
+                : await Self.optimize(third, budget: budget, on: service)
+        }
         try await Task.sleep(for: wait)
         let enteredEarly = engine.budget(of: third) != nil
         engine.release(first)
@@ -621,8 +678,7 @@ import Testing
             await Self.untilReturned {
                 service.optimize(
                     held, id: UUID(), quality: QualityPreset.balanced.rawValue, budgetMilliseconds: 1000,
-                    removeLocation: true, keepOtherMetadata: false, shrinkHDR: true, pureRustPNG: false,
-                    ownPNGQuantizer: false, pureRustJPEG: false
+                    removeLocation: true, keepOtherMetadata: false, encoders: EncoderSwitches().bitmask
                 ) { _, _, _, _, _ in }
             }
         }
@@ -640,8 +696,9 @@ import Testing
 
 /// The tests above that depend on a budget, a timeout or the watchdog. A Swift timing test lives
 /// in a suite whose name ends in `TimingTests`: scripts/test.sh skips those suites in the main
-/// run and runs them only in its Timing step.
-@Suite struct DecoderServiceTimingTests {
+/// run and runs them only in its Timing step. Serialized: the two tests that a wait for
+/// draining searches comes off the budget fail when they run at once.
+@Suite(.serialized) struct DecoderServiceTimingTests {
     typealias Overruns = DecoderServiceTests.Overruns
 
     @Test func theWatchdogFiresWhenARequestRunsPastItsDeadline() async {
@@ -766,6 +823,15 @@ import Testing
     @Test func theWaitForACancelledSearchComesOffTheBudget() async throws {
         let (engine, third, _) = try await DecoderServiceTests.searchWhileTwoCancelledSearchesDrain(
             budget: .seconds(1), waiting: .milliseconds(300))
+        let budget = try #require(engine.budget(of: third) ?? nil)
+        #expect(budget <= 700)
+    }
+
+    /// A timed conversion waits behind draining searches as a search does, and the wait comes
+    /// off its budget too (#207).
+    @Test func theWaitForACancelledSearchComesOffAConversionsBudget() async throws {
+        let (engine, third, _) = try await DecoderServiceTests.searchWhileTwoCancelledSearchesDrain(
+            budget: .seconds(1), waiting: .milliseconds(300), converting: true)
         let budget = try #require(engine.budget(of: third) ?? nil)
         #expect(budget <= 700)
     }

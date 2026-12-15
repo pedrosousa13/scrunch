@@ -67,6 +67,8 @@ libdeflate_version="$(sed -n 's/^#define LIBDEFLATE_VERSION_STRING[[:space:]]*"\
 libwebp="$(crate_dir libwebp-sys)/vendor"
 libwebp_version="$(sed -nE 's/^#define ENC_(MAJ|MIN|REV)_VERSION[[:space:]]+([0-9]+).*/\2/p' "$libwebp/src/enc/vp8i_enc.h" | paste -sd. -)"
 rav1e="$(crate_dir rav1e)"
+# LAME's sources are vendored, not a submodule (#139): its version is in its version.h.
+lame_version="$(sed -nE 's/^# define LAME_(MAJOR|MINOR)_VERSION[[:space:]]+([0-9]+).*/\2/p' "$third_party/lame/libmp3lame/version.h" | paste -sd. -)"
 
 # The Sparkle entry in app/project.yml: its revision (the pin) and its `# version:` line.
 sparkle_entry="$(awk '/^  Sparkle:/ { in_entry = 1; next } in_entry && /^[^ ]|^  [^ ]/ { exit } in_entry' app/project.yml)"
@@ -105,6 +107,7 @@ Scrunch is free software under the GNU General Public License, version 3 or late
 | mozjpeg (built by the mozjpeg-sys crate) | mozjpeg-sys $(crate_version mozjpeg-sys) | IJG, BSD-3-Clause, Zlib | https://github.com/mozilla/mozjpeg | Fallback JPEG encode |
 | libdeflate (built by the libdeflate-sys crate) | $libdeflate_version | MIT | https://github.com/ebiggers/libdeflate | DEFLATE compression in oxipng |
 | libwebp (built by the libwebp-sys crate) | $libwebp_version, libwebp-sys $(crate_version libwebp-sys) | BSD-3-Clause | https://chromium.googlesource.com/webm/libwebp | WebP encode |
+| LAME (libmp3lame, vendored in engine/third_party/lame) | $lame_version | LGPL-2.0-or-later | https://lame.sourceforge.io | MP3 encode |
 
 ## Frameworks
 
@@ -139,6 +142,7 @@ EOF
   license_file "libdeflate: MIT" "$libdeflate/COPYING" "libdeflate-sys $(crate_version libdeflate-sys)/libdeflate/COPYING"
   license_file "libwebp: BSD-3-Clause" "$libwebp/COPYING" "libwebp-sys $(crate_version libwebp-sys)/vendor/COPYING"
   license_file "libwebp: patent grant" "$libwebp/PATENTS" "libwebp-sys $(crate_version libwebp-sys)/vendor/PATENTS"
+  license_file "LAME: LGPL-2.0-or-later" "$third_party/lame/COPYING" "engine/third_party/lame/COPYING"
   cat <<'EOF'
 ### Frameworks
 

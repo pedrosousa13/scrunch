@@ -1,4 +1,5 @@
 import Foundation
+import ScrunchServiceProtocol
 import UniformTypeIdentifiers
 
 /// Reads the image file the user copied (#65). Only the file the URL names is read: a symbolic

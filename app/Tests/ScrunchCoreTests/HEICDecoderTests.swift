@@ -40,8 +40,7 @@ import UniformTypeIdentifiers
             DispatchQueue.global().async {
                 service.optimize(
                     image, id: UUID(), quality: quality.rawValue, budgetMilliseconds: DecoderHelper.noBudget,
-                    removeLocation: removeLocation, keepOtherMetadata: keepOther, shrinkHDR: true, pureRustPNG: false,
-                    ownPNGQuantizer: false, pureRustJPEG: false
+                    removeLocation: removeLocation, keepOtherMetadata: keepOther, encoders: EncoderSwitches().bitmask
                 ) { done.resume(returning: ($0, $3, $4)) }
             }
         }
@@ -82,7 +81,7 @@ import UniformTypeIdentifiers
     /// stays, and the error.
     func optimizeFast(_ image: Data) async -> (data: Data?, reason: String?, error: String?) {
         await withCheckedContinuation { done in
-            service.optimizeFast(image, removeLocation: true, keepOtherMetadata: false, pureRustPNG: false) {
+            service.optimizeFast(image, removeLocation: true, keepOtherMetadata: false, encoders: EncoderSwitches().bitmask) {
                 done.resume(returning: ($0, $3, $4))
             }
         }
@@ -194,9 +193,8 @@ import UniformTypeIdentifiers
         await withCheckedContinuation { done in
             DispatchQueue.global().async {
                 service.convert(
-                    image, format: format.rawValue, quality: quality.rawValue, budgetMilliseconds: DecoderHelper.noBudget,
-                    removeLocation: true, keepOtherMetadata: false, pureRustPNG: false, ownPNGQuantizer: false,
-                    pureRustWebP: false, pureRustJPEG: false
+                    image, id: UUID(), format: format.rawValue, quality: quality.rawValue, budgetMilliseconds: DecoderHelper.noBudget,
+                    removeLocation: true, keepOtherMetadata: false, encoders: EncoderSwitches().bitmask
                 ) { done.resume(returning: ($0, $1, $2)) }
             }
         }
@@ -318,7 +316,7 @@ import UniformTypeIdentifiers
 
         let start = ContinuousClock.now
         let (data, _, error) = await withCheckedContinuation { done in
-            service.optimizeFast(Self.photo12MP, removeLocation: true, keepOtherMetadata: false, pureRustPNG: false) {
+            service.optimizeFast(Self.photo12MP, removeLocation: true, keepOtherMetadata: false, encoders: EncoderSwitches().bitmask) {
                 done.resume(returning: ($0, $3, $4))
             }
         }

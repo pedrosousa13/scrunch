@@ -100,28 +100,29 @@ public protocol Engine: Sendable {
     /// Shrinks a PNG, JPEG, HEIC, WebP, AVIF, TIFF or GIF as far as `quality` allows within
     /// `budget`, keeping its format and the metadata `metadata` keeps: a copied image (#114) or a
     /// file. With no budget the full search runs to its end (#172).
-    /// With `shrinkHDR` off ("Shrink HDR images", #171), an HDR JPEG only has its metadata
-    /// blanked in place, as before #171: never `hdrShrunk`. With `pureRustPNG` on ("Pure-Rust PNG
-    /// compression", #183), oxipng deflates with zenflate in place of libdeflate, here and in
-    /// `optimizeFast` and `convert`: the same bytes, by another back end. With `ownPNGQuantizer`
-    /// on ("Own PNG quantizer", #184), lossy PNG palettes come from the engine's own quantizer
-    /// instead of libimagequant, here and in `convert`. With `pureRustJPEG` on ("Pure-Rust JPEG
-    /// encoder", #186), JPEGs are encoded by zenjpeg instead of jpegli and mozjpeg, an HDR JPEG's
-    /// images included, here and in `convert`.
+    /// `encoders` holds every encoder choice (#198). With `shrinkHDR` off ("Shrink HDR images",
+    /// #171), an HDR JPEG only has its metadata blanked in place, as before #171: never
+    /// `hdrShrunk`. With `pureRustPNG` on ("Pure-Rust PNG compression", #183), oxipng deflates
+    /// with zenflate in place of libdeflate, here and in `optimizeFast` and `convert`: the same
+    /// bytes, by another back end. With `ownPNGQuantizer` on ("Own PNG quantizer", #184), lossy PNG
+    /// palettes come from the engine's own quantizer instead of libimagequant, here and in
+    /// `convert`. With `pureRustJPEG` on ("Pure-Rust JPEG encoder", #186), JPEGs are encoded by
+    /// zenjpeg instead of jpegli and mozjpeg, an HDR JPEG's images included, here and in
+    /// `convert`. `pureRustWebP` is read by `convert` only.
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> OptimizeOutcome
     /// The first tier (#28): a fast, lossless result, whatever the preset, with no quality search.
-    /// A JPEG only loses the metadata `metadata` removes.
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome
+    /// A JPEG only loses the metadata `metadata` removes. Of `encoders`, only `pureRustPNG` counts.
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome
     /// The smallest image in `format` that meets `quality`, converted from the other format when
     /// needed, with the metadata `metadata` keeps. Unlike `optimize`, the result may be larger
-    /// than the input. With `pureRustWebP` on ("Pure-Rust WebP encoder", #185), lossy WebP is
-    /// encoded by zenwebp instead of libwebp.
+    /// than the input. With `encoders`' `pureRustWebP` on ("Pure-Rust WebP encoder", #185), lossy
+    /// WebP is encoded by zenwebp instead of libwebp; `shrinkHDR` does not count. A WAV, AIFF or
+    /// FLAC sound (#139) converts to an MP3 or an AAC file (`.mp3`, `.m4a`) at Balanced or
+    /// Smallest, with its tags and its cover art, and reads none of `encoders`.
     func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data
     /// Like `convert`, with `budget`: a paste target's format (#7) has
     /// `DecoderHelper.optimizerBudget`, and a shrunk file's output format (#159) none, so its
@@ -129,28 +130,30 @@ public protocol Engine: Sendable {
     /// engines with no time budget.
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data
     /// Decodes the first frame of an image to RGBA8.
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage
-    /// Fit under (#121): the best image, in the image's format, of at most `maxBytes` bytes, from
-    /// `quality`'s own result down: lower quality first, then a smaller size only when the lowest
-    /// quality is still too large. No time limit, as the full search (#172). The other arguments
-    /// are as for `optimize`.
+    /// Fit under (#121): the best image in `format` of at most `maxBytes` bytes, from `quality`'s
+    /// own result down: lower quality first, then a smaller size only when the lowest quality is
+    /// still too large. `format` is the image's own, or WebP or AVIF for a PNG or a JPEG (#246):
+    /// then the image is fitted from its own pixels, starting from its Convert result. No time
+    /// limit, as the full search (#172). The other arguments are as for `optimize`, but an HDR
+    /// JPEG is always shrunk: `shrinkHDR` does not count.
     func fit(
-        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, under maxBytes: Int, as format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> FitOutcome
     /// Crops an image to `crop` (#118), in the image as it shows (`shownSize`), when given, and
     /// downscales it to `percent` (1 to 100) of the crop's width and height, with its longest
     /// side at most `longestSide` (Maximum size, #119) when given, then optimizes it at
     /// `quality` in its format, with the metadata `metadata` keeps, its color profile and
     /// orientation (#116). No time limit, as a full search. Fails for an HDR, animated,
-    /// multi-page or CMYK image, and for a crop that is not inside the image. The flags are
-    /// `optimize`'s.
+    /// multi-page or CMYK image, and for a crop that is not inside the image. `encoders` counts
+    /// as for `optimize`.
     func downscale(
         _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, longestSide: Int?, quality: QualityPreset,
-        metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        metadata: MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> DownscaledImage
     /// The size an image shows at, by its orientation (#118): a crop is in this size.
     func shownSize(of image: Data) async throws(EngineFailure) -> PixelSize
@@ -167,7 +170,7 @@ public extension Engine {
     /// By default, no downscale: for engines that only shrink.
     func downscale(
         _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, longestSide: Int?, quality: QualityPreset,
-        metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        metadata: MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> DownscaledImage {
         throw .rejected("this engine does not downscale")
     }
@@ -186,12 +189,9 @@ public extension Engine {
 
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
-        try await convert(
-            image, to: format, quality: quality, metadata: metadata, pureRustPNG: pureRustPNG,
-            ownPNGQuantizer: ownPNGQuantizer, pureRustWebP: pureRustWebP, pureRustJPEG: pureRustJPEG
-        )
+        try await convert(image, to: format, quality: quality, metadata: metadata, encoders: encoders)
     }
 }
 

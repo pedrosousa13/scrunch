@@ -42,8 +42,8 @@ Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-
   keeps its original's file name with the backup, so Restore can put the original back under it;
   the name is never shown either (ADR-0002).
 - Watched folders (#108) keep only the bookmark of each folder the user chose, shown as the
-  folder's name in Settings. These are the only paths stored for the feature. The names of the
-  files in a watched folder are never stored.
+  folder's name in Settings, with its preset and output format (#144). These are the only paths
+  stored for the feature. The names of the files in a watched folder are never stored.
 - Do not add UI that asks for, shows or exports such data. The one exception is Export
   Settings… (#148, ADR-0002): a file the user saves may carry the output folder and watched
   folders as paths, never bookmarks.
@@ -237,6 +237,23 @@ capsule"). That setting does not cover Restored (#87).
   several files, an HDR image or a GIF (#131), which stays a GIF with every frame: the capsule of a
   GIF has no minus button, Crop, Convert or Fit under, and no Compare. A file saved in another
   format (#159) keeps that format, as after Convert.
+- **Downscale keys (#117).** While the pointer is over a capsule whose minus button is on, keys 1
+  to 9, on the number row or the keypad, downscale the result to 10% to 90% of the original's
+  width and height (1 is 10%, 5 is 50%, 9 is 90%), by the minus button's path, at the run's
+  preset. A key is read by its place on the keyboard, not by the character it types, so the keys
+  work on AZERTY and other layouts. With Command, Control or Option, or while the minus button is
+  off (a press runs, or after the last step), they do nothing. The next press goes on from the
+  key's size (after 5, "−" gives 40%). Undo puts the original back. The capsule's panel becomes
+  key only while the pointer is over a capsule with the minus button, without bringing Scrunch to
+  the front, and gives the keyboard back to the app the user is in when the pointer leaves. With
+  the pointer elsewhere, every key goes to that app. No permission is asked and no global shortcut
+  is registered.
+- **Trade-off of the downscale keys (#117).** While the pointer is over a capsule with the minus
+  button, every other key the user types is swallowed, with no beep: it does not reach the app the
+  user is in, and Scrunch cannot pass it on without the Accessibility permission. Moving the
+  pointer over the capsule can also close a popover or an autocomplete list in that app, because
+  that app loses the keyboard. The capsule sits at the edge of the screen, under the menu bar, so
+  typing with the pointer over it is rare.
 - **Fit under (#121).** Fit under shows where the minus button shows, after Undo and Compare:
   "Fit under", a capsule button that opens a menu of 1 MB, 8 MB, 10 MB and 25 MB, in the units
   the capsule shows sizes in (1 MB is 1,000,000 bytes). While the menu is open, the capsule
@@ -283,15 +300,16 @@ capsule"). That setting does not cover Restored (#87).
   the result is larger, then the minus button, Undo, Fit under, Crop and Convert for another
   format; no Compare. After a conversion, the minus button, Crop and Fit under keep the new
   format: the original is downscaled or converted at the highest quality first, a JPEG as a PNG
-  without loss. The engine fits only PNG and JPEG, so a WebP or AVIF result has no Fit under. A
-  file saved in another format (#159) has Convert too, from its original, and the menu leaves
-  out the format it was saved in. Back in the original's format, the file goes back under the
-  original's name. When the format cannot take the image, the result stays as it is, and a
-  Skipped capsule says why: "Skipped: HDR image" (an HDR image the format would flatten),
-  "Skipped: animated image", "Skipped: multi-page image", "Skipped: has transparency" (JPEG),
-  "Skipped: lossy format at Lossless" (JPEG or AVIF at Lossless), or "Skipped: could not
-  convert" when the engine fails. When nothing was converted for another reason (the clipboard
-  or the file changed), the capsule stays as it was. The Fitted capsule has no Convert.
+  without loss; Fit under fits a WebP or AVIF result of a PNG or JPEG original in that format,
+  from the original's pixels (#246). A file saved in another format (#159) has Convert too, from
+  its original, and the menu leaves out the format it was saved in. Back in the original's
+  format, the file goes back under the original's name. When the format cannot take the image,
+  the result stays as it is, and a Skipped capsule says why: "Skipped: HDR image" (an HDR image
+  the format would flatten), "Skipped: animated image", "Skipped: multi-page image", "Skipped:
+  has transparency" (JPEG), "Skipped: lossy format at Lossless" (JPEG or AVIF at Lossless), or
+  "Skipped: could not convert" when the engine fails. When nothing was converted for another
+  reason (the clipboard or the file changed), the capsule stays as it was. The Fitted capsule
+  has no Convert.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
   An animated image (a HEIC, WebP or AVIF) shows "Skipped: animated image", and a TIFF with more
@@ -300,6 +318,13 @@ capsule"). That setting does not cover Restored (#87).
   output of an image with transparency), "Skipped: new file not written" (the file in the new
   format could not be written beside its original) or "Skipped: lossy format at Lossless" (JPEG
   or AVIF output at Lossless, which would lose detail).
+- **Sound files (#139).** A WAV, AIFF or FLAC file, dropped, copied, sent with Shrink with Scrunch
+  or in a watched folder, is shrunk into another format whatever Settings > Formats chooses: a WAV
+  into an MP3 (LAME, VBR about V2 at Balanced and V5 at Smallest), an AIFF or a FLAC into an AAC
+  file in M4A (256 kbps at Balanced, 160 kbps at Smallest). It is saved like any file in another
+  format (#159), only when it is smaller, with its **Sound tags** and its cover art shrunk at the
+  preset. At Lossless it shows "Skipped: lossless preset" and stays as it is. Its capsule has no
+  minus button, Crop, Convert, Fit under or Compare; Undo and Restore put the original back.
 - **Copied image (#114).** A PNG, JPEG, HEIC or AVIF image copied in an app (Preview, Photos, a
   browser) is shrunk on the clipboard and stays in its format. Apps that ask for PNG or JPEG still
   get one, made from the original. When an app copies a HEIC with a PNG or JPEG of the same
@@ -387,7 +412,8 @@ dropped on it or not.
   PDFs, documents, folders, videos, other images, text or a window shows nothing on a shake or on
   Option, and the menu bar icon does not highlight for it.
 - Native interactive glass (`.glassEffect(.regular.interactive())`), corner radius 20, 132 × 96:
-  the Scrunch glyph in the Scrunch tint and one label, "Drop to shrink". No buttons.
+  the Scrunch glyph in the Scrunch tint and one label, "Drop to shrink", which changes only while
+  ⌘ is held (below). No buttons.
 - Motion is Apple's Liquid Glass, with no curve or duration of our own. The glass sits in a
   `GlassEffectContainer` and appears and goes with `glassEffectTransition(.materialize)`, animated
   with the system spring (`Animation.smooth`). The panel shows first and the glass then
@@ -403,6 +429,15 @@ dropped on it or not.
 - Option during such a drag shows the zone at the pointer, or moves it there, with "Shake while
   dragging to show drop zone" on or off. With that setting off, a shake does nothing. With "Option
   shows the drop zone while dragging" off, Option does nothing.
+- ⌘ held at the drop (#209), on the zone or the menu bar icon, saves to the other destination of
+  Save shrunk files for that drop only: in place when the setting is the output folder (original
+  to the backup; Undo and Restore as for any in-place shrink), the output folder when it is in
+  place. ⌘ is read from the current modifier flags when the drop comes, not from the drag
+  operation, where Finder takes it for a move. With no output folder chosen, or one that cannot be
+  found, ⌘ changes nothing for a setting in place, and nothing is asked. The setting never
+  changes. Shrink with Scrunch and watched folders do not read ⌘.
+- While ⌘ is held, the zone's label names the destination the drop will use: "Shrink in place"
+  or "Save to output folder". When ⌘ changes nothing, the label stays "Drop to shrink".
 - With "Shrink files dropped on the menu bar icon" off, the icon takes no drop and does not
   highlight. The drop zone still works. Each of the three settings applies at once, with no
   relaunch.
@@ -488,7 +523,8 @@ A window that lists past results, newest first. Open it from the menu ("History�
 
 A macOS 26 settings window: glass sidebar, pane title in the toolbar, grouped rows. Six panes in
 this order: General, Quality, Formats, Apps, Advanced, About. Presets come first. The switches in
-General say when and where Scrunch works; every other behavior is a setting in Advanced
+General say when and where Scrunch works, and Watched folders keeps each folder's preset and
+output format in its row (#108, #144); every other behavior is a setting in Advanced
 ([ADR-0002](../adr/0002-performance-and-configurability.md), #17).
 
 - **General.** Launch at login (on). Automatic mode (on). Optimize Clipboard hotkey recorder (⌃⇧C)
@@ -501,16 +537,25 @@ General say when and where Scrunch works; every other behavior is a setting in A
   in System Settings > Keyboard > Keyboard Shortcuts > Services." In the Debug build the label says
   "Shrink with Scrunch Debug in Finder". Save shrunk files (#109): "In place (original backed up)"
   (default) or "In a folder you choose…", which opens a folder picker; the folder's name shows below
-  the choice with "Change…". When the folder cannot be found, or is in the Trash, a warning row
-  "Output folder not found" says files are skipped, and the button reads "Choose…"; a drop or the
-  Service then shows "Skipped: output folder not found". Watched folders (#108): "New PNG, JPEG,
+  the choice with "Change…". The Folder row shows with either choice (#209): Scrunch remembers the
+  last chosen folder while saving in place, for ⌘ while dropping, and "Choose…" or "Change…" there
+  picks it without changing the choice. With no folder chosen the button reads "Choose…". When the
+  folder cannot be found, or is in the Trash, a warning row "Output folder not found" says files
+  are skipped, and the button reads "Choose…"; a drop or the Service then shows "Skipped: output
+  folder not found". Saving in place, the warning says "Holding ⌘ while dropping shrinks in place.
+  Choose the folder again." Watched folders (#108): "New PNG, JPEG,
   HEIC, WebP, AVIF, TIFF and GIF images in these folders shrink in place, like a drop. Pause
   Automatic Mode pauses them.", with "Add…", which opens a folder picker at the Desktop; the list is
   empty by default, and the screenshot folder is watched only if the user adds it. Each folder is a
-  row with its name and "Remove". When a folder cannot be found, its row is the warning row "Folder
-  not found": "New images in it are not shrunk. Remove it, or add the folder again." A new image in
-  a watched folder takes the drop's path and capsule once it has settled, and is saved in the
-  preset's output format when one is set (#159); a file Scrunch already shrank is skipped with no
+  row with its name, a preset popup (Default, Lossless, Balanced, Smallest), an output format popup
+  (Default, Same as original, WebP, AVIF, JPEG, PNG) and "Remove" (#144). "Default" follows Quality
+  and Formats, and is what a folder gets when it is added, also after it was removed. A folder with
+  a preset and the Default format takes that preset's format in Formats. When a folder cannot be
+  found, its row is the warning row "Folder not found": "New images in it are not shrunk. Remove
+  it, or add the folder again." A new image in a watched folder takes the drop's path and capsule
+  once it has settled, at the folder's preset, and is saved in the folder's output format when one
+  is set (as #159: the new extension, the original to the backup); a file Scrunch already shrank is
+  skipped with no
   capsule. So is a file Scrunch converted to another format (#159), and the original that Restore
   puts back beside it, until the user changes that original. Show result capsule (on), for shrink
   results only: "Shows the result of each shrink. Restore Original always says what it did." Show in
@@ -545,9 +590,9 @@ General say when and where Scrunch works; every other behavior is a setting in A
 - **Advanced.** Visual target (80), Maximum size (Off), Remove location (on), Keep other
   metadata (off), Shrink HDR images (on), Pure-Rust JPEG encoder (off), Pure-Rust PNG
   compression (off), Own PNG quantizer (off), Pure-Rust WebP encoder (off), Keep file dates and
-  tags (on), Skip files Scrunch already shrank (on), Keep history, Maximum stored, Check for
-  updates (off), Export Settings… and Import Settings…. Technical names, such as SSIMULACRA2,
-  appear only here.
+  tags (on), Skip files Scrunch already shrank (on), Keep history, Maximum stored, Allow the
+  scrunch command (off), Allow AI agents (MCP) (off), scrunch command, Check for updates (off),
+  Export Settings… and Import Settings…. Technical names, such as SSIMULACRA2, appear only here.
   - Maximum size (#119), in its own Size section, first: a popup with Off (the default), 1280 px,
     1920 px, 2560 px and 3840 px, and the caption "Resizes larger images so their longest side
     fits, keeping their shape." An image Scrunch shrinks (a copy, a copied file, a drop, Shrink
@@ -597,14 +642,30 @@ General say when and where Scrunch works; every other behavior is a setting in A
     a file shrinks again. Restore removes the mark.
   - Keep history: 1 day, 7 days (default), 30 days, Until I clear it, Off. One control for History and Restore (#24).
   - Maximum stored: 100 MB, 500 MB (default), 1 GB, 5 GB. The oldest entries go first.
+  - Command line (#141), its own section after History. "Allow the scrunch command" (off), with
+    the caption "Shrinks files from Terminal with Scrunch. While on, Scrunch shows in Login
+    Items." On registers the broker's launch agent (`SMAppService.agent`), which macOS lists in
+    System Settings > General > Login Items; off unregisters it. So a user who never turns it on
+    gets no Login Items entry and no Background Items notification. The choice stays on this Mac:
+    Export Settings leaves it out. While Scrunch is off in Login Items, the caption reads "Allow
+    Scrunch in System Settings > General > Login Items, so the command can reach it."; when macOS
+    refuses the change, the switch goes back and reads "macOS didn't allow it. Try again, or
+    check System Settings > General > Login Items." While the switch is off, the command prints
+    an error that says to turn it on. Below it, "Allow AI agents (MCP)" (#146, off), with the
+    caption "Lets AI agents shrink, convert and resize files and read these settings, through
+    scrunch mcp. Needs the scrunch command. No network." It is dimmed while the scrunch command
+    is off. While it is off, each tool call of the **MCP server** is an error that names it. The
+    choice stays on this Mac. Below it, scrunch command: the path of the **scrunch command** in
+    the app's bundle, which the user can select, and Show in Finder.
   - Export and Import (#148), last: "All settings", with Export Settings… and Import
     Settings…: "One file, to move your settings to another Mac. History, backups and totals stay
     here." Export opens a save panel and writes one `.scrunchsettings` file: JSON with a format
     version, and every setting in General, Quality, Formats, Apps and Advanced, except Launch at
     login and Check for updates. History, backups, the totals, onboarding and update-check state
     stay on this Mac. The output folder and watched folders are kept by path, never as
-    bookmarks. Import opens an open panel, then a confirmation, "Import these settings?", that
-    names each setting that changes, with Import and Cancel. On Import, each folder that exists
+    bookmarks, each watched folder with its preset and output format (#144). Import opens an
+    open panel, then a confirmation, "Import these settings?", that names each setting that
+    changes, with Import and Cancel. On Import, each folder that exists
     on this Mac opens a folder picker at it, prompt "Allow", as the sandbox needs; a folder that
     does not exist, or that the user does not allow, is skipped, and an alert names it. A
     skipped output folder saves in place. A file from a newer Scrunch, or a broken file, is

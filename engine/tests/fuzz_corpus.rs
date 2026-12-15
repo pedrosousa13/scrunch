@@ -103,3 +103,24 @@ fn scrunch_engine_fuzz_gif(data: &[u8]) -> bool {
     let _ = optimize_fast(input.to_vec(), MetadataPolicy::default(), false);
     changed
 }
+
+/// Replays the sound fuzz target's corpus (#139) as the target runs it: the corpus has whole WAV,
+/// AIFF and FLAC files with tags and cover art, and the reader must read them.
+#[test]
+fn every_audio_fuzz_corpus_input_returns_without_panicking() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/fuzz/corpus/audio_input");
+    let mut read = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let input = std::fs::read(&path).unwrap();
+        let replay = std::panic::catch_unwind(|| {
+            scrunch_engine::fuzz_audio(&input);
+            scrunch_engine::read_audio(input.clone(), MetadataPolicy::default()).is_ok()
+        });
+        let Ok(ok) = replay else {
+            panic!("{} panicked", path.display());
+        };
+        read += usize::from(ok);
+    }
+    assert!(read >= 3, "only {read} sounds in the corpus were read");
+}

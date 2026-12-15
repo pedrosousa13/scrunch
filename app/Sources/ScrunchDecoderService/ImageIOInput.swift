@@ -85,7 +85,7 @@ enum ImageIOInput {
         case .avif: .avif
         case .tiff: .tiff
         // A video (#125) never comes as bytes: the engine refuses it.
-        case .png, .jpeg, .gif, .mp4, .mov, nil: nil
+        case .png, .jpeg, .gif, .mp4, .mov, .wav, .aiff, .flac, .mp3, .m4a, nil: nil
         }
     }
 

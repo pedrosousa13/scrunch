@@ -16,7 +16,8 @@ _Avoid_: Tags (those are Finder **Tags**), properties
 **Location**:
 The **Metadata** that tells where an image or a video was made: GPS data, in EXIF, XMP or any
 other block, and a video's location items: the QuickTime metadata location keys, the user data
-location ("©xyz"), the 3GPP location and the common location key (#125).
+location ("©xyz"), the 3GPP location and the common location key (#125). In a sound file (#139),
+the LOCATION tag: a FLAC's Vorbis comment, or an ID3 user text tag of that name.
 _Avoid_: GPS, geotag, position
 
 **Orientation**:
@@ -41,6 +42,13 @@ _Avoid_: Strip GPS
 The **Metadata policy** setting that keeps all **Metadata** except the **Location** and the **Orientation**, which follow their own rules. Off by default. One exception: the XMP of an **HDR image** JPEG keeps all but its **Location** even when this setting is off, because the gain map's own settings are in the XMP. For the same reason, the EXIF maker note of an **HDR image** JPEG with an Apple gain map is kept too: it holds the gain map's headroom.
 _Avoid_: Keep EXIF, keep all
 
+**Sound tags**:
+The **Metadata** of a WAV, AIFF or FLAC file (#139): its title, artist, album, track number and
+cover art, which a shrunk sound always keeps, and its date, genre and comment, which follow **Keep
+other metadata**. Its **Location** follows **Remove location**. The cover art is shrunk at the run's
+preset.
+_Avoid_: ID3 (one of the ways a file stores them), Finder **Tags**
+
 ### Color
 
 **Color profile**:
@@ -64,16 +72,18 @@ _Avoid_: Wide-range image
 
 **User file**:
 A file of the user's that Scrunch writes a shrunk image or video over, in place: from a drop,
-Shrink with Scrunch (the Finder Service) or a watched folder, with "Save shrunk files" in place. A
-shrunk video keeps its container: a .mov stays a .mov, an .mp4 an .mp4 (#125). A file copied
-to the clipboard is not a user file: Scrunch never writes over it.
+Shrink with Scrunch (the Finder Service) or a watched folder, with "Save shrunk files" in place, or
+from the **scrunch command** with no `--output`. A shrunk video keeps its container: a .mov stays a
+.mov, an .mp4 an .mp4 (#125). A file copied to the clipboard is not a user file: Scrunch never
+writes over it.
 _Avoid_: Source file, input file
 
 **Shrink with Scrunch**:
-The Finder Service that shrinks the selected PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF files, and
-MP4 and MOV videos (#125), as a drop on the menu bar icon does, in place or into the output folder,
-from Finder's right-click menu, the Services menu or ⌘⇧J. Settings > General can turn it off;
-macOS still lists it then, and it shrinks nothing. "Shrink with Scrunch Debug" in the Debug build.
+The Finder Service that shrinks the selected PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF files, MP4
+and MOV videos (#125) and WAV, AIFF and FLAC sounds, as a drop on the menu bar icon does, in place
+or into the output folder, from Finder's right-click menu, the Services menu or ⌘⇧J. Settings >
+General can turn it off; macOS still lists it then, and it shrinks nothing. "Shrink with Scrunch
+Debug" in the Debug build.
 _Avoid_: Quick Action, Finder extension
 
 **Backup**:
@@ -84,7 +94,8 @@ unchanged; otherwise it puts the original on the clipboard as a new file. A back
 History entry. A file saved in place in another format (#159) is a new file beside its original,
 under the same name with the new extension; the original goes to the backup and is removed. Its
 backup keeps the original's name, and Restore puts the original back under it and removes the
-new file.
+new file. A file the **scrunch command** shrinks gets no backup: the app has only a handle to it,
+so Restore cannot put its original back.
 _Avoid_: Undo copy, snapshot
 
 **Downscale**:
@@ -92,7 +103,8 @@ What the result capsule's minus button, "Make Smaller", does (#116). Each press 
 result smaller in pixels, from its original: 75%, 50%, then 10 points less down to 10% of the
 original's width and height. The image is optimized at the run's preset, in its format, and
 replaces the result where it went: the clipboard, the **User file**, or the new file in the
-**Output folder**. Undo puts the original back.
+**Output folder**. Undo puts the original back. Keys 1 to 9, while the pointer is over the
+capsule, downscale the same way to 10% to 90% (#117).
 _Avoid_: Scale down, downsample, shrink (a **Downscale** is a shrink in pixels, not in bytes)
 
 **Crop**:
@@ -109,7 +121,9 @@ or 25 MB), and the original is shrunk again, in its format, to at most that size
 lower quality, from the run's preset down, then, only when the lowest quality is still too
 large, in a **Downscale**'s smaller sizes. Each size starts again from the run's own result.
 The result replaces the last one where it went: the clipboard, the **User file**, or the new
-file in the **Output folder**. Undo puts the original back.
+file in the **Output folder**. Undo puts the original back. It also works on a WebP or AVIF
+result of a PNG or JPEG original, after **Convert** or from Settings > Formats (#246): the result
+as **Convert** makes it first, then lower WebP or AVIF quality, then smaller sizes, in that format.
 _Avoid_: Target size, size cap, compress to size
 
 **Convert**:
@@ -138,17 +152,19 @@ The folder the user chooses in Settings > General > Save shrunk files (#109). A 
 written there as a new file under its original's name, with " 2", " 3" and so on when the name is
 taken; the original is not touched, so it needs no **Backup**. Restore deletes the new file,
 except when the user edited, renamed or moved it since: then it is the user's, and stays. A
-folder in the Trash counts as not found.
+folder in the Trash counts as not found. Scrunch remembers it while files are saved in place:
+⌘ held at a drop saves there (#209).
 _Avoid_: Destination folder, export folder
 
 **Watched folder**:
 A folder the user adds in Settings > General > Watched folders (#108). A new PNG, JPEG, HEIC, WebP,
-AVIF, TIFF or GIF file at its top level (not hidden, not in a subfolder) shrinks in place like a
-drop, once its size has not changed for 1 s. Files already there when Scrunch starts watching are
-left alone, and so are files that come while automatic mode is paused. A file with a matching
-**Shrunk mark** is skipped with no capsule, whatever "Skip files Scrunch already shrank" says. So is
-an original that Restore puts back beside a converted file (#159), until the user changes that
-original.
+AVIF, TIFF or GIF file, or WAV, AIFF or FLAC sound (#139), at its top level (not hidden, not in a
+subfolder) shrinks in place like a drop, once its size has not changed for 1 s. Files already there
+when Scrunch starts watching are left alone, and so are files that come while automatic mode is
+paused. A file with a matching **Shrunk mark** is skipped with no capsule, whatever "Skip files
+Scrunch already shrank" says. So is an original that Restore puts back beside a converted file
+(#159), until the user changes that original. Each folder can have its own preset and output
+format (#144); at Default, the folder follows Settings.
 _Avoid_: Hot folder, monitored folder, inbox
 
 **Tags**:
@@ -171,3 +187,52 @@ mark. An original that Restore puts back beside a converted file gets a separate
 attribute with the same record, so a watched folder does not convert it again; a drop still
 shrinks it. It is not **Metadata**.
 _Avoid_: Tag, flag, optimized marker
+
+### Other processes
+
+**Local interface**:
+The one way another process of the user's shrinks files with the running app (#141): an XPC
+interface reached through the broker, a launch agent in the app's bundle, registered only while the
+user has "Allow the scrunch command" on in Settings > Advanced. The caller opens each
+file and passes its handle, so the app gets no access to a path. The **scrunch command** and the
+**MCP server** use it, and so can another app (`docs/local-interface.md`). **URL actions** do not.
+_Avoid_: API, server, daemon
+
+**scrunch command**:
+The command-line tool in `Scrunch.app/Contents/Helpers` (#141): `scrunch [--preset <name>]
+[--output <folder>] [--force] <file>...`. It shrinks each file through the **Local interface**, in
+place or as a new file in the folder, and prints one JSON object. It skips a file with a matching
+**Shrunk mark** unless `--force`. Homebrew links it onto the PATH; Settings > Advanced shows where
+it is.
+_Avoid_: CLI (in text for users), terminal tool
+
+**MCP server**:
+`scrunch mcp` (#146): the **scrunch command** run as a Model Context Protocol server for AI
+agents, over its standard input and output only, with no network listener. Its tools `shrink`,
+`convert` and `resize` take paths and the command's options and return the command's JSON, and
+`get_settings` returns the settings that apply, read only. It goes through the **Local
+interface**, as requests from an agent, which the app answers only while "Allow AI agents (MCP)"
+is on in Settings > Advanced; off by default, and it needs "Allow the scrunch command".
+_Avoid_: AI API, agent server, plugin
+
+**Shortcuts actions**:
+Shrink Files, Convert Files and Resize Images (#142): App Intents that the Shortcuts app and
+Spotlight run in Scrunch, with no window. Each takes the images Shortcuts gives it and returns new
+files: shrunk at Settings' preset or the one given, never larger; converted to WebP, AVIF, JPEG or
+PNG at Settings' preset, even when larger; or resized to a longest side in pixels or a percentage
+of the size, never larger. They shrink as a drop does, with the **Metadata policy**, and show in
+History with no **Backup**. Nothing is written over a file. A file that Scrunch does not take, a
+sound, a GIF to convert, an image already at or under the size asked or that the engine does not
+resize, or a file not changed, comes back as it was and is listed as skipped. Not the **Local
+interface**: they run in the app's own process.
+_Avoid_: Intents (in text for users), automations, recipes
+
+**URL actions**:
+The `scrunch://` URLs another app or a script opens to drive Scrunch (#147), each run as the menu
+runs it, with no prompt: `shrink-clipboard` (Optimize Clipboard, with Undo in the capsule), `pause`
+and `resume` (automatic mode) and `settings`. A URL carries no file path: the sandboxed app has no
+access to a path a URL names, so another app shrinks files through the **Local interface**. A URL
+with anything after the action, such as a path, a query or a fragment, or with an unknown action,
+does nothing and is logged. The Debug build's scheme is `scrunch-debug`. Not the **Local
+interface**.
+_Avoid_: Deep links, URL API, x-callback-url

@@ -1,6 +1,7 @@
 import Foundation
 @testable import ScrunchCore
 import ScrunchDecoderProtocol
+import ScrunchServiceProtocol
 import Synchronization
 import Testing
 
@@ -44,8 +45,8 @@ import Testing
 
     private func options(_ destination: ShrunkFileDestination = .inPlace) -> DroppedFileShrinker.Options {
         DroppedFileShrinker.Options(
-            quality: .balanced, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
-            pureRustJPEG: false, keepFileAttributes: true, destination: destination
+            quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(), keepFileAttributes: true,
+            destination: destination
         )
     }
 
@@ -173,7 +174,7 @@ import Testing
             let engine = VideoEngine(writes: Self.shrunk)
             let optimizer = ClipboardOptimizer(
                 pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy(), history: setup.history, copies: copies,
-                shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: false
+                encoders: EncoderSwitches()
             )
 
             let outcome = await optimizer.runAutomatic(sourceApp: "com.apple.finder", rules: ClipboardRules(), quality: .smallest)
@@ -234,19 +235,17 @@ final class VideoEngine: Engine, @unchecked Sendable {
     }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> OptimizeOutcome {
         throw .rejected("images are not this engine's")
     }
 
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome {
         throw .rejected("images are not this engine's")
     }
 
     func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
         throw .rejected("images are not this engine's")
     }
@@ -256,8 +255,8 @@ final class VideoEngine: Engine, @unchecked Sendable {
     }
 
     func fit(
-        _ image: Data, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, under maxBytes: Int, as format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> FitOutcome {
         throw .rejected("images are not this engine's")
     }

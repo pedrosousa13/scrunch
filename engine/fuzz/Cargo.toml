@@ -31,6 +31,14 @@ test = false
 doc = false
 bench = false
 
+# Sound input only (#139).
+[[bin]]
+name = "audio_input"
+path = "fuzz_targets/audio_input.rs"
+test = false
+doc = false
+bench = false
+
 # The patched oxipng the main workspace uses (see the root Cargo.toml). A [patch] applies only in
 # its own workspace, so this one repeats it.
 [patch.crates-io]

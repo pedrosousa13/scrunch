@@ -650,3 +650,100 @@ pub fn gain_map_pixels(photo: &Rgb) -> (usize, usize, Vec<u8>) {
     }
     (width, height, gain)
 }
+
+/// The levels of the 6 × 7 × 6 color cube that [`gradient_gif`] draws in: 252 colors.
+const CUBE: [&[u8]; 3] = [
+    &[0, 51, 102, 153, 204, 255],
+    &[0, 42, 85, 128, 170, 213, 255],
+    &[0, 51, 102, 153, 204, 255],
+];
+
+/// The nearest level of `levels` to `value`.
+fn nearest_level(levels: &[u8], value: f64) -> u8 {
+    *levels
+        .iter()
+        .min_by(|a, b| {
+            let d = |l: &&u8| (f64::from(**l) - value).abs();
+            d(a).total_cmp(&d(b))
+        })
+        .expect("not empty")
+}
+
+/// An animated GIF of `frames` frames, `width` × `height`, as a naive encoder writes it (#252):
+/// every frame whole, in a global palette of a 6 × 7 × 6 color cube. Each frame is a smooth
+/// gradient of many more colors than the cube has, with a white 1/4-high square moving over it.
+/// With `dither`, each frame is Floyd–Steinberg dithered into the cube, as most GIF encoders
+/// do; without, each pixel is the nearest cube color (flat bands).
+pub fn gradient_gif(width: u16, height: u16, frames: usize, dither: bool) -> Vec<u8> {
+    let (w, h) = (usize::from(width), usize::from(height));
+    let palette: Vec<u8> = CUBE[0]
+        .iter()
+        .flat_map(|&r| {
+            CUBE[1]
+                .iter()
+                .flat_map(move |&g| CUBE[2].iter().flat_map(move |&b| [r, g, b]))
+        })
+        .collect();
+    let index = |[r, g, b]: [u8; 3]| {
+        let at = |c: usize, v: u8| CUBE[c].iter().position(|&l| l == v).expect("a level");
+        ((at(0, r) * CUBE[1].len() + at(1, g)) * CUBE[2].len() + at(2, b)) as u8
+    };
+    let mut out = Vec::new();
+    {
+        let mut encoder = gif::Encoder::new(&mut out, width, height, &palette).unwrap();
+        encoder.set_repeat(gif::Repeat::Infinite).unwrap();
+        for n in 0..frames {
+            let side = (h / 4).max(1);
+            let left = n * (w - side) / (frames - 1).max(1);
+            let mut pixels: Vec<[f64; 3]> = (0..w * h)
+                .map(|i| {
+                    let (x, y) = (i % w, i / w);
+                    if (left..left + side).contains(&x) && (h / 4..h / 4 + side).contains(&y) {
+                        return [255.0; 3];
+                    }
+                    let (fx, fy) = (x as f64 / w as f64, y as f64 / h as f64);
+                    [
+                        40.0 + 180.0 * fx,
+                        30.0 + 190.0 * fy,
+                        200.0 - 120.0 * (fx + fy) / 2.0,
+                    ]
+                })
+                .collect();
+            let mut indices = Vec::with_capacity(w * h);
+            for y in 0..h {
+                for x in 0..w {
+                    let old = pixels[y * w + x];
+                    let new: [u8; 3] =
+                        std::array::from_fn(|c| nearest_level(CUBE[c], old[c].clamp(0.0, 255.0)));
+                    indices.push(index(new));
+                    if !dither {
+                        continue;
+                    }
+                    let error: [f64; 3] = std::array::from_fn(|c| old[c] - f64::from(new[c]));
+                    let mut spread = |dx: isize, dy: usize, weight: f64| {
+                        let (nx, ny) = (x as isize + dx, y + dy);
+                        if (0..w as isize).contains(&nx) && ny < h {
+                            let p = &mut pixels[ny * w + nx as usize];
+                            for c in 0..3 {
+                                p[c] += error[c] * weight;
+                            }
+                        }
+                    };
+                    spread(1, 0, 7.0 / 16.0);
+                    spread(-1, 1, 3.0 / 16.0);
+                    spread(0, 1, 5.0 / 16.0);
+                    spread(1, 1, 1.0 / 16.0);
+                }
+            }
+            let frame = gif::Frame {
+                delay: 10,
+                width,
+                height,
+                buffer: indices.into(),
+                ..gif::Frame::default()
+            };
+            encoder.write_frame(&frame).unwrap();
+        }
+    }
+    out
+}

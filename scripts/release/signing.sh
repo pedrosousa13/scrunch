@@ -72,17 +72,18 @@ signature_problems() {
   signature_details_problems "$1" "$details"
 }
 
-# expand_entitlements <source> <bundle id> <destination>: writes the source entitlements with
-# every $(PRODUCT_BUNDLE_IDENTIFIER) replaced by the bundle id. Xcode expands build settings in
+# expand_entitlements <source> <bundle id> <app group> <destination>: writes the source
+# entitlements with every $(PRODUCT_BUNDLE_IDENTIFIER) replaced by the bundle id and every
+# $(SCRUNCH_APP_GROUP) by the application group (#141). Xcode expands build settings in
 # entitlements only when it signs; codesign signs them as written. Fails if any other $(...)
 # placeholder is left.
 expand_entitlements() {
   /usr/bin/python3 -I -c '
 import plistlib, sys
-source, bundle_id, destination = sys.argv[1:]
+source, bundle_id, app_group, destination = sys.argv[1:]
 def expand(value):
     if isinstance(value, str):
-        value = value.replace("$(PRODUCT_BUNDLE_IDENTIFIER)", bundle_id)
+        value = value.replace("$(PRODUCT_BUNDLE_IDENTIFIER)", bundle_id).replace("$(SCRUNCH_APP_GROUP)", app_group)
         if "$(" in value:
             sys.exit(f"expand_entitlements: unexpanded {value} in {source}")
         return value
@@ -95,5 +96,5 @@ with open(source, "rb") as f:
     entitlements = expand(plistlib.load(f))
 with open(destination, "wb") as out:
     plistlib.dump(entitlements, out)
-' "$1" "$2" "$3"
+' "$1" "$2" "$3" "$4"
 }

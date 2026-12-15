@@ -10,6 +10,7 @@ pub const MAX_DIMENSION: u32 = 65_535;
 /// memory, because macOS gives XPC services no reliable hard memory limit.
 pub const MAX_PIXELS: u64 = 100_000_000;
 
+mod audio;
 mod avif;
 mod budget;
 mod color;
@@ -35,6 +36,9 @@ mod webp;
 
 use std::sync::Arc;
 
+#[doc(hidden)]
+pub use audio::fuzz_audio;
+pub use audio::{AudioFile, AudioTags, Mp3Encoder, read_audio};
 pub use budget::Cancellation;
 use budget::Deadline;
 pub use convert::convert;
@@ -276,6 +280,9 @@ pub enum EngineError {
     InvalidJpeg { reason: String },
     #[error("input is not a valid GIF: {reason}")]
     InvalidGif { reason: String },
+    /// A sound file (#139) whose container is not valid, or that LAME cannot encode.
+    #[error("input is not a valid sound file: {reason}")]
+    InvalidAudio { reason: String },
     #[error("input is not an image format the engine decodes")]
     UnsupportedFormat,
     #[error("image is {width}x{height}, larger than the engine accepts")]
@@ -562,6 +569,31 @@ pub fn fit_under(
         cancellation,
     );
     fit::fit(input, max_bytes, options, &deadline)
+}
+
+/// [`fit_under`] in `format` (#246): the best output in `format` of at most `max_bytes` bytes,
+/// from a PNG or JPEG. In the input's own format it is [`fit_under`]. To WebP or AVIF it is
+/// the result as [`convert()`] makes it when that fits; otherwise the highest lossy quality in
+/// that encoder's range that fits, at full size; and only when the lowest quality is still too
+/// large, smaller sizes, as [`fit_under`] takes them. The output keeps what [`convert()`]'s
+/// does: upright pixels, the color profile, and the metadata `options.metadata` keeps. An HDR
+/// image does not fit, and the input stays as it is when nothing fits or on a cancel, which
+/// the search checks between encodes. Under `options.time_budget_ms`, it tries a higher
+/// quality only while the budget has room for one more encode. Refuses PNG and JPEG across
+/// each other, and GIF.
+#[uniffi::export]
+pub fn fit_under_as(
+    input: Vec<u8>,
+    format: ImageFormat,
+    max_bytes: u64,
+    options: OptimizeOptions,
+    cancellation: Arc<Cancellation>,
+) -> Result<FitResult, EngineError> {
+    let deadline = Deadline::cancellable(
+        options.time_budget_ms.map(std::time::Duration::from_millis),
+        cancellation,
+    );
+    fit::fit_as(input, format, max_bytes, options, &deadline)
 }
 
 /// Crops (#118) and downscales (#116) a PNG or JPEG, its longest side at most

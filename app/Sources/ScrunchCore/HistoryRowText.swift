@@ -75,7 +75,8 @@ public struct HistoryRowText: Sendable {
 }
 
 extension ImageType {
-    /// "PNG", "JPEG", "WebP", "AVIF", "HEIC", "TIFF", "GIF".
+    /// "PNG", "JPEG", "WebP", "AVIF", "HEIC", "TIFF", "GIF", and the sounds (#139): "WAV",
+    /// "AIFF", "FLAC", "MP3", "AAC".
     public var name: String {
         switch self {
         case .png: return "PNG"
@@ -87,6 +88,11 @@ extension ImageType {
         case .gif: return "GIF"
         case .mp4: return "MP4"
         case .mov: return "MOV"
+        case .wav: return "WAV"
+        case .aiff: return "AIFF"
+        case .flac: return "FLAC"
+        case .mp3: return "MP3"
+        case .m4a: return "AAC"
         }
     }
 
@@ -102,6 +108,11 @@ extension ImageType {
         case .gif: return "gif"
         case .mp4: return "mp4"
         case .mov: return "mov"
+        case .wav: return "wav"
+        case .aiff: return "aiff"
+        case .flac: return "flac"
+        case .mp3: return "mp3"
+        case .m4a: return "m4a"
         }
     }
 }
