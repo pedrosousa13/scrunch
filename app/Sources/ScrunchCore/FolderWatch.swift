@@ -205,6 +205,6 @@ public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration 
 
     private func nextCheck() -> Instant? {
         guard !isPaused else { return nil }
-        return folders.values.flatMap(\.pending.values).compactMap(\.next).min()
+        return folders.values.flatMap(\.pending.values).map(\.next).min()
     }
 }

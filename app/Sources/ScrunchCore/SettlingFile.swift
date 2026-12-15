@@ -9,11 +9,16 @@ public struct SettlingFile<Instant: InstantProtocol>: Sendable where Instant.Dur
     /// another time.
     public static var settleTime: Duration { .seconds(1) }
 
-    /// How long an empty file, or one `notReady`, that stays the same is looked at: after that,
-    /// `next` is nil, so a stray file cannot keep Scrunch busy.
+    /// How long an empty file, or one `notReady`, that stays the same is looked at every
+    /// settle time: after that, it is given up, and looked at only every `givenUpRecheckTime`,
+    /// so a stray file cannot keep Scrunch busy.
     public static var emptyFileTime: Duration { .seconds(60) }
 
-    private let settleTime: Duration
+    /// How often a given-up file is looked at again (#124): a recorder writes in place, which
+    /// does not change the folder's entries, so nothing else would look at it.
+    public static var givenUpRecheckTime: Duration { .seconds(60) }
+
+    private let interval: Duration
     private var size: Int64
     private var modified: Date
     /// Since when the file has looked the same; moves on while an empty file waits for bytes.
@@ -25,7 +30,7 @@ public struct SettlingFile<Instant: InstantProtocol>: Sendable where Instant.Dur
 
     /// A new file, as it looks `now`, complete once it stays the same for `settleTime`.
     public init(size: Int64, modified: Date, at now: Instant, settleTime: Duration = Self.settleTime) {
-        self.settleTime = settleTime
+        interval = settleTime
         self.size = size
         self.modified = modified
         since = now
@@ -35,10 +40,10 @@ public struct SettlingFile<Instant: InstantProtocol>: Sendable where Instant.Dur
     /// Looks at the file again `now`: true once it is complete. A change starts the wait again.
     public mutating func isComplete(size: Int64, modified: Date, at now: Instant) -> Bool {
         guard size == self.size, modified == self.modified else {
-            self = Self(size: size, modified: modified, at: now, settleTime: settleTime)
+            self = Self(size: size, modified: modified, at: now, settleTime: interval)
             return false
         }
-        guard since.advanced(by: settleTime) <= now else { return false }
+        guard since.advanced(by: interval) <= now else { return false }
         // Still being written: an empty file is complete only once it has bytes.
         guard size > 0 else {
             since = now
@@ -55,11 +60,11 @@ public struct SettlingFile<Instant: InstantProtocol>: Sendable where Instant.Dur
         isReady = false
     }
 
-    /// When to look again; nil for an empty or `notReady` file that stayed the same for
-    /// `emptyFileTime`.
-    public var next: Instant? {
-        let next = since.advanced(by: settleTime)
+    /// When to look again: after `givenUpRecheckTime`, not the settle time, for an empty or
+    /// `notReady` file that stayed the same for `emptyFileTime`. A change starts the wait again.
+    public var next: Instant {
+        let next = since.advanced(by: interval)
         let givenUp = (size == 0 || !isReady) && next > unchangedSince.advanced(by: Self.emptyFileTime)
-        return givenUp ? nil : next
+        return givenUp ? since.advanced(by: Self.givenUpRecheckTime) : next
     }
 }
