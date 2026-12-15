@@ -3,8 +3,9 @@ import ScrunchCore
 import Testing
 
 /// #124: a new file of a watched folder is complete once its size and modification date have
-/// stayed the same for its settle time, 1 s by default, and it has bytes. A screen recording still being written keeps
-/// growing, so it is not. Sizes and a `TestClock` only; no file system and no real time.
+/// stayed the same for its settle time, 1 s by default, and it has bytes. A screen recording
+/// still being written keeps growing, so it is not. Sizes and a `TestClock` only; no file
+/// system and no real time.
 @Suite struct SettlingFileTests {
     private let clock = TestClock()
 
