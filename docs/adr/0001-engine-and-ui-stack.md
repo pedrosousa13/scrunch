@@ -255,7 +255,9 @@ This note changes the decision above. The text above stays as it was written.
   the maintainer's decision of 2026-12-10. The app process never decodes a video: it tells one
   from the first 64 bytes (a file type box with a QuickTime or MPEG-4 major brand, or a QuickTime
   movie's first atom; `ImageType(signatureOf:)`), opens the file for reading and an empty file for
-  writing, and passes both to the helper as file handles over XPC (`VideoRequest`). No video bytes
+  writing. Detection walks past leading `wide`, `pnot`, `free` and `skip` atoms, and refuses
+  the 3GPP, 3GPP2, DASH and F4V brands: they are other containers. The app passes both files
+  to the helper as file handles over XPC (`VideoRequest`). No video bytes
   cross XPC, and no entitlement is added: the helper copies the video from its handle into its own
   temporary folder, which the App Sandbox gives it, and the result back to the other handle.
   `scripts/check-decode-sources.sh` and `scripts/check-engine-isolation.sh` still pass. HEVC is
