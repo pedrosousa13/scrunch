@@ -6,7 +6,7 @@ import ScrunchServiceProtocol
 /// at a folder's top level runs once it has settled, its size and modification date unchanged for
 /// a while (`SettlingFile`). No file system and no clock of its own: the adapter calls
 /// `folderChanged` when the folder's entries change, and `check` at the `next` instant a step
-/// returns, so idle costs nothing (ADR-0002).
+/// returns, so idle costs nothing (ADR-0002) beyond one check a minute while a given-up file stays.
 public final class FolderWatch<Instant: InstantProtocol> where Instant.Duration == Duration {
     /// One entry of a folder's listing.
     public struct Entry: Equatable, Sendable {
