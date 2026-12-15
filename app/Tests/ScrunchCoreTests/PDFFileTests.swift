@@ -206,6 +206,21 @@ import Testing
         }
     }
 
+    /// A run where one PDF stays for its attachments and another is already optimal says why the
+    /// first stayed: that reason has a way to shrink it, and Already optimal has none.
+    @Test func aRunWithAPDFLeftForItsAttachmentsSaysSo() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let attached = try setup.file("Attached.pdf", Self.pdf)
+            let optimal = try setup.file("Optimal.pdf", Self.pdf)
+            let engine = PDFEngine(writes: Self.shrunk, answers: [.attachment, .unchanged])
+
+            let result = await setup.shrinker(engine).enqueue([attached, optimal], options: options()).value
+
+            #expect(result.outcome == .unchanged(size: Self.pdf.count * 2, reason: .hasAttachment))
+        }
+    }
+
     /// In a drop of a PDF and a file that is neither an image nor a PDF, the PDF shrinks and the
     /// other file is left as it is.
     @Test func aDroppedPDFAndTextFileEachGoTheirWay() async throws {
@@ -235,6 +250,8 @@ final class PDFEngine: Engine, @unchecked Sendable {
         case larger
         /// The helper fails, as on a damaged PDF.
         case fails
+        /// Nothing is written: the PDF has attachments that Remove location would drop.
+        case attachment
     }
 
     struct Request: Sendable {
@@ -244,12 +261,17 @@ final class PDFEngine: Engine, @unchecked Sendable {
     }
 
     private let writes: Data
-    private let answer: Answer
+    private let answers: [Answer]
     private let received = Mutex<[Request]>([])
 
-    init(writes: Data, answer: Answer = .shrunk) {
+    /// `answers` in turn, one for each PDF; the last one for any PDF after it.
+    init(writes: Data, answers: [Answer]) {
         self.writes = writes
-        self.answer = answer
+        self.answers = answers
+    }
+
+    convenience init(writes: Data, answer: Answer = .shrunk) {
+        self.init(writes: writes, answers: [answer])
     }
 
     var requests: [Request] { received.withLock { $0 } }
@@ -258,9 +280,13 @@ final class PDFEngine: Engine, @unchecked Sendable {
         input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy
     ) async throws(EngineFailure) -> PDFOutcome {
         let data = (try? input.readToEnd()) ?? Data()
-        received.withLock { $0.append(Request(input: data, quality: quality, metadata: metadata)) }
+        let answer = received.withLock { received in
+            received.append(Request(input: data, quality: quality, metadata: metadata))
+            return answers[min(received.count, answers.count) - 1]
+        }
         switch answer {
         case .unchanged: return .unchanged(.alreadyOptimal)
+        case .attachment: return .unchanged(.hasAttachment)
         case .fails: throw .rejected("cannot shrink the PDF: Ghostscript failed")
         case .shrunk, .larger:
             try? output.write(contentsOf: writes)
