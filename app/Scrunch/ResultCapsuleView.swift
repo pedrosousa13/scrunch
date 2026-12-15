@@ -260,16 +260,16 @@ final class ResultCapsulePresenter {
         holdOrHideLater()
     }
 
-    /// Keys 1 to 9 (#117) act only while the pointer is over a capsule that offers Downscale. The
-    /// panel is key then, without activating Scrunch, so the keys come to it and no other app
-    /// sees them. Otherwise it gives the keyboard back to the app the user is in.
+    /// Keys 1 to 9 (#117) come to the capsule only while the pointer is over a capsule that
+    /// offers Downscale. The panel is key then, without activating Scrunch, so every key comes to
+    /// it and no other app sees it. Otherwise it gives the keyboard back to the app the user is in.
     private func updateKeys() {
         guard let panel else { return }
-        let acts = DownscaleKey.acts(hovered: isHovered, offered: shownID != nil && state.minus != nil)
-        panel.acceptsKeys = acts
-        if acts, !panel.isKeyWindow {
+        let takesKeys = DownscaleKey.takesKeys(hovered: isHovered, offered: shownID != nil && state.minus != nil)
+        panel.acceptsKeys = takesKeys
+        if takesKeys, !panel.isKeyWindow {
             panel.makeKey()
-        } else if !acts, panel.isKeyWindow {
+        } else if !takesKeys, panel.isKeyWindow {
             // A panel of an app that is not active stops being key when it leaves the screen;
             // the active app's window is key again. It comes back at once, where it was.
             panel.orderOut(nil)
@@ -278,14 +278,12 @@ final class ResultCapsulePresenter {
     }
 
     /// A key while the panel is key (#117): 1 to 9 downscale, with no Command, Control or
-    /// Option. True when the key is the capsule's.
-    private func key(_ event: NSEvent) -> Bool {
-        guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
-              let percent = DownscaleKey.share(for: event.charactersIgnoringModifiers),
-              DownscaleKey.acts(hovered: isHovered, offered: shownID != nil && state.minus != nil)
-        else { return false }
-        if state.minus != .running { runDownscale(toPercent: percent) }
-        return true
+    /// Option, while the minus button is on. Any other key does nothing.
+    private func key(_ event: NSEvent) {
+        guard isHovered, shownID != nil, event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+              let percent = DownscaleKey.percent(forKeyCode: event.keyCode, minusEnabled: state.minus == .ready)
+        else { return }
+        runDownscale(toPercent: percent)
     }
 
     /// The Fit under (#121), Crop (#118) or Convert (#122) menu opened or closed: held while it
@@ -319,7 +317,7 @@ final class ResultCapsulePresenter {
         panel.hasShadow = false
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        panel.onKeyDown = { [weak self] in self?.key($0) ?? false }
+        panel.onKeyDown = { [weak self] in self?.key($0) }
         panel.contentView = NSHostingView(
             rootView: ResultCapsuleView(
                 state: state, undo: undo, cancel: cancel, downscale: { [weak self] in self?.pressMinus() },
@@ -358,17 +356,24 @@ final class ResultCapsulePresenter {
 }
 
 /// The capsule's panel: borderless and non-activating, so it becomes key only while
-/// `acceptsKeys` (#117), and then Scrunch stays in the background. Keys 1 to 9 go to `onKeyDown`.
+/// `acceptsKeys` (#117), and then Scrunch stays in the background. While it is key, every key
+/// stops here, with no beep and no shortcut of Scrunch's menus: key presses go to `onKeyDown`.
 private final class CapsulePanel: NSPanel {
     var acceptsKeys = false
-    /// True when the key was the capsule's: it goes no further.
-    var onKeyDown: ((NSEvent) -> Bool)?
+    var onKeyDown: ((NSEvent) -> Void)?
 
     override var canBecomeKey: Bool { acceptsKeys }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, onKeyDown?(event) == true { return }
-        super.sendEvent(event)
+        switch event.type {
+        case .keyDown: onKeyDown?(event)
+        case .keyUp: break
+        default: super.sendEvent(event)
+        }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        isKeyWindow || super.performKeyEquivalent(with: event)
     }
 }
 

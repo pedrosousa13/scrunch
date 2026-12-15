@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Foundation
 
 /// The steps of the result capsule's minus button (#116): each press makes the result a smaller
@@ -38,17 +39,35 @@ public struct DownscaleSteps: Equatable, Sendable {
 }
 
 /// Keys 1 to 9 on the result capsule (#117): each downscales the result to a share of its
-/// original's width and height, 1 to 10%, 9 to 90%, by the minus button's path. They act only
-/// while the pointer is over the capsule and the capsule offers Downscale.
+/// original's width and height, 1 to 10%, 9 to 90%, by the minus button's path. The capsule's
+/// panel takes the keyboard while the pointer is over a capsule that offers Downscale; a key
+/// acts only while the minus button is on.
 public enum DownscaleKey {
-    /// The share, in percent, a key's characters pick; nil for any other key.
-    public static func share(for characters: String?) -> Int? {
-        guard let characters, characters.count == 1, let digit = Int(characters), (1...9).contains(digit) else { return nil }
-        return digit * 10
+    /// The digit of each key 1 to 9, on the number row and the keypad. A key code names the key's
+    /// place on the keyboard, not the character it types, so the keys work on AZERTY and other
+    /// layouts.
+    private static let digits: [Int: Int] = [
+        kVK_ANSI_1: 1, kVK_ANSI_2: 2, kVK_ANSI_3: 3, kVK_ANSI_4: 4, kVK_ANSI_5: 5,
+        kVK_ANSI_6: 6, kVK_ANSI_7: 7, kVK_ANSI_8: 8, kVK_ANSI_9: 9,
+        kVK_ANSI_Keypad1: 1, kVK_ANSI_Keypad2: 2, kVK_ANSI_Keypad3: 3, kVK_ANSI_Keypad4: 4,
+        kVK_ANSI_Keypad5: 5, kVK_ANSI_Keypad6: 6, kVK_ANSI_Keypad7: 7, kVK_ANSI_Keypad8: 8,
+        kVK_ANSI_Keypad9: 9,
+    ]
+
+    /// The share, in percent, the key with `keyCode` picks; nil for any other key.
+    public static func share(forKeyCode keyCode: UInt16) -> Int? {
+        digits[Int(keyCode)].map { $0 * 10 }
     }
 
-    /// Whether the keys act: the pointer is over the capsule and the capsule offers Downscale.
-    public static func acts(hovered: Bool, offered: Bool) -> Bool {
+    /// The share the key with `keyCode` downscales to; nil when it is not 1 to 9, or when the
+    /// minus button is off (no step left, or a step is running).
+    public static func percent(forKeyCode keyCode: UInt16, minusEnabled: Bool) -> Int? {
+        minusEnabled ? share(forKeyCode: keyCode) : nil
+    }
+
+    /// Whether the capsule's panel takes the keyboard: the pointer is over the capsule and the
+    /// capsule offers Downscale. While it does, every key goes to the capsule and no further.
+    public static func takesKeys(hovered: Bool, offered: Bool) -> Bool {
         hovered && offered
     }
 }

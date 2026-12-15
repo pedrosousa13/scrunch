@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -195,22 +196,45 @@ import UniformTypeIdentifiers
         #expect(await engine.encoders == [switches, switches, switches, switches])
     }
 
-    /// Keys 1 to 9 while the pointer is over the capsule (#117): 1 is 10% of the original's width
-    /// and height, 9 is 90%. Any other key picks nothing.
+    /// Keys 1 to 9 while the pointer is over the capsule (#117), on the number row or the keypad:
+    /// 1 is 10% of the original's width and height, 9 is 90%. Any other key picks nothing.
     @Test func numberKeysPickTenToNinetyPercent() {
-        #expect((1...9).map { DownscaleKey.share(for: "\($0)") } == [10, 20, 30, 40, 50, 60, 70, 80, 90])
-        for other in ["0", "a", "-", " ", "", "12", "\u{F700}"] {
-            #expect(DownscaleKey.share(for: other) == nil, "\(other)")
+        let row = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
+        let keypad = [
+            kVK_ANSI_Keypad1, kVK_ANSI_Keypad2, kVK_ANSI_Keypad3, kVK_ANSI_Keypad4, kVK_ANSI_Keypad5,
+            kVK_ANSI_Keypad6, kVK_ANSI_Keypad7, kVK_ANSI_Keypad8, kVK_ANSI_Keypad9,
+        ]
+        let shares = [10, 20, 30, 40, 50, 60, 70, 80, 90]
+        #expect(row.map { DownscaleKey.share(forKeyCode: UInt16($0)) } == shares)
+        #expect(keypad.map { DownscaleKey.share(forKeyCode: UInt16($0)) } == shares)
+        for other in [kVK_ANSI_0, kVK_ANSI_Keypad0, kVK_ANSI_A, kVK_ANSI_Minus, kVK_Space, kVK_Escape, kVK_LeftArrow] {
+            #expect(DownscaleKey.share(forKeyCode: UInt16(other)) == nil, "\(other)")
         }
-        #expect(DownscaleKey.share(for: nil) == nil)
     }
 
-    /// The keys act only while the pointer is over the capsule and the capsule offers Downscale.
-    @Test func numberKeysActOnlyWhileTheCapsuleIsHoveredAndOffersDownscale() {
-        #expect(DownscaleKey.acts(hovered: true, offered: true))
-        #expect(!DownscaleKey.acts(hovered: false, offered: true))
-        #expect(!DownscaleKey.acts(hovered: true, offered: false))
-        #expect(!DownscaleKey.acts(hovered: false, offered: false))
+    /// The keys go by the key's place, not its character: on AZERTY the 1 key types "&" without
+    /// Shift, and it still picks 10%. The mapping takes only the key code, the same on every
+    /// layout: 0x12 for the 1 key on the number row.
+    @Test func numberKeysGoByKeyCodeNotCharacter() {
+        #expect(kVK_ANSI_1 == 0x12)
+        #expect(DownscaleKey.share(forKeyCode: 0x12) == 10)
+    }
+
+    /// A key acts only while the minus button is on: not while a step runs or after the last
+    /// step.
+    @Test func numberKeysActOnlyWhileTheMinusButtonIsOn() {
+        #expect(DownscaleKey.percent(forKeyCode: UInt16(kVK_ANSI_5), minusEnabled: true) == 50)
+        #expect(DownscaleKey.percent(forKeyCode: UInt16(kVK_ANSI_5), minusEnabled: false) == nil)
+        #expect(DownscaleKey.percent(forKeyCode: UInt16(kVK_ANSI_A), minusEnabled: true) == nil)
+    }
+
+    /// The panel takes the keyboard only while the pointer is over a capsule that offers
+    /// Downscale.
+    @Test func thePanelTakesKeysOnlyWhileTheCapsuleIsHoveredAndOffersDownscale() {
+        #expect(DownscaleKey.takesKeys(hovered: true, offered: true))
+        #expect(!DownscaleKey.takesKeys(hovered: false, offered: true))
+        #expect(!DownscaleKey.takesKeys(hovered: true, offered: false))
+        #expect(!DownscaleKey.takesKeys(hovered: false, offered: false))
     }
 
     /// Key 5 downscales a 2000 × 1000 result to 1000 × 500, by the minus button's path, and Undo
@@ -225,7 +249,7 @@ import UniformTypeIdentifiers
         let source = try #require(original.downscaleSource)
         let downscaler = ResultDownscaler(source: source, target: .clipboard(original), engine: LocalEngine(), settings: settings)
 
-        let share = try #require(DownscaleKey.share(for: "5"))
+        let share = try #require(DownscaleKey.percent(forKeyCode: UInt16(kVK_ANSI_5), minusEnabled: true))
         let pressed = try #require(await downscaler.downscale(toPercent: share))
 
         #expect(pressed.width == 1000 && pressed.height == 500)
