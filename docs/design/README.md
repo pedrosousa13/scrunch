@@ -689,7 +689,10 @@ One glass window, three steps and a finish screen, with page dots. It opens once
 1. **What Scrunch does.** Icon, the Beta badge under it, "Scrunch shrinks the images you copy", the
    2.4 MB → **380 KB** example. Continue only.
 2. **Privacy promise.** "Your images stay on your Mac": Sandboxed, No uploads, No telemetry. "No uploads" says Scrunch goes online only to check for updates, if the user lets it. Below them, "Check for updates automatically" (unchecked, #4). Back and Continue.
-3. **Preset and hotkey.** "Choose how small": the three presets (Balanced selected), the hotkey recorder, a Screenshots row with "Watch Screenshots Folder…" (#124), "Open Scrunch at login" (checked). The button opens the folder picker at the Desktop, as Settings' does; once a folder is watched, the row says "Watching" and its name instead.
+3. **Preset and hotkey.** "Choose how small": the three presets (Balanced selected), the hotkey recorder, "Open Scrunch at login" (checked).
+   Above the checkbox, a Screenshots row with "Watch Screenshots Folder…" (#124), which opens the
+   folder picker at the Desktop, as in Settings. Once a folder is watched, the row says "Watching"
+   and the folder's name instead.
 4. **Finish.** "Copy an image to try it". Shows the menu bar glyph and a capsule preview. Done.
 
 The finish screen tells the user about the paste permission (#22). Use: "If macOS asks whether Scrunch may read the clipboard, choose Always Allow. Otherwise macOS asks each time you copy." This replaces the "choose Allow" line in the mockups.
