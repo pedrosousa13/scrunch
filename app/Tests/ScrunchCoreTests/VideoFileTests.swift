@@ -164,6 +164,25 @@ import Testing
         }
     }
 
+    /// A dropped video is opened as an image file or a PDF is: never through a symbolic link.
+    /// The engine never gets the file the link points to, and that file stays as it is.
+    @Test func aDroppedVideoIsNeverOpenedThroughASymbolicLink() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Clip.mov", Self.movie)
+            let link = folder.appending(path: "Link.mov")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+            let engine = VideoEngine(writes: Self.shrunk)
+
+            let result = await setup.shrinker(engine).enqueue([link], options: options()).value
+
+            #expect(result.outcome == .skipped(.fileNotAvailable))
+            #expect(engine.requests.isEmpty)
+            #expect(try Data(contentsOf: file) == Self.movie)
+            #expect(result.userFileRuns.isEmpty)
+        }
+    }
+
     /// A MOV sent as an open handle (#141) is skipped as an unsupported format: a video shrinks
     /// only through its file's URL. The engine never gets it, and nothing is written.
     @Test func aMOVSentAsAHandleIsSkipped() async throws {
