@@ -6,8 +6,8 @@ import SwiftUI
 /// 2 seconds, or while the pointer or VoiceOver focus is on it, then fades. A slow run shows
 /// "Shrinking…" first, and its result takes that capsule's place (#64): `ResultCapsuleModel`
 /// decides what shows. It lives in its own borderless panel, which takes no focus from the app
-/// the user is in, but while the pointer is over a capsule that offers Downscale: then keys 1 to 9
-/// downscale (#117), and focus goes back when the pointer leaves.
+/// the user is in, except while the pointer is over a capsule that offers Downscale: then keys
+/// 1 to 9 downscale (#117), and focus goes back when the pointer leaves.
 @MainActor
 final class ResultCapsulePresenter {
     /// Room for the capsule and the drop, centered under the icon: the widest capsule, a
@@ -289,9 +289,10 @@ final class ResultCapsulePresenter {
     }
 
     /// A key while the panel is key (#117): 1 to 9 downscale, with no Command, Control or
-    /// Option, while the minus button is ready. Any other key does nothing.
+    /// Option, while the minus button is ready. A held key does not repeat. Any other key does
+    /// nothing.
     private func key(_ event: NSEvent) {
-        guard isHovered, event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+        guard isHovered, !event.isARepeat, event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
               let share = DownscaleKey.share(forKeyCode: event.keyCode, minusReady: keyMinus == .ready)
         else { return }
         runDownscale(.share(share))
