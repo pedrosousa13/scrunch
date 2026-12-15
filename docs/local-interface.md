@@ -97,7 +97,8 @@ delete the output. If a run fails partway, the original stays as it was.
 
 Each file keeps its format. Scrunch uses the settings the user chose: the **Metadata policy**,
 Maximum size and "Shrink HDR images". Settings' output format and output folder do not apply.
-Scrunch makes no **Backup** of the file.
+Scrunch makes no **Backup** of the file. An MP4 or MOV sent as a handle is skipped as an
+unsupported format: Scrunch shrinks a video only through its file's URL.
 
 Scrunch cannot read or write extended attributes or file dates through a handle. If you want the
 **Shrunk mark**, the extended attribute `me.pedrosousa.scrunch.shrunk`, read and write it yourself

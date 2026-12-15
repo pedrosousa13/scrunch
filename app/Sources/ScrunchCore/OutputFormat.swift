@@ -72,16 +72,17 @@ extension ImageType {
 
     /// Whether the decoder helper decodes this format, as Compare needs: PNG, JPEG, HEIC (#161)
     /// and TIFF (#164). WebP and AVIF are output only (#159). A GIF (#131) is shrunk frame by
-    /// frame in the engine, which decodes no single image of it to compare.
+    /// frame in the engine, which decodes no single image of it to compare. MP4 and MOV (#125)
+    /// are not images.
     public var isDecodable: Bool {
         switch self {
         case .png, .jpeg, .heic, .tiff: true
-        case .webp, .avif, .gif, .wav, .aiff, .flac, .mp3, .m4a: false
+        case .webp, .avif, .gif, .mp4, .mov, .wav, .aiff, .flac, .mp3, .m4a: false
         }
     }
 
     /// The type a sound file (#139) is shrunk into: an MP3 for a WAV, an AAC file (M4A) for an
-    /// AIFF or a FLAC. Nil for an image, and for an MP3 or M4A, which Scrunch never reads.
+    /// AIFF or a FLAC. Nil for an image, a video, and for an MP3 or M4A, which Scrunch never reads.
     var shrunkSoundType: ImageType? {
         switch self {
         case .wav: .mp3

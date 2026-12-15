@@ -153,11 +153,10 @@ actor FakePasteboard: Pasteboard {
         }
         let items = current.enumerated().map { index, item in
             guard let file = copies[index] else { return item }
-            return [
-                PasteboardEntry(type: Self.fileURLType, data: Data(file.url.absoluteString.utf8)),
-                PasteboardEntry(type: file.type.rawValue, data: file.image),
-                PasteboardEntry(type: ClipboardPolicy.markerType, data: Data()),
-            ]
+            // A video's copy goes as its file URL only (#125), as `SystemPasteboard` writes it.
+            return [PasteboardEntry(type: Self.fileURLType, data: Data(file.url.absoluteString.utf8))]
+                + (file.type.isVideo ? [] : [PasteboardEntry(type: file.type.rawValue, data: file.image)])
+                + [PasteboardEntry(type: ClipboardPolicy.markerType, data: Data())]
         }
         // The image of the first item that has one, as `readImage` reads it.
         let first = copies.keys.min().flatMap { copies[$0] }

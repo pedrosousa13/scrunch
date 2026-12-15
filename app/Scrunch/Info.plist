@@ -85,6 +85,8 @@
 				<string>public.avif</string>
 				<string>public.tiff</string>
 				<string>com.compuserve.gif</string>
+				<string>public.mpeg-4</string>
+				<string>com.apple.quicktime-movie</string>
 				<string>com.microsoft.waveform-audio</string>
 				<string>public.aiff-audio</string>
 				<string>public.aifc-audio</string>

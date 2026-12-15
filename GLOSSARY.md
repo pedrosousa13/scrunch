@@ -1,24 +1,34 @@
 # Scrunch
 
-Scrunch makes images on the clipboard smaller, keeping how they look and removing metadata that the user did not choose to keep.
+Scrunch makes images and videos (MP4 and MOV) on the clipboard smaller, keeping how they look and
+removing metadata that the user did not choose to keep.
 
 ## Language
 
 ### Metadata
 
 **Metadata**:
-Data in an image file that is not its pixels or its **Color profile**, such as EXIF, XMP, IPTC, comments and content credentials.
+Data in an image or video file that is not its pixels, its video and audio samples, its **Color
+profile** or a video's **Preferred transform**, such as EXIF, XMP, IPTC, comments, content
+credentials and a movie's metadata items.
 _Avoid_: Tags (those are Finder **Tags**), properties
 
 **Location**:
-The **Metadata** that tells where an image was made: GPS data, in EXIF, XMP or any other block.
-In a sound file (#139), the LOCATION tag: a FLAC's Vorbis comment, or an ID3 user text tag of that
-name.
+The **Metadata** that tells where an image or a video was made: GPS data, in EXIF, XMP or any
+other block, and a video's location items: the QuickTime metadata location keys, the user data
+location ("©xyz"), the 3GPP location and the common location key (#125). In a sound file (#139),
+the LOCATION tag: a FLAC's Vorbis comment, or an ID3 user text tag of that name.
 _Avoid_: GPS, geotag, position
 
 **Orientation**:
 The EXIF value that tells how to turn the stored pixels to show the image upright. It is always kept, whatever the **Metadata policy**.
 _Avoid_: Rotation
+
+**Preferred transform**:
+The transform a video track stores (AVFoundation's `preferredTransform`) that tells how to turn
+the stored frames to show the video upright. It is the video's own, not the EXIF **Orientation**,
+and not **Metadata**: Scrunch always keeps it (#125).
+_Avoid_: Rotation, orientation (for a video)
 
 **Metadata policy**:
 The two settings that decide which **Metadata** an output keeps: **Remove location** and **Keep other metadata**.
@@ -61,17 +71,19 @@ _Avoid_: Wide-range image
 ### Files
 
 **User file**:
-A file of the user's that Scrunch writes a shrunk image over, in place: from a drop, Shrink with
-Scrunch (the Finder Service) or a watched folder, with "Save shrunk files" in place, or from the
-**scrunch command** with no `--output`. A file copied to the clipboard is not a user file: Scrunch
-never writes over it.
+A file of the user's that Scrunch writes a shrunk image or video over, in place: from a drop,
+Shrink with Scrunch (the Finder Service) or a watched folder, with "Save shrunk files" in place, or
+from the **scrunch command** with no `--output`. A shrunk video keeps its container: a .mov stays a
+.mov, an .mp4 an .mp4 (#125). A file copied to the clipboard is not a user file: Scrunch never
+writes over it.
 _Avoid_: Source file, input file
 
 **Shrink with Scrunch**:
-The Finder Service that shrinks the selected PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF files and
-WAV, AIFF and FLAC sounds, as a drop on the menu bar icon does, in place or into the output folder,
-from Finder's right-click menu, the Services menu or ⌘⇧J. Settings > General can turn it off; macOS
-still lists it then, and it shrinks nothing. "Shrink with Scrunch Debug" in the Debug build.
+The Finder Service that shrinks the selected PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF files, MP4
+and MOV videos (#125) and WAV, AIFF and FLAC sounds, as a drop on the menu bar icon does, in place
+or into the output folder, from Finder's right-click menu, the Services menu or ⌘⇧J. Settings >
+General can turn it off; macOS still lists it then, and it shrinks nothing. "Shrink with Scrunch
+Debug" in the Debug build.
 _Avoid_: Quick Action, Finder extension
 
 **Backup**:

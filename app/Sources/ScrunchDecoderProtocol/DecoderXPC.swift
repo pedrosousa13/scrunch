@@ -92,6 +92,11 @@ import Foundation
     /// Replies with the width and height the image shows at, by its orientation (#118), read
     /// from its headers; or with an error alone.
     func shownSize(_ image: Data, reply: @escaping @Sendable (Int, Int, String?) -> Void)
+    /// Shrinks an MP4 or MOV (#125) from `request`'s input file handle into its output file
+    /// handle, at its preset and with what its metadata policy keeps. No video bytes cross XPC:
+    /// the helper reads and writes through the handles. Replies with the outcome, or with an
+    /// error alone. It has no time limit but `DecoderHelper.videoWatchdogTimeout`.
+    func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void)
     #if DEBUG
     // Test hooks, never compiled into release builds.
     /// Makes the helper crash, to test that the app recovers.
@@ -157,6 +162,12 @@ public enum DecoderHelper {
     /// The helper's watchdog for an `optimize` request with no budget: as `watchdogTimeout`,
     /// past `searchTimeout`, so the app reports the timeout first.
     public static let searchWatchdogTimeout: Duration = searchTimeout + .seconds(1)
+    /// How long the app waits for the reply to a video shrink (#125) before it fails the request.
+    /// Not a time limit: a hang guard. A video takes about as long to encode again as to play,
+    /// or less; one hour covers a feature-length video, encoded twice.
+    public static let videoTimeout: Duration = .seconds(60 * 60)
+    /// The helper's watchdog for a video shrink: as `watchdogTimeout`, past `videoTimeout`.
+    public static let videoWatchdogTimeout: Duration = videoTimeout + .seconds(1)
     /// How long the app sends no request before it asks the helper to exit, to free the memory
     /// the helper keeps after a run (#75). The first copy after that pays the helper's launch:
     /// see ADR-0002's amendment of 2026-12-04.
@@ -167,8 +178,9 @@ public enum DecoderHelper {
 /// PNG, JPEG, HEIC (#161), WebP (#162), AVIF (#163), TIFF (#164) and GIF (#131) are read; WebP and
 /// AVIF are also what a shrunk file becomes with an output format chosen in Settings > Formats
 /// (#159). HEIC, WebP, AVIF, TIFF and GIF are read from files only, never from a clipboard image
-/// (#114). The sound formats (#139) are read from files only too: a WAV becomes an MP3, and an
-/// AIFF or a FLAC an AAC file (M4A). MP3 and M4A are never read.
+/// (#114). MP4 and MOV videos (#125) are read from files only too, and shrink in their own
+/// container. The sound formats (#139) are read from files only too: a WAV becomes an MP3, and
+/// an AIFF or a FLAC an AAC file (M4A). MP3 and M4A are never read.
 public enum ImageType: String, CaseIterable, Codable, Sendable {
     case png = "public.png"
     case jpeg = "public.jpeg"
@@ -177,17 +189,22 @@ public enum ImageType: String, CaseIterable, Codable, Sendable {
     case heic = "public.heic"
     case tiff = "public.tiff"
     case gif = "com.compuserve.gif"
+    case mp4 = "public.mpeg-4"
+    case mov = "com.apple.quicktime-movie"
     case wav = "com.microsoft.waveform-audio"
     case aiff = "public.aiff-audio"
     case flac = "org.xiph.flac"
     case mp3 = "public.mp3"
     case m4a = "com.apple.m4a-audio"
+
+    /// An MP4 or MOV video (#125): the helper shrinks it from a file handle, never from bytes.
+    public var isVideo: Bool { self == .mp4 || self == .mov }
 }
 
 extension ImageType {
     /// The format Scrunch reads that `data` is in, from its first bytes: PNG, JPEG, HEIC, WebP,
-    /// AVIF, TIFF or GIF, or a WAV, AIFF or FLAC sound (#139). Nil for anything else. It reads only
-    /// the signature, never the image or the sound: the helper decodes it.
+    /// AVIF, TIFF, GIF, MP4 or MOV, or a WAV, AIFF or FLAC sound (#139). Nil for anything else.
+    /// It reads only the signature, never the image, the video or the sound: the helper decodes it.
     public init?(signatureOf data: Data) {
         let bytes = [UInt8](data.prefix(Self.signatureBytes))
         if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
@@ -213,9 +230,54 @@ extension ImageType {
             self = .tiff
         } else if Self.gifSignatures.contains(where: bytes.starts(with:)) {
             self = .gif
+        } else if let video = Self.videoType(bytes) {
+            self = video
         } else {
             return nil
         }
+    }
+
+    /// The major brands of an MPEG-4 video's file type box: the ISO base media brands and the
+    /// MP4 ones (ISO/IEC 14496-12 and 14496-14), and the MPEG-4 videos of cameras ("XAVC") and
+    /// iTunes ("M4V ", "M4VH", "M4VP"). "M4A " (sound) and the HEIF brands are not, nor are 3GPP,
+    /// 3GPP2, DASH and Flash: they are other containers, and writing them as MP4 would change it.
+    private static let mp4Brands: Set<String> = [
+        "isom", "iso2", "iso3", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1", "XAVC", "M4V ", "M4VH", "M4VP",
+    ]
+
+    /// The first atom of a QuickTime movie written before file type boxes: the movie or its
+    /// media data.
+    private static let quickTimeAtoms: Set<String> = ["moov", "mdat"]
+
+    /// The atoms that can come before the file type box or the movie: the padding atom
+    /// QuickTime puts before the media data ("wide"), the preview atom ("pnot") and free space
+    /// ("free", "skip"). Only "wide" and "pnot" are QuickTime's own; free space can lead any
+    /// ISO base media file.
+    private static let leadingAtoms: Set<String> = ["wide", "pnot", "free", "skip"]
+
+    /// MOV for a file type box whose major brand is QuickTime's ("qt  ") or a QuickTime movie with
+    /// no file type box; MP4 for one whose major brand is an MPEG-4 brand. Leading atoms are
+    /// walked past, within the bytes read, to the atom that tells; if it lies beyond them, only
+    /// a QuickTime leading atom makes the file a MOV. The boxes behind it are the helper's to
+    /// check (#125).
+    private static func videoType(_ bytes: [UInt8]) -> ImageType? {
+        var offset = 0
+        var quickTimeLead = false
+        while offset + 8 <= bytes.count {
+            let size = Int(bytes[offset..<offset + 4].bigEndianValue)
+            let type = String(decoding: bytes[offset + 4..<offset + 8], as: UTF8.self)
+            if type == "ftyp" {
+                guard offset + 12 <= bytes.count else { break }
+                let major = String(decoding: bytes[offset + 8..<offset + 12], as: UTF8.self)
+                if major == "qt  " { return .mov }
+                return mp4Brands.contains(major) ? .mp4 : nil
+            }
+            if quickTimeAtoms.contains(type) { return .mov }
+            guard leadingAtoms.contains(type), size >= 8 else { break }
+            quickTimeLead = quickTimeLead || type == "wide" || type == "pnot"
+            offset += size
+        }
+        return quickTimeLead ? .mov : nil
     }
 
     /// How many bytes the signature check reads at most: a file type box with a few brands.

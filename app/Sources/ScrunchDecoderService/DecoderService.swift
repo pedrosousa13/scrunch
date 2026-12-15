@@ -217,14 +217,14 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     /// The engine's format for an `ImageType` raw value that `convert` and `fitUnder` make. Nil for
     /// any other: HEIC, TIFF and GIF are not output formats (#161, #164, #131), and Settings >
-    /// Formats offers none of them.
+    /// Formats offers none of them. A video (#125) is not an image.
     private static func imageFormat(_ format: String) -> ImageFormat? {
         switch ImageType(rawValue: format) {
         case .png: .png
         case .jpeg: .jpeg
         case .webp: .webP
         case .avif: .avif
-        case .heic, .tiff, .gif, .wav, .aiff, .flac, .mp3, .m4a, nil: nil
+        case .heic, .tiff, .gif, .mp4, .mov, .wav, .aiff, .flac, .mp3, .m4a, nil: nil
         }
     }
 
@@ -420,6 +420,27 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         }
     }
 
+    public func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) {
+        watched(for: DecoderHelper.videoWatchdogTimeout) {
+            // AVFoundation's reads and writes are async; this request's thread waits for them,
+            // so the watchdog and the count of requests in flight cover the whole shrink.
+            let done = DispatchSemaphore(value: 0)
+            Task {
+                do {
+                    let outcome = try await Video.shrink(
+                        input: request.input, output: request.output, type: request.type, quality: request.quality,
+                        metadata: request.metadata
+                    )
+                    reply(VideoReply(outcome), nil)
+                } catch {
+                    reply(nil, Self.message(error))
+                }
+                done.signal()
+            }
+            done.wait()
+        }
+    }
+
     #if DEBUG
     public func crashForTesting(reply: @escaping @Sendable () -> Void) {
         fatalError("crash requested for testing")
@@ -473,6 +494,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         case let EngineError.CannotConvert(reason): return "cannot convert: \(reason)"
         case let EngineError.CannotResize(reason): return "cannot downscale: \(reason)"
         case let failure as ImageIOInput.Failure: return failure.message
+        case let failure as Video.Failure: return failure.message
         case let EngineError.InvalidAudio(reason): return "not a valid sound file: \(reason)"
         case let failure as AudioInput.Failure: return failure.description
         default: return "engine error: \(error.localizedDescription)"

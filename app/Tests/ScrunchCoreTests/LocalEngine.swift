@@ -138,7 +138,7 @@ struct LocalEngine: Engine {
         case .jpeg: .jpeg
         case .webp: .webP
         case .avif: .avif
-        case .heic, .tiff, .gif, .wav, .aiff, .flac, .mp3, .m4a:
+        case .heic, .tiff, .gif, .mp4, .mov, .wav, .aiff, .flac, .mp3, .m4a:
             throw .rejected("\(format.name) is not an image output format")
         }
     }
