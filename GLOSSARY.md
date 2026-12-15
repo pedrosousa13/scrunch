@@ -163,8 +163,10 @@ _Avoid_: Destination folder, export folder
 A folder the user adds in Settings > General > Watched folders (#108). A new PNG, JPEG, HEIC, WebP,
 AVIF, TIFF, GIF or PDF (#134) file, WAV, AIFF or FLAC sound (#139), or MOV video (#124), at its
 top level (not hidden, not in a subfolder) shrinks in place like a drop, once it is complete: its
-size has not changed for 1 s, so a screen recording still being written waits. A MOV must also
-start with a MOV's bytes; an MP4 or other video is left alone. "Watch Screenshots Folder…", in
+size has not changed for 1 s for an image or sound, or 5 s for a MOV, so a screen recording still
+being written waits. A MOV must also start with a MOV's bytes; an MP4 or other video is left
+alone. A MOV whose first bytes cannot be read yet is read again at each check; after a minute,
+only once a minute, until they say what it is. "Watch Screenshots Folder…", in
 Settings and onboarding, adds one with the picker at the Desktop (#124).
 Files already there when Scrunch starts watching are left alone, and so are files that come while
 automatic mode is paused. A file with a matching **Shrunk mark** is skipped with no capsule,
