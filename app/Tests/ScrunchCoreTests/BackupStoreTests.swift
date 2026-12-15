@@ -457,20 +457,27 @@ final class AccessRecorder: BackupFileAccess, Sendable {
             // (#110) is inside both times: the save hashes it, and the restore hashes it again.
             let output = Data((0..<10_000_000).map { UInt8(truncatingIfNeeded: ($0 &* 2_654_435_761) >> 13) })
 
-            // The producer's write of the output is not the backup's cost: it is taken out.
-            var backup: BackupStore.ID?
-            var writing = Duration.zero
-            let saving = try clock.measure {
-                backup = try store.backUp(file) { written in
-                    writing = try clock.measure { try FileHandle(forWritingTo: written).truncateAndWrite(output) }
-                }
-            } - writing
-            var result: BackupStore.RestoreResult?
-            let restoring = clock.measure { result = store.restore(backup!) }
+            // Each run backs the file up and restores it, so the next run starts from the
+            // original again. The median of the runs is checked, not one run (#203). So the
+            // budget holds for a warm save: the cold first run, at about the budget, is left out.
+            var savings: [Duration] = []
+            var restorings: [Duration] = []
+            for _ in 0..<timedRuns {
+                // The producer's write of the output is not the backup's cost: it is taken out.
+                var backup: BackupStore.ID?
+                var writing = Duration.zero
+                savings.append(try clock.measure {
+                    backup = try store.backUp(file) { written in
+                        writing = try clock.measure { try FileHandle(forWritingTo: written).truncateAndWrite(output) }
+                    }
+                } - writing)
+                var result: BackupStore.RestoreResult?
+                restorings.append(clock.measure { result = store.restore(backup!) })
+                #expect(result == .restored)
+            }
 
-            #expect(result == .restored)
-            #expect(saving < .milliseconds(30))
-            #expect(restoring < .milliseconds(50))
+            #expect(median(savings) < .milliseconds(30), "save times \(savings)")
+            #expect(median(restorings) < .milliseconds(50), "restore times \(restorings)")
         }
     }
 }

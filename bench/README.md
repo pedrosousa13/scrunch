@@ -45,7 +45,10 @@ reason.
 ## What it does
 
 - Copies each fixture into a new temporary folder for every app, setting and run. The originals and the clipboard are never touched.
-- Scrunch: calls the engine's `optimize` with each preset, once with the app's 1 s time budget and once with no budget. Not tuned per fixture.
+- Scrunch: calls the engine's `optimize` with each preset, once with no time budget and once
+  with a 1 s budget. The no-budget run is the app default: since #172 the app's own shrinks
+  have no budget. The 1 s budget is the one the app gives a paste target's format conversion
+  (#7, `DecoderHelper.optimizerBudget`). Not tuned per fixture.
 - Competitors A and B: their CLIs at default settings, at their most aggressive documented setting,
   and lossless where the CLI offers it.
 - Times each command from spawn to exit, 5 runs, median.
@@ -55,3 +58,25 @@ reason.
   `competitor-b`, and their JSON keys as `competitor-a` and `competitor-b`. A competitor's own
   output, such as an error message, is copied as it is: before you commit a report,
   `scripts/check-competitor-names.sh` must pass.
+
+## Run on Linux
+
+The harness and the engine also build and run on Linux (#215). Competitor A is a macOS app, so it
+is always "not measured" there.
+
+1. Install a C and C++ compiler, CMake and nasm (on Ubuntu: `sudo apt install build-essential
+   cmake nasm`), and Rust (rustup).
+2. Fetch the engine's C++ sources, which are git submodules:
+   `git submodule update --init --depth 1`. Without them the engine build stops and prints this
+   command.
+3. Build competitor B as above, if you measure it, and set `COMPETITOR_B`.
+4. Run `scripts/bench.sh --allow-missing`. It builds under `~/Library/Developer/Xcode/DerivedData`
+   unless you set `SCRUNCH_BUILD_ROOT` (see `scripts/build-dir.sh`).
+
+On Linux the engine links libstdc++, and the report's machine fields come from `/proc/cpuinfo`,
+`/proc/meminfo`, `/etc/os-release` and `uname -r`. The Setup line then says "Machine" in place of
+"Mac", with the CPU, its cores and threads, the RAM, the distribution and the kernel.
+
+The engine's tests run with `cargo test --locked -p scrunch-engine`. The tests that decode WebP and
+AVIF output call macOS `sips` (`engine/tests/common/mod.rs`), so on Linux they fail with "No such
+file or directory": run those on a Mac.

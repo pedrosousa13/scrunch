@@ -165,6 +165,7 @@ step "Entitlements check (fake apps: the app's allowlist, network only in Sparkl
 step "Timing step scripts (load gate, retry, summary and Rust test names)" scripts/test-timing-step.sh
 step "CI wait script (waits for the run of the pushed head, not the latest run)" scripts/test-wait-for-ci.sh
 step "Build root helper (one root per checkout, outside it; SCRUNCH_BUILD_ROOT wins)" scripts/test-build-dir.sh
+step "Fuzz script (every target runs when one fails; failed targets named, non-zero exit; cargo is a stub)" scripts/test-fuzz.sh
 step "Integration timing command (a build root with a space; xcodebuild is a stub)" scripts/test-integration-timing.sh
 step "Build root cleanup (this checkout's root; --merged deletes gone and merged checkouts' roots)" scripts/test-clean-build.sh
 step "Engine build lock (concurrent runs wait and reuse; stale locks are taken over)" scripts/test-engine-lock.sh

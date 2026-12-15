@@ -41,6 +41,17 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>$(SCRUNCH_URL_SCHEME)</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSUIElement</key>
@@ -74,11 +85,19 @@
 				<string>public.avif</string>
 				<string>public.tiff</string>
 				<string>com.compuserve.gif</string>
+				<string>public.mpeg-4</string>
+				<string>com.apple.quicktime-movie</string>
+				<string>com.microsoft.waveform-audio</string>
+				<string>public.aiff-audio</string>
+				<string>public.aifc-audio</string>
+				<string>org.xiph.flac</string>
 				<string>com.adobe.pdf</string>
 			</array>
 		</dict>
 	</array>
 	<key>SUAllowsAutomaticUpdates</key>
+	<false/>
+	<key>SUAllowsPackageUpdates</key>
 	<false/>
 	<key>SUEnableAutomaticChecks</key>
 	<false/>
@@ -92,10 +111,14 @@
 	<string>https://scrunch.pedrosousa.me/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>$(SPARKLE_PUBLIC_ED_KEY)</string>
+	<key>SURequireFeedBundleIdentifier</key>
+	<true/>
 	<key>SURequireSignedFeed</key>
 	<true/>
 	<key>SUVerifyUpdateBeforeExtraction</key>
 	<true/>
+	<key>ScrunchAppGroup</key>
+	<string>$(SCRUNCH_APP_GROUP)</string>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>

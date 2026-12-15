@@ -1,3 +1,5 @@
+import ScrunchDecoderProtocol
+
 /// The build the app runs as: Debug ("Scrunch Debug", #7) or Release.
 public enum BuildConfiguration: Sendable {
     case debug
@@ -18,28 +20,18 @@ public enum BuildConfiguration: Sendable {
     public var showsEncoderTestSwitches: Bool { self == .debug }
 }
 
-/// What the engine gets for each encoder test switch (#211).
-public struct EncoderSwitches: Equatable, Sendable {
-    public var pureRustJPEG: Bool
-    public var pureRustPNG: Bool
-    public var ownPNGQuantizer: Bool
-    public var pureRustWebP: Bool
-
-    public init(pureRustJPEG: Bool, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool) {
-        self.pureRustJPEG = pureRustJPEG
-        self.pureRustPNG = pureRustPNG
-        self.ownPNGQuantizer = ownPNGQuantizer
-        self.pureRustWebP = pureRustWebP
-    }
-}
+/// Every encoder choice the engine gets (#198); see `ScrunchDecoderProtocol.EncoderSwitches`.
+public typealias EncoderSwitches = ScrunchDecoderProtocol.EncoderSwitches
 
 extension Settings {
     /// The encoder switches the engine gets in `build`. A switch the build hides
     /// (`BuildConfiguration.showsEncoderTestSwitches`) gives the default, off, whatever is stored;
-    /// Own PNG quantizer always shows, so its stored value applies in every build.
+    /// Own PNG quantizer and "Shrink HDR images" always show, so their stored values apply in
+    /// every build.
     public func encoderSwitches(in build: BuildConfiguration = .current) -> EncoderSwitches {
         let shown = build.showsEncoderTestSwitches
         return EncoderSwitches(
+            shrinkHDR: shrinkHDRImages,
             pureRustJPEG: shown && pureRustJPEG,
             pureRustPNG: shown && pureRustPNGCompression,
             ownPNGQuantizer: ownPNGQuantizer,

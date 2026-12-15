@@ -1,4 +1,5 @@
 import Foundation
+import ScrunchServiceProtocol
 
 /// Watches the **Watched folders** (#108) and says which new files to run: `FolderWatch` on real
 /// folders. A dispatch source on each folder wakes it when the folder's entries change; while a

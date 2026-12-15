@@ -1,7 +1,8 @@
 # 0001: Engine and UI stack
 
 Status: accepted (2026-11-27). Amended 2026-11-28, 2026-11-29, 2026-11-30, 2026-12-01,
-2026-12-04, 2026-12-06, 2026-12-07, 2026-12-09 and 2026-12-10 (see the amendments at the end).
+2026-12-04, 2026-12-06, 2026-12-07, 2026-12-09, 2026-12-10 and 2026-12-11 (see the amendments at
+the end).
 The license section is superseded by [ADR-0003](0003-gpl-license.md).
 
 ## Context
@@ -249,3 +250,141 @@ This note changes the decision above. The text above stays as it was written.
   (`engine/fuzz/fuzz_targets/untrusted_input.rs`) runs `optimize` with the setting on, so
   zenjpeg's parse and rewrite of the input are fuzzed. Random input reaches the gain-map
   rewrite only when it forms an Ultra HDR file.
+- **Video input (#125).** MP4 and MOV files are read and encoded again with AVFoundation and
+  VideoToolbox, in the decoder helper only (`app/Sources/ScrunchDecoderService/Video.swift`), by
+  the maintainer's decision of 2026-12-10. The app process never decodes a video: it tells one
+  from the first 64 bytes (a file type box with a QuickTime or MPEG-4 major brand, or a QuickTime
+  movie's first atom; `ImageType(signatureOf:)`), opens the file for reading and an empty file for
+  writing. Detection walks past leading `wide`, `pnot`, `free` and `skip` atoms, and refuses
+  the 3GPP, 3GPP2, DASH and F4V brands: they are other containers. The app passes both files
+  to the helper as file handles over XPC (`VideoRequest`). No video bytes
+  cross XPC, and no entitlement is added: the helper copies the video from its handle into its own
+  temporary folder, which the App Sandbox gives it, and the result back to the other handle.
+  `scripts/check-decode-sources.sh` and `scripts/check-engine-isolation.sh` still pass. HEVC is
+  tried first, then H.264; each lossy preset has a VideoToolbox constant quality from a checked-in
+  benchmark (`docs/benchmarks/2026-12-10-video-quality.md`), and three sampled frames must meet
+  the preset's video SSIMULACRA2 target with the engine's metric: 75 at Balanced and 65 at
+  Smallest, a table separate from and below the image targets (80 and 70), chosen with the same
+  benchmark so that a typical 30 Mb/s recording shrinks at Balanced (the maintainer's decision of
+  2026-12-10). A result that is not smaller is not kept. At Lossless the samples are copied into a
+  new file of the same container. The Metadata policy applies to the movie's metadata; Remove
+  location removes every QuickTime location item. An HDR video (PQ or HLG) is left as it is at
+  Balanced and Smallest.
+
+## Amendment (2026-12-11)
+
+- **Sound input (#139).** WAV, AIFF and FLAC files are shrunk into another format: a WAV into an
+  MP3, an AIFF or a FLAC into an AAC file in M4A, at Balanced and Smallest only; at Lossless a
+  sound stays as it is. This uses the 2026-11-28 "Audio" note: LAME for MP3 and AVFoundation for
+  AAC. The app reads only the signature in the first 12 bytes ("RIFF", a size, "WAVE"; "FORM", a
+  size, "AIFF" or "AIFC"; "fLaC"; `ImageType(signatureOf:)`) and never decodes a sound. In the
+  decoder helper, the engine first checks the file's chunks (WAV, AIFF) or metadata blocks (FLAC)
+  and refuses one that is cut short, and reads its tags and cover art (`read_audio`). A WAV's
+  sizes may be as recording and streaming tools leave them: a RIFF size of 0, 0xFFFFFFFF or past
+  the end, and a data size of 0 or 0xFFFFFFFF, are read to the end of the file, and the last chunk
+  may lack its pad byte. AVFoundation refuses a WAV whose RIFF or data size is 0, so such a file
+  fails in the helper. A WAV over 4 GB (RF64) is not read. AVFoundation
+  (`AVURLAsset`, `AVAssetReader`) then decodes the sound in the helper only, from a temporary file
+  in the helper's own container, to 32-bit float samples, at most two channels; a sound that
+  decodes to fewer frames than it says it holds is refused. `scripts/check-decode-sources.sh` and
+  `scripts/check-engine-isolation.sh` still pass. A seeded fuzz pass (`AudioInputFuzzTests`) drives
+  this open path, and a cargo-fuzz target (`engine/fuzz/fuzz_targets/audio_input.rs`) the engine's
+  reader and the MP3 encoder.
+- **LAME (#139).** libmp3lame is built into the engine from the LAME 4.1 release
+  (LGPL-2.0-or-later, which GPL-3.0 allows). LAME has no git repository to pin as a submodule, as
+  jpegli is, so its library sources are vendored unchanged in `engine/third_party/lame`; the
+  release tarball's SHA-256 is in `engine/build.rs`. The sources are in the repository, so the
+  source of a release's tag carries them, as ADR-0003's source terms ask. MP3s are VBR, about V2
+  (190 kbps) at Balanced and V5 (130 kbps) at Smallest, with an ID3v2.4 tag and LAME's Info tag
+  frame, so players read the exact duration.
+- **AAC (#139).** `AVAssetWriter` encodes AAC at a long-term average of 256 kbps at Balanced and
+  160 kbps at Smallest, for one channel or two, at the input's sample rate up to 48 kHz. Below
+  44.1 kHz the encoder takes less (64 kbps for one channel at 22.05 kHz): such a sound gets the
+  highest rate the encoder reports for it.
+- **Tags (#139).** Title, artist, album, track number and cover art always stay; date, genre and
+  comment follow "Keep other metadata"; a LOCATION tag follows "Remove location". The cover art,
+  a JPEG or a PNG, is shrunk by the engine at the run's preset and kept only when smaller.
+- **Local interface (#141).** Other processes of the user's shrink files through one XPC
+  interface of the running app: the scrunch command now, and the MCP server (#146) and URL actions
+  (#147) later, with the same request and response (`ScrunchServiceProtocol`). The app is
+  sandboxed and cannot publish a Mach service itself. A launch agent in the bundle, the broker
+  (`Contents/Helpers/ScrunchBroker`), publishes two Mach services. The app registers it with
+  `SMAppService.agent` only when the user turns on "Allow the scrunch command" in Settings >
+  Advanced, and unregisters it when the user turns that off; off is the default. So a user who
+  never turns it on gets no Login Items entry and no Background Items notification. While it is
+  on, macOS lists it in System Settings > General > Login Items, and each launch registers it
+  again if macOS lost it. With it off, a caller reaches no broker, and the scrunch command says
+  to turn it on. The running
+  app hands the broker the endpoint of an anonymous listener, and a caller gets that endpoint from
+  the broker, then talks to the app directly. With no app running, the caller gets no endpoint
+  and says so. Only code signed as the app may register (`setConnectionCodeSigningRequirement`).
+  The scrunch command requires the broker's and the app's code signatures, and gets one reply
+  from the app before it sends file handles, because XPC checks a requirement only on what the
+  peer sends (#263).
+- **Application group (#141).** The app and the broker get one new entitlement,
+  `com.apple.security.application-groups`, with the one group `89925R72N3.<bundle id>`: the
+  broker's Mach services are named under it, the only names the sandboxed broker may publish and
+  the sandboxed app may look up. No group container is used. The broker has the App Sandbox and
+  this group and nothing else; the scrunch command has no entitlement.
+  `scripts/check-entitlements.sh` allows exactly this group on the app and the broker.
+- **Who may call (#141).** Any process of the same user may call the local interface. This is
+  the trust of a Finder Service, and it is accepted: such a process can already read and write
+  the files it would send. Callers are not authenticated beyond that.
+- **Files as handles (#141).** The caller opens each file itself and passes two file handles:
+  the file, open for reading, and a new, empty file for the result. The app never writes into the
+  file it reads, and refuses a request that asks it to. To shrink in place, the scrunch command
+  (which has no sandbox) makes the new file hidden beside the original, and renames it over the
+  original with `rename(2)` only when the app answers with a smaller result; otherwise it
+  deletes it. So a run that fails partway leaves the original as it was. The renamed file gets
+  the original's permissions and extended attributes, Finder Tags among them, but not its dates.
+  The app gets no access to any path, and no new file access. The sandbox does not let the app
+  read or set an extended attribute or a date through a handle, so the caller checks and writes
+  the **Shrunk mark**, and "Keep file dates and tags" does not apply. Nor can the app restore
+  the file: its History entry has no backup. The files are shrunk by the drop's code
+  (`DroppedFileShrinker`), queued behind drops, in their own format: Settings' output format
+  needs a new name, and a handle has none. Known gap: the app records the History entry when it
+  writes the new file, so when the command's final rename then fails, History shows a file as
+  shrunk that the command reports as failed.
+- **Distribution (#141).** The scrunch command ships in `Scrunch.app/Contents/Helpers`, not in
+  `Contents/MacOS`, where "scrunch" and "Scrunch" would clash on a case-insensitive volume. The
+  Homebrew cask links it with a `binary` stanza; Settings > Advanced shows its path.
+
+## Amendment (2026-12-12)
+
+- **MCP server (#146).** `scrunch mcp` runs the scrunch command as a Model Context Protocol
+  server, for AI agents: newline-delimited JSON-RPC 2.0 on its standard input and output, which
+  the agent's client starts as a child process. It opens no socket and listens on no network
+  port; HTTP and SSE transports are out of scope. It is a minimal hand-written implementation
+  (`ScrunchCommandLine/MCPServer.swift`: `initialize`, `ping`, `tools/list`, `tools/call`), so
+  no dependency was added. Its tools `shrink`, `convert` and `resize` reuse the scrunch command's
+  run: the command opens each file and sends handles, as with "Files as handles (#141)" above,
+  so the same file access rules apply. A convert writes a new file under the format's extension,
+  beside the original or in the output folder, and never over the original; a resize is written
+  in place or in the output folder. In the app, a convert or resize goes through the Shortcuts
+  actions' run (#142) on the handle's bytes. `get_settings` returns the preset, Maximum size, the
+  **Metadata policy** and "Shrink HDR images", read only: nothing writes a setting over the local
+  interface.
+- **Allow AI agents (#146).** A request from the MCP server says so (`ShrinkRequest.client`),
+  and the app answers it, and the request for its settings, only while "Allow AI agents (MCP)"
+  is on in Settings > Advanced; off is the default. Convert and resize are for agents only: the
+  app refuses a request with a format or a resize unless it says it comes from an agent, so the
+  switch gates them also for a caller that does not say so. The app checks it, not the command: the
+  command cannot read the sandboxed app's settings, and a caller cannot skip a check made on the
+  other side. The MCP server asks for the settings before each tool call, so with the switch off
+  every call is an error that names the switch, and no file is opened. The broker runs only while
+  "Allow the scrunch command" is on, so the AI agents switch needs it, and is dimmed without it.
+  Any process of the user's can still call the local interface as the scrunch command does, as
+  "Who may call (#141)" above accepts; the switch keeps agents that use MCP out, not code that
+  runs as the user.
+- **URL actions (#147).** This replaces "and URL actions (#147) later" in "Local interface
+  (#141)": URL actions do not use the local interface. A URL cannot give the sandboxed app access
+  to a path it names, so `scrunch://` carries no file path: its actions shrink the clipboard,
+  pause or resume automatic mode and open Settings, each with the menu's command. Another app
+  that shrinks files uses the local interface as the scrunch command does; it is documented for
+  them in `docs/local-interface.md`, with its request and response types.
+
+## Amendment (2026-12-13)
+
+- **Sparkle prerelease (#262).** Sparkle moves from 2.10.1 to 2.11.0-beta.2, for
+  GHSA-rw5q-p75w-q253. This replaces the version in the 2026-12-01 "Updates (built)" note. The
+  app stays on this prerelease until Sparkle 2.11.0 is stable, then moves to that release.

@@ -87,6 +87,8 @@ libdeflate_version="$(sed -n 's/^#define LIBDEFLATE_VERSION_STRING[[:space:]]*"\
 libwebp="$(crate_dir libwebp-sys)/vendor"
 libwebp_version="$(sed -nE 's/^#define ENC_(MAJ|MIN|REV)_VERSION[[:space:]]+([0-9]+).*/\2/p' "$libwebp/src/enc/vp8i_enc.h" | paste -sd. -)"
 rav1e="$(crate_dir rav1e)"
+# LAME's sources are vendored, not a submodule (#139): its version is in its version.h.
+lame_version="$(sed -nE 's/^# define LAME_(MAJOR|MINOR)_VERSION[[:space:]]+([0-9]+).*/\2/p' "$third_party/lame/libmp3lame/version.h" | paste -sd. -)"
 
 # The Sparkle entry in app/project.yml: its revision (the pin) and its `# version:` line.
 sparkle_entry="$(awk '/^  Sparkle:/ { in_entry = 1; next } in_entry && /^[^ ]|^  [^ ]/ { exit } in_entry' app/project.yml)"
@@ -133,6 +135,7 @@ Scrunch is free software under the GNU General Public License, version 3 or late
 | libjpeg (IJG, bundled with Ghostscript) | commit $(commit ghostpdl) | IJG | https://ijg.org | JPEG images in PDFs |
 | zlib (bundled with Ghostscript) | commit $(commit ghostpdl) | Zlib | https://zlib.net | Compression in PDFs |
 | Brotli (bundled with Ghostscript) | commit $(commit ghostpdl) | MIT | https://github.com/google/brotli | Compression in PDFs |
+| LAME (libmp3lame, vendored in engine/third_party/lame) | $lame_version | LGPL-2.0-or-later | https://lame.sourceforge.io | MP3 encode |
 
 ## Frameworks
 
@@ -182,6 +185,7 @@ EOF
     "engine/third_party/ghostpdl/jpeg/README"
   license_file "zlib: Zlib" "$ghostpdl/zlib/LICENSE" "engine/third_party/ghostpdl/zlib/LICENSE"
   license_file "Brotli: MIT" "$ghostpdl/brotli/LICENSE" "engine/third_party/ghostpdl/brotli/LICENSE"
+  license_file "LAME: LGPL-2.0-or-later" "$third_party/lame/COPYING" "engine/third_party/lame/COPYING"
   cat <<'EOF'
 ### Frameworks
 

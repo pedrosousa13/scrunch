@@ -168,7 +168,7 @@ public actor SystemPasteboard: Pasteboard {
             let copy = NSPasteboardItem()
             if let file = copies[index] {
                 copy.setString(file.url.absoluteString, forType: .fileURL)
-                copy.setData(file.image, forType: .init(file.type.rawValue))
+                if !file.type.isVideo { copy.setData(file.image, forType: .init(file.type.rawValue)) }
                 copy.setData(Data(), forType: .init(ClipboardPolicy.markerType))
             } else {
                 for type in item.types {

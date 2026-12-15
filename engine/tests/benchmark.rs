@@ -932,3 +932,53 @@ fn pure_rust_jpeg_benchmark() {
     }
     assert!(fails.is_empty(), "misses the parity bar: {fails:?}");
 }
+
+/// Lossy GIFs (#252): input, lossless, Balanced and Smallest output sizes, Balanced's score and
+/// time, on GIFs dithered into their palette and not. The ImageIO fixture is the app tests'
+/// animated.gif (engine/tests/fixtures/make-gif.swift), which ImageIO dithers. Not a gate.
+///
+///     cargo test --release -p scrunch-engine --test benchmark gif_lossy -- --ignored --nocapture
+#[test]
+#[ignore = "benchmark; run in release mode with --ignored --nocapture"]
+fn gif_lossy_benchmark() {
+    let imageio = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../app/Tests/ScrunchCoreTests/Fixtures/animated.gif");
+    let mut inputs = vec![(
+        "ImageIO animated.gif, dithered".to_string(),
+        std::fs::read(&imageio).unwrap(),
+    )];
+    for (width, height, frames) in [(48, 32, 6), (240, 160, 6), (480, 320, 12)] {
+        for dither in [true, false] {
+            let kind = if dither { "dithered" } else { "undithered" };
+            inputs.push((
+                format!("gradient {width}x{height}, {frames} frames, {kind}"),
+                common::gradient_gif(width, height, frames, dither),
+            ));
+        }
+    }
+    println!("| GIF | Input | Lossless | Balanced | Smallest | Score | Time |");
+    println!("|---|---:|---:|---:|---:|---:|---:|");
+    for (name, input) in inputs {
+        let run = |quality| {
+            let start = Instant::now();
+            let options = OptimizeOptions {
+                quality,
+                ..OptimizeOptions::default()
+            };
+            let result = optimize(input.clone(), options).unwrap();
+            (result, start.elapsed())
+        };
+        let (lossless, _) = run(Quality::Lossless);
+        let (balanced, time) = run(Quality::Balanced);
+        let (smallest, _) = run(Quality::Smallest);
+        println!(
+            "| {name} | {} B | {} B | {} B | {} B | {:.1} | {} ms |",
+            input.len(),
+            lossless.bytes.len(),
+            balanced.bytes.len(),
+            smallest.bytes.len(),
+            balanced.report.score,
+            time.as_millis(),
+        );
+    }
+}

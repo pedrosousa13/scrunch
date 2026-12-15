@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import ScrunchServiceProtocol
 import UniformTypeIdentifiers
 import Synchronization
 

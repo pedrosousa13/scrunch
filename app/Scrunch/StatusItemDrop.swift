@@ -2,7 +2,8 @@ import AppKit
 import ScrunchCore
 
 /// Makes the menu bar icon accept file drags (#103), and the drop zone (#104) too. Thin glue: on a
-/// drop it reads the dropped file URLs and hands them to `onDrop`, which returns at once;
+/// drop it reads the dropped file URLs, and whether ⌘ is held (#209), from the current modifier
+/// flags, not the drag operation, and hands them to `onDrop`, which returns at once;
 /// `DroppedFileShrinker` does the rest. MenuBarExtra gives no status item, so the icon's windows
 /// are found by class, one per display's menu bar (#97), and each gets this as its delegate,
 /// which NSWindow sends the dragging messages to. While a drag is over an icon, `onIconDrag`
@@ -22,7 +23,8 @@ final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
     }
 
     private static let statusBarWindowClass = "NSStatusBarWindow"
-    private let onDrop: @MainActor ([URL]) -> Void
+    /// The dropped files, and whether ⌘ is held at the drop (#209).
+    private let onDrop: @MainActor ([URL], Bool) -> Void
     private let onIconDrag: @MainActor (IconDrag) -> Void
     /// Drag-over handlers of the windows registered with one, by window.
     private var onDragOver: [ObjectIdentifier: @MainActor (Bool) -> Void] = [:]
@@ -37,7 +39,7 @@ final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
         }
     }
 
-    init(onDrop: @escaping @MainActor ([URL]) -> Void, onIconDrag: @escaping @MainActor (IconDrag) -> Void) {
+    init(onDrop: @escaping @MainActor ([URL], Bool) -> Void, onIconDrag: @escaping @MainActor (IconDrag) -> Void) {
         self.onDrop = onDrop
         self.onIconDrag = onIconDrag
     }
@@ -127,7 +129,8 @@ final class StatusItemDrop: NSObject, NSWindowDelegate, NSDraggingDestination {
     func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         let urls = Self.fileURLs(sender)
         guard !urls.isEmpty else { return false }
-        onDrop(urls)
+        // In a Finder drag ⌘ means move: the drag operation says nothing Scrunch can use.
+        onDrop(urls, NSEvent.modifierFlags.contains(.command))
         return true
     }
 }

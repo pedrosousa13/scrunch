@@ -5,6 +5,7 @@
     <link>https://scrunch.pedrosousa.me/appcast.xml</link>
     <description>Scrunch updates</description>
     <language>en</language>
+    <sparkle:bundleIdentifier>me.pedrosousa.scrunch</sparkle:bundleIdentifier>
     <item>
       <title>Scrunch 1.2.3</title>
       <link>https://github.com/pedrosousa13/scrunch/releases/tag/v1.2.3</link>

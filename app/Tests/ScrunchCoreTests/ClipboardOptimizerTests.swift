@@ -153,11 +153,10 @@ actor FakePasteboard: Pasteboard {
         }
         let items = current.enumerated().map { index, item in
             guard let file = copies[index] else { return item }
-            return [
-                PasteboardEntry(type: Self.fileURLType, data: Data(file.url.absoluteString.utf8)),
-                PasteboardEntry(type: file.type.rawValue, data: file.image),
-                PasteboardEntry(type: ClipboardPolicy.markerType, data: Data()),
-            ]
+            // A video's copy goes as its file URL only (#125), as `SystemPasteboard` writes it.
+            return [PasteboardEntry(type: Self.fileURLType, data: Data(file.url.absoluteString.utf8))]
+                + (file.type.isVideo ? [] : [PasteboardEntry(type: file.type.rawValue, data: file.image)])
+                + [PasteboardEntry(type: ClipboardPolicy.markerType, data: Data())]
         }
         // The image of the first item that has one, as `readImage` reads it.
         let first = copies.keys.min().flatMap { copies[$0] }
@@ -202,19 +201,18 @@ struct Unchanged: Engine {
     let reason: UnchangedReason
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> OptimizeOutcome {
         .unchanged(reason)
     }
 
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome {
         .unchanged(reason)
     }
 
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
         fatalError("not used")
     }
@@ -229,23 +227,21 @@ actor QualitySpy: Engine {
     private(set) var qualities: [QualityPreset] = []
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> OptimizeOutcome {
         qualities.append(quality)
         return try await LocalEngine().optimize(
-            image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG,
-            ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG
+            image, quality: quality, metadata: metadata, budget: budget, encoders: encoders
         )
     }
 
-    nonisolated func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
-        try await LocalEngine().optimizeFast(image, metadata: metadata, pureRustPNG: pureRustPNG)
+    nonisolated func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome {
+        try await LocalEngine().optimizeFast(image, metadata: metadata, encoders: encoders)
     }
 
     nonisolated func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
         fatalError("not used")
     }
@@ -300,27 +296,26 @@ actor TwoTierEngine: Engine {
         self.beforeFinal = beforeFinal
     }
 
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome {
         fastCalls += 1
         self.metadata.append(metadata)
-        self.pureRustPNG.append(pureRustPNG)
+        self.pureRustPNG.append(encoders.pureRustPNG)
         await duringFast()
         if let fastFails { throw fastFails }
         return fast
     }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> OptimizeOutcome {
         finalInputs.append(image)
         finalBudgets.append(budget)
-        finalShrinkHDR.append(shrinkHDR)
+        finalShrinkHDR.append(encoders.shrinkHDR)
         finalQuality.append(quality)
         self.metadata.append(metadata)
-        self.pureRustPNG.append(pureRustPNG)
-        self.ownPNGQuantizer.append(ownPNGQuantizer)
-        self.pureRustJPEG.append(pureRustJPEG)
+        self.pureRustPNG.append(encoders.pureRustPNG)
+        self.ownPNGQuantizer.append(encoders.ownPNGQuantizer)
+        self.pureRustJPEG.append(encoders.pureRustJPEG)
         await beforeFinal()
         if Task.isCancelled { finalSawCancellation = true }
         return final
@@ -328,12 +323,12 @@ actor TwoTierEngine: Engine {
 
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
         self.metadata.append(metadata)
-        self.pureRustPNG.append(pureRustPNG)
-        self.ownPNGQuantizer.append(ownPNGQuantizer)
-        self.pureRustJPEG.append(pureRustJPEG)
+        self.pureRustPNG.append(encoders.pureRustPNG)
+        self.ownPNGQuantizer.append(encoders.ownPNGQuantizer)
+        self.pureRustJPEG.append(encoders.pureRustJPEG)
         conversions += 1
         if conversionsWaitForCancellation {
             for _ in 0..<500 where !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
@@ -367,7 +362,7 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
 
     @Test func everyFormatIsPromisedFromTheOriginalWhenAPasteContextIsGiven() async throws {
         let pasteboard = FakePasteboard(png: Fixture.compressible)
-        let context = PasteContext(pureRustWebP: false) { nil }
+        let context = PasteContext { nil }
 
         _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: LocalEngine(), pasteContext: context, clock: TestClock(), metadata: MetadataPolicy()).run(quality: .balanced)
 
@@ -384,7 +379,7 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
     @Test(arguments: [(ImageType.heic, Fixture.photoHEIC), (.avif, Fixture.photoAVIF)])
     func aHEICOrAVIFIsPromisedAsItselfAndAsPNGAndJPEG(_ type: ImageType, _ image: Data) async throws {
         let pasteboard = FakePasteboard(image: image, type: type)
-        let context = PasteContext(pureRustWebP: false) { nil }
+        let context = PasteContext { nil }
         let helper = InProcessHelper()
 
         _ = await ClipboardOptimizer(
@@ -402,19 +397,23 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         #expect(promise.data(for: .jpeg)?.starts(with: [0xFF, 0xD8, 0xFF]) == true)
     }
 
-    /// "Pure-Rust WebP encoder" (#185) in the paste context reaches the promised conversions.
+    /// The optimizer's encoder switches (#198), "Pure-Rust WebP encoder" (#185) among them,
+    /// reach the promised conversions.
     @Test(arguments: [true, false])
-    func thePasteContextsPureRustWebPSettingReachesTheConversions(pureRustWebP: Bool) async throws {
+    func theOptimizersEncoderSwitchesReachTheConversions(pureRustWebP: Bool) async throws {
         let pasteboard = FakePasteboard(png: Fixture.compressible)
         let engine = ConversionFlagEngine()
-        let context = PasteContext(pureRustWebP: pureRustWebP) { nil }
+        let switches = EncoderSwitches(pureRustWebP: pureRustWebP)
 
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, pasteContext: context, clock: TestClock(), metadata: MetadataPolicy()).run(quality: .balanced)
+        _ = await ClipboardOptimizer(
+            pasteboard: pasteboard, engine: engine, pasteContext: PasteContext { nil }, clock: TestClock(),
+            metadata: MetadataPolicy(), encoders: switches
+        ).run(quality: .balanced)
         let promise = try #require(await pasteboard.promise)
         _ = promise.data(for: .jpeg)
 
         #expect(!engine.flags.isEmpty)
-        #expect(engine.flags.allSatisfy { $0 == pureRustWebP })
+        #expect(engine.flags.allSatisfy { $0 == switches })
     }
 
     @Test func nothingIsPromisedWithoutAPasteContext() async {
@@ -728,7 +727,7 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         let pasteboard = FakePasteboard(png: original)
         let engine = TwoTierEngine(fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false))
 
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, pasteContext: PasteContext(pureRustWebP: false) { nil }, clock: TestClock(), metadata: MetadataPolicy())
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, pasteContext: PasteContext { nil }, clock: TestClock(), metadata: MetadataPolicy())
             .run(quality: .balanced)
 
         let promise = try #require(await pasteboard.promise)
@@ -792,7 +791,7 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         let engine = TwoTierEngine(fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false))
         let policy = MetadataPolicy(removeLocation: false, keepOther: true)
 
-        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, pasteContext: PasteContext(pureRustWebP: false) { nil }, clock: TestClock(), metadata: policy)
+        _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, pasteContext: PasteContext { nil }, clock: TestClock(), metadata: policy)
             .run(quality: .balanced)
         let promise = try #require(await pasteboard.promise)
         _ = promise.data(for: .jpeg)
@@ -810,8 +809,8 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         let engine = TwoTierEngine(fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false))
 
         _ = await ClipboardOptimizer(
-            pasteboard: pasteboard, engine: engine, pasteContext: PasteContext(pureRustWebP: false) { nil }, clock: TestClock(), metadata: MetadataPolicy(),
-            shrinkHDR: true, pureRustPNG: pureRustPNG, ownPNGQuantizer: false, pureRustJPEG: false
+            pasteboard: pasteboard, engine: engine, pasteContext: PasteContext { nil }, clock: TestClock(), metadata: MetadataPolicy(),
+            encoders: EncoderSwitches(pureRustPNG: pureRustPNG)
         )
             .run(quality: .balanced)
         let promise = try #require(await pasteboard.promise)
@@ -830,8 +829,8 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         let engine = TwoTierEngine(fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false))
 
         _ = await ClipboardOptimizer(
-            pasteboard: pasteboard, engine: engine, pasteContext: PasteContext(pureRustWebP: false) { nil }, clock: TestClock(), metadata: MetadataPolicy(),
-            shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: false
+            pasteboard: pasteboard, engine: engine, pasteContext: PasteContext { nil }, clock: TestClock(), metadata: MetadataPolicy(),
+            encoders: EncoderSwitches(ownPNGQuantizer: ownPNGQuantizer)
         )
             .run(quality: .balanced)
         let promise = try #require(await pasteboard.promise)
@@ -851,8 +850,8 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         let engine = TwoTierEngine(fast: .changed(pngBytes(60), transparent: false), final: .changed(pngBytes(30), transparent: false))
 
         _ = await ClipboardOptimizer(
-            pasteboard: pasteboard, engine: engine, pasteContext: PasteContext(pureRustWebP: false) { nil }, clock: TestClock(), metadata: MetadataPolicy(),
-            shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false, pureRustJPEG: pureRustJPEG
+            pasteboard: pasteboard, engine: engine, pasteContext: PasteContext { nil }, clock: TestClock(), metadata: MetadataPolicy(),
+            encoders: EncoderSwitches(pureRustJPEG: pureRustJPEG)
         )
             .run(quality: .balanced)
         let promise = try #require(await pasteboard.promise)
@@ -976,7 +975,7 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         let engine = TwoTierEngine(fast: .hdrMetadataRemoved(blanked), final: .hdrMetadataRemoved(blanked))
 
         let outcome = await ClipboardOptimizer(
-            pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy(), shrinkHDR: shrinkHDR
+            pasteboard: pasteboard, engine: engine, clock: TestClock(), metadata: MetadataPolicy(), encoders: EncoderSwitches(shrinkHDR: shrinkHDR)
         ).run(quality: .balanced)
 
         #expect(await engine.finalShrinkHDR == [shrinkHDR])
@@ -1069,7 +1068,7 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
             let pasteboard = FakePasteboard(png: pngBytes(100))
             let engine = TwoTierEngine(fast: fast, final: final)
 
-            _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, pasteContext: PasteContext(pureRustWebP: false) { nil }, clock: TestClock(), metadata: MetadataPolicy())
+            _ = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, pasteContext: PasteContext { nil }, clock: TestClock(), metadata: MetadataPolicy())
                 .run(quality: .balanced)
 
             #expect(await pasteboard.promise?.promisedTypes == promised)
@@ -1091,7 +1090,7 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
         // A clock that stands still: on the wall clock, a loaded machine could spend the budget
         // before the final search, and the run would end with one write.
         _ = await ClipboardOptimizer(
-            pasteboard: pasteboard, engine: engine, pasteContext: PasteContext(pureRustWebP: false) { nil }, clock: TestClock(), metadata: MetadataPolicy()
+            pasteboard: pasteboard, engine: engine, pasteContext: PasteContext { nil }, clock: TestClock(), metadata: MetadataPolicy()
         )
             .run(quality: .balanced)
 
@@ -1108,7 +1107,7 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
             fast: .changed(pngBytes(60), transparent: false), final: .unchanged(.alreadyOptimal), conversionsWaitForCancellation: true
         )
 
-        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, pasteContext: PasteContext(pureRustWebP: false) { nil }, clock: TestClock(), metadata: MetadataPolicy())
+        let outcome = await ClipboardOptimizer(pasteboard: pasteboard, engine: engine, pasteContext: PasteContext { nil }, clock: TestClock(), metadata: MetadataPolicy())
             .run(quality: .balanced)
 
         #expect(outcome == .clipboardChanged)
@@ -1165,16 +1164,15 @@ final class HeldConversions: Engine, Sendable {
         waiting.forEach { $0.resume() }
     }
 
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome { fast }
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome { fast }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> OptimizeOutcome { final }
 
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
         state.withLock { $0.requests.append("\(format.rawValue) \(quality.rawValue)") }
         let id = UUID()
@@ -1220,7 +1218,7 @@ final class HeldConversions: Engine, Sendable {
             if let promise { promises.withLock { $0.append(promise) } }
         }
         _ = await ClipboardOptimizer(
-            pasteboard: pasteboard, engine: engine, pasteContext: PasteContext(pureRustWebP: false) { nil }, clock: TestClock(), metadata: MetadataPolicy()
+            pasteboard: pasteboard, engine: engine, pasteContext: PasteContext { nil }, clock: TestClock(), metadata: MetadataPolicy()
         )
             .run(quality: quality)
         return promises.withLock { $0 }
@@ -1302,34 +1300,29 @@ final class HeldConversions: Engine, Sendable {
     }
 }
 
-/// The engine in the test process, recording the "Pure-Rust WebP encoder" flag of each
-/// conversion (#185).
+/// The engine in the test process, recording the encoder switches (#198) of each conversion.
 final class ConversionFlagEngine: Engine, Sendable {
-    private let recorded = Mutex<[Bool]>([])
-    var flags: [Bool] { recorded.withLock { $0 } }
+    private let recorded = Mutex<[EncoderSwitches]>([])
+    var flags: [EncoderSwitches] { recorded.withLock { $0 } }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> OptimizeOutcome {
         try await LocalEngine().optimize(
-            image, quality: quality, metadata: metadata, budget: budget, shrinkHDR: shrinkHDR, pureRustPNG: pureRustPNG,
-            ownPNGQuantizer: ownPNGQuantizer, pureRustJPEG: pureRustJPEG
+            image, quality: quality, metadata: metadata, budget: budget, encoders: encoders
         )
     }
 
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
-        try await LocalEngine().optimizeFast(image, metadata: metadata, pureRustPNG: pureRustPNG)
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome {
+        try await LocalEngine().optimizeFast(image, metadata: metadata, encoders: encoders)
     }
 
     func convert(
-        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, pureRustPNG: Bool,
-        ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
-        recorded.withLock { $0.append(pureRustWebP) }
+        recorded.withLock { $0.append(encoders) }
         return try await LocalEngine().convert(
-            image, to: format, quality: quality, metadata: metadata, pureRustPNG: pureRustPNG,
-            ownPNGQuantizer: ownPNGQuantizer, pureRustWebP: pureRustWebP, pureRustJPEG: pureRustJPEG
+            image, to: format, quality: quality, metadata: metadata, encoders: encoders
         )
     }
 

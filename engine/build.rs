@@ -10,6 +10,15 @@
 //! - Ghostscript 10.08.0 (ghostpdl, AGPL-3.0-or-later), for PDF input (#134): only the
 //!   PostScript and PDF interpreter (libgs) with the pdfwrite device, built with its own
 //!   configure and make ([`ghostscript`]).
+//!
+//! It also builds libmp3lame, LAME's encoder library, for MP3 output (#139). LAME has no git
+//! repository to pin as a submodule, so its sources are vendored in third_party/lame from the
+//! LAME 4.1 release (LGPL-2.0-or-later): `lame-4.1.tar.gz` from
+//! <https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz>, SHA-256
+//! 9e429838b6f7d222c1c8b13aba22adf51a3dbb5e85ef835a1a9dc3d17967bb11. Only libmp3lame's sources
+//! (without mpglib_interface.c: the engine never decodes MP3, and of vector/ only the header
+//! the scalar build includes), include/lame.h and the license
+//! files are kept, unchanged. csrc/lame/config.h stands in for the one LAME's configure writes.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -56,7 +65,13 @@ fn main() {
     );
     println!("cargo:rustc-link-lib=static=scrunch_jpegli");
     println!("cargo:rustc-link-lib=static=hwy");
-    println!("cargo:rustc-link-lib=c++");
+    // jpegli and Highway are C++: link the platform's C++ runtime, libstdc++ on Linux and
+    // libc++ everywhere else (#215).
+    let cxx = match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("linux") => "stdc++",
+        _ => "c++",
+    };
+    println!("cargo:rustc-link-lib={cxx}");
 
     let libjpeg_include =
         std::env::var_os("DEP_JPEG_INCLUDE").expect("mozjpeg-sys reports its include directories");
@@ -68,6 +83,21 @@ fn main() {
         .compile("scrunch_mozjpeg_shim");
 
     ghostscript(&third_party.join("ghostpdl"));
+    let lame = Path::new("third_party/lame");
+    println!("cargo:rerun-if-changed=third_party/lame");
+    let sources = std::fs::read_dir(lame.join("libmp3lame"))
+        .expect("engine/third_party/lame/libmp3lame is there")
+        .map(|entry| entry.expect("a readable directory entry").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "c"));
+    cc::Build::new()
+        .files(sources)
+        .include("csrc/lame")
+        .include(lame.join("include"))
+        .include(lame.join("libmp3lame"))
+        .define("HAVE_CONFIG_H", None)
+        .warnings(false)
+        .opt_level(2)
+        .compile("mp3lame");
 
     // In fuzz builds (cfg(fuzzing)) rav1e links libFuzzer, whose entry point only the fuzz
     // target defines. The fuzzer never loads the engine's dynamic library, so let that library

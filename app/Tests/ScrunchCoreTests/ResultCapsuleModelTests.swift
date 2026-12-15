@@ -342,19 +342,24 @@ import Testing
         #expect(model.shown == nil)
     }
 
-    /// After a conversion the capsule offers Convert to the other formats, and Fit under only for
-    /// a PNG or a JPEG, the formats the engine fits. Nothing converted: nil, so the capsule keeps
-    /// its controls; any other result: no controls, as after Could not fit.
-    @Test func afterAConversionConvertListsTheOtherFormatsAndFitUnderOnlyForPNGAndJPEG() {
-        func converted(to format: ImageType) -> ConvertResult {
-            .converted(before: 2_400_000, after: 600_000, from: .png, to: format, dimensions: nil)
+    /// After a conversion the capsule offers Convert to the other formats, and Fit under for the
+    /// formats the engine fits: PNG and JPEG, and WebP and AVIF from a PNG or a JPEG (#246).
+    /// Nothing converted: nil, so the capsule keeps its controls; any other result: no controls,
+    /// as after Could not fit.
+    @Test func afterAConversionConvertListsTheOtherFormatsAndFitUnderForTheFormatsTheEngineFits() {
+        func converted(from original: ImageType = .png, to format: ImageType) -> ConvertResult {
+            .converted(before: 2_400_000, after: 600_000, from: original, to: format, dimensions: nil)
         }
 
         #expect(converted(to: .webp).convertedFormat == .webp)
-        #expect(converted(to: .webp).offersFitUnder == false)
-        #expect(converted(to: .avif).offersFitUnder == false)
+        #expect(converted(to: .webp).offersFitUnder == true)
+        #expect(converted(to: .avif).offersFitUnder == true)
+        #expect(converted(from: .jpeg, to: .avif).offersFitUnder == true)
         #expect(converted(to: .jpeg).offersFitUnder == true)
         #expect(converted(to: .png).offersFitUnder == true)
+        // The engine takes no HEIC: it fits a HEIC's result only in PNG or JPEG, as before.
+        #expect(converted(from: .heic, to: .webp).offersFitUnder == false)
+        #expect(converted(from: .heic, to: .png).offersFitUnder == true)
         #expect(ConvertResult.failed.convertedFormat == nil)
         #expect(ConvertResult.failed.offersFitUnder == false)
         #expect(ConvertResult.notConverted.offersFitUnder == nil)

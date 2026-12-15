@@ -1,5 +1,7 @@
 import Foundation
 @testable import ScrunchCore
+import ScrunchServiceProtocol
+import Synchronization
 import Testing
 
 /// Settings > Formats > "When you shrink files" (#159): a shrunk file saved in another format
@@ -41,8 +43,7 @@ import Testing
         to destination: ShrunkFileDestination = .inPlace, quality: QualityPreset = .balanced
     ) async -> DroppedFileShrinker.Result {
         let options = DroppedFileShrinker.Options(
-            quality: quality, metadata: MetadataPolicy(), shrinkHDR: true, pureRustPNG: false, ownPNGQuantizer: false,
-            pureRustJPEG: false, keepFileAttributes: true, destination: destination, outputFormat: format
+            quality: quality, metadata: MetadataPolicy(), encoders: EncoderSwitches(), keepFileAttributes: true, destination: destination, outputFormat: format
         )
         return await shrinker.enqueue(urls, options: options).value
     }
@@ -294,6 +295,33 @@ import Testing
         }
     }
 
+    /// Cancel during a long conversion, as a large image to AVIF (#207), cancels the conversion:
+    /// the engine's conversion ends by the cancel, not by finishing, and the file and its
+    /// original stay as they were, as for a cancelled shrink.
+    @Test func cancelDuringAConversionCancelsItAndLeavesTheFile() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Photo.png", Fixture.compressible)
+            let engine = ConvertsUntilCancelled()
+            let shrinker = setup.shrinker(engine: engine)
+            let options = DroppedFileShrinker.Options(
+                quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(), keepFileAttributes: true,
+                destination: .inPlace, outputFormat: .avif
+            )
+
+            let run = shrinker.enqueue([file], options: options)
+            await engine.started()
+            shrinker.cancel()
+            let result = await run.value
+
+            #expect(engine.cancelled)
+            #expect(result.outcome == .filesCancelled && result.userFileRuns.isEmpty)
+            #expect(setup.names == ["Photo.png"])
+            #expect(try Data(contentsOf: file) == Fixture.compressible)
+            #expect(folders(in: setup.backups.directory).isEmpty)
+        }
+    }
+
     // MARK: Which files the setting applies to
 
     /// Files sent by a drop, the drop zone or Shrink with Scrunch take the output format of the
@@ -325,6 +353,93 @@ import Testing
                 _ = await setup.shrinker().enqueue([file], settings: settings, alwaysInPlace: true).value
 
                 #expect(setup.names == ["Photo.webp"])
+            }
+        }
+    }
+
+    // MARK: A watched folder's own preset and format (#144)
+
+    /// A folder at Default for both runs at Settings' preset and its output format, as before
+    /// #144, in place whatever Save shrunk files says.
+    @Test func aWatchedFolderAtDefaultFollowsSettings() async throws {
+        try await withSettings { settings in
+            settings.quality = .lossless
+            settings.setOutputFormat(.png, for: .lossless)
+            settings.setOutputFormat(.avif, for: .smallest)
+            settings.destination = .folder(bookmark: Data([9]))
+
+            let options = DroppedFileShrinker.Options(settings: settings, watchedFolder: WatchedFolder(bookmark: Data([1])))
+
+            #expect(options.quality == .lossless)
+            #expect(options.outputFormat == .png)
+            #expect(options.destination == .inPlace)
+        }
+    }
+
+    /// A folder with a preset and a Default format takes that preset's output format in Settings.
+    @Test func aWatchedFoldersPresetTakesThatPresetsOutputFormat() async throws {
+        try await withSettings { settings in
+            settings.quality = .balanced
+            settings.setOutputFormat(.webp, for: .balanced)
+            settings.setOutputFormat(.avif, for: .smallest)
+
+            let options = DroppedFileShrinker.Options(
+                settings: settings, watchedFolder: WatchedFolder(bookmark: Data([1]), preset: .smallest)
+            )
+
+            #expect(options.quality == .smallest)
+            #expect(options.outputFormat == .avif)
+        }
+    }
+
+    /// A folder with both set runs at those, whatever Settings says.
+    @Test func aWatchedFolderWithBothSetUsesThem() async throws {
+        try await withSettings { settings in
+            settings.quality = .balanced
+            settings.setOutputFormat(.webp, for: .balanced)
+            settings.setOutputFormat(.avif, for: .lossless)
+
+            let options = DroppedFileShrinker.Options(
+                settings: settings, watchedFolder: WatchedFolder(bookmark: Data([1]), preset: .lossless, format: .sameAsOriginal)
+            )
+
+            #expect(options.quality == .lossless)
+            #expect(options.outputFormat == .sameAsOriginal)
+        }
+    }
+
+    /// A new PNG in a folder set to Smallest and WebP becomes a WebP at Smallest beside its
+    /// backed-up original; one in a folder at Default shrinks at Settings' preset and format.
+    @Test func eachWatchedFolderShrinksAtItsOwnPresetAndFormat() async throws {
+        try await withSettings { settings in
+            settings.quality = .balanced
+            try await withTemporaryFolder { folder in
+                let setup = Setup(folder)
+                let shrinker = setup.shrinker()
+                let custom = try setup.file("Custom.png", Fixture.compressible)
+                let plain = try setup.file("Plain.png", Fixture.compressible)
+
+                let converted = await shrinker.enqueue(
+                    [custom], settings: settings, watchedFolder: WatchedFolder(bookmark: Data([1]), preset: .smallest, format: .webp)
+                ).value
+                let shrunk = await shrinker.enqueue([plain], settings: settings, watchedFolder: WatchedFolder(bookmark: Data([2]))).value
+                await setup.history.finishWrites()
+
+                #expect(setup.names == ["Custom.webp", "Plain.png"])
+                #expect(Self.isWebP(try Data(contentsOf: folder.appending(path: "Custom.webp"))))
+                let webpEntry = try #require(converted.outcome.historyEntry)
+                let webp = try #require(await setup.history.entry(webpEntry))
+                #expect(webp.preset == .smallest)
+                #expect(webp.originalType == .png)
+                #expect(webp.optimizedType == .webp)
+                let pngEntry = try #require(shrunk.outcome.historyEntry)
+                let png = try #require(await setup.history.entry(pngEntry))
+                #expect(png.preset == .balanced)
+                #expect(png.optimizedType == .png)
+                // The original went to the backup: Undo brings it back.
+                let undo = await setup.history.undo(converted.userFileRuns, to: FakePasteboard(png: Fixture.minimal)) { false }
+                #expect(undo == .restoredInFile)
+                #expect(try Data(contentsOf: custom) == Fixture.compressible)
             }
         }
     }
@@ -452,19 +567,18 @@ private final class ConvertsTo: Engine, @unchecked Sendable {
     var budgets: [Duration?] { lock.withLock { recorded.map(\.budget) } }
 
     func optimize(
-        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, shrinkHDR: Bool,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> OptimizeOutcome {
         .unchanged(.alreadyOptimal)
     }
 
-    func optimizeFast(_ image: Data, metadata: MetadataPolicy, pureRustPNG: Bool) async throws(EngineFailure) -> OptimizeOutcome {
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome {
         .unchanged(.alreadyOptimal)
     }
 
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
         Issue.record("a file's conversion must say its budget")
         return converted
@@ -472,10 +586,50 @@ private final class ConvertsTo: Engine, @unchecked Sendable {
 
     func convert(
         _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?,
-        pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustWebP: Bool, pureRustJPEG: Bool
+        encoders: EncoderSwitches
     ) async throws(EngineFailure) -> Data {
         lock.withLock { recorded.append((format, budget)) }
         return converted
+    }
+
+    func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
+        throw .rejected("not used")
+    }
+}
+
+/// A conversion that runs until its task is cancelled, as `XPCEngine`'s fails then (#207).
+private final class ConvertsUntilCancelled: Engine, Sendable {
+    private let state = Mutex((started: false, cancelled: false))
+
+    /// The conversion ended because its task was cancelled.
+    var cancelled: Bool { state.withLock { $0.cancelled } }
+
+    /// Returns once the conversion has started.
+    func started() async {
+        while !state.withLock({ $0.started }) { await Task.yield() }
+    }
+
+    func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> OptimizeOutcome {
+        .unchanged(.alreadyOptimal)
+    }
+
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome {
+        .unchanged(.alreadyOptimal)
+    }
+
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> Data {
+        state.withLock { $0.started = true }
+        // Ends uncancelled only after a hang guard, so a test that never cancels fails, not hangs.
+        let giveUp = ContinuousClock.now + InProcessHelper.hangGuard
+        while !Task.isCancelled, ContinuousClock.now < giveUp { try? await Task.sleep(for: .milliseconds(5)) }
+        guard Task.isCancelled else { return Data([1]) }
+        state.withLock { $0.cancelled = true }
+        throw .cancelled
     }
 
     func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {

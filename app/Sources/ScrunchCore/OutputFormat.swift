@@ -12,15 +12,23 @@ public enum OutputFormat: String, CaseIterable, Sendable {
     case png
 
     /// The type a shrunk file of type `original` is saved as. A GIF (#131) stays a GIF whatever
-    /// the choice: another format would lose its frames or its look.
+    /// the choice: another format would lose its frames or its look. A sound (#139) is not an
+    /// image, so the choice does not apply to it either: a WAV becomes an MP3, and an AIFF or a
+    /// FLAC an AAC file (M4A).
     public func type(for original: ImageType) -> ImageType {
         if original == .gif { return .gif }
+        if let sound = original.shrunkSoundType { return sound }
+        return imageType ?? original
+    }
+
+    /// The type this format saves in; nil for `sameAsOriginal`.
+    public var imageType: ImageType? {
         switch self {
-        case .sameAsOriginal: return original
-        case .webp: return .webp
-        case .avif: return .avif
-        case .jpeg: return .jpeg
-        case .png: return .png
+        case .sameAsOriginal: nil
+        case .webp: .webp
+        case .avif: .avif
+        case .jpeg: .jpeg
+        case .png: .png
         }
     }
 
@@ -56,14 +64,30 @@ public struct FormatChange: Equatable, Sendable {
 }
 
 extension ImageType {
+    /// `fileName` with this type's extension in place of its own: "Photo.png" as WebP is
+    /// "Photo.webp".
+    func renaming(_ fileName: String) -> String {
+        "\((fileName as NSString).deletingPathExtension).\(fileExtension)"
+    }
+
     /// Whether the decoder helper decodes this format, as Compare needs: PNG, JPEG, HEIC (#161)
     /// and TIFF (#164). WebP and AVIF are output only (#159). A GIF (#131) is shrunk frame by
-    /// frame in the engine, which decodes no single image of it to compare. A PDF (#134) is not
-    /// an image.
+    /// frame in the engine, which decodes no single image of it to compare. MP4 and MOV (#125)
+    /// are not images, nor is a PDF (#134).
     public var isDecodable: Bool {
         switch self {
         case .png, .jpeg, .heic, .tiff: true
-        case .webp, .avif, .gif, .pdf: false
+        case .webp, .avif, .gif, .mp4, .mov, .wav, .aiff, .flac, .mp3, .m4a, .pdf: false
+        }
+    }
+
+    /// The type a sound file (#139) is shrunk into: an MP3 for a WAV, an AAC file (M4A) for an
+    /// AIFF or a FLAC. Nil for an image, a video, and for an MP3 or M4A, which Scrunch never reads.
+    var shrunkSoundType: ImageType? {
+        switch self {
+        case .wav: .mp3
+        case .aiff, .flac: .m4a
+        default: nil
         }
     }
 
@@ -73,9 +97,12 @@ extension ImageType {
 
     /// Why a conversion into this format at `quality` is refused before it starts, for a file
     /// saved in another format (#159) and Convert (#122): at Lossless, a JPEG or an AVIF, which
-    /// the engine encodes lossy even then. Nil when it may run.
+    /// the engine encodes lossy even then, or an MP3 or AAC sound (#139), which is always lossy.
+    /// Nil when it may run.
     func conversionRefusal(at quality: QualityPreset) -> SkipReason? {
-        quality == .lossless && isLossyOutput ? .lossyFormatAtLossless : nil
+        guard quality == .lossless else { return nil }
+        if isAudio { return .losslessPreset }
+        return isLossyOutput ? .lossyFormatAtLossless : nil
     }
 }
 

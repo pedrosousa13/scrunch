@@ -1,5 +1,6 @@
 import Foundation
 import ScrunchCore
+import ScrunchServiceProtocol
 import Synchronization
 import Testing
 

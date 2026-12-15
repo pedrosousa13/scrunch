@@ -76,9 +76,9 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
         )
     }
 
-    /// The image data this entry keeps on disk, for Maximum stored. A PDF's entry keeps none
-    /// (#134): its backup counts on its own.
-    public var storedSize: Int { originalType.isPDF ? 0 : originalSize + optimizedSize }
+    /// The image data this entry keeps on disk, for Maximum stored. A video's entry keeps none
+    /// (#125), nor does a PDF's (#134): its backup counts on its own.
+    public var storedSize: Int { originalType.isVideo || originalType.isPDF ? 0 : originalSize + optimizedSize }
 
     /// The run wrote a file, a user file in place or a new file in the output folder, and kept a
     /// record so Restore can undo the write on disk. Recent shows its Restore button for these
@@ -164,6 +164,31 @@ public actor HistoryStore {
                 await self.record(
                     original: original, originalType: originalType, optimized: optimized, optimizedType: optimizedType, preset: preset,
                     score: score, hdr: hdr, originalFile: originalFile, backup: backup, run: run, id: id
+                )
+            }
+        }
+        return off ? nil : id
+    }
+
+    /// As `recordLater`, for a shrunk MP4 or MOV (#125): written over a user file or into the
+    /// output folder with `backup`, or a copied file's shrunk copy (`originalFile`). History
+    /// keeps its sizes, not copies of the videos, so it has no Compare or thumbnail; Restore puts
+    /// the original back from the backup, or the copied file's URL while it is there.
+    @discardableResult
+    public nonisolated func recordVideoLater(
+        originalSize: Int, type: ImageType, optimizedSize: Int, preset: QualityPreset, originalFile: URL? = nil,
+        backup: BackupStore.ID? = nil, run: RunID? = nil
+    ) -> HistoryEntry.ID? {
+        let off = isOff.withLock { $0 }
+        guard !off || backups != nil else { return nil }
+        let id = UUID()
+        writes.withLock { last in
+            let previous = last
+            last = Task {
+                await previous?.value
+                await self.record(
+                    sizes: (originalSize, optimizedSize), images: nil, originalType: type, optimizedType: type,
+                    preset: preset, score: nil, hdr: nil, originalFile: originalFile, backup: backup, run: run, id: id
                 )
             }
         }
@@ -256,7 +281,8 @@ public actor HistoryStore {
         )
     }
 
-    /// `record`, with the images to keep, or none for a PDF (#134), which keeps only `sizes`.
+    /// `record`, with the images to keep, or none for a video (#125) or a PDF (#134), which keeps
+    /// only `sizes`.
     @discardableResult
     private func record(
         sizes: (original: Int, optimized: Int), images: (original: Data, optimized: Data)?, originalType: ImageType,
@@ -438,6 +464,13 @@ public actor HistoryStore {
         /// The clipboard changed while Restore wrote: nothing was written.
         case clipboardChanged
 
+        /// Nothing was written: no original could be saved as a new file, and a video's bytes
+        /// never go on the clipboard (#125).
+        var isNotWritten: Bool {
+            if case .restoredFiles(0, 0, _) = self { return true }
+            return false
+        }
+
         /// The original went on the clipboard as a new file, a shrunk copy (#105).
         public var putsNewFile: Bool {
             if case let .restoredFiles(_, onClipboard, _) = self { return onClipboard > 0 }
@@ -495,11 +528,15 @@ public actor HistoryStore {
         if copiesNotDeleted > 0, originals.isEmpty { return .copiesNotDeleted(count: copiesNotDeleted) }
         if inFile == runs.count { return copiesKept > 0 ? .restoredCopyKept : .restoredInFile }
         if originals.isEmpty { return inFile == 0 ? .originalMissing : .restoredFiles(inFile: inFile, onClipboard: 0, lost: lost) }
-        if await writeNewFiles(originals, to: pasteboard) != .clipboardChanged {
+        switch await writeNewFiles(originals, to: pasteboard) {
+        case .clipboardChanged:
+            if inFile == 0 { return .clipboardChanged }
+            return .restoredFiles(inFile: inFile, onClipboard: 0, lost: lost + originals.count)
+        case let .restoredFiles(0, 0, notWritten):
+            return .restoredFiles(inFile: inFile, onClipboard: 0, lost: lost + notWritten)
+        default:
             return .restoredFiles(inFile: inFile, onClipboard: originals.count, lost: lost)
         }
-        if inFile == 0 { return .clipboardChanged }
-        return .restoredFiles(inFile: inFile, onClipboard: 0, lost: lost + originals.count)
     }
 
     /// History > Restore, Recent > Restore and Compare > Restore Original: the entry's original
@@ -550,14 +587,14 @@ public actor HistoryStore {
             return await writeNewFile(data, type: originalType, to: pasteboard)
         case let .fileChanged(data):
             let result = await writeNewFile(data, type: originalType, to: pasteboard)
-            return result == .clipboardChanged ? result : .fileChanged
+            return result == .clipboardChanged || result.isNotWritten ? result : .fileChanged
         case let .writeFailed(data):
             let result = await writeNewFile(data, type: originalType, to: pasteboard)
-            return result == .clipboardChanged ? result : .fileNotWritten
+            return result == .clipboardChanged || result.isNotWritten ? result : .fileNotWritten
         case .backupMissing, nil:
             guard let original else { return .originalMissing }
             let result = await writeNewFile(original, type: originalType, to: pasteboard)
-            return result == .clipboardChanged ? result : .backupMissing
+            return result == .clipboardChanged || result.isNotWritten ? result : .backupMissing
         }
     }
 
@@ -568,7 +605,9 @@ public actor HistoryStore {
     }
 
     /// Each original as a new file, as `writeNewFile`, all on the clipboard in one write, one item
-    /// each. When a file cannot be saved, the images themselves.
+    /// each. When a file cannot be saved, the images themselves; but a video's bytes never go on
+    /// the clipboard (#125): with a video among the originals, nothing is written, and the
+    /// result is `.restoredFiles` with every original lost.
     private func writeNewFiles(_ originals: [(data: Data, type: ImageType)], to pasteboard: any Pasteboard) async -> RestoreResult {
         var files: [URL] = []
         for original in originals {
@@ -578,6 +617,9 @@ public actor HistoryStore {
         }
         guard let copies, files.count == originals.count else {
             files.forEach { copies?.discard($0) }
+            if originals.contains(where: { $0.type.isVideo }) {
+                return .restoredFiles(inFile: 0, onClipboard: 0, lost: originals.count)
+            }
             let items = originals.map { [PasteboardEntry(type: $0.type.rawValue, data: $0.data)] }
             return await write(items, to: pasteboard) ? .restored : .clipboardChanged
         }

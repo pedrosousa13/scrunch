@@ -112,7 +112,7 @@ struct GeneralPane: View {
         } set: { choice in
             switch choice {
             case .inPlace: model.destination = .inPlace
-            case .folder: model.chooseOutputFolder()
+            case .folder: model.chooseOutputFolder(saveThere: true)
             }
         }
     }
@@ -142,7 +142,7 @@ struct GeneralPane: View {
                 HotkeyWarning(hotkey: model.hotkey)
                 Toggle(isOn: $model.shrinkCopiedFiles) {
                     Text("Shrink copied image files")
-                    Text("A copied PNG, JPEG, HEIC, WebP, AVIF, TIFF or GIF file is shrunk into a new copy. The original file stays as it is.")
+                    Text("A copied PNG, JPEG, HEIC, WebP, AVIF, TIFF or GIF file is shrunk into a new copy, and a WAV, AIFF or FLAC sound into an MP3 or AAC copy. The original file stays as it is.")
                 }
                 Toggle(isOn: $model.shrinkFilesDroppedOnIcon) {
                     Text("Shrink files dropped on the menu bar icon")
@@ -158,7 +158,7 @@ struct GeneralPane: View {
                 }
                 Toggle(isOn: $model.shrinkWithScrunchService) {
                     Text("\(ShrinkService.title()) in Finder")
-                    Text("Right-click PNG, JPEG, HEIC, WebP, AVIF, TIFF or GIF files, or press ⌘⇧J, to shrink them. Change the shortcut, or hide the menu item, in System Settings > Keyboard > Keyboard Shortcuts > Services.")
+                    Text("Right-click PNG, JPEG, HEIC, WebP, AVIF, TIFF, GIF, WAV, AIFF or FLAC files, or press ⌘⇧J, to shrink them. Change the shortcut, or hide the menu item, in System Settings > Keyboard > Keyboard Shortcuts > Services.")
                 }
                 Picker(selection: saveChoice) {
                     Text("In place (original backed up)").tag(SaveChoice.inPlace)
@@ -167,23 +167,22 @@ struct GeneralPane: View {
                     Text("Save shrunk files")
                 }
                 if model.outputFolderMissing {
-                    WarningRow(notice: OutputFolder.notFoundNotice)
+                    WarningRow(notice: model.destination == .inPlace ? OutputFolder.notFoundInPlaceNotice : OutputFolder.notFoundNotice)
                 }
-                if model.destination != .inPlace {
-                    LabeledContent("Folder") {
-                        HStack {
-                            if let name = model.outputFolderName {
-                                Label(name, systemImage: "folder")
-                            }
-                            Button(model.outputFolderMissing ? "Choose…" : "Change…") { model.chooseOutputFolder() }
+                // Also while saving in place: ⌘ while dropping saves to the folder (#209).
+                LabeledContent("Folder") {
+                    HStack {
+                        if let name = model.outputFolderName {
+                            Label(name, systemImage: "folder")
                         }
+                        Button(model.outputFolderName == nil ? "Choose…" : "Change…") { model.chooseOutputFolder(saveThere: false) }
                     }
                 }
                 LabeledContent {
                     Button("Add…") { model.addWatchedFolder() }
                 } label: {
                     Text("Watched folders")
-                    Text("New PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF images in these folders shrink in place, like a drop. Pause Automatic Mode pauses them.")
+                    Text("New PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF images, and WAV, AIFF and FLAC sounds, in these folders shrink in place, like a drop. Pause Automatic Mode pauses them.")
                 }
                 ForEach(model.watchedFolderRows) { row in
                     HStack {
@@ -193,6 +192,26 @@ struct GeneralPane: View {
                             WarningRow(notice: WatchedFolders.notFoundNotice)
                         }
                         Spacer()
+                        Picker("Preset", selection: watchedFolderPreset(row)) {
+                            Text("Default").tag(QualityPreset?.none)
+                            Divider()
+                            ForEach(QualityPreset.allCases, id: \.self) { preset in
+                                Text(preset.title).tag(Optional(preset))
+                            }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        .accessibilityLabel("Preset for \(row.name ?? "missing folder")")
+                        Picker("Format", selection: watchedFolderFormat(row)) {
+                            Text("Default").tag(OutputFormat?.none)
+                            Divider()
+                            ForEach(OutputFormat.allCases, id: \.self) { format in
+                                Text(format.title).tag(Optional(format))
+                            }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        .accessibilityLabel("Format for \(row.name ?? "missing folder")")
                         Button("Remove") { model.removeWatchedFolder(row.bookmark) }
                     }
                 }
@@ -251,6 +270,20 @@ struct GeneralPane: View {
     /// A switch for one of the two icons. Hiding the last one asks first.
     private func icon(_ icon: WritableKeyPath<AppPresence, Bool>) -> Binding<Bool> {
         Binding { model.icons.presence[keyPath: icon] } set: { model.setIcon(icon, to: $0) }
+    }
+
+    /// A watched folder's preset (#144); nil is Default, which follows Quality.
+    private func watchedFolderPreset(_ row: AppModel.WatchedFolderRow) -> Binding<QualityPreset?> {
+        Binding { row.folder.preset } set: {
+            model.setWatchedFolder(row.bookmark, preset: $0, format: row.folder.format)
+        }
+    }
+
+    /// A watched folder's output format (#144); nil is Default, which follows Formats.
+    private func watchedFolderFormat(_ row: AppModel.WatchedFolderRow) -> Binding<OutputFormat?> {
+        Binding { row.folder.format } set: {
+            model.setWatchedFolder(row.bookmark, preset: row.folder.preset, format: $0)
+        }
     }
 
     private func total(_ value: String, _ label: String) -> some View {
@@ -388,6 +421,12 @@ struct FormatsPane: View {
                 Text("At Lossless, JPEG and AVIF leave files as they are.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                Text("""
+                    Sounds do not follow this choice: WAV becomes MP3, and AIFF and FLAC become \
+                    AAC. At Lossless, sounds stay as they are.
+                    """)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
             Section("When you paste") {
                 Toggle("Give each app the best format it accepts", isOn: $pasteTargetFormats)
@@ -533,11 +572,11 @@ struct AboutPane: View {
 /// Settings > Advanced: Maximum size (#119), the metadata switches (#10), Shrink HDR images (#171),
 /// Pure-Rust JPEG encoder (#186), Pure-Rust PNG compression (#183), Own PNG quantizer (#184),
 /// Pure-Rust WebP encoder (#185), Keep file dates and tags (#110), Skip files Scrunch already
-/// shrank (#115), History limits (#24) and Export and Import Settings (#148); the other rows come
-/// in later issues. Pure-Rust JPEG encoder, Pure-Rust PNG compression and Pure-Rust WebP encoder
-/// show only in a Debug build (#211): their encoders do not yet match the default on both size and
-/// time, and a Release build gives the engine the default whatever is stored
-/// (`Settings.encoderSwitches`). The JPEG and WebP sections go too.
+/// shrank (#115), History limits (#24), the scrunch command (#141) and Export and Import
+/// Settings (#148); the other rows come in later issues. Pure-Rust JPEG encoder, Pure-Rust PNG
+/// compression and Pure-Rust WebP encoder show only in a Debug build (#211): their encoders do not
+/// yet match the default on both size and time, and a Release build gives the engine the default
+/// whatever is stored (`Settings.encoderSwitches`). The JPEG and WebP sections go too.
 struct AdvancedPane: View {
     @Bindable var model: AppModel
     @Environment(\.openWindow) private var openWindow
@@ -643,6 +682,37 @@ struct AdvancedPane: View {
                 Text("History")
             }
             Section {
+                Toggle(isOn: Binding { model.commandLine.isOn } set: { model.setCommandLine($0) }) {
+                    Text("Allow the scrunch command")
+                    if model.commandLine.refused {
+                        Text("macOS didn't allow it. Try again, or check System Settings > General > Login Items.")
+                    } else if model.commandLine.needsApproval {
+                        Text("Allow Scrunch in System Settings > General > Login Items, so the command can reach it.")
+                    } else {
+                        Text("Shrinks files from Terminal with Scrunch. While on, Scrunch shows in Login Items.")
+                    }
+                }
+                // A new switch after each refusal, so it shows the real status again, also when a
+                // second refusal in a row changes nothing else.
+                .id(model.commandLine.refusals)
+                Toggle(isOn: $model.allowAgents) {
+                    Text("Allow AI agents (MCP)")
+                    Text("Lets AI agents shrink, convert and resize files and read these settings, through scrunch mcp. Needs the scrunch command. No network.")
+                }
+                .disabled(!model.commandLine.isOn)
+                LabeledContent {
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([Self.commandLineTool])
+                    }
+                } label: {
+                    Text("scrunch command")
+                    Text(Self.commandLineTool.path(percentEncoded: false))
+                        .textSelection(.enabled)
+                }
+            } header: {
+                Text("Command line")
+            }
+            Section {
                 Toggle(isOn: Binding { model.updates.isOn } set: { model.updates.set($0) }) {
                     Text("Check for updates")
                     Text("About once a day, from scrunch.pedrosousa.me. Sends nothing about you or your images.")
@@ -667,6 +737,10 @@ struct AdvancedPane: View {
         .formStyle(.grouped)
         .navigationTitle("Advanced")
     }
+
+    /// The scrunch command in this app's bundle (#141), for a terminal: Homebrew links it onto
+    /// the PATH, and a user who installed the DMG links it themselves.
+    private static let commandLineTool = Bundle.main.bundleURL.appending(path: "Contents/Helpers/scrunch")
 }
 
 struct PresetCard: View {

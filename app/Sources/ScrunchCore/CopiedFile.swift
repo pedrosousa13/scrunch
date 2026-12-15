@@ -1,4 +1,5 @@
 import Foundation
+import ScrunchServiceProtocol
 import UniformTypeIdentifiers
 
 /// Reads the image file the user copied (#65). Only the file the URL names is read: a symbolic
@@ -7,6 +8,9 @@ import UniformTypeIdentifiers
 enum CopiedFile {
     enum Read: Equatable {
         case image(Data, ImageType)
+        /// An MP4 or MOV (#125): only its first bytes were read. The helper reads the rest
+        /// through a file handle.
+        case video(ImageType)
         /// A PDF (#134): only its first bytes were read. The helper reads the rest through a file
         /// handle.
         case pdf
@@ -17,21 +21,25 @@ enum CopiedFile {
         if case let .skip(reason) = check(url, skipShrunkFiles: skipShrunkFiles) { return .skipped(reason) }
         guard let head = contents(of: url, upTo: signatureLength) else { return .skipped(.fileNotAvailable) }
         // The format the bytes are in, which the engine keeps; the name's extension can be wrong.
+        if let type = ImageType(signatureOf: head), type.isVideo { return .video(type) }
         if ImageType(signatureOf: head) == .pdf { return .pdf }
         guard let data = contents(of: url) else { return .skipped(.fileNotAvailable) }
-        // The file can be replaced by a PDF between the two reads: a PDF is never an image.
-        guard let type = ImageType(signatureOf: data), !type.isPDF else { return .skipped(.unsupportedImage) }
+        // The file can be replaced by a video or a PDF between the two reads: neither is an image.
+        guard let type = ImageType(signatureOf: data), !type.isVideo, !type.isPDF else {
+            return .skipped(.unsupportedImage)
+        }
         return .image(data, type)
     }
 
-    /// How many bytes tell a PDF from an image: as many as `ImageType(signatureOf:)` reads.
-    private static let signatureLength = 64
+    /// How many bytes tell a video or a PDF from an image: as many as `ImageType(signatureOf:)`
+    /// reads.
+    static let signatureLength = 64
 
     /// Whether the file at `url` may be a PNG, a JPEG, a HEIC (#161), a WebP (#162), an AVIF
-    /// (#163), a TIFF (#164), a GIF (#131) or a PDF (#134) to read, from what the file system
-    /// says about it, without reading it: `.optimize`, or `.skip` with the reason (#73). A file
-    /// with Scrunch's mark that still matches (`ShrunkMark`) is skipped while `skipShrunkFiles`
-    /// is on.
+    /// (#163), a TIFF (#164), a GIF (#131), an MP4 or a MOV (#125), or a PDF (#134) to read, from
+    /// what the file system says about it, without reading it: `.optimize`, or `.skip` with the
+    /// reason (#73). A file with Scrunch's mark that still matches (`ShrunkMark`) is skipped while
+    /// `skipShrunkFiles` is on.
     static func check(_ url: URL, skipShrunkFiles: Bool = true) -> ClipboardDecision {
         guard url.isFileURL else { return .skip(.fileNotAvailable) }
         let keys: Set<URLResourceKey> = [.contentTypeKey, .isSymbolicLinkKey, .ubiquitousItemDownloadingStatusKey]
@@ -81,11 +89,13 @@ extension CopiedFile {
     /// skipped. Before each file after the first, `stop` may end the run with an
     /// outcome; a cancelled or changed-clipboard outcome, or a cancelled task, ends it too. One
     /// file reports as one copied image does: its sizes, HDR and Compare. `skipShrunkFiles` is
-    /// "Skip files Scrunch already shrank" (#115). A PDF (#134) goes to `pdf`, with no bytes
-    /// read; with no `pdf`, it is skipped as a file that is not an image.
+    /// "Skip files Scrunch already shrank" (#115). An MP4 or MOV (#125) goes to `video`, and a
+    /// PDF (#134) to `pdf`, with no bytes read; with no `video` or no `pdf`, it is skipped as a
+    /// file that is not an image.
     static func shrinkEach(
         _ urls: [URL], skipShrunkFiles: Bool = true, stop: () async -> ClipboardOutcome? = { nil },
         shrink: (_ index: Int, _ data: Data, _ type: ImageType) async -> ClipboardOutcome,
+        video: ((_ index: Int, _ type: ImageType) async -> ClipboardOutcome)? = nil,
         pdf: ((_ index: Int) async -> ClipboardOutcome)? = nil
     ) async -> ClipboardOutcome {
         var decisions: [ClipboardDecision]
@@ -104,6 +114,14 @@ extension CopiedFile {
                 decisions[index] = .skip(reason)
             case let .image(data, type):
                 let outcome = await shrink(index, data, type)
+                outcomes.append(outcome)
+                if outcome == .cancelled || outcome == .clipboardChanged || Task.isCancelled { break files }
+            case let .video(type):
+                guard let video else {
+                    decisions[index] = .skip(.notImageFile)
+                    continue files
+                }
+                let outcome = await video(index, type)
                 outcomes.append(outcome)
                 if outcome == .cancelled || outcome == .clipboardChanged || Task.isCancelled { break files }
             case .pdf:

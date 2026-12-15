@@ -242,6 +242,7 @@ fn inputs() -> Vec<(String, Vec<u8>)> {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs sips, which is macOS-only")]
 fn lossy_outputs_in_every_format_look_the_same_in_srgb() {
     let mut misses = Vec::new();
     for (name, input) in inputs() {

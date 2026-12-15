@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Foundation
 
 /// The steps of the result capsule's minus button (#116): each press makes the result a smaller
@@ -29,6 +30,59 @@ public struct DownscaleSteps: Equatable, Sendable {
         guard let next else { return nil }
         percent = next
         return next
+    }
+
+    /// Moves to `share`, a share a number key picked (#117): the next press goes on from there.
+    mutating func jump(to share: Int) {
+        percent = share
+    }
+}
+
+/// What the result capsule asks to downscale: the minus button's next step (#116), or the share
+/// of the original a number key picked (#117).
+public enum DownscaleRequest: Equatable, Sendable {
+    case nextStep
+    /// A share of the original's width and height, in percent, 10 to 90.
+    case share(Int)
+}
+
+/// Keys 1 to 9 on the result capsule (#117): each downscales the result to a share of its
+/// original's width and height, 1 to 10%, 9 to 90%, by the minus button's path. The capsule's
+/// panel takes the keyboard while the pointer is over a capsule that offers Downscale; a key
+/// acts only while the minus button is on.
+public enum DownscaleKey {
+    /// The digit of each key 1 to 9, on the number row and the keypad. A key code names the key's
+    /// place on the keyboard, not the character it types, so the keys work on AZERTY and other
+    /// layouts.
+    private static let digits: [Int: Int] = [
+        kVK_ANSI_1: 1, kVK_ANSI_2: 2, kVK_ANSI_3: 3, kVK_ANSI_4: 4, kVK_ANSI_5: 5,
+        kVK_ANSI_6: 6, kVK_ANSI_7: 7, kVK_ANSI_8: 8, kVK_ANSI_9: 9,
+        kVK_ANSI_Keypad1: 1, kVK_ANSI_Keypad2: 2, kVK_ANSI_Keypad3: 3, kVK_ANSI_Keypad4: 4,
+        kVK_ANSI_Keypad5: 5, kVK_ANSI_Keypad6: 6, kVK_ANSI_Keypad7: 7, kVK_ANSI_Keypad8: 8,
+        kVK_ANSI_Keypad9: 9,
+    ]
+
+    /// The share, in percent, the key with `keyCode` picks; nil for any other key.
+    public static func share(forKeyCode keyCode: UInt16) -> Int? {
+        digits[Int(keyCode)].map { $0 * 10 }
+    }
+
+    /// The share the key with `keyCode` downscales to; nil when it is not 1 to 9, or when the
+    /// minus button is not ready (no step left, or a step is running).
+    public static func share(forKeyCode keyCode: UInt16, minusReady: Bool) -> Int? {
+        minusReady ? share(forKeyCode: keyCode) : nil
+    }
+
+    /// Whether keys 1 to 9 can downscale what the capsule shows: only a Shrunk result. Not
+    /// Shrinking, which shows while the next run goes, and not any other capsule.
+    public static func offers(_ content: ResultCapsule?) -> Bool {
+        if case .shrunk = content { true } else { false }
+    }
+
+    /// Whether the capsule's panel takes the keyboard: the pointer is over the capsule and the
+    /// capsule offers Downscale. While it does, every key goes to the capsule and no further.
+    public static func takesKeys(hovered: Bool, offered: Bool) -> Bool {
+        hovered && offered
     }
 }
 
@@ -131,24 +185,16 @@ public actor ResultDownscaler {
     /// The settings every press runs with, read when the run ended.
     public struct Settings: Sendable {
         public var metadata: MetadataPolicy
-        public var pureRustPNG: Bool
-        public var ownPNGQuantizer: Bool
-        public var pureRustJPEG: Bool
+        /// The encoder choices (#198), for every engine request of a press: Convert to WebP
+        /// (#122) reads "Pure-Rust WebP encoder" (#185).
+        public var encoders: EncoderSwitches
         /// "Keep file dates and tags" (#110), for a file written again.
         public var keepFileAttributes: Bool
-        /// "Pure-Rust WebP encoder" (#185), for Convert to WebP (#122).
-        public var pureRustWebP: Bool
 
-        public init(
-            metadata: MetadataPolicy, pureRustPNG: Bool, ownPNGQuantizer: Bool, pureRustJPEG: Bool, keepFileAttributes: Bool,
-            pureRustWebP: Bool = false
-        ) {
+        public init(metadata: MetadataPolicy, encoders: EncoderSwitches, keepFileAttributes: Bool) {
             self.metadata = metadata
-            self.pureRustPNG = pureRustPNG
-            self.ownPNGQuantizer = ownPNGQuantizer
-            self.pureRustJPEG = pureRustJPEG
+            self.encoders = encoders
             self.keepFileAttributes = keepFileAttributes
-            self.pureRustWebP = pureRustWebP
         }
     }
 
@@ -226,18 +272,27 @@ public actor ResultDownscaler {
 
     /// Whether Fit under works on a result in `format` of an original in `original`'s.
     private static func fitsUnder(_ format: ImageType, original: ImageType) -> Bool {
-        format == original || ImageType.fitsUnder.contains(format)
+        format == original || ImageType.fitsUnder(format, from: original)
     }
 
     /// Downscales to the next step and writes the result. Nil, and the step stays, when there is
     /// no next step, another press is running, the engine fails, or the write finds the
     /// clipboard or the file changed since the run.
     public func press() async -> Pressed? {
-        guard !isPressing, let percent = steps.next else { return nil }
+        guard let percent = steps.next else { return nil }
+        return await downscale(toShare: percent)
+    }
+
+    /// A number key (#117): downscales to `share` (10 to 90) percent of the original's width and
+    /// height and writes the result, as a press does. The next press goes on from `share`. Nil,
+    /// and no change, when another step is running, the engine fails, or the write finds the
+    /// clipboard or the file changed since the run.
+    public func downscale(toShare share: Int) async -> Pressed? {
+        guard !isPressing else { return nil }
         isPressing = true
         defer { isPressing = false }
-        guard let image = await renderAndWrite(crop: crop, percent: percent) else { return nil }
-        steps.press()
+        guard let image = await renderAndWrite(crop: crop, percent: share) else { return nil }
+        steps.jump(to: share)
         return pressed(image)
     }
 
@@ -287,8 +342,7 @@ public actor ResultDownscaler {
             if !sameFormat, source.type == .jpeg { image = try await convert(image, to: .png, quality: .lossless) }
             let downscaled = try await engine.downscale(
                 image, cropTo: crop, toPercent: percent, longestSide: nil, quality: sameFormat ? source.preset : .lossless,
-                metadata: settings.metadata, pureRustPNG: settings.pureRustPNG, ownPNGQuantizer: settings.ownPNGQuantizer,
-                pureRustJPEG: settings.pureRustJPEG
+                metadata: settings.metadata, encoders: settings.encoders
             )
             (image, size) = (downscaled.data, PixelSize(width: downscaled.width, height: downscaled.height))
             if sameFormat { return (image, size) }
@@ -301,8 +355,7 @@ public actor ResultDownscaler {
     /// saved in another format gets it (#159).
     private func convert(_ image: Data, to format: ImageType, quality: QualityPreset) async throws(EngineFailure) -> Data {
         try await engine.convert(
-            image, to: format, quality: quality, metadata: settings.metadata, budget: nil, pureRustPNG: settings.pureRustPNG,
-            ownPNGQuantizer: settings.ownPNGQuantizer, pureRustWebP: settings.pureRustWebP, pureRustJPEG: settings.pureRustJPEG
+            image, to: format, quality: quality, metadata: settings.metadata, budget: nil, encoders: settings.encoders
         )
     }
 
@@ -349,8 +402,9 @@ public actor ResultDownscaler {
     /// the run's original, uncropped.
     /// Writes nothing when the run's result is under `limit` and nothing changed it, when nothing
     /// fits, or when the clipboard or the file changed since the run.
-    /// After Convert (#122), the original is converted to the result's format at the highest
-    /// quality first, then fitted in it: only to a PNG or a JPEG, the formats the engine fits.
+    /// After Convert (#122), the result is fitted in its format: a PNG or a JPEG original in WebP
+    /// or AVIF from its own pixels (#246); for a PNG or a JPEG result, the original is converted
+    /// to it at the highest quality first, then fitted in it.
     public func fit(under limit: Int) async -> FitResult {
         guard !isPressing, Self.fitsUnder(format, original: source.type) else { return .notFitted }
         if !isChanged, let resultSize, resultSize <= limit { return .alreadyUnder(limit: limit) }
@@ -359,10 +413,12 @@ public actor ResultDownscaler {
         let fitted: FitOutcome
         var start = source.start
         do throws(EngineFailure) {
-            if format != source.type { start = try await convert(source.start, to: format, quality: .lossless) }
+            if format != source.type, ImageType.engineInputs.contains(format) {
+                start = try await convert(source.start, to: format, quality: .lossless)
+            }
             fitted = try await engine.fit(
-                start, under: limit, quality: source.preset, metadata: settings.metadata,
-                pureRustPNG: settings.pureRustPNG, ownPNGQuantizer: settings.ownPNGQuantizer, pureRustJPEG: settings.pureRustJPEG
+                start, under: limit, as: format, quality: source.preset, metadata: settings.metadata,
+                encoders: settings.encoders
             )
         } catch {
             if error == .cancelled || Task.isCancelled { return .notFitted }
@@ -430,7 +486,13 @@ public extension ResultDownscaler {
 }
 
 extension ImageType {
-    /// The formats the engine fits under a size (#121): after Convert (#122) to WebP or AVIF,
-    /// the capsule offers no Fit under.
-    public static let fitsUnder: Set<ImageType> = [.png, .jpeg]
+    /// The formats the engine decodes, and so fits from in another format.
+    static let engineInputs: Set<ImageType> = [.png, .jpeg]
+
+    /// Whether the engine fits a result in `format`, after Convert (#122) or Settings > Formats
+    /// (#159), of an original in `original`'s: a PNG or a JPEG of any original, converted to it
+    /// first; a WebP or an AVIF only of a PNG or a JPEG original, from its pixels (#246).
+    public static func fitsUnder(_ format: ImageType, from original: ImageType) -> Bool {
+        engineInputs.contains(format) || ([.webp, .avif].contains(format) && engineInputs.contains(original))
+    }
 }
