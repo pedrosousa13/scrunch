@@ -34,4 +34,18 @@ import Testing
         let again = WatchedFolderPicker(pick: { $0.directory }, bookmark: { _ in Data([9]) })
         #expect(again.add(.screenshots(home: home), to: [existing], watching: [desktop]) == nil)
     }
+
+    /// Onboarding's Screenshots row (#124) shows as watched only the folder picked through it,
+    /// or the Desktop: never an unrelated watched folder.
+    @Test func theScreenshotsFolderIsTheOnePickedOrTheDesktopWhenWatched() {
+        let photos = URL(filePath: "/Users/me/Photos", directoryHint: .isDirectory)
+        let shots = URL(filePath: "/Users/me/Shots", directoryHint: .isDirectory)
+
+        #expect(WatchedFolderPicker.screenshotsFolder(in: [photos], picked: nil, home: home) == nil)
+        #expect(WatchedFolderPicker.screenshotsFolder(in: [photos, desktop], picked: nil, home: home) == desktop)
+        #expect(WatchedFolderPicker.screenshotsFolder(in: [photos, shots], picked: shots, home: home) == shots)
+        // Picked, but not watched (no bookmark, or removed since): the Desktop, if watched.
+        #expect(WatchedFolderPicker.screenshotsFolder(in: [photos], picked: shots, home: home) == nil)
+        #expect(WatchedFolderPicker.screenshotsFolder(in: [photos, desktop], picked: shots, home: home) == desktop)
+    }
 }

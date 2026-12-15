@@ -8,21 +8,44 @@ import Foundation
 public struct WatchedFolderPicker {
     /// What the picker shows: the folder it opens at, and its message.
     public struct Request: Equatable, Sendable {
+        /// Which button asked.
+        public enum Kind: Equatable, Sendable {
+            /// Settings' "Add…".
+            case add
+            /// "Watch Screenshots Folder…".
+            case screenshots
+        }
+
+        public var kind: Kind
         public var directory: URL
         public var message: String
+
+        /// The request `kind` makes, for the user whose home folder is `home`.
+        public init(_ kind: Kind, home: URL) {
+            switch kind {
+            case .add: self = .add(home: home)
+            case .screenshots: self = .screenshots(home: home)
+            }
+        }
+
+        private init(kind: Kind, directory: URL, message: String) {
+            self.kind = kind
+            self.directory = directory
+            self.message = message
+        }
 
         /// Settings' "Add…": at the Desktop.
         public static func add(home: URL) -> Request {
             Request(
-                directory: desktop(home),
-                message: "New PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF images, WAV, AIFF and FLAC sounds, and MOV videos in this folder shrink in place. The originals are backed up."
+                kind: .add, directory: desktop(home),
+                message: "\(WatchedFolders.newFiles) in this folder shrink in place. The originals are backed up."
             )
         }
 
         /// "Watch Screenshots Folder…" (#124): at the Desktop, so the user only confirms it.
         public static func screenshots(home: URL) -> Request {
             Request(
-                directory: desktop(home),
+                kind: .screenshots, directory: desktop(home),
                 message: "Choose the folder your screenshots and screen recordings are saved in: the Desktop, unless you changed it. New ones shrink in place. The originals are backed up."
             )
         }
@@ -52,5 +75,13 @@ public struct WatchedFolderPicker {
               !watching.map(\.standardizedFileURL).contains(url.standardizedFileURL),
               let bookmark = bookmark(url) else { return nil }
         return folders + [WatchedFolder(bookmark: bookmark)]
+    }
+
+    /// The watched folder onboarding's Screenshots row shows as watched (#124): `picked`, the
+    /// folder last confirmed through "Watch Screenshots Folder…", or else the Desktop, whichever
+    /// is in `watching` first; nil when neither is, so an unrelated watched folder is never shown.
+    public static func screenshotsFolder(in watching: [URL], picked: URL?, home: URL) -> URL? {
+        let wanted = [picked, Request.screenshots(home: home).directory].compactMap { $0?.standardizedFileURL }
+        return wanted.lazy.compactMap { folder in watching.first { $0.standardizedFileURL == folder } }.first
     }
 }

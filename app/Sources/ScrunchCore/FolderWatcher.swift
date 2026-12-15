@@ -147,6 +147,10 @@ public final class FolderWatcher {
 
 /// What the menu and Settings say about the **Watched folders** (#108).
 public enum WatchedFolders {
+    /// The files a watched folder shrinks, for Settings' caption and the "Add…" picker's message.
+    public static let newFiles =
+        "New PNG, JPEG, HEIC, WebP, AVIF, TIFF and GIF images, PDF files, WAV, AIFF and FLAC sounds, and MOV videos"
+
     /// The warning row for a watched folder that cannot be found.
     public static let notFoundNotice = WarningNotice(
         title: "Folder not found",

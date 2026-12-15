@@ -224,12 +224,12 @@ struct OnboardingView: View {
                 }
                 .layoutPriority(1)
                 Spacer()
-                // A folder watched already, such as one just picked (#124).
-                if let name = model.watchedFolderRows.lazy.compactMap(\.name).first {
+                // The screenshots folder, watched already, such as one just picked (#124).
+                if let name = model.watchedScreenshotsFolderName {
                     Label("Watching \(name)", systemImage: "checkmark")
                         .foregroundStyle(.secondary)
                 } else {
-                    Button("Watch Screenshots Folder…") { model.addWatchedFolder(screenshots: true) }
+                    Button("Watch Screenshots Folder…") { model.addWatchedFolder(.screenshots) }
                         .buttonStyle(.glass)
                 }
             }
