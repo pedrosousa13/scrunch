@@ -475,7 +475,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         }
     }
 
-    public func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
+    public func convertVideoToGIF(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
         convertVideo(request, reply: reply) { cancellation in
             try await VideoGIF.convert(
                 input: request.input, output: request.output, type: request.type, quality: request.quality,
@@ -484,7 +484,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         }
     }
 
-    public func convertVideoToWebM(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
+    public func convertVideoToWebM(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
         convertVideo(request, reply: reply) { cancellation in
             try await VideoWebM.convert(
                 input: request.input, output: request.output, type: request.type, quality: request.quality,
@@ -493,12 +493,12 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         }
     }
 
-    /// Runs `convert`, a Convert to GIF (#126) or to WebM (#130), and replies with the size it
-    /// gives. `cancelOptimize` ends it as it ends a search: the reply goes at once, with an
-    /// error, and the frame loop stops at its next frame, draining as a search's step does. The
-    /// size goes in the score's place.
+    /// Runs `convert`, a Convert to GIF (#126) or to WebM (#130), under the request's
+    /// `watchdog`, and replies with the size it gives. `cancelOptimize` ends it as it ends a
+    /// search: the reply goes at once, with an error, and the frame loop stops at its next frame,
+    /// draining as a search's step does. The size goes in the score's place.
     private func convertVideo(
-        _ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void,
+        _ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void,
         _ convert: @escaping @Sendable (Cancellation) async throws -> Int
     ) {
         let once = OptimizeReply { _, _, size, reason, error in
@@ -506,7 +506,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         }
         guard let (cancellation, _) = searches.start(request.id, once) else { return once.outOfTime() }
         defer { searches.end(request.id) }
-        watched(for: DecoderHelper.videoWatchdogTimeout) {
+        watched(for: request.watchdog) {
             // As for a video shrink: this request's thread waits for AVFoundation's async reads.
             let done = DispatchSemaphore(value: 0)
             Task {

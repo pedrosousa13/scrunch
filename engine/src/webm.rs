@@ -1,10 +1,14 @@
 //! A video converted to WebM (#130): AV1 video with rav1e, Opus audio with libopus, in a WebM
 //! that webm-muxer writes. The engine never reads a video: the decoder helper decodes the frames
-//! and the sound and hands them to a [`WebmEncoder`]. [`read_webm`] reads back what a WebM holds,
-//! for the app's tests, since AVFoundation cannot read a WebM.
+//! and the sound and hands them to a [`WebmEncoder`], which writes the WebM into a file as it
+//! goes. [`read_webm`] reads back what a WebM holds, for the app's tests, since AVFoundation
+//! cannot read a WebM.
 
+use std::collections::VecDeque;
 use std::ffi::c_int;
-use std::io::Cursor;
+use std::fs::File;
+use std::io::{Cursor, Seek};
+use std::os::fd::{BorrowedFd, RawFd};
 use std::sync::{Arc, Mutex};
 
 use matroska_demuxer::{Frame as DemuxedFrame, MatroskaFile, TrackType};
@@ -17,12 +21,18 @@ use rav1e::prelude::{
     EncoderStatus, FrameType, MatrixCoefficients, PixelRange, Rational, SpeedSettings,
     TransferCharacteristics,
 };
-use webm_muxer::{AudioTrack, FrameOptions, Muxer, Options, VideoCodec, VideoTrack};
+use webm_muxer::{AudioTrack, FrameOptions, Muxer, Options, TrackId, VideoCodec, VideoTrack};
 
-use crate::{Cancellation, EngineError, Quality};
+use crate::{Cancellation, EngineError, Preset, Quality};
 
 /// The sample rate of the sound a [`WebmEncoder`] takes, in Hz: Opus's own.
 pub const WEBM_SAMPLE_RATE: u32 = 48_000;
+
+/// [`WEBM_SAMPLE_RATE`], for the decoder helper, which reads the sound at that rate.
+#[uniffi::export]
+pub fn webm_sample_rate() -> u32 {
+    WEBM_SAMPLE_RATE
+}
 /// rav1e's speed (0, slowest, to 10) for the app: its default, a balance of size and time.
 const SPEED: u8 = 6;
 /// The samples of one channel in an Opus packet: 20 ms at 48 kHz.
@@ -30,18 +40,14 @@ const OPUS_FRAME: usize = 960;
 /// The largest Opus packet libopus is asked for, as its documentation recommends.
 const MAX_OPUS_PACKET: usize = 4000;
 
-/// rav1e's quantizer (0, best, to 255) for `quality`. A Target score gets the quantizer of the
-/// preset whose score it reaches, as a GIF's gifski quality does: 100 or more (or NaN) is
-/// Lossless, at least [`BALANCED_SCORE`](crate::BALANCED_SCORE) is Balanced, and anything lower
-/// is Smallest. An AV1 video is never lossless: Lossless is the best quality the preset gives.
+/// rav1e's quantizer (0, best, to 255) for `quality`: that of the preset it reaches
+/// ([`Quality::preset`]), as a GIF's gifski quality is. An AV1 video is never lossless: Lossless
+/// is the best quality the preset gives.
 fn quantizer(quality: Quality) -> usize {
-    match quality {
-        Quality::Lossless => 60,
-        Quality::Balanced => 100,
-        Quality::Smallest => 140,
-        Quality::Target { score } if score.is_nan() || score >= 100.0 => 60,
-        Quality::Target { score } if score >= crate::BALANCED_SCORE => 100,
-        Quality::Target { .. } => 140,
+    match quality.preset() {
+        Preset::Lossless => 60,
+        Preset::Balanced => 100,
+        Preset::Smallest => 140,
     }
 }
 
@@ -54,11 +60,14 @@ fn opus_bitrate_per_channel(quality: Quality) -> i32 {
     }
 }
 
-/// One WebM encode: frames go in with [`WebmEncoder::add_frame`], in time order, and the sound
-/// with [`WebmEncoder::add_audio`], in any order with the frames; [`WebmEncoder::finish`] gives
-/// the WebM. Encoded frames and sound are held in memory until then: nothing is written before
-/// the WebM is whole. Once its [`Cancellation`] is cancelled, each call fails with
-/// [`EngineError::Cancelled`], and `finish` stops at the next frame it encodes.
+/// One WebM encode, written into a file as it goes: the sound goes in first with
+/// [`WebmEncoder::add_audio`], then the frames with [`WebmEncoder::add_frame`], in time order;
+/// [`WebmEncoder::finish`] writes the rest and completes the file. Each AV1 packet is written
+/// once rav1e makes it, so the video is never held in memory; the Opus packets, a few tens of
+/// kilobytes a second, are held until the video reaches their time, as the WebM's time order
+/// needs. Once its [`Cancellation`] is cancelled, each call fails with
+/// [`EngineError::Cancelled`], and `finish` stops at the next frame it encodes; the file is then
+/// part-written, for the caller to discard.
 #[derive(uniffi::Object)]
 pub struct WebmEncoder {
     state: Mutex<Option<Encode>>,
@@ -73,10 +82,26 @@ struct Encode {
     frame_ns: u64,
     /// Each frame's time, in nanoseconds, by its number.
     timestamps: Vec<u64>,
-    video: Vec<VideoPacket>,
-    /// The Sequence Header OBU, from the first packet: the WebM's `CodecPrivate` needs it.
-    sequence_header: Option<Vec<u8>>,
+    /// The file the WebM goes into, until the first AV1 packet starts the muxer.
+    output: Option<File>,
+    muxer: Option<Mux>,
+    /// The last AV1 packet, held back until the next one comes: the last of all gets a duration.
+    held: Option<VideoPacket>,
+    /// The sound's encoder, until the first frame ends the sound.
     opus: Option<Opus>,
+    /// The audio track's channels and pre-skip, with sound.
+    audio_track: Option<(u8, u16)>,
+    /// The Opus packets not yet written, in time order.
+    audio: VecDeque<OpusPacket>,
+}
+
+/// The muxer and its tracks.
+struct Mux {
+    muxer: Muxer<File>,
+    /// Where the WebM starts in the file.
+    start: u64,
+    video: TrackId,
+    audio: Option<TrackId>,
 }
 
 struct VideoPacket {
@@ -87,11 +112,14 @@ struct VideoPacket {
 
 #[uniffi::export]
 impl WebmEncoder {
-    /// An encoder for frames of `width` x `height` at about `frame_rate` frames a second (0 or
-    /// not finite for 30), and, with `audio_channels` (1 or 2), sound at [`WEBM_SAMPLE_RATE`], at
-    /// `quality`. `cancellation` stops it.
+    /// An encoder that writes into `output`, a file descriptor open for writing and seeking,
+    /// from its current offset; the encoder writes through its own copy of the descriptor, so the
+    /// caller keeps `output` open only for this call. Frames are `width` x `height` at about
+    /// `frame_rate` frames a second (0 or not finite for 30), and, with `audio_channels` (1 or 2),
+    /// sound at [`WEBM_SAMPLE_RATE`], at `quality`. `cancellation` stops it.
     #[uniffi::constructor]
     pub fn new(
+        output: i32,
         width: u32,
         height: u32,
         frame_rate: f64,
@@ -100,6 +128,7 @@ impl WebmEncoder {
         cancellation: Arc<Cancellation>,
     ) -> Result<Self, EngineError> {
         Self::with_speed(
+            output,
             width,
             height,
             frame_rate,
@@ -110,74 +139,12 @@ impl WebmEncoder {
         )
     }
 
-    /// Adds the next frame: `rgba`, 8-bit RGBA rows of the encoder's size with BT.709 colors, as
-    /// AVFoundation renders a video's frames, shown from `timestamp` seconds, later than the
-    /// frame before it.
-    pub fn add_frame(&self, rgba: Vec<u8>, timestamp: f64) -> Result<(), EngineError> {
-        self.check_cancelled()?;
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let encode = state
-            .as_mut()
-            .ok_or_else(|| webm_error("the WebM is finished"))?;
-        if rgba.len() != encode.width * encode.height * 4 {
-            return Err(webm_error("the frame is not the video's size"));
-        }
-        if !timestamp.is_finite() || timestamp < 0.0 {
-            return Err(webm_error("the frame has no time"));
-        }
-        let ns = (timestamp * 1e9).round() as u64;
-        if encode.timestamps.last().is_some_and(|&last| ns <= last) {
-            return Err(webm_error("the frame is not later than the one before it"));
-        }
-        let mut frame = encode.av1.new_frame();
-        rgba_to_yuv420(&rgba, encode.width, encode.height, &mut frame);
-        encode
-            .av1
-            .send_frame(frame)
-            .map_err(|status| webm_error(format!("rav1e refused the frame: {status}")))?;
-        encode.timestamps.push(ns);
-        encode.drain(&self.cancellation)
-    }
-
-    /// Adds sound: 32-bit float samples at [`WEBM_SAMPLE_RATE`], full scale ±1, interleaved when
-    /// there are two channels, following the sound added before.
-    pub fn add_audio(&self, samples: Vec<f32>) -> Result<(), EngineError> {
-        self.check_cancelled()?;
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let opus = state
-            .as_mut()
-            .ok_or_else(|| webm_error("the WebM is finished"))?
-            .opus
-            .as_mut()
-            .ok_or_else(|| webm_error("the WebM has no audio track"))?;
-        if !samples.len().is_multiple_of(opus.channels) {
-            return Err(webm_error("the samples are not whole frames"));
-        }
-        opus.add(&samples)
-    }
-
-    /// Ends the encode and returns the WebM. An error when no frame came.
-    pub fn finish(&self) -> Result<Vec<u8>, EngineError> {
-        self.check_cancelled()?;
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let mut encode = state
-            .take()
-            .ok_or_else(|| webm_error("the WebM is finished"))?;
-        if encode.timestamps.is_empty() {
-            return Err(webm_error("a WebM needs a frame"));
-        }
-        encode.av1.flush();
-        encode.drain(&self.cancellation)?;
-        self.check_cancelled()?;
-        let audio = encode.opus.take().map(Opus::finish).transpose()?;
-        encode.mux(audio)
-    }
-}
-
-impl WebmEncoder {
-    /// [`WebmEncoder::new`] at rav1e's `speed` (0 to 10), for tests, which use the fastest.
-    #[doc(hidden)]
+    /// [`WebmEncoder::new`] at rav1e's `speed` (0 to 10), for tests, which use the fastest (10).
+    /// The app uses `new`.
+    #[uniffi::constructor]
+    #[allow(clippy::too_many_arguments)]
     pub fn with_speed(
+        output: i32,
         width: u32,
         height: u32,
         frame_rate: f64,
@@ -191,6 +158,7 @@ impl WebmEncoder {
                 "a WebM's video is 1 to 16384 pixels on each side",
             ));
         }
+        let output = open(output)?;
         let rate = if frame_rate.is_finite() && frame_rate > 0.0 {
             frame_rate
         } else {
@@ -228,14 +196,89 @@ impl WebmEncoder {
                 height: height as usize,
                 frame_ns: (1e9 / rate).round() as u64,
                 timestamps: Vec::new(),
-                video: Vec::new(),
-                sequence_header: None,
+                output: Some(output),
+                muxer: None,
+                held: None,
+                audio_track: opus
+                    .as_ref()
+                    .map(|opus| (opus.channels as u8, opus.pre_skip)),
                 opus,
+                audio: VecDeque::new(),
             })),
             cancellation,
         })
     }
 
+    /// Adds the next frame: `rgba`, 8-bit RGBA rows of the encoder's size with BT.709 colors, as
+    /// AVFoundation renders a video's frames, shown from `timestamp` seconds, later than the
+    /// frame before it. The first frame ends the sound.
+    pub fn add_frame(&self, rgba: Vec<u8>, timestamp: f64) -> Result<(), EngineError> {
+        self.check_cancelled()?;
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let encode = state
+            .as_mut()
+            .ok_or_else(|| webm_error("the WebM is finished"))?;
+        if rgba.len() != encode.width * encode.height * 4 {
+            return Err(webm_error("the frame is not the video's size"));
+        }
+        if !timestamp.is_finite() || timestamp < 0.0 {
+            return Err(webm_error("the frame has no time"));
+        }
+        let ns = (timestamp * 1e9).round() as u64;
+        if encode.timestamps.last().is_some_and(|&last| ns <= last) {
+            return Err(webm_error("the frame is not later than the one before it"));
+        }
+        encode.end_audio()?;
+        let mut frame = encode.av1.new_frame();
+        rgba_to_yuv420(&rgba, encode.width, encode.height, &mut frame);
+        encode
+            .av1
+            .send_frame(frame)
+            .map_err(|status| webm_error(format!("rav1e refused the frame: {status}")))?;
+        encode.timestamps.push(ns);
+        encode.drain(&self.cancellation)
+    }
+
+    /// Adds sound: 32-bit float samples at [`WEBM_SAMPLE_RATE`], full scale ±1, interleaved when
+    /// there are two channels, following the sound added before. Refused after the first frame.
+    pub fn add_audio(&self, samples: Vec<f32>) -> Result<(), EngineError> {
+        self.check_cancelled()?;
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let encode = state
+            .as_mut()
+            .ok_or_else(|| webm_error("the WebM is finished"))?;
+        if encode.audio_track.is_none() {
+            return Err(webm_error("the WebM has no audio track"));
+        }
+        let opus = encode
+            .opus
+            .as_mut()
+            .ok_or_else(|| webm_error("the sound goes in before the frames"))?;
+        if !samples.len().is_multiple_of(opus.channels) {
+            return Err(webm_error("the samples are not whole frames"));
+        }
+        opus.add(&samples)
+    }
+
+    /// Ends the encode, completes the WebM in the file, and returns its size in bytes. An error
+    /// when no frame came.
+    pub fn finish(&self) -> Result<u64, EngineError> {
+        self.check_cancelled()?;
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut encode = state
+            .take()
+            .ok_or_else(|| webm_error("the WebM is finished"))?;
+        if encode.timestamps.is_empty() {
+            return Err(webm_error("a WebM needs a frame"));
+        }
+        encode.av1.flush();
+        encode.drain(&self.cancellation)?;
+        self.check_cancelled()?;
+        encode.finish()
+    }
+}
+
+impl WebmEncoder {
     fn check_cancelled(&self) -> Result<(), EngineError> {
         if self.cancellation.is_cancelled() {
             Err(EngineError::Cancelled)
@@ -245,9 +288,38 @@ impl WebmEncoder {
     }
 }
 
+/// A file of its own for the descriptor `fd`.
+fn open(fd: RawFd) -> Result<File, EngineError> {
+    if fd < 0 {
+        return Err(webm_error("no file to write the WebM into"));
+    }
+    // SAFETY: the caller keeps the descriptor open for the call; this duplicates it.
+    let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
+    borrowed
+        .try_clone_to_owned()
+        .map(File::from)
+        .map_err(io_error)
+}
+
+fn io_error(error: std::io::Error) -> EngineError {
+    webm_error(format!("cannot write the WebM: {error}"))
+}
+
+fn mux_error(error: webm_muxer::Error) -> EngineError {
+    webm_error(format!("cannot write the WebM: {error}"))
+}
+
 impl Encode {
-    /// Takes every packet rav1e has ready, encoding frames as it goes; stops at the next frame
-    /// once `cancellation` is cancelled.
+    /// Ends the sound, once: its last packets, and their times, are known from here on.
+    fn end_audio(&mut self) -> Result<(), EngineError> {
+        if let Some(opus) = self.opus.take() {
+            self.audio.extend(opus.finish()?);
+        }
+        Ok(())
+    }
+
+    /// Takes every packet rav1e has ready, encoding frames as it goes, and writes each but the
+    /// last; stops at the next frame once `cancellation` is cancelled.
     fn drain(&mut self, cancellation: &Cancellation) -> Result<(), EngineError> {
         loop {
             if cancellation.is_cancelled() {
@@ -260,11 +332,13 @@ impl Encode {
                         .get(packet.input_frameno as usize)
                         .ok_or_else(|| webm_error("rav1e gave a frame that never came"))?;
                     let obus = obus(&packet.data)?;
-                    if self.sequence_header.is_none() {
-                        self.sequence_header = obus
+                    if self.muxer.is_none() {
+                        let sequence_header = obus
                             .iter()
                             .find(|obu| obu_type(obu) == OBU_SEQUENCE_HEADER)
-                            .map(|obu| obu.to_vec());
+                            .ok_or_else(|| webm_error("rav1e wrote no sequence header"))?
+                            .to_vec();
+                        self.start_muxer(sequence_header)?;
                     }
                     // A WebM's AV1 blocks have no temporal delimiter.
                     let data = obus
@@ -273,11 +347,14 @@ impl Encode {
                         .flatten()
                         .copied()
                         .collect();
-                    self.video.push(VideoPacket {
+                    let next = VideoPacket {
                         data,
                         ns,
                         keyframe: packet.frame_type == FrameType::KEY,
-                    });
+                    };
+                    if let Some(held) = self.held.replace(next) {
+                        self.write_video(held, false)?;
+                    }
                 }
                 Err(EncoderStatus::Encoded) => {}
                 Err(EncoderStatus::NeedMoreData | EncoderStatus::LimitReached) => return Ok(()),
@@ -286,63 +363,80 @@ impl Encode {
         }
     }
 
-    /// The WebM of the encoded video and, with `audio`, its sound.
-    fn mux(self, audio: Option<OpusStream>) -> Result<Vec<u8>, EngineError> {
-        let mux_error =
-            |error: webm_muxer::Error| webm_error(format!("cannot write the WebM: {error}"));
-        let sequence_header = self
-            .sequence_header
-            .ok_or_else(|| webm_error("rav1e wrote no sequence header"))?;
+    /// Starts the muxer on the output file, with the AV1 track, whose `CodecPrivate` needs the
+    /// `sequence_header` OBU, and the Opus track, with sound.
+    fn start_muxer(&mut self, sequence_header: Vec<u8>) -> Result<(), EngineError> {
+        let mut output = self
+            .output
+            .take()
+            .ok_or_else(|| webm_error("the WebM is started"))?;
+        let start = output.stream_position().map_err(io_error)?;
         let mut av1c = self.av1.container_sequence_header();
         av1c.extend_from_slice(&sequence_header);
-        let mut muxer = Muxer::new_seekable(
-            Cursor::new(Vec::new()),
-            Options::new().with_writing_app("Scrunch"),
-        )
-        .map_err(mux_error)?;
+        let mut muxer = Muxer::new_seekable(output, Options::new().with_writing_app("Scrunch"))
+            .map_err(mux_error)?;
         let video = muxer
             .add_video_track(
                 VideoTrack::new(VideoCodec::Av1, self.width as u32, self.height as u32)
                     .with_codec_private(av1c),
             )
             .map_err(mux_error)?;
-        let audio = match audio {
-            Some(stream) => {
-                let track = muxer
-                    .add_audio_track(AudioTrack::opus(stream.channels, stream.pre_skip))
-                    .map_err(mux_error)?;
-                Some((track, stream))
+        let audio = self
+            .audio_track
+            .map(|(channels, pre_skip)| muxer.add_audio_track(AudioTrack::opus(channels, pre_skip)))
+            .transpose()
+            .map_err(mux_error)?;
+        self.muxer = Some(Mux {
+            muxer,
+            start,
+            video,
+            audio,
+        });
+        Ok(())
+    }
+
+    /// Writes `packet`, after the sound before its time, as the muxer takes the two tracks: in
+    /// time order, the video first at the same time. The `last` packet gets the frame's duration.
+    fn write_video(&mut self, packet: VideoPacket, last: bool) -> Result<(), EngineError> {
+        let mux = self
+            .muxer
+            .as_mut()
+            .ok_or_else(|| webm_error("the WebM is not started"))?;
+        while self.audio.front().is_some_and(|audio| audio.ns < packet.ns) {
+            if let (Some(audio), Some(track)) = (self.audio.pop_front(), mux.audio) {
+                audio.write(&mut mux.muxer, track).map_err(mux_error)?;
             }
-            None => None,
-        };
-        // The two tracks in time order, the video first at the same time, as the muxer takes them.
-        let last_video = self.video.len().saturating_sub(1);
-        let mut packets = audio
-            .as_ref()
-            .map_or(&[][..], |(_, s)| &s.packets[..])
-            .iter();
-        let mut next_audio = packets.next();
-        for (index, frame) in self.video.iter().enumerate() {
-            while let (Some(packet), Some((track, _))) = (next_audio, &audio) {
-                if packet.ns >= frame.ns {
-                    break;
-                }
-                packet.write(&mut muxer, *track).map_err(mux_error)?;
-                next_audio = packets.next();
-            }
-            let mut options = FrameOptions::new(frame.keyframe);
-            if index == last_video {
-                options = options.with_duration(self.frame_ns);
-            }
-            muxer
-                .write_frame_with(video, &frame.data, frame.ns, options)
-                .map_err(mux_error)?;
         }
-        while let (Some(packet), Some((track, _))) = (next_audio, &audio) {
-            packet.write(&mut muxer, *track).map_err(mux_error)?;
-            next_audio = packets.next();
+        let mut options = FrameOptions::new(packet.keyframe);
+        if last {
+            options = options.with_duration(self.frame_ns);
         }
-        Ok(muxer.finish().map_err(mux_error)?.into_inner())
+        mux.muxer
+            .write_frame_with(mux.video, &packet.data, packet.ns, options)
+            .map_err(mux_error)
+    }
+
+    /// Writes the last AV1 packet and the rest of the sound, completes the WebM, and returns its
+    /// size.
+    fn finish(mut self) -> Result<u64, EngineError> {
+        let last = self
+            .held
+            .take()
+            .ok_or_else(|| webm_error("rav1e gave no frame"))?;
+        self.write_video(last, true)?;
+        let mut mux = self
+            .muxer
+            .take()
+            .ok_or_else(|| webm_error("the WebM is not started"))?;
+        if let Some(track) = mux.audio {
+            for audio in self.audio.drain(..) {
+                audio.write(&mut mux.muxer, track).map_err(mux_error)?;
+            }
+        }
+        let mut file = mux.muxer.finish().map_err(mux_error)?;
+        // The muxer leaves the file at the WebM's end.
+        let end = file.stream_position().map_err(io_error)?;
+        Ok(end - mux.start)
     }
 }
 
@@ -440,7 +534,8 @@ struct Opus {
     packets: Vec<Vec<u8>>,
 }
 
-// The libopus encoder is only used under the WebmEncoder's Mutex.
+// SAFETY: the libopus encoder has no tie to the thread that made it, and the Opus that owns it
+// is only reached under the WebmEncoder's Mutex, so one thread at a time uses it.
 unsafe impl Send for Opus {}
 
 impl Drop for Opus {
@@ -448,13 +543,6 @@ impl Drop for Opus {
         // SAFETY: encoder came from opus_encoder_create and is destroyed once, here.
         unsafe { opus_encoder_destroy(self.encoder) };
     }
-}
-
-/// An Opus track's packets, ready to mux.
-struct OpusStream {
-    channels: u8,
-    pre_skip: u16,
-    packets: Vec<OpusPacket>,
 }
 
 struct OpusPacket {
@@ -465,11 +553,7 @@ struct OpusPacket {
 }
 
 impl OpusPacket {
-    fn write(
-        &self,
-        muxer: &mut Muxer<Cursor<Vec<u8>>>,
-        track: webm_muxer::TrackId,
-    ) -> Result<(), webm_muxer::Error> {
+    fn write(&self, muxer: &mut Muxer<File>, track: TrackId) -> Result<(), webm_muxer::Error> {
         let mut options = FrameOptions::new(true);
         if let Some(ns) = self.discard_ns {
             options = options.with_discard_padding(ns);
@@ -555,7 +639,7 @@ impl Opus {
     /// Encodes the rest, with silence after it to fill the last packet and to cover the
     /// encoder's lookahead, and gives the packets with their times. The last packet's discard
     /// padding is the silence a player plays past the sound's end.
-    fn finish(mut self) -> Result<OpusStream, EngineError> {
+    fn finish(mut self) -> Result<Vec<OpusPacket>, EngineError> {
         let added = self.added;
         // Decoders drop the first pre_skip samples, so the encoder needs as many more.
         let needed = added + u64::from(self.pre_skip);
@@ -566,7 +650,7 @@ impl Opus {
         let padding = total - needed;
         let ns_per_sample = 1e9 / f64::from(WEBM_SAMPLE_RATE);
         let count = self.packets.len();
-        let packets = std::mem::take(&mut self.packets)
+        Ok(std::mem::take(&mut self.packets)
             .into_iter()
             .enumerate()
             .map(|(index, data)| OpusPacket {
@@ -575,12 +659,7 @@ impl Opus {
                 discard_ns: (index + 1 == count && padding > 0)
                     .then(|| (padding as f64 * ns_per_sample).round() as i64),
             })
-            .collect();
-        Ok(OpusStream {
-            channels: self.channels as u8,
-            pre_skip: self.pre_skip,
-            packets,
-        })
+            .collect())
     }
 }
 
@@ -599,6 +678,8 @@ pub struct WebmFile {
     pub audio_codec: Option<String>,
     /// The audio track's channels; 0 with no audio track.
     pub audio_channels: u8,
+    /// The audio track's sample rate, in Hz; 0 with no audio track.
+    pub audio_sample_rate: f64,
 }
 
 /// Reads what the WebM `webm` holds: its first video track, its first audio track, if any, and
@@ -632,6 +713,9 @@ pub fn read_webm(webm: Vec<u8>) -> Result<WebmFile, EngineError> {
     let audio_channels = audio
         .and_then(|track| track.audio())
         .map_or(0, |audio| audio.channels().get().min(255) as u8);
+    let audio_sample_rate = audio
+        .and_then(|track| track.audio())
+        .map_or(0.0, |audio| audio.sampling_frequency());
     let scale = file.info().timestamp_scale().get() as f64;
     let duration = file.info().duration().unwrap_or(0.0) * scale / 1e9;
     let mut video_frames = 0u32;
@@ -649,6 +733,7 @@ pub fn read_webm(webm: Vec<u8>) -> Result<WebmFile, EngineError> {
         duration,
         audio_codec,
         audio_channels,
+        audio_sample_rate,
     })
 }
 

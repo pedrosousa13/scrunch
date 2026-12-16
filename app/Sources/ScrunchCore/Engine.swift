@@ -198,9 +198,10 @@ public protocol Engine: Sendable {
     /// Converts the MP4 or MOV (`type`) that `input` reads into a WebM of AV1 video and Opus
     /// sound (#130), written into `output`, an empty file open for reading and writing, at
     /// `quality`: the helper decodes the frames and the sound, and rav1e and libopus encode them.
-    /// Returns the WebM's size. No video or WebM bytes cross XPC. No time limit but a hang guard.
+    /// Returns the WebM's size. No video or WebM bytes cross XPC. No time limit but a hang guard
+    /// that grows with the video's `facts` (`DecoderHelper.webmTimeout(for:)`).
     func convertVideoToWebM(
-        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset
+        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, facts: VideoFacts
     ) async throws(EngineFailure) -> Int
     /// Writes the MP4 or MOV (`type`) that `input` reads again without its audio tracks (#127),
     /// into `output`, an empty file open for reading and writing: the helper copies the video
@@ -244,7 +245,7 @@ public extension Engine {
 
     /// By default, no WebM: for engines that only shrink images.
     func convertVideoToWebM(
-        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset
+        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, facts: VideoFacts
     ) async throws(EngineFailure) -> Int {
         throw .rejected("this engine does not convert videos")
     }

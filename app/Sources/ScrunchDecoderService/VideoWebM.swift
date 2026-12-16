@@ -11,45 +11,47 @@ import ScrunchEngine
 /// helper's own temporary folder, which AVFoundation reads by URL; the folder is deleted at the
 /// end. AVFoundation decodes every frame, upright, as BT.709 SDR (an HDR video's frames are
 /// tone-mapped, as for a GIF), and the sound of all audio tracks mixed, at 48 kHz in one or two
-/// channels; the engine's encoder (`WebmEncoder`) encodes them with rav1e and libopus. A video
-/// with no audio track gives a WebM with none. Nothing is written to the output until the WebM
-/// is whole, and Cancel stops the work at the next frame, in the helper or in the engine.
+/// channels; the engine's encoder (`WebmEncoder`) encodes them with rav1e and libopus, and writes
+/// the WebM into the output as it goes, so the video is never held in memory. A video with no
+/// audio track gives a WebM with none. Cancel stops the work at the next frame, in the helper or
+/// in the engine; after Cancel or a failure the output is left empty.
 public enum VideoWebM {
     /// What the helper hands the decoded frames and sound to: the engine's `WebmEncoder` in the
-    /// app.
+    /// app. The sound goes in first, then the frames.
     public protocol Encoder: Sendable {
         /// The next frame: 8-bit RGBA rows of the encoder's size, shown from `timestamp` seconds.
         func addFrame(rgba: Data, timestamp: Double) throws
         /// More sound: float samples at 48 kHz, interleaved when there are two channels.
         func addAudio(samples: [Float]) throws
-        /// The WebM.
-        func finish() throws -> Data
+        /// Completes the WebM in the output and returns its size in bytes.
+        func finish() throws -> UInt64
     }
 
-    /// Makes the encoder for frames of a width and height at about a frame rate, with sound in
-    /// one or two channels or none, at a preset, stopped by a cancellation.
+    /// Makes the encoder that writes into an output, for frames of a width and height at about
+    /// a frame rate, with sound in one or two channels or none, at a preset, stopped by a
+    /// cancellation.
     public typealias MakeEncoder = @Sendable (
-        _ width: Int, _ height: Int, _ frameRate: Double, _ audioChannels: Int?, _ quality: QualityPreset,
-        _ cancellation: Cancellation
+        _ output: FileHandle, _ width: Int, _ height: Int, _ frameRate: Double, _ audioChannels: Int?,
+        _ quality: QualityPreset, _ cancellation: Cancellation
     ) throws -> any Encoder
 
-    /// The engine's rav1e and libopus encoder.
-    public static let engineEncoder: MakeEncoder = { width, height, frameRate, channels, quality, cancellation in
+    /// The engine's rav1e and libopus encoder, at the app's speed.
+    public static let engineEncoder: MakeEncoder = { output, width, height, frameRate, channels, quality, cancel in
         try WebmEncoder(
-            width: UInt32(width), height: UInt32(height), frameRate: frameRate, audioChannels: channels.map(UInt8.init),
-            quality: quality.engineQuality, cancellation: cancellation
+            output: output.fileDescriptor, width: UInt32(width), height: UInt32(height), frameRate: frameRate,
+            audioChannels: channels.map(UInt8.init), quality: quality.engineQuality, cancellation: cancel
         )
     }
 
-    /// The sample rate the engine takes the sound at: Opus's own (the engine's `WEBM_SAMPLE_RATE`).
-    static let sampleRate = 48_000
+    /// The sample rate the engine takes the sound at: Opus's own.
+    static let sampleRate = Int(webmSampleRate())
 
     /// The most sample frames handed to the encoder at once.
     private static let audioChunk = 48_000
 
     /// Converts the video `input` holds to a WebM, written into `output`, and returns its size.
     /// `work` is where the temporary copy goes. Once `cancellation` is cancelled, it throws at the
-    /// next step, before the next frame is decoded, and writes nothing.
+    /// next step, before the next frame is decoded, and leaves `output` empty, as a failure does.
     public static func convert(
         input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset,
         cancellation: Cancellation = Cancellation(), work: URL = FileManager.default.temporaryDirectory,
@@ -89,7 +91,32 @@ public enum VideoWebM {
         }
         let (width, height) = (Int(composition.renderSize.width.rounded()), Int(composition.renderSize.height.rounded()))
         guard width > 0, height > 0 else { throw Video.Failure.unreadable("the video has no size") }
-        let encoder = try makeEncoder(width, height, Double(rate), channels, quality, cancellation)
+        do {
+            try output.truncate(atOffset: 0)
+        } catch {
+            throw Video.Failure.writeFailed(error.localizedDescription)
+        }
+        // The encoder writes into `output` as it goes: what it wrote is removed on any error.
+        do {
+            return try await encode(
+                into: output, asset: asset, video: video, audio: audio, composition: composition,
+                width: width, height: height, frameRate: Double(rate), channels: channels, quality: quality,
+                cancellation: cancellation, makeEncoder: makeEncoder
+            )
+        } catch {
+            try? output.truncate(atOffset: 0)
+            throw error
+        }
+    }
+
+    /// Makes the encoder, hands it the sound and then every frame, and returns the WebM's size.
+    /// The encoder is released on return, before the caller cleans up after an error.
+    private static func encode(
+        into output: FileHandle, asset: AVAsset, video: AVAssetTrack, audio: [AVAssetTrack],
+        composition: AVVideoComposition, width: Int, height: Int, frameRate: Double, channels: Int?,
+        quality: QualityPreset, cancellation: Cancellation, makeEncoder: MakeEncoder
+    ) async throws -> Int {
+        let encoder = try makeEncoder(output, width, height, frameRate, channels, quality, cancellation)
         if let channels {
             try await addAudio(of: asset, tracks: audio, channels: channels, to: encoder, cancellation: cancellation)
         }
@@ -98,14 +125,7 @@ public enum VideoWebM {
             cancellation: cancellation
         )
         try checkCancellation(cancellation)
-        let webm = try encoder.finish()
-        do {
-            try output.truncate(atOffset: 0)
-            try output.write(contentsOf: webm)
-        } catch {
-            throw Video.Failure.writeFailed(error.localizedDescription)
-        }
-        return webm.count
+        return Int(try encoder.finish())
     }
 
     /// Throws once `cancellation` is cancelled, or the task is.

@@ -1,13 +1,15 @@
 //! A video converted to WebM (#130): the decoder helper decodes the frames and the sound, and the
-//! engine encodes them (`WebmEncoder`): AV1 with rav1e, Opus with libopus, in a WebM. The
-//! frames and the sound here are synthetic. The WebM is read back with matroska-demuxer, not
-//! with the engine's `read_webm`, except in the test of `read_webm` itself.
+//! engine encodes them (`WebmEncoder`): AV1 with rav1e, Opus with libopus, in a WebM it writes
+//! into a file as it goes. The frames and the sound here are synthetic. The WebM is read back
+//! with the engine's `read_webm`.
 
-use std::io::Cursor;
+use std::fs::File;
+use std::os::fd::AsRawFd;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use matroska_demuxer::{Frame, MatroskaFile, TrackType};
-use scrunch_engine::{Cancellation, EngineError, Quality, WebmEncoder, read_webm};
+use scrunch_engine::{Cancellation, EngineError, Quality, WebmEncoder, WebmFile, read_webm};
 
 /// rav1e's fastest speed, so the tests finish quickly; the app uses a slower one.
 const FAST: u8 = 10;
@@ -39,79 +41,74 @@ fn tone(seconds: f64, channels: usize) -> Vec<f32> {
         .collect()
 }
 
-/// What a WebM holds, as matroska-demuxer reads it.
-struct Read {
-    doc_type: String,
-    /// Each track's codec ID and type.
-    tracks: Vec<(String, TrackType)>,
-    width: u64,
-    height: u64,
-    audio_channels: Option<u64>,
-    audio_rate: Option<f64>,
-    duration: f64,
-    video_frames: usize,
+/// A new empty file for one test's WebM, deleted when it is dropped.
+struct Output {
+    path: PathBuf,
+    file: File,
 }
 
-fn read(webm: &[u8]) -> Read {
-    let mut file = MatroskaFile::open(Cursor::new(webm)).expect("the WebM opens");
-    let tracks: Vec<_> = file
-        .tracks()
-        .iter()
-        .map(|t| (t.codec_id().to_string(), t.track_type()))
-        .collect();
-    let video = file
-        .tracks()
-        .iter()
-        .find(|t| t.track_type() == TrackType::Video)
-        .expect("a video track");
-    let (number, width, height) = (
-        video.track_number().get(),
-        video.video().expect("video settings").pixel_width().get(),
-        video.video().expect("video settings").pixel_height().get(),
-    );
-    let audio = file
-        .tracks()
-        .iter()
-        .find(|t| t.track_type() == TrackType::Audio)
-        .and_then(|t| t.audio());
-    let (audio_channels, audio_rate) = (
-        audio.map(|a| a.channels().get()),
-        audio.map(|a| a.sampling_frequency()),
-    );
-    let scale = file.info().timestamp_scale().get() as f64;
-    let duration = file.info().duration().expect("a duration") * scale / 1e9;
-    let doc_type = file.ebml_header().doc_type().to_string();
-    let mut video_frames = 0;
-    let mut frame = Frame::default();
-    while file.next_frame(&mut frame).expect("the frame reads") {
-        if frame.track == number {
-            video_frames += 1;
-        }
+impl Output {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "scrunch-webm-test-{}-{}.webm",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .expect("the output file is made");
+        Self { path, file }
     }
-    Read {
-        doc_type,
-        tracks,
-        width,
-        height,
-        audio_channels,
-        audio_rate,
-        duration,
-        video_frames,
+
+    fn fd(&self) -> i32 {
+        self.file.as_raw_fd()
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        std::fs::read(&self.path).expect("the output file reads")
     }
 }
 
-/// Encodes `frames` frames of `width` x `height` at 30 fps and, with `channels`, as long a tone.
-fn encode(width: u32, height: u32, frames: usize, channels: Option<u8>) -> Vec<u8> {
-    let encoder = WebmEncoder::with_speed(
+impl Drop for Output {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// An encoder at the fastest speed that writes into `output`.
+fn fast_encoder(output: &Output, width: u32, height: u32, channels: Option<u8>) -> WebmEncoder {
+    encoder_with(output, width, height, channels, Cancellation::new())
+}
+
+fn encoder_with(
+    output: &Output,
+    width: u32,
+    height: u32,
+    channels: Option<u8>,
+    cancellation: Arc<Cancellation>,
+) -> WebmEncoder {
+    WebmEncoder::with_speed(
+        output.fd(),
         width,
         height,
         30.0,
         channels,
         Quality::Balanced,
-        Cancellation::new(),
+        cancellation,
         FAST,
     )
-    .expect("the encoder starts");
+    .expect("the encoder starts")
+}
+
+/// Encodes `frames` frames of `width` x `height` at 30 fps and, with `channels`, as long a tone,
+/// and gives the WebM's bytes.
+fn encode(width: u32, height: u32, frames: usize, channels: Option<u8>) -> Vec<u8> {
+    let output = Output::new();
+    let encoder = fast_encoder(&output, width, height, channels);
     if let Some(channels) = channels {
         let samples = tone(frames as f64 / 30.0, usize::from(channels));
         // In chunks, as the helper hands them over.
@@ -126,7 +123,14 @@ fn encode(width: u32, height: u32, frames: usize, channels: Option<u8>) -> Vec<u
             .add_frame(frame(width, height, index), index as f64 / 30.0)
             .expect("the frame is taken");
     }
-    encoder.finish().expect("the WebM is written")
+    let size = encoder.finish().expect("the WebM is written");
+    let webm = output.bytes();
+    assert_eq!(size, webm.len() as u64, "finish gives the WebM's size");
+    webm
+}
+
+fn read(webm: &[u8]) -> WebmFile {
+    read_webm(webm.to_vec()).expect("the WebM reads")
 }
 
 #[test]
@@ -134,18 +138,12 @@ fn five_seconds_of_1080p_with_sound_give_a_webm_of_av1_and_opus_as_long_and_as_l
     let webm = encode(1920, 1080, 150, Some(2));
 
     let read = read(&webm);
-    assert_eq!(read.doc_type, "webm");
-    assert_eq!(
-        read.tracks,
-        [
-            ("V_AV1".to_string(), TrackType::Video),
-            ("A_OPUS".to_string(), TrackType::Audio)
-        ]
-    );
+    assert_eq!(read.video_codec, "V_AV1");
+    assert_eq!(read.audio_codec.as_deref(), Some("A_OPUS"));
     assert_eq!((read.width, read.height), (1920, 1080));
     assert_eq!(read.video_frames, 150);
-    assert_eq!(read.audio_channels, Some(2));
-    assert_eq!(read.audio_rate, Some(48_000.0));
+    assert_eq!(read.audio_channels, 2);
+    assert_eq!(read.audio_sample_rate, 48_000.0);
     assert!(
         (read.duration - 5.0).abs() <= 1.0 / 30.0,
         "the WebM plays {} s",
@@ -158,7 +156,9 @@ fn a_video_with_no_sound_gives_a_webm_with_no_audio_track() {
     let webm = encode(320, 180, 30, None);
 
     let read = read(&webm);
-    assert_eq!(read.tracks, [("V_AV1".to_string(), TrackType::Video)]);
+    assert_eq!(read.video_codec, "V_AV1");
+    assert_eq!(read.audio_codec, None);
+    assert_eq!(read.audio_channels, 0);
     assert_eq!((read.width, read.height), (320, 180));
     assert!(
         (read.duration - 1.0).abs() <= 1.0 / 30.0,
@@ -171,16 +171,8 @@ fn a_video_with_no_sound_gives_a_webm_with_no_audio_track() {
 #[test]
 fn a_cancelled_encode_stops_and_gives_nothing() {
     let cancellation = Cancellation::new();
-    let encoder = WebmEncoder::with_speed(
-        320,
-        180,
-        30.0,
-        Some(1),
-        Quality::Balanced,
-        Arc::clone(&cancellation),
-        FAST,
-    )
-    .expect("the encoder starts");
+    let output = Output::new();
+    let encoder = encoder_with(&output, 320, 180, Some(1), Arc::clone(&cancellation));
     for index in 0..10 {
         encoder
             .add_frame(frame(320, 180, index), index as f64 / 30.0)
@@ -206,16 +198,8 @@ fn refused<T>(result: Result<T, EngineError>) -> bool {
 
 #[test]
 fn frames_and_sound_the_encoder_cannot_take_are_refused() {
-    let encoder = WebmEncoder::with_speed(
-        320,
-        180,
-        30.0,
-        None,
-        Quality::Balanced,
-        Cancellation::new(),
-        FAST,
-    )
-    .expect("the encoder starts");
+    let output = Output::new();
+    let encoder = fast_encoder(&output, 320, 180, None);
     assert!(refused(encoder.add_frame(frame(640, 360, 0), 0.0)));
     assert!(refused(encoder.add_audio(tone(0.1, 1))));
     encoder
@@ -224,35 +208,62 @@ fn frames_and_sound_the_encoder_cannot_take_are_refused() {
     assert!(refused(encoder.add_frame(frame(320, 180, 1), 0.5)));
     assert!(refused(encoder.add_frame(frame(320, 180, 1), f64::NAN)));
 
-    let stereo = WebmEncoder::with_speed(
-        320,
-        180,
-        30.0,
-        Some(2),
-        Quality::Balanced,
-        Cancellation::new(),
-        FAST,
-    )
-    .expect("the encoder starts");
+    let stereo_output = Output::new();
+    let stereo = fast_encoder(&stereo_output, 320, 180, Some(2));
     assert!(refused(stereo.add_audio(vec![0.0; 3])));
-    assert!(matches!(
-        WebmEncoder::new(0, 180, 30.0, None, Quality::Balanced, Cancellation::new()),
-        Err(EngineError::CannotMakeWebm { .. })
-    ));
-    assert!(matches!(
+    stereo
+        .add_audio(vec![0.0; 960])
+        .expect("the sound is taken");
+    stereo
+        .add_frame(frame(320, 180, 0), 0.0)
+        .expect("the frame is taken");
+    // The sound goes in before the frames.
+    assert!(refused(stereo.add_audio(vec![0.0; 960])));
+    let new = |fd, width, channels| {
         WebmEncoder::new(
-            320,
+            fd,
+            width,
             180,
             30.0,
-            Some(3),
+            channels,
             Quality::Balanced,
-            Cancellation::new()
-        ),
-        Err(EngineError::CannotMakeWebm { .. })
-    ));
-    let empty = WebmEncoder::new(320, 180, 30.0, None, Quality::Balanced, Cancellation::new())
-        .expect("the encoder starts");
+            Cancellation::new(),
+        )
+    };
+    assert!(refused(new(output.fd(), 0, None)));
+    assert!(refused(new(output.fd(), 320, Some(3))));
+    assert!(refused(new(-1, 320, None)));
+    let empty = new(output.fd(), 320, None).expect("the encoder starts");
     assert!(refused(empty.finish()));
+}
+
+/// Each AV1 packet goes into the file once rav1e makes it: the file grows before `finish`, so
+/// the encoded video is never all held in memory.
+#[test]
+fn the_webm_is_written_into_the_file_as_the_frames_go_in() {
+    let output = Output::new();
+    let encoder = fast_encoder(&output, 320, 180, Some(1));
+    encoder.add_audio(tone(4.0, 1)).expect("the sound is taken");
+    let mut sizes = Vec::new();
+    for index in 0..120 {
+        encoder
+            .add_frame(frame(320, 180, index), index as f64 / 30.0)
+            .expect("the frame is taken");
+        if index % 30 == 29 {
+            sizes.push(output.file.metadata().expect("the file's size").len());
+        }
+    }
+
+    assert!(sizes[0] > 0, "nothing written after 30 frames: {sizes:?}");
+    assert!(
+        sizes.windows(2).all(|pair| pair[0] < pair[1]),
+        "the file does not grow: {sizes:?}"
+    );
+    let size = encoder.finish().expect("the WebM is written");
+    let read = read(&output.bytes());
+    assert_eq!(size, output.bytes().len() as u64);
+    assert_eq!(read.video_frames, 120);
+    assert_eq!(read.audio_codec.as_deref(), Some("A_OPUS"));
 }
 
 /// `read_webm`, which the app's tests use since AVFoundation cannot read a WebM, says what the
@@ -261,10 +272,11 @@ fn frames_and_sound_the_encoder_cannot_take_are_refused() {
 fn read_webm_says_what_the_webm_holds() {
     let webm = encode(320, 180, 30, Some(1));
 
-    let file = read_webm(webm).expect("the WebM reads");
+    let file = read(&webm);
     assert_eq!(file.video_codec, "V_AV1");
     assert_eq!(file.audio_codec.as_deref(), Some("A_OPUS"));
     assert_eq!(file.audio_channels, 1);
+    assert_eq!(file.audio_sample_rate, 48_000.0);
     assert_eq!((file.width, file.height), (320, 180));
     assert_eq!(file.video_frames, 30);
     assert!(

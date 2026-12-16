@@ -264,6 +264,8 @@ final class GIFEngine: Engine, @unchecked Sendable {
         let quality: QualityPreset
         /// What the video was converted to: GIF or WebM.
         var target: ImageType = .gif
+        /// The video's facts, which a WebM's wait grows with.
+        var facts: VideoFacts?
     }
 
     /// A Remove audio request (#127): the video the helper read, and what it was asked.
@@ -380,10 +382,11 @@ final class GIFEngine: Engine, @unchecked Sendable {
     }
 
     func convertVideoToWebM(
-        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset
+        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, facts: VideoFacts
     ) async throws(EngineFailure) -> Int {
         try await convert(
-            input: input, output: output, request: Request(input: Data(), type: type, quality: quality, target: .webm)
+            input: input, output: output,
+            request: Request(input: Data(), type: type, quality: quality, target: .webm, facts: facts)
         )
     }
 
@@ -392,7 +395,9 @@ final class GIFEngine: Engine, @unchecked Sendable {
         let data = (try? input.readToEnd()) ?? Data()
         let path = Self.path(of: output)
         received.withLock {
-            $0.requests.append(Request(input: data, type: request.type, quality: request.quality, target: request.target))
+            $0.requests.append(Request(
+                input: data, type: request.type, quality: request.quality, target: request.target, facts: request.facts
+            ))
             $0.outputPath = path
         }
         if let failure { throw failure }

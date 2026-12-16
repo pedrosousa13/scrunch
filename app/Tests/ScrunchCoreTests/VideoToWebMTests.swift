@@ -72,6 +72,8 @@ import Testing
             #expect(request.input == Self.movie)
             #expect(request.type == .mov)
             #expect(request.quality == .smallest)
+            // The run's facts, which the wait for the WebM grows with.
+            #expect(request.facts == drop.result.videoSource?.facts)
             #expect(engine.gifRequests.isEmpty)
             await drop.history.finishWrites()
             let entry = try #require(await drop.history.pruneAndList().first)
@@ -201,7 +203,45 @@ import Testing
         #expect(VideoSource.Offers(facts: short, outcome: shrunk, offersConvert: false).convertFormats.isEmpty)
         #expect(VideoSource.Offers(facts: facts, outcome: .cancelled).convertFormats.isEmpty)
         #expect(ResultCapsule.convertFormats(from: .mov) == [.gif, .webm])
+        #expect(ResultCapsule.convertFormats(from: .mp4) == ResultCapsule.videoConvertFormats)
         #expect(ResultCapsule.convertMenuTitle(for: .webm) == "WebM (AV1)")
         #expect(ResultCapsule.convertMenuTitle(for: .gif) == "GIF")
+    }
+}
+
+/// How long the app waits for a Convert to WebM (#130), and the helper lets it run: rav1e
+/// encodes slower than a video plays, so the wait grows with the video's length and size, and a
+/// hang is still caught.
+@Suite struct WebMTimeoutTests {
+    private func timeout(_ duration: Double, _ width: Int = 1920, _ height: Int = 1080) -> Duration {
+        DecoderHelper.webmTimeout(for: VideoFacts(duration: duration, isHDR: false, width: width, height: height))
+    }
+
+    /// A short or small video gets the video shrink's hour.
+    @Test func aShortVideoGetsAnHour() {
+        #expect(timeout(5) == DecoderHelper.videoTimeout)
+        #expect(timeout(60, 320, 180) == DecoderHelper.videoTimeout)
+        #expect(timeout(0) == DecoderHelper.videoTimeout)
+    }
+
+    /// Every frame at 60 fps gets its pixels' share of 2 million pixels a second: a 2 h 1080p
+    /// video gets 7200 x 60 x 2,073,600 / 2,000,000 s, far past its own length.
+    @Test func aLongVideoGetsTimeForEveryFrame() {
+        #expect(timeout(7_200) == .seconds(447_898))
+        #expect(timeout(7_200) > .seconds(7_200 * 10))
+        #expect(timeout(7_200, 3840, 2160) > timeout(7_200))
+        #expect(timeout(14_400) > timeout(7_200))
+    }
+
+    /// A video whose size is not known counts as 4K; a nonsensical length still gives a finite
+    /// wait, and the helper's watchdog is a second past the app's.
+    @Test func anUnknownSizeCountsAs4KAndTheWaitIsFinite() {
+        #expect(timeout(3_600, 0, 0) == timeout(3_600, 3840, 2160))
+        #expect(timeout(.infinity) == DecoderHelper.webmLongestTimeout)
+        #expect(timeout(1e300) == DecoderHelper.webmLongestTimeout)
+        let request = VideoConvertRequest(
+            input: .nullDevice, output: .nullDevice, type: .mov, quality: .balanced, timeout: timeout(7_200)
+        )
+        #expect(request.watchdog == timeout(7_200) + .seconds(1))
     }
 }

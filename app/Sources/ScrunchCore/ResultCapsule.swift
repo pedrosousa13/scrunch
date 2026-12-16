@@ -72,9 +72,12 @@ public enum ResultCapsule: Equatable, Sendable {
     /// that order, without the result's own format. For a video, GIF (#126) and WebM (#130); a
     /// video's own result offers those of them its `VideoSource.convertFormats` says.
     public static func convertFormats(from format: ImageType) -> [ImageType] {
-        if format.isVideo { return [.gif, .webm] }
+        if format.isVideo { return videoConvertFormats }
         return [.webp, .avif, .jpeg, .png].filter { $0 != format }
     }
+
+    /// The formats Convert offers for any video, MP4 or MOV, in the menu's order.
+    public static let videoConvertFormats: [ImageType] = [.gif, .webm]
 
     /// The name of `format` in the Convert menu: its name, and for a WebM (#130) its video codec,
     /// "WebM (AV1)".

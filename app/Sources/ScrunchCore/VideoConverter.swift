@@ -47,7 +47,7 @@ public struct VideoSource: Equatable, Sendable {
 
         /// The formats Convert offers, in the menu's order.
         var convertFormats: [ImageType] {
-            ResultCapsule.convertFormats(from: .mov).filter { $0 == .gif ? convertToGIF : convertToWebM }
+            ResultCapsule.videoConvertFormats.filter { $0 == .gif ? convertToGIF : convertToWebM }
         }
 
         /// The capsule offers any of them.
@@ -271,7 +271,8 @@ public actor VideoConverter {
             }
             size = target == .webm
                 ? try await engine.convertVideoToWebM(
-                    input: opened.handle, output: output, type: source.type, quality: source.preset
+                    input: opened.handle, output: output, type: source.type, quality: source.preset,
+                    facts: source.facts
                 )
                 : try await engine.convertVideoToGIF(
                     input: opened.handle, output: output, type: source.type, quality: source.preset
@@ -282,7 +283,9 @@ public actor VideoConverter {
             return .failed
         }
         guard !Task.isCancelled else { return .notConverted }
-        guard let converted = try? Data(contentsOf: temporary), converted.count == size, size > 0 else { return .failed }
+        // Mapped, not read into memory: a long video's WebM can be large.
+        guard let converted = try? Data(contentsOf: temporary, options: .alwaysMapped), converted.count == size,
+              size > 0 else { return .failed }
         switch source.destination {
         case let .result(backup, entry):
             guard backups.rewrite(backup, with: converted, as: target, keepFileAttributes: keepFileAttributes) else {

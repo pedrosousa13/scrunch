@@ -107,13 +107,13 @@ import Foundation
     /// `DecoderHelper.videoWatchdogTimeout`. `cancelOptimize` with the request's `id` ends it as
     /// it ends a search: the reply goes at once, with `DecoderHelper.cancelled` as its error,
     /// and the helper stops decoding at the next frame and writes nothing.
-    func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void)
+    func convertVideoToGIF(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void)
     /// Converts an MP4 or MOV to a WebM of AV1 video and Opus sound (#130), from `request`'s
     /// input file handle into its output file handle, at its preset. No video or WebM bytes cross
-    /// XPC. Replies with the WebM's size, or with an error alone. It has no time limit but
-    /// `DecoderHelper.videoWatchdogTimeout`. `cancelOptimize` with the request's `id` ends it as
-    /// it ends a Convert to GIF.
-    func convertVideoToWebM(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void)
+    /// XPC. Replies with the WebM's size, or with an error alone. It has no time limit but the
+    /// request's `watchdog`, which grows with the video (`DecoderHelper.webmTimeout(for:)`).
+    /// `cancelOptimize` with the request's `id` ends it as it ends a Convert to GIF.
+    func convertVideoToWebM(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void)
     /// Writes an MP4 or MOV again without its audio tracks (#127), from `request`'s input file
     /// handle into its output file handle: the video track's samples are copied as they are, and
     /// the movie keeps the metadata its policy keeps. No video bytes cross XPC. Replies with the
@@ -203,6 +203,30 @@ public enum DecoderHelper {
     public static let cancelled = "cancelled"
     /// The helper's watchdog for a video shrink: as `watchdogTimeout`, past `videoTimeout`.
     public static let videoWatchdogTimeout: Duration = videoTimeout + .seconds(1)
+    /// The frame rate `webmTimeout(for:)` allows for: the video's own is not known before the
+    /// helper reads it, and few videos are faster.
+    public static let webmFrameRate: Double = 60
+    /// The pixels a second `webmTimeout(for:)` allows rav1e to encode at the app's speed: about
+    /// one 1080p frame a second, a few times slower than it encodes 1080p on Apple silicon, so
+    /// only a hang reaches the limit.
+    public static let webmPixelsPerSecond: Double = 2_000_000
+    /// The longest `webmTimeout(for:)`, 30 days, so a nonsensical duration still gives a time.
+    public static let webmLongestTimeout: Duration = .seconds(30 * 24 * 60 * 60)
+
+    /// How long the app waits for the reply to a Convert to WebM (#130) of a video with `facts`
+    /// before it fails the request; the helper's watchdog is a second past it
+    /// (`VideoConvertRequest.watchdog`). Not a time limit: a hang guard that grows with the work,
+    /// since rav1e encodes slower than the video plays. It allows every frame at `webmFrameRate`
+    /// to take its pixels' share of `webmPixelsPerSecond`, and is never shorter than
+    /// `videoTimeout` nor longer than `webmLongestTimeout`. A video whose size is not known
+    /// counts as 4K.
+    public static func webmTimeout(for facts: VideoFacts) -> Duration {
+        let pixels = facts.width > 0 && facts.height > 0 ? Double(facts.width) * Double(facts.height) : 3840 * 2160
+        let duration = facts.duration.isFinite ? max(facts.duration, 0) : .infinity
+        let seconds = duration * webmFrameRate * pixels / webmPixelsPerSecond
+        let longest = Double(webmLongestTimeout.components.seconds)
+        return max(videoTimeout, .seconds(min(seconds, longest).rounded(.up)))
+    }
     /// How long the app waits for the reply to a PDF shrink (#134) before it fails the request.
     /// Not a time limit: a hang guard, for a document of thousands of scanned pages.
     public static let pdfTimeout: Duration = .seconds(30 * 60)

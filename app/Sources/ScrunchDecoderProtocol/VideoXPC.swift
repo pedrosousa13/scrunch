@@ -89,25 +89,36 @@ public final class VideoRequest: NSObject, NSSecureCoding, Sendable {
 /// What the app asks the helper to do for Convert to GIF (#126), and for Convert to WebM (#130):
 /// the video to read and the empty file to write the GIF or the WebM into, as file handles, never
 /// their bytes, as for `VideoRequest`.
-@objc(SCGIFRequest)
-public final class GIFRequest: NSObject, NSSecureCoding, Sendable {
+@objc(SCVideoConvertRequest)
+public final class VideoConvertRequest: NSObject, NSSecureCoding, Sendable {
     /// The video, open for reading.
     public let input: FileHandle
-    /// An empty file, open for writing: the helper writes the GIF here, or nothing.
+    /// An empty file, open for writing: the helper writes the GIF or the WebM here, or nothing.
     public let output: FileHandle
     /// The video's container, `.mp4` or `.mov`.
     public let type: ImageType
     public let quality: QualityPreset
     /// Names the request for `cancelOptimize`, which ends it; a new one for each request.
     public let id: UUID
+    /// How long the app waits for the reply: `DecoderHelper.videoTimeout`, or for a WebM, the
+    /// longer `DecoderHelper.webmTimeout(for:)`.
+    public let timeout: Duration
 
-    public init(input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, id: UUID = UUID()) {
+    public init(
+        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, id: UUID = UUID(),
+        timeout: Duration = DecoderHelper.videoTimeout
+    ) {
         self.input = input
         self.output = output
         self.type = type
         self.quality = quality
         self.id = id
+        self.timeout = timeout
     }
+
+    /// How long the helper lets the request run before it exits: a second past `timeout`, so the
+    /// app reports the timeout first.
+    public var watchdog: Duration { timeout + .seconds(1) }
 
     public static var supportsSecureCoding: Bool { true }
 
@@ -117,6 +128,7 @@ public final class GIFRequest: NSObject, NSSecureCoding, Sendable {
         coder.encode(type.rawValue, forKey: "type")
         coder.encode(quality.rawValue, forKey: "quality")
         coder.encode(id as NSUUID, forKey: "id")
+        coder.encode(Int64(timeout.components.seconds), forKey: "timeout")
     }
 
     public init?(coder: NSCoder) {
@@ -132,6 +144,8 @@ public final class GIFRequest: NSObject, NSSecureCoding, Sendable {
         self.type = type
         self.quality = quality
         self.id = id as UUID
+        let seconds = coder.decodeInt64(forKey: "timeout")
+        timeout = seconds > 0 ? .seconds(seconds) : DecoderHelper.videoTimeout
     }
 }
 

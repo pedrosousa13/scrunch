@@ -191,8 +191,8 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
 
     func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) { reply(nil, "unused") }
 
-    func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
-    func convertVideoToWebM(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
+    func convertVideoToGIF(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
+    func convertVideoToWebM(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
     func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
 
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) { reply(nil, "unused") }
@@ -556,6 +556,9 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     private var converted: [UUID] = []
     private var resized: [UUID] = []
     private var cancelled: [UUID] = []
+    private var webmTimeouts: [Duration] = []
+    /// The `timeout` of each Convert to WebM (#130) request, as the helper decoded it.
+    var webmWaits: [Duration] { lock.withLock { webmTimeouts } }
     private var arrivedOn: [UUID: [ObjectIdentifier?]] = [:]
     var searches: [UUID] { lock.withLock { searched } }
     var conversions: [UUID] { lock.withLock { converted } }
@@ -637,10 +640,11 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     /// Answers each Convert to GIF or WebM at once, as the helper answers one that a cancel ended.
-    func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
+    func convertVideoToGIF(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
         reply(0, DecoderHelper.cancelled)
     }
-    func convertVideoToWebM(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
+    func convertVideoToWebM(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
+        lock.withLock { webmTimeouts.append(request.timeout) }
         reply(0, DecoderHelper.cancelled)
     }
     func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
@@ -763,7 +767,7 @@ extension XPCEngineTests {
     }
 
     /// A Convert to WebM (#130) that the helper reports as cancelled fails as cancelled, as a
-    /// Convert to GIF does.
+    /// Convert to GIF does. The request carries the wait for the video, `webmTimeout(for:)`.
     @Test func aWebMTheHelperReportsCancelledFailsAsCancelled() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "webm-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -773,11 +777,17 @@ extension XPCEngineTests {
         try Data().write(to: outputURL)
         let input = try FileHandle(forReadingFrom: inputURL)
         let output = try FileHandle(forUpdating: outputURL)
-        let engine = InProcessHelper(AnswersWhenCancelled()).engine(helperWatchdog: InProcessHelper.hangGuard)
+        let helper = AnswersWhenCancelled()
+        let engine = InProcessHelper(helper).engine(helperWatchdog: InProcessHelper.hangGuard)
+        let facts = VideoFacts(duration: 7_200, isHDR: false, width: 1920, height: 1080)
 
         await #expect(throws: EngineFailure.cancelled) {
-            try await engine.convertVideoToWebM(input: input, output: output, type: .mov, quality: .balanced)
+            try await engine.convertVideoToWebM(
+                input: input, output: output, type: .mov, quality: .balanced, facts: facts
+            )
         }
+        // The helper gets the wait that grows with the video, for its watchdog to follow.
+        #expect(helper.webmWaits == [DecoderHelper.webmTimeout(for: facts)])
     }
 }
 
@@ -858,8 +868,8 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
 
     func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) { reply(nil, "unused") }
 
-    func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
-    func convertVideoToWebM(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
+    func convertVideoToGIF(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
+    func convertVideoToWebM(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
     func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
 
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) { reply(nil, "unused") }
@@ -985,8 +995,8 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
 
     func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) { reply(nil, "unused") }
 
-    func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
-    func convertVideoToWebM(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
+    func convertVideoToGIF(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
+    func convertVideoToWebM(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
     func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
 
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) { reply(nil, "unused") }

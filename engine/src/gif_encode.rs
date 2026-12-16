@@ -10,7 +10,7 @@ use std::thread::JoinHandle;
 use gifski::collector::{Collector, ImgVec, RGBA8};
 use gifski::progress::ProgressReporter;
 
-use crate::{EngineError, Quality};
+use crate::{EngineError, Preset, Quality};
 
 /// The most frames a second a GIF gets: a faster video is sampled down to it.
 pub const GIF_MAX_FRAME_RATE: f64 = 15.0;
@@ -23,18 +23,14 @@ const LOSSLESS_QUALITY: u8 = 100;
 const BALANCED_QUALITY: u8 = 90;
 const SMALLEST_QUALITY: u8 = 70;
 
-/// gifski's quality for `quality`. A Target score gets the quality of the preset whose score
-/// it reaches, as a PDF's image settings do: 100 or more (or NaN) is Lossless, at least
-/// [`BALANCED_SCORE`](crate::BALANCED_SCORE) is Balanced, and anything lower is Smallest.
-/// gifski's quality is not a SSIMULACRA2 score, so the score is never used as it is.
+/// gifski's quality for `quality`: that of the preset it reaches ([`Quality::preset`]), as a
+/// PDF's image settings are. gifski's quality is not a SSIMULACRA2 score, so the score is never
+/// used as it is.
 fn gifski_quality(quality: Quality) -> u8 {
-    match quality {
-        Quality::Lossless => LOSSLESS_QUALITY,
-        Quality::Balanced => BALANCED_QUALITY,
-        Quality::Smallest => SMALLEST_QUALITY,
-        Quality::Target { score } if score.is_nan() || score >= 100.0 => LOSSLESS_QUALITY,
-        Quality::Target { score } if score >= crate::BALANCED_SCORE => BALANCED_QUALITY,
-        Quality::Target { .. } => SMALLEST_QUALITY,
+    match quality.preset() {
+        Preset::Lossless => LOSSLESS_QUALITY,
+        Preset::Balanced => BALANCED_QUALITY,
+        Preset::Smallest => SMALLEST_QUALITY,
     }
 }
 

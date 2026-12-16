@@ -7,7 +7,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::os::fd::{BorrowedFd, RawFd};
 use std::os::unix::fs::FileExt;
 
-use crate::{EngineError, MetadataPolicy, Quality, metadata};
+use crate::{EngineError, MetadataPolicy, Preset, Quality, metadata};
 
 unsafe extern "C" {
     fn scrunch_gs_run(
@@ -412,27 +412,20 @@ struct ImageSettings {
 
 impl ImageSettings {
     fn of(quality: Quality) -> Option<Self> {
-        let score = match quality {
-            Quality::Lossless => return None,
-            Quality::Balanced => crate::BALANCED_SCORE,
-            Quality::Smallest => crate::SMALLEST_SCORE,
-            Quality::Target { score } if score.is_nan() || score >= 100.0 => return None,
-            Quality::Target { score } => score,
-        };
-        Some(if score >= crate::BALANCED_SCORE {
-            Self {
+        Some(match quality.preset() {
+            Preset::Lossless => return None,
+            Preset::Balanced => Self {
                 resolution: 150,
                 mono_resolution: 300,
                 q_factor: 0.4,
                 samples: "[1 1 1 1]",
-            }
-        } else {
-            Self {
+            },
+            Preset::Smallest => Self {
                 resolution: 100,
                 mono_resolution: 200,
                 q_factor: 0.76,
                 samples: "[2 1 1 2]",
-            }
+            },
         })
     }
 }

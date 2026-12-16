@@ -403,8 +403,8 @@ This note changes the decision above. The text above stays as it was written.
   at Lossless, 90 at Balanced and 70 at Smallest; the GIF loops forever, and the sound is
   dropped. An HDR video's frames are tone-mapped to SDR (`forceSDR`). The limits, and the 60 s
   cap on the videos offered, are in ADR-0002's 2026-12-16 amendment. The GIF goes back through
-  the other file handle (`GIFRequest`); no video or GIF bytes cross XPC, and no entitlement is
-  added. `scripts/check-decode-sources.sh` and
+  the other file handle (`VideoConvertRequest`); no video or GIF bytes cross XPC, and no
+  entitlement is added. `scripts/check-decode-sources.sh` and
   `scripts/check-engine-isolation.sh` still pass. The app declares GIF, MPEG-4 and QuickTime
   movies as related items (`NSIsRelatedItemType`), so the GIF can be written beside its video
   and Restore can write the video back beside the GIF.
@@ -420,6 +420,6 @@ This note changes the decision above. The text above stays as it was written.
   WebM (`read_webm`) for tests, never input. No VP9 and no SVT-AV1. As for a GIF, the engine
   never reads the video: the decoder helper decodes every frame, upright, as BT.709 SDR, and the
   mixed sound at 48 kHz in one or two channels, with AVFoundation (`VideoWebM.swift`), and hands
-  them to the engine's `WebmEncoder`. The request is a `GIFRequest`; no video or WebM bytes cross
-  XPC, and no entitlement is added. The app declares WebM (`org.webmproject.webm`) a related
-  item, as for a GIF, so the WebM can be written beside its video.
+  them to the engine's `WebmEncoder`. The request is a `VideoConvertRequest`; no video or WebM
+  bytes cross XPC, and no entitlement is added. The app declares WebM (`org.webmproject.webm`) a
+  related item, as for a GIF, so the WebM can be written beside its video.
