@@ -56,6 +56,26 @@ public enum DownscaleRequest: Equatable, Sendable {
     case share(Int)
 }
 
+/// The result capsule's minus button (#116). Crop (#118) shows with it, and is off while it is.
+public enum MinusButtonState: Equatable, Sendable {
+    /// A press downscales one step.
+    case ready
+    /// A step is running: off.
+    case running
+    /// The last step is done, or a step did not write: off.
+    case done
+
+    /// The button after a press, a number key or a crop that started from `before` ended, on
+    /// the capsule that is still shown: ready when `pressed` can be made smaller still, done
+    /// after the last step. A press that wrote nothing turns it off, unless `keepsOnNothing`: a
+    /// crop (#118), or a video's press, which runs as a run that can fail or be cancelled
+    /// (#129), leaves it as it was.
+    public static func after(_ pressed: ResultDownscaler.Pressed?, from before: Self, keepsOnNothing: Bool) -> Self {
+        guard let pressed else { return keepsOnNothing ? before : .done }
+        return pressed.canDownscale ? .ready : .done
+    }
+}
+
 /// Keys 1 to 9 on the result capsule (#117): each downscales the result to a share of its
 /// original's width and height, 1 to 10%, 9 to 90%, by the minus button's path. The capsule's
 /// panel takes the keyboard while the pointer is over a capsule that offers Downscale; a key

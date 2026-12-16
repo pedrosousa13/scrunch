@@ -1328,9 +1328,7 @@ final class AppModel {
         bytesSaved = statistics.bytesSaved
         capsule.show(
             outcome, downscaling: downscaler?.runResultFormat, offersFitUnder: downscaler?.offersFitUnder ?? false,
-            videoFormat: videoSource?.offersConvertToGIF == true ? videoConverter?.videoType : nil,
-            offersRemoveAudio: videoSource?.offersRemoveAudio ?? false,
-            offersVideoDownscale: videoSource?.offersDownscale ?? false
+            video: videoSource
         )
         refreshRestore()
         switch outcome {
