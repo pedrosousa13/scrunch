@@ -364,9 +364,11 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     }
 
     public func shrinkPDF(
-        input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy
+        input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy, shrinkSigned: Bool
     ) async throws(EngineFailure) -> PDFOutcome {
-        let request = PDFRequest(input: input, output: output, quality: quality, metadata: metadata)
+        let request = PDFRequest(
+            input: input, output: output, quality: quality, metadata: metadata, shrinkSigned: shrinkSigned
+        )
         return try await call(limits: pdfLimits) { helper, finish in
             helper.shrinkPDF(request) { reply, error in
                 if let reply {

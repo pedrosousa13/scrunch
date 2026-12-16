@@ -41,6 +41,25 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     /// The run shrank a copied image file (#88).
     public var isFromCopiedFile: Bool { copiedFile == true }
 
+    /// Set when the run left the file as it is and History keeps why (#135): a **Watched
+    /// folder**'s signed PDF, whose skip shows no capsule. The same size on both sides, and no
+    /// backup: nothing to restore, copy or compare. Nil for every run that wrote, and in an index
+    /// written before this field existed.
+    public let skipped: Skip?
+
+    /// Why a run left a file as it is, for History (#135).
+    public enum Skip: String, Codable, Sendable {
+        /// A digitally signed PDF: a shrink would make its signature invalid.
+        case signedPDF
+
+        /// The skip's reason, as the capsule and the status line know it.
+        public var reason: SkipReason {
+            switch self {
+            case .signedPDF: .signedPDF
+            }
+        }
+    }
+
     /// What an HDR run did to the image (GLOSSARY.md, "HDR image").
     public enum HDR: String, Codable, Sendable {
         /// The metadata was removed and the image is still HDR.
@@ -52,7 +71,7 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     public init(
         id: UUID, date: Date, preset: QualityPreset, originalType: ImageType, originalSize: Int, optimizedType: ImageType,
         optimizedSize: Int, score: Double? = nil, hdr: HDR? = nil, backup: BackupStore.ID? = nil,
-        isFromCopiedFile: Bool = false
+        isFromCopiedFile: Bool = false, skipped: Skip? = nil
     ) {
         self.id = id
         self.date = date
@@ -65,6 +84,7 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
         self.hdr = hdr
         self.backup = backup
         copiedFile = isFromCopiedFile ? true : nil
+        self.skipped = skipped
     }
 
     /// This entry with a new optimized size, after a downscale (#116), and a new type, after
@@ -72,7 +92,8 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     func withOptimizedSize(_ size: Int, type: ImageType? = nil) -> HistoryEntry {
         HistoryEntry(
             id: id, date: date, preset: preset, originalType: originalType, originalSize: originalSize,
-            optimizedType: type ?? optimizedType, optimizedSize: size, hdr: hdr, backup: backup, isFromCopiedFile: isFromCopiedFile
+            optimizedType: type ?? optimizedType, optimizedSize: size, hdr: hdr, backup: backup, isFromCopiedFile: isFromCopiedFile,
+            skipped: skipped
         )
     }
 
@@ -197,6 +218,28 @@ public actor HistoryStore {
         return off ? nil : id
     }
 
+    /// As `recordSizesLater`, for a file of `type` a run left as it is, and why (#135): a
+    /// **Watched folder**'s signed PDF, whose skip shows no capsule. Its `size` on both sides and
+    /// no backup. Nothing with retention Off.
+    @discardableResult
+    public nonisolated func recordSkipLater(
+        size: Int, type: ImageType, preset: QualityPreset, skip: HistoryEntry.Skip, run: RunID? = nil
+    ) -> HistoryEntry.ID? {
+        guard !isOff.withLock({ $0 }) else { return nil }
+        let id = UUID()
+        writes.withLock { last in
+            let previous = last
+            last = Task {
+                await previous?.value
+                await self.record(
+                    sizes: (size, size), images: nil, originalType: type, optimizedType: type, preset: preset, score: nil,
+                    hdr: nil, originalFile: nil, backup: nil, run: run, id: id, skipped: skip
+                )
+            }
+        }
+        return id
+    }
+
     /// A run of several records, a drop (#103): each of its records names it, and `endRunLater`
     /// ends it once its last file is done.
     public struct RunID: Hashable, Sendable {
@@ -266,11 +309,11 @@ public actor HistoryStore {
     private func record(
         sizes: (original: Int, optimized: Int), images: (original: Data, optimized: Data)?, originalType: ImageType,
         optimizedType: ImageType, preset: QualityPreset, score: Double?, hdr: HistoryEntry.HDR?, originalFile: URL?,
-        backup: BackupStore.ID?, run: RunID?, id: HistoryEntry.ID
+        backup: BackupStore.ID?, run: RunID?, id: HistoryEntry.ID, skipped: HistoryEntry.Skip? = nil
     ) -> HistoryEntry? {
         let entry = insert(
             sizes: sizes, images: images, originalType: originalType, optimizedType: optimizedType, preset: preset,
-            score: score, hdr: hdr, originalFile: originalFile, backup: backup, id: id
+            score: score, hdr: hdr, originalFile: originalFile, backup: backup, id: id, skipped: skipped
         )
         if let backup { backups?.claim(backup) }
         let runID = run ?? RunID()
@@ -283,14 +326,14 @@ public actor HistoryStore {
     private func insert(
         sizes: (original: Int, optimized: Int), images: (original: Data, optimized: Data)?, originalType: ImageType,
         optimizedType: ImageType, preset: QualityPreset, score: Double?, hdr: HistoryEntry.HDR?, originalFile: URL?,
-        backup: BackupStore.ID?, id: HistoryEntry.ID
+        backup: BackupStore.ID?, id: HistoryEntry.ID, skipped: HistoryEntry.Skip?
     ) -> HistoryEntry? {
         var entries = load()
         guard limits.retention != .off else { return nil }
         let entry = HistoryEntry(
             id: id, date: now(), preset: preset, originalType: originalType, originalSize: sizes.original,
             optimizedType: optimizedType, optimizedSize: sizes.optimized, score: score, hdr: hdr, backup: backup,
-            isFromCopiedFile: originalFile != nil
+            isFromCopiedFile: originalFile != nil, skipped: skipped
         )
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

@@ -31,6 +31,8 @@ final class ResultCapsulePresenter {
     private let convert: (ImageType) -> Void
     /// Remove audio (#127): writes the video result again without its audio.
     private let removeAudio: () -> Void
+    /// Shrink anyway (#135): shrinks the signed PDF the run left as it is.
+    private let shrinkAnyway: () -> Void
     /// The History entry Compare opens for a run, once its write is on disk; nil when it is not
     /// in History: `ResultCapsule.compare`.
     private let compareEntry: (ClipboardOutcome) async -> HistoryEntry.ID?
@@ -54,7 +56,7 @@ final class ResultCapsulePresenter {
         isEnabled: @escaping () -> Bool, underMenuBarIcon: @escaping () -> Bool, undo: @escaping () -> Void,
         cancel: @escaping () -> Void, downscale: @escaping (DownscaleRequest) async -> ResultDownscaler.Pressed?,
         crop: @escaping (CropRatio) async -> ResultDownscaler.Pressed?, fitUnder: @escaping (Int) -> Void,
-        convert: @escaping (ImageType) -> Void, removeAudio: @escaping () -> Void,
+        convert: @escaping (ImageType) -> Void, removeAudio: @escaping () -> Void, shrinkAnyway: @escaping () -> Void,
         compareEntry: @escaping (ClipboardOutcome) async -> HistoryEntry.ID?
     ) {
         model = ResultCapsuleModel(isEnabled: isEnabled)
@@ -66,6 +68,7 @@ final class ResultCapsulePresenter {
         self.fitUnder = fitUnder
         self.convert = convert
         self.removeAudio = removeAudio
+        self.shrinkAnyway = shrinkAnyway
         self.compareEntry = compareEntry
         model.onChange = { [weak self] in self?.update($0) }
         timeout.onTimeout = { [weak self] in
@@ -90,17 +93,21 @@ final class ResultCapsulePresenter {
     /// and Convert when the run's downscaler can downscale it, in `format`, and Fit under when
     /// it also `offersFitUnder` (#116, #121, #118, #122). The run's one `video`, whether it was
     /// shrunk or left as it is, gets what it offers: Convert, to a GIF (#126) or a WebM (#130),
-    /// Remove audio (#127), and the minus button and Crop (#129).
+    /// Remove audio (#127), and the minus button and Crop (#129). A drop's one signed PDF, left as
+    /// it is, gets Shrink anyway (#135) when it `offersShrinkAnyway`.
     func show(
-        _ outcome: ClipboardOutcome, downscaling format: ImageType?, offersFitUnder: Bool, video: VideoSource? = nil
+        _ outcome: ClipboardOutcome, downscaling format: ImageType?, offersFitUnder: Bool, video: VideoSource? = nil,
+        offersShrinkAnyway: Bool = false
     ) {
         state.minus = nil
         state.offersFitUnder = false
         state.convertFrom = nil
         state.offersRemoveAudio = false
+        state.offersShrinkAnyway = false
         isVideoMinus = video?.offersDownscale == true
         model.show(outcome)
         if let shown = model.shown, shown.outcome == outcome {
+            state.offersShrinkAnyway = offersShrinkAnyway
             state.offersRemoveAudio = video?.offersRemoveAudio == true
             if let video, !video.convertFormats.isEmpty {
                 state.convertFrom = video.type
@@ -177,6 +184,7 @@ final class ResultCapsulePresenter {
 
     /// Restore Original's confirmation or message (#79).
     func show(_ content: ResultCapsule) {
+        state.offersShrinkAnyway = false
         state.minus = nil
         state.offersFitUnder = false
         state.convertFrom = nil
@@ -232,6 +240,14 @@ final class ResultCapsulePresenter {
             }
             if shownID != nil { holdOrHideLater() }
         }
+    }
+
+    /// Shrink anyway (#135): its run shows its own result, so the button goes at once and cannot
+    /// start a second run.
+    private func pressShrinkAnyway() {
+        guard state.offersShrinkAnyway else { return }
+        state.offersShrinkAnyway = false
+        shrinkAnyway()
     }
 
     /// The run is over: Shrinking goes away if no result took its place.
@@ -383,7 +399,8 @@ final class ResultCapsulePresenter {
             rootView: ResultCapsuleView(
                 state: state, undo: undo, cancel: cancel, downscale: { [weak self] in self?.pressMinus() },
                 crop: { [weak self] in self?.pressCrop($0) }, fitUnder: fitUnder, convert: convert,
-                removeAudio: removeAudio, dismiss: { [weak self] in self?.hide() },
+                removeAudio: removeAudio, shrinkAnyway: { [weak self] in self?.pressShrinkAnyway() },
+                dismiss: { [weak self] in self?.hide() },
                 hover: { [weak self] in self?.hover($0) }, focus: { [weak self] in self?.focus($0) }
             )
             .scrunchTint()
@@ -457,6 +474,8 @@ private final class CapsuleState {
     var videoConvertFormats: [ImageType] = []
     /// The capsule has Remove audio (#127), for a video result with audio.
     var offersRemoveAudio = false
+    /// The capsule has Shrink anyway (#135), for a drop's one signed PDF left as it is.
+    var offersShrinkAnyway = false
     var isShown = false
 }
 
@@ -473,6 +492,8 @@ private struct ResultCapsuleView: View {
     let convert: (ImageType) -> Void
     /// Remove audio (#127).
     let removeAudio: () -> Void
+    /// Shrink anyway (#135).
+    let shrinkAnyway: () -> Void
     /// Hides the capsule.
     let dismiss: () -> Void
     let hover: (Bool) -> Void
@@ -482,7 +503,7 @@ private struct ResultCapsuleView: View {
     @AccessibilityFocusState private var focused: Part?
 
     /// The parts of the capsule VoiceOver can focus.
-    private enum Part { case result, minus, undo, compare, cancel, fitUnder, crop, convert, removeAudio }
+    private enum Part { case result, minus, undo, compare, cancel, fitUnder, crop, convert, removeAudio, shrinkAnyway }
 
     var body: some View {
         VStack {
@@ -593,6 +614,13 @@ private struct ResultCapsuleView: View {
                     // its audio (#127).
                     if let format = state.convertFrom { convertMenu(from: format) }
                     if state.offersRemoveAudio { removeAudioButton }
+                    // A signed PDF left as it is shrinks on request (#135).
+                    if state.offersShrinkAnyway {
+                        CapsuleButton(title: "Shrink anyway", action: shrinkAnyway)
+                            .help(ResultCapsule.shrinkAnywayHelp)
+                            .accessibilityHint(ResultCapsule.shrinkAnywayHelp)
+                            .accessibilityFocused($focused, equals: .shrinkAnyway)
+                    }
                 case .shrinking:
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)

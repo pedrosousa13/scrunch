@@ -190,6 +190,9 @@ public enum ResultCapsule: Equatable, Sendable {
     /// What the Skipped capsule says when the helper did not remove a video's audio (#127).
     public static let couldNotRemoveAudioReason = "could not remove the audio"
 
+    /// The help text of Shrink anyway (#135), in the capsule of a signed PDF left as it is.
+    public static let shrinkAnywayHelp = "Shrink the PDF anyway: its digital signature becomes invalid"
+
     /// What the Skipped capsule says when the engine did not convert the result (#122).
     public static let couldNotConvertReason = "could not convert"
 
@@ -553,6 +556,7 @@ extension SkipReason {
         case .convertedFileNotWritten: return "new file not written"
         case .lossyFormatAtLossless: return "lossy format at Lossless"
         case .losslessPreset: return "lossless preset"
+        case .signedPDF: return "signed PDF"
         case let .ignoredSourceApp(name): return "\(name) rule"
         }
     }

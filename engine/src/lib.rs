@@ -53,6 +53,8 @@ pub use foreign::search_foreign_from_bytes;
 pub use foreign::{ForeignCodec, ForeignImage, ForeignSearch, search_foreign};
 pub use gif_encode::{GIF_MAX_FRAME_RATE, GIF_MAX_SIDE, GifEncoder, GifPlan, gif_plan};
 use jpeg_encode::JpegEncoder;
+#[doc(hidden)]
+pub use pdf::fuzz_pdf_signature;
 pub use pdf::{PdfOutcome, shrink_pdf};
 #[doc(hidden)]
 pub use png_search::{compressions_running, palette_trial};

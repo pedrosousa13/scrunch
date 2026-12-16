@@ -122,6 +122,22 @@ struct LocalEngine: Engine {
         }
     }
 
+    /// The helper's own PDF shrink (`DecoderService.shrinkPDF`), in the test process: the engine's
+    /// signature check and Ghostscript, through the two handles.
+    func shrinkPDF(
+        input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: ScrunchCore.MetadataPolicy,
+        shrinkSigned: Bool
+    ) async throws(EngineFailure) -> PDFOutcome {
+        let request = PDFRequest(
+            input: input, output: output, quality: quality, metadata: metadata, shrinkSigned: shrinkSigned
+        )
+        let reply: (PDFReply?, String?) = await withCheckedContinuation { continuation in
+            DecoderService().shrinkPDF(request) { continuation.resume(returning: ($0, $1)) }
+        }
+        guard let outcome = reply.0?.outcome else { throw .rejected(reply.1 ?? "the decoder sent no PDF") }
+        return outcome
+    }
+
     func shownSize(of image: Data) async throws(EngineFailure) -> PixelSize {
         do {
             let size = try ScrunchEngine.shownSize(input: image)

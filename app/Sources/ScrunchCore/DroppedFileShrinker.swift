@@ -28,10 +28,24 @@ public final class DroppedFileShrinker: Sendable {
         /// button and Crop (#129) write again: the drop's one file, when it is a video it shrank
         /// or left as it is that offers any of them. Nil otherwise.
         public var videoSource: VideoSource?
+        /// What the capsule's Shrink anyway (#135) shrinks: the drop's one file, a PDF left as it
+        /// is for its signature. Nil otherwise, and for a **Watched folder**, which shows no
+        /// capsule for it.
+        public var signedPDF: SignedPDF?
+        /// Whether the result shows a capsule: not a **Watched folder**'s signed PDF (#135),
+        /// which is skipped silently, with the skip in History.
+        public var showsCapsule = true
+    }
+
+    /// A PDF a drop left as it is for its digital signature (#135), and the options of that
+    /// drop, for Shrink anyway (`shrinkAnyway(_:)`).
+    public struct SignedPDF: Equatable, Sendable {
+        public let file: URL
+        let options: Options
     }
 
     /// The settings one drop runs with, read when it comes.
-    public struct Options: Sendable {
+    public struct Options: Equatable, Sendable {
         public var quality: QualityPreset
         public var metadata: MetadataPolicy
         /// The encoder choices (#198), for every engine request of the drop. With "Shrink HDR
@@ -57,6 +71,12 @@ public final class DroppedFileShrinker: Sendable {
         /// Convert Files (#142): a file converted to the output format is kept even when it is
         /// larger: the user picked the format. Off, a conversion is kept only when smaller.
         public var keepsLargerConversion = false
+        /// Shrink anyway (#135): a digitally signed PDF is shrunk too, and its signature becomes
+        /// invalid. Off, it is skipped, "Skipped: signed PDF".
+        public var shrinkSignedPDFs = false
+        /// The run is a **Watched folder**'s (#108): a signed PDF (#135) is skipped with no
+        /// capsule, and History records the skip.
+        public var isWatchedFolder = false
 
         public init(
             quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches, keepFileAttributes: Bool,
@@ -90,14 +110,16 @@ public final class DroppedFileShrinker: Sendable {
 
         /// The options of a new file in `watchedFolder` (#108): as `init(settings:)`, in place,
         /// at the folder's preset and output format (#144). A choice at Default follows Settings:
-        /// with a preset and no format, the folder takes that preset's output format.
-        public init(settings: Settings, watchedFolder: WatchedFolder) {
+        /// with a preset and no format, the folder takes that preset's output format. Nil, a
+        /// folder no longer in the list: Settings' preset and format.
+        public init(settings: Settings, watchedFolder: WatchedFolder?) {
             self.init(settings: settings, alwaysInPlace: true)
-            if let preset = watchedFolder.preset {
+            isWatchedFolder = true
+            if let preset = watchedFolder?.preset {
                 quality = preset
                 outputFormat = settings.outputFormat(for: preset)
             }
-            if let format = watchedFolder.format { outputFormat = format }
+            if let format = watchedFolder?.format { outputFormat = format }
         }
     }
 
@@ -312,8 +334,19 @@ public final class DroppedFileShrinker: Sendable {
     /// Adds new files of a **Watched folder** (#108), at its preset and output format (#144)
     /// (`Options(settings:watchedFolder:)`), written in place.
     @discardableResult
-    public func enqueue(_ urls: [URL], settings: Settings, watchedFolder: WatchedFolder) -> Task<Result, Never> {
+    public func enqueue(_ urls: [URL], settings: Settings, watchedFolder: WatchedFolder?) -> Task<Result, Never> {
         enqueue(urls, options: Options(settings: settings, watchedFolder: watchedFolder))
+    }
+
+    /// The capsule's Shrink anyway (#135): shrinks `pdf`, which a drop left as it is for its
+    /// signature, at that drop's options, as any PDF shrinks: in place after a backup, or as a new
+    /// file in the output folder, with Undo. Its signature becomes invalid. Added to the end of
+    /// the queue, as a drop is.
+    @discardableResult
+    public func shrinkAnyway(_ pdf: SignedPDF) -> Task<Result, Never> {
+        var options = pdf.options
+        options.shrinkSignedPDFs = true
+        return enqueue([pdf.file], options: options)
     }
 
     /// Adds files that came as open handles (#141) to the end of the queue, behind every drop,
@@ -422,17 +455,28 @@ public final class DroppedFileShrinker: Sendable {
                 urls[index], .pdf, options: options, into: folder, run: runID
             ) { input, output throws(EngineFailure) in
                 HandleOutcome(try await self.engine.shrinkPDF(
-                    input: input, output: output, quality: options.quality, metadata: options.metadata
+                    input: input, output: output, quality: options.quality, metadata: options.metadata,
+                    shrinkSigned: options.shrinkSignedPDFs
                 ))
             }
             if let run = handled.userFileRun { runs.append(run) }
             return handled.outcome
         }
         // A cancelled run of files left the files as they were, not the clipboard (#175).
-        return Result(
+        var result = Result(
             outcome: outcome == .cancelled ? .filesCancelled : outcome, userFileRuns: runs,
             downscaleSource: runs.count == 1 ? source : nil, videoSource: urls.count == 1 ? videoSource : nil
         )
+        // A signed PDF (#135): a watched folder skips it silently; a drop of it offers Shrink
+        // anyway.
+        if outcome == .skipped(.signedPDF) {
+            if options.isWatchedFolder {
+                result.showsCapsule = false
+            } else if urls.count == 1 {
+                result.signedPDF = SignedPDF(file: urls[0], options: options)
+            }
+        }
+        return result
     }
 
     private func run(_ files: [OpenFile], options: Options) async -> [ClipboardOutcome] {
@@ -785,10 +829,12 @@ public final class DroppedFileShrinker: Sendable {
     }
 
     /// What the helper did with a file it shrinks through file handles: wrote a result of `size`
-    /// bytes, or left the file as it is.
+    /// bytes, or left the file as it is, for a reason a shrink could not change (`unchanged`) or
+    /// one the user can (`skipped`, a signed PDF, #135).
     private enum HandleOutcome {
         case shrunk(size: Int)
         case unchanged(UnchangedReason)
+        case skipped(SkipReason)
 
         init(_ outcome: VideoOutcome) {
             switch outcome {
@@ -801,6 +847,7 @@ public final class DroppedFileShrinker: Sendable {
             switch outcome {
             case let .shrunk(size): self = .shrunk(size: size)
             case let .unchanged(reason): self = .unchanged(reason)
+            case .signed: self = .skipped(.signedPDF)
             }
         }
     }
@@ -845,6 +892,12 @@ public final class DroppedFileShrinker: Sendable {
         switch outcome {
         case let .shrunk(size): reported = size
         case let .unchanged(reason): return HandleRun(.unchanged(size: originalSize, reason: reason))
+        case let .skipped(reason):
+            // A watched folder's skip shows no capsule: History keeps it (#135).
+            if options.isWatchedFolder, reason == .signedPDF {
+                history?.recordSkipLater(size: originalSize, type: type, preset: options.quality, skip: .signedPDF, run: runID)
+            }
+            return HandleRun(.skipped(reason))
         }
         // Never a larger file, whatever the helper says: the size on disk decides.
         let size = (try? temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? nil

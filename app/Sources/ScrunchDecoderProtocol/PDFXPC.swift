@@ -14,12 +14,18 @@ public final class PDFRequest: NSObject, NSSecureCoding, Sendable {
     public let output: FileHandle
     public let quality: QualityPreset
     public let metadata: MetadataPolicy
+    /// Shrink a digitally signed PDF anyway (#135), which makes its signature invalid: the
+    /// capsule's Shrink anyway. Otherwise a signed PDF stays as it is.
+    public let shrinkSigned: Bool
 
-    public init(input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy) {
+    public init(
+        input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy, shrinkSigned: Bool = false
+    ) {
         self.input = input
         self.output = output
         self.quality = quality
         self.metadata = metadata
+        self.shrinkSigned = shrinkSigned
     }
 
     public static var supportsSecureCoding: Bool { true }
@@ -30,6 +36,7 @@ public final class PDFRequest: NSObject, NSSecureCoding, Sendable {
         coder.encode(quality.rawValue, forKey: "quality")
         coder.encode(metadata.removeLocation, forKey: "removeLocation")
         coder.encode(metadata.keepOther, forKey: "keepOther")
+        coder.encode(shrinkSigned, forKey: "shrinkSigned")
     }
 
     public init?(coder: NSCoder) {
@@ -43,6 +50,7 @@ public final class PDFRequest: NSObject, NSSecureCoding, Sendable {
         metadata = MetadataPolicy(
             removeLocation: coder.decodeBool(forKey: "removeLocation"), keepOther: coder.decodeBool(forKey: "keepOther")
         )
+        shrinkSigned = coder.decodeBool(forKey: "shrinkSigned")
     }
 }
 
@@ -52,6 +60,9 @@ public enum PDFOutcome: Equatable, Sendable {
     case shrunk(size: Int)
     /// Nothing was written; the PDF stays as it is.
     case unchanged(UnchangedReason)
+    /// The PDF is digitally signed (#135): nothing was written, and it stays as it is, as a
+    /// shrink would make the signature invalid.
+    case signed
 }
 
 /// A `PDFOutcome` over XPC.
@@ -69,6 +80,7 @@ public final class PDFReply: NSObject, NSSecureCoding, Sendable {
         switch outcome {
         case let .unchanged(reason): coder.encode(reason.rawValue, forKey: "unchanged")
         case let .shrunk(size): coder.encode(size, forKey: "size")
+        case .signed: coder.encode(true, forKey: "signed")
         }
     }
 
@@ -76,6 +88,10 @@ public final class PDFReply: NSObject, NSSecureCoding, Sendable {
         if let reason = coder.decodeObject(of: NSString.self, forKey: "unchanged") {
             guard let reason = UnchangedReason(rawValue: reason as String) else { return nil }
             outcome = .unchanged(reason)
+            return
+        }
+        if coder.decodeBool(forKey: "signed") {
+            outcome = .signed
             return
         }
         outcome = .shrunk(size: coder.decodeInteger(forKey: "size"))

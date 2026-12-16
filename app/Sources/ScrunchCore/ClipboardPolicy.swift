@@ -103,6 +103,9 @@ public enum SkipReason: Equatable, Sendable {
     /// A sound file (#139) at the Lossless preset: MP3 and AAC lose detail, so it is left as it
     /// is.
     case losslessPreset
+    /// A digitally signed PDF (#135): a shrink would make its signature invalid. The capsule
+    /// offers Shrink anyway.
+    case signedPDF
     /// A skip rule for the source app; carries the app name from the rule.
     case ignoredSourceApp(String)
 
