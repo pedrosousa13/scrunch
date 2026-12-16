@@ -447,7 +447,8 @@ final class AppModel {
     @ObservationIgnored private var videoConverter: VideoConverter?
     /// The signed PDF the last drop left as it is (#135), for the capsule's Shrink anyway.
     @ObservationIgnored private var signedPDF: DroppedFileShrinker.SignedPDF?
-    /// The capsule's Fit under (#136) for the last drop's one PDF it shrank; nil when it has none.
+    /// The capsule's Fit under (#136) for the last drop's one PDF it shrank or left as it is; nil
+    /// when it has none.
     @ObservationIgnored private var pdfFitter: PDFFitter?
     /// Shrinks the files the user sent, by a drop on the menu bar icon or the drop zone (#103,
     /// #104) or Shrink with Scrunch (#107), one request after another, in place or into the
@@ -816,22 +817,27 @@ final class AppModel {
     /// The capsule's Fit under (#121): shrinks the last run's result again from its original, to
     /// at most `limit` bytes, where the run put it, as a run: Shrinking shows, and Cancel stops
     /// it. The capsule says what it did; Undo then puts the original back. The totals counted
-    /// the image at its first shrink. A PDF's (#136) runs the helper's ladder the same way.
+    /// the image at its first shrink. A PDF's (#136) runs the helper's ladder the same way; Undo
+    /// of a PDF the run left as it is puts back the fitted file's own backup.
     func fitUnder(_ limit: Int) {
-        let (downscaler, pdfFitter) = (downscaler, pdfFitter)
-        guard downscaler != nil || pdfFitter != nil else { return }
-        gate.start { [weak self] in
-            let result: FitResult
-            if let downscaler {
-                result = await downscaler.fit(under: limit)
-            } else if let pdfFitter {
-                result = await pdfFitter.fit(under: limit)
-            } else {
-                return
+        if let downscaler {
+            gate.start { [weak self] in
+                let result = await downscaler.fit(under: limit)
+                guard let self else { return }
+                capsule.show(result)
+                if case .fitted = result { refreshHistory() }
             }
-            guard let self else { return }
-            capsule.show(result)
-            if case .fitted = result { refreshHistory() }
+        } else if let pdfFitter {
+            gate.start { [weak self] in
+                let result = await pdfFitter.fit(under: limit)
+                let run = await pdfFitter.userFileRun
+                guard let self else { return }
+                capsule.show(result)
+                guard case .fitted = result else { return }
+                if let run { lastUserFileRuns = [run] }
+                refreshHistory()
+                refreshRestore()
+            }
         }
     }
 
@@ -1306,8 +1312,8 @@ final class AppModel {
     /// Restore. `userFileRuns` are the user files the run wrote over (#103, #108, #109), and
     /// `downscaleSource` the drop's one file, for the minus button (#116), and `videoSource` its
     /// one video, for Convert to GIF (#126). `signedPDF` its one signed PDF left as it is, for
-    /// Shrink anyway (#135), and `pdfSource` its one PDF it shrank, for Fit under (#136). With
-    /// `showsCapsule` false, a watched folder's signed PDF, no capsule.
+    /// Shrink anyway (#135), and `pdfSource` its one PDF it shrank or left as it is, for Fit
+    /// under (#136). With `showsCapsule` false, a watched folder's signed PDF, no capsule.
     private func finish(
         _ outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun] = [], downscaleSource: DownscaleSource? = nil,
         videoSource: VideoSource? = nil, signedPDF: DroppedFileShrinker.SignedPDF? = nil, pdfSource: PDFSource? = nil,

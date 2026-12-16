@@ -1,31 +1,40 @@
 import Foundation
 
-/// What Fit under (#136) fits for a drop's one PDF that the run shrank: its original, where the
-/// result went, and the run's settings.
+/// What Fit under (#136) fits for a drop's one PDF that the run shrank or left as it is, already
+/// optimal: its original, where the result goes, and the run's settings.
 public struct PDFSource: Equatable, Sendable {
+    /// Where a fitted PDF goes.
+    enum Destination: Equatable, Sendable {
+        /// The run wrote the PDF, with `backup` and History's `historyEntry`: each fit writes over
+        /// the written file, and the entry shows it.
+        case result(backup: BackupStore.ID, historyEntry: HistoryEntry.ID?)
+        /// The run left the PDF as it is: the first fit is written for it as a shrunk PDF is, over
+        /// it after a backup of its own or as a new file in the output folder, with a History
+        /// entry of its own.
+        case original(DroppedFileShrinker.VideoPlacement)
+    }
+
     /// The original PDF: its backup's copy when the run wrote over the file, or the file itself
-    /// when the run wrote a new file in the output folder (#109).
+    /// when the run wrote a new file in the output folder (#109) or left the file as it is.
     public let original: URL
     public let originalSize: Int
-    /// The size of the run's own result.
+    /// The size of the run's own result: the original's, when the run left it as it is.
     public let resultSize: Int
     public let preset: QualityPreset
     public let metadata: MetadataPolicy
-    /// The run shrank a signed PDF anyway (#135): Fit under does too. A signed PDF the run left
-    /// as it is has no `PDFSource`, so no Fit under.
+    /// The run shrank a signed PDF anyway (#135): Fit under does too. A signed PDF the run
+    /// skipped has no `PDFSource`, so no Fit under.
     public let shrinkSigned: Bool
-    /// The backup of the file the run wrote, which each fit writes over.
-    let backup: BackupStore.ID
-    /// History's entry of the run's result, which each fit updates.
-    let historyEntry: HistoryEntry.ID?
+    let destination: Destination
 }
 
 /// The result capsule's Fit under for a run's one PDF (#136): the helper shrinks the original
 /// again from the run's preset down, lower image quality first and then lower image resolution
 /// (`Engine.fitPDF`), and the first PDF at most the limit takes the last result's place where
-/// it went: the user file, written over or in the output folder. Undo puts the original back,
-/// as after the run. It goes into a temporary file first, deleted at the end, so Cancel or a
-/// PDF that does not fit leaves the last result as it was.
+/// it went: the user file, written over or in the output folder. For a PDF the run left as it
+/// is, the first fit is written as a shrunk PDF is, with a backup of its own. Undo puts the
+/// original back, as after the run. It goes into a temporary file first, deleted at the end, so
+/// Cancel or a PDF that does not fit leaves the last result as it was.
 public actor PDFFitter {
     private let source: PDFSource
     private let backups: BackupStore
@@ -35,6 +44,14 @@ public actor PDFFitter {
     private var isFitting = false
     /// A fit wrote over the run's own result.
     private var isChanged = false
+    /// Where the next fit goes: after a first fit of a PDF the run left as it is, that fit's file.
+    private var destination: PDFSource.Destination
+    /// The original PDF: after a first fit in place of a PDF the run left as it is, its backup's
+    /// copy.
+    private var original: URL
+    /// The user file run Undo puts back: the run's, or the first fit's for a PDF the run left as
+    /// it is. Nil until then.
+    public private(set) var userFileRun: HistoryStore.UserFileRun?
 
     public init(
         source: PDFSource, backups: BackupStore, engine: any Engine, keepFileAttributes: Bool, history: HistoryStore? = nil
@@ -44,6 +61,11 @@ public actor PDFFitter {
         self.engine = engine
         self.keepFileAttributes = keepFileAttributes
         self.history = history
+        destination = source.destination
+        original = source.original
+        if case let .result(backup, _) = source.destination {
+            userFileRun = HistoryStore.UserFileRun(backup: backup, originalType: .pdf)
+        }
     }
 
     /// Fits the original under `limit` bytes and writes it where the result is, as
@@ -59,7 +81,7 @@ public actor PDFFitter {
         let temporary = FileManager.default.temporaryDirectory
             .appending(path: "scrunch-\(UUID().uuidString).pdf", directoryHint: .notDirectory)
         defer { try? FileManager.default.removeItem(at: temporary) }
-        guard let opened = CopiedFile.openRegularFile(source.original),
+        guard let opened = CopiedFile.openRegularFile(original),
               FileManager.default.createFile(atPath: temporary.path(percentEncoded: false), contents: nil),
               let output = try? FileHandle(forUpdating: temporary)
         else { return .doesNotFit(limit: limit) }
@@ -81,21 +103,40 @@ public actor PDFFitter {
         switch outcome {
         case .doesNotFit: return .doesNotFit(limit: limit)
         // The original is under the limit and nothing is smaller: it is the best there is.
-        case .underLimit: (fitted, size, downscaled) = (source.original, source.originalSize, false)
+        case .underLimit: (fitted, size, downscaled) = (original, source.originalSize, false)
         case let .fitted(written, wasDownscaled):
             // Never more than the limit, whatever the helper says: the size on disk decides.
             guard Self.size(of: temporary) == written, written <= limit else { return .doesNotFit(limit: limit) }
             (fitted, size, downscaled) = (temporary, written, wasDownscaled)
         }
-        do {
-            guard try backups.rewrite(source.backup, withContentsOf: fitted, keepFileAttributes: keepFileAttributes) else {
-                return .notFitted
+        switch destination {
+        case let .result(backup, entry):
+            do {
+                guard try backups.rewrite(backup, withContentsOf: fitted, keepFileAttributes: keepFileAttributes) else {
+                    return .notFitted
+                }
+            } catch {
+                return .doesNotFit(limit: limit)
             }
-        } catch {
-            return .doesNotFit(limit: limit)
+            if let entry { await history?.replaceOptimizedSize(of: entry, with: size, type: .pdf) }
+        case let .original(placement):
+            // The file as it is is the best there is: nothing to write.
+            guard fitted != original else { return .alreadyUnder(limit: limit) }
+            let backup: BackupStore.ID
+            do {
+                backup = try placement.placeFile(fitted, keepFileAttributes: keepFileAttributes)
+            } catch {
+                return .doesNotFit(limit: limit)
+            }
+            let entry = history?.recordSizesLater(
+                originalSize: source.originalSize, type: .pdf, optimizedSize: size, preset: source.preset, backup: backup
+            )
+            userFileRun = HistoryStore.UserFileRun(backup: backup, originalType: .pdf)
+            destination = .result(backup: backup, historyEntry: entry)
+            // In place, the file now holds the fitted PDF; its original is in the backup.
+            if placement.folder == nil, let copy = backups.originalCopyURL(of: backup) { original = copy }
         }
         isChanged = true
-        if let entry = source.historyEntry { await history?.replaceOptimizedSize(of: entry, with: size, type: .pdf) }
         return .fitted(before: source.originalSize, after: size, limit: limit, downscaled: downscaled)
     }
 

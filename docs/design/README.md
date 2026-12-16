@@ -273,9 +273,10 @@ capsule"). That setting does not cover Restored (#87).
   for another reason (the clipboard changed, or a step was already running), the capsule stays
   as it was, with its buttons.
   A PDF the drop shrank (#136) shows Fit under after Undo, with the same sizes, and no minus
-  button, Crop or Convert. Its images get a lower quality first, then a lower resolution (300
-  down to 72 dpi, "downscaled"); text and vectors stay text and vectors. A signed PDF shows it
-  only after Shrink anyway.
+  button, Crop or Convert; a PDF it left as it is shows it on Already optimal. Its images get a
+  lower quality first, then a lower resolution (300 down to 72 dpi, "downscaled" below the
+  preset's own); text and vectors stay text and vectors. A signed PDF shows it only after Shrink
+  anyway.
 - **Crop (#118).** Crop shows with the minus button, after Fit under: "Crop", a capsule button
   styled as Fit under, that opens a menu of 16:9, 4:3, 1:1 and 9:16. While the menu is open, the
   capsule stays. Picking a ratio keeps the largest centred part of the original with that

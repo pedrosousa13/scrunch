@@ -32,8 +32,8 @@ public final class DroppedFileShrinker: Sendable {
         /// is for its signature. Nil otherwise, and for a **Watched folder**, which shows no
         /// capsule for it.
         public var signedPDF: SignedPDF?
-        /// What the capsule's Fit under (#136) fits: the drop's one file, a PDF it shrank. Nil
-        /// otherwise.
+        /// What the capsule's Fit under (#136) fits: the drop's one file, a PDF it shrank or left
+        /// as it is, already optimal. Nil otherwise.
         public var pdfSource: PDFSource?
         /// Whether the result shows a capsule: not a **Watched folder**'s signed PDF (#135),
         /// which is skipped silently, with the skip in History.
@@ -619,25 +619,39 @@ public final class DroppedFileShrinker: Sendable {
         }
     }
 
-    /// What Fit under (#136) fits for `file`, a PDF the run shrank (`handled`): the original is
-    /// the backup's copy when the run wrote over the file, and the file itself, never changed,
-    /// when the run wrote into the output folder. Nil for a PDF the run left as it is.
+    /// What Fit under (#136) fits for `file`, a PDF the run shrank or left as it is, already
+    /// optimal (`handled`): the original is the backup's copy when the run wrote over the file,
+    /// and the file itself, never changed, when the run wrote into the output folder or left the
+    /// file as it is. Nil for a PDF the run skipped or left for another reason, which no step
+    /// would change.
     private func pdfSource(
         for file: URL, handled: HandleRun, options: Options, into folder: OutputTarget?
     ) -> PDFSource? {
-        guard case let .replaced(before, after, _, _, _) = handled.outcome, let run = handled.userFileRun,
-              let original = folder == nil ? backups.originalCopyURL(of: run.backup) : file
-        else { return nil }
-        return PDFSource(
-            original: original, originalSize: before, resultSize: after, preset: options.quality,
-            metadata: options.metadata, shrinkSigned: options.shrinkSignedPDFs, backup: run.backup,
-            historyEntry: handled.historyEntry
-        )
+        let (preset, metadata, shrinkSigned) = (options.quality, options.metadata, options.shrinkSignedPDFs)
+        switch handled.outcome {
+        case let .replaced(before, after, _, _, _):
+            guard let run = handled.userFileRun,
+                  let original = folder == nil ? backups.originalCopyURL(of: run.backup) : file
+            else { return nil }
+            return PDFSource(
+                original: original, originalSize: before, resultSize: after, preset: preset, metadata: metadata,
+                shrinkSigned: shrinkSigned, destination: .result(backup: run.backup, historyEntry: handled.historyEntry)
+            )
+        case let .unchanged(size, .alreadyOptimal):
+            return PDFSource(
+                original: file, originalSize: size, resultSize: size, preset: preset, metadata: metadata,
+                shrinkSigned: shrinkSigned,
+                destination: .original(VideoPlacement(shrinker: self, file: file, folder: folder))
+            )
+        default:
+            return nil
+        }
     }
 
     /// Where Convert to GIF (#126) saves the GIF of a video the run left as it is: as a file in
     /// another format is (#159), beside `file` with the original in a backup, or as a new file in
-    /// the output `folder`. Remove audio (#127) writes its video as a shrunk video is written.
+    /// the output `folder`. Remove audio (#127) writes its video as a shrunk video is written, and
+    /// Fit under (#136) its PDF as a shrunk PDF is.
     struct VideoPlacement: Equatable, Sendable {
         let shrinker: DroppedFileShrinker
         let file: URL

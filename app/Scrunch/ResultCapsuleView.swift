@@ -95,7 +95,7 @@ final class ResultCapsulePresenter {
     /// shrunk or left as it is, gets what it offers: Convert, to a GIF (#126) or a WebM (#130),
     /// Remove audio (#127), and the minus button and Crop (#129). A drop's one signed PDF, left as
     /// it is, gets Shrink anyway (#135) when it `offersShrinkAnyway`, and its one `pdf` it shrank
-    /// gets Fit under (#136).
+    /// or left as it is, already optimal, gets Fit under (#136).
     func show(
         _ outcome: ClipboardOutcome, downscaling format: ImageType?, offersFitUnder: Bool, video: VideoSource? = nil,
         offersShrinkAnyway: Bool = false, pdf: PDFSource? = nil
@@ -611,6 +611,8 @@ private struct ResultCapsuleView: View {
                     }
                     if let format = state.convertFrom { convertMenu(from: format).disabled(state.minus == .running) }
                     if state.offersRemoveAudio { removeAudioButton }
+                    // A PDF left as it is still fits under a size (#136).
+                    if state.offersFitUnder { fitUnderMenu }
                 case let .skipped(reason):
                     quiet(content, symbol: "nosign", symbolStyle: .secondary, text: "Skipped: \(reason)")
                     // An HDR video left as it is still converts to a GIF, in SDR (#126), and loses
