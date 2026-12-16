@@ -20,6 +20,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     private let onOverrun: @Sendable () -> Void
     private let search: Search
     private let conversion: Conversion
+    private let work: URL
     /// The `optimize`, `fitUnder` and `convert` requests running now, and the cancels that came
     /// first, for `cancelOptimize` (#28, #42, #207).
     private let searches = Searches()
@@ -40,6 +41,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     ///   - onOverrun: called when a request runs past `watchdog`; exits the helper.
     ///   - search: the engine's search. Tests replace it to hold a search in the engine.
     ///   - conversion: the engine's conversion. Tests replace it to see the options it gets.
+    ///   - work: where a video shrink, resize or Remove audio puts its temporary copies. Tests
+    ///     replace it to see them deleted.
     ///   - onIdle: called on `exitIfIdle` when no request is in flight; the helper's exits.
     ///     The default does nothing, so a service in a test never exits the test process.
     public init(
@@ -49,6 +52,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         onOverrun: @escaping @Sendable () -> Void = { _exit(EXIT_FAILURE) },
         search: @escaping Search = { try optimizeCancellable(input: $0, options: $1, cancellation: $2) },
         conversion: @escaping Conversion = { try ScrunchEngine.convert(input: $0, format: $1, options: $2) },
+        work: URL = FileManager.default.temporaryDirectory,
         onIdle: @escaping @Sendable () -> Void = {}
     ) {
         self.watchdog = watchdog
@@ -57,6 +61,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         self.onOverrun = onOverrun
         self.search = search
         self.conversion = conversion
+        self.work = work
         self.requests = RequestsInFlight(onIdle: onIdle)
     }
 
@@ -423,16 +428,16 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     /// A video shrink (#125), or with a size, the capsule's minus button or Crop (#129), always
     /// written at that size. `cancelOptimize` ends either (#133).
     public func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) {
-        cancellableVideo(request.id, reply: reply) { cancellation in
+        cancellableVideo(request.id, reply: reply) { [work] cancellation in
             if let size = request.size {
                 return VideoReply(.shrunk(try await Video.resize(
                     input: request.input, output: request.output, type: request.type, quality: request.quality,
-                    metadata: request.metadata, size: size, crop: request.crop, cancellation: cancellation
+                    metadata: request.metadata, size: size, crop: request.crop, cancellation: cancellation, work: work
                 )))
             }
             return VideoReply(try await Video.shrink(
                 input: request.input, output: request.output, type: request.type, quality: request.quality,
-                metadata: request.metadata, cancellation: cancellation
+                metadata: request.metadata, cancellation: cancellation, work: work
             ))
         }
     }
@@ -521,10 +526,10 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
-        convertVideo(request.id, watchdog: DecoderHelper.videoWatchdogTimeout, reply: reply) { cancellation in
+        convertVideo(request.id, watchdog: DecoderHelper.videoWatchdogTimeout, reply: reply) { [work] cancellation in
             try await Video.removeAudio(
                 input: request.input, output: request.output, type: request.type, metadata: request.metadata,
-                cancellation: cancellation
+                cancellation: cancellation, work: work
             )
         }
     }
