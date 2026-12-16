@@ -15,8 +15,9 @@ else {
     exit(1)
 }
 let name = LocalInterface.callerServiceName(appGroup: group)
-// Ctrl-C or kill while the app works: the new files go, and the exit status is the usual one,
-// 128 plus the signal. Dispatch runs the handler on a queue, outside the signal.
+// Ctrl-C or kill while the app works: the new files go, with the backups of the files not yet
+// done, and the exit status is the usual one, 128 plus the signal. Dispatch runs the handler on
+// a queue, outside the signal.
 let signals = [SIGINT, SIGTERM].map { number in
     signal(number, SIG_IGN)
     let source = DispatchSource.makeSignalSource(signal: number, queue: .global())

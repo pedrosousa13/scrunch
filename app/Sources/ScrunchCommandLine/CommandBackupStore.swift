@@ -1,5 +1,5 @@
-import CryptoKit
 import Foundation
+import ScrunchServiceProtocol
 
 /// The scrunch command's own backups (#256, ADR-0001 amendment 2026-12-16): before the app shrinks
 /// a file in place, the command copies the original here, in a folder of the command's own. No
@@ -137,14 +137,14 @@ public final class CommandBackupStore: @unchecked Sendable {
     public func recordLeft(_ id: ID, newName: String?) {
         guard var record = record(of: id) else { return }
         record.newName = newName
-        record.left = Self.fingerprint(of: record.currentPath)
+        record.left = FileFingerprint.of(record.currentPath)
         try? write(record, of: id)
     }
 
     /// Whether the file is as the command left it: same size, modification date and hash.
     public func isAsLeft(_ id: ID) -> Bool {
         guard let record = record(of: id), let left = record.left else { return false }
-        return Self.fingerprint(of: record.currentPath) == left
+        return FileFingerprint.of(record.currentPath) == left
     }
 
     /// The newest backup of the file at `path`, by its original name or by its name after a
@@ -188,16 +188,5 @@ public final class CommandBackupStore: @unchecked Sendable {
         guard let real = realpath(folder, nil) else { return path }
         defer { free(real) }
         return (String(cString: real) as NSString).appendingPathComponent((path as NSString).lastPathComponent)
-    }
-
-    /// The file's size, its modification date to the nanosecond and a SHA-256 hash of its bytes,
-    /// as the app's backups record a file (`BackupStore`); nil when it cannot be read.
-    static func fingerprint(of path: String) -> String? {
-        var info = stat()
-        guard stat(path, &info) == 0,
-            let bytes = try? Data(contentsOf: URL(filePath: path), options: .mappedIfSafe)
-        else { return nil }
-        let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-        return "\(info.st_size) \(info.st_mtimespec.tv_sec) \(info.st_mtimespec.tv_nsec) \(hash)"
     }
 }

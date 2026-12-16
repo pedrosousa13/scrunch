@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import ScrunchServiceProtocol
 import UniformTypeIdentifiers
@@ -625,15 +624,9 @@ public final class BackupStore: Sendable {
     /// The original's file name, for Restore of a file saved in another format (#159).
     private func nameFile(_ id: ID) -> URL { folder(id).appending(path: "name") }
 
-    /// The file's size, its modification date to the nanosecond, and a SHA-256 hash of its bytes;
-    /// nil when it cannot be read. The hash finds an edit that keeps the size and the modification
-    /// date, as "Keep file dates and tags" does (#110): with it on, the date Scrunch leaves is the
-    /// user's own.
+    /// The file's fingerprint (`FileFingerprint`); nil when it cannot be read.
     private static func fingerprint(of file: URL) -> Data? {
-        guard let stamp = sizeAndDate(of: file),
-              let bytes = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
-        let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-        return Data("\(stamp) \(hash)".utf8)
+        FileFingerprint.of(file.path(percentEncoded: false)).map { Data($0.utf8) }
     }
 
     /// The fingerprint before #110: the size and the modification date only.

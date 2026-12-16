@@ -57,7 +57,8 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     public struct CommandLineBackup: Codable, Equatable, Sendable {
         /// The backup's id, in the command's own folder.
         public let id: UUID
-        /// The file's path, as the command gave it.
+        /// The file's path as the command recorded it: resolved, with no link in its folder's
+        /// path (`realpath`), the name kept.
         public let path: String
 
         public init(id: UUID, path: String) {
@@ -150,9 +151,9 @@ public actor HistoryStore {
     /// The last write `recordLater` started; each one waits for the one before.
     private let writes = Mutex<Task<Void, Never>?>(nil)
     /// The copied image file each entry of this session was made from (#71, #79), so Restore
-    /// puts that file back. In memory only: History never stores a path (privacy rule in
-    /// docs/design/README.md), so after a relaunch such an entry restores its original as a new
-    /// file (#88).
+    /// puts that file back. In memory only: History never stores a copied file's path (privacy
+    /// rule in docs/design/README.md), so after a relaunch such an entry restores its original as
+    /// a new file (#88).
     private var originalFiles: [HistoryEntry.ID: URL] = [:]
     /// The backups History did not keep (Keep history Off), by run, so the capsule's Undo still
     /// works (#105): a run still recording keeps them, and so does the run that ended last, the

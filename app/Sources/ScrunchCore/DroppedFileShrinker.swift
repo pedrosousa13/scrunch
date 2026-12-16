@@ -283,23 +283,20 @@ public final class DroppedFileShrinker: Sendable {
     /// that fails when the name is taken, a symbolic link included. Where the volume has no such
     /// rename, a hard link to the name, which fails the same way, then the temporary name goes.
     private static func publish(_ temporaryPath: String, as name: String, in folder: URL) throws -> URL {
-        let stem = (name as NSString).deletingPathExtension
-        let suffix = (name as NSString).pathExtension
-        for number in 1...10_000 {
-            let base = number == 1 ? stem : "\(stem) \(number)"
-            let file = folder.appending(path: suffix.isEmpty ? base : "\(base).\(suffix)", directoryHint: .notDirectory)
-            let path = file.path(percentEncoded: false)
+        let published = try FreeFileName.first(for: name, in: folder.path(percentEncoded: false)) { path -> URL? in
+            let file = folder.appending(path: (path as NSString).lastPathComponent, directoryHint: .notDirectory)
             if renamex_np(temporaryPath, path, UInt32(RENAME_EXCL)) == 0 { return file }
-            if errno == EEXIST { continue }
+            if errno == EEXIST { return nil }
             guard errno == ENOTSUP || errno == EINVAL else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
             if link(temporaryPath, path) == 0 {
                 unlink(temporaryPath)
                 return file
             }
-            if errno == EEXIST { continue }
+            if errno == EEXIST { return nil }
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-        throw CocoaError(.fileWriteFileExists)
+        guard let published else { throw CocoaError(.fileWriteFileExists) }
+        return published
     }
 
     /// Adds a drop to the end of the queue and returns at once. Its run starts once every earlier

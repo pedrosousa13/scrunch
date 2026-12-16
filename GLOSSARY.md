@@ -99,9 +99,10 @@ History entry. A file saved in place in another format (#159) is a new file besi
 under the same name with the new extension; the original goes to the backup and is removed. Its
 backup keeps the original's name, and Restore puts the original back under it and removes the
 new file. A file the **scrunch command** shrinks in place has a backup of the command's own (#256),
-in `~/Library/Application Support/Scrunch/CommandBackups`, which the app cannot reach: History
-keeps only its id and the file's path, its Restore shows `scrunch restore '<path>'`, and the
-command prunes the backups History no longer uses.
+in `~/Library/Application Support/Scrunch/CommandBackups/<application group>`, one folder per
+build's application group, which the app cannot reach: History keeps only its id and the file's
+path, its Restore shows `scrunch restore '<path>'`, and the command prunes the backups History no
+longer uses.
 _Avoid_: Undo copy, snapshot
 
 **Downscale**:

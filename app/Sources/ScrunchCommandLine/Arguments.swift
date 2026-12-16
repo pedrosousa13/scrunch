@@ -55,8 +55,9 @@ public enum CommandLineArguments {
 
         Prints one JSON object: "files" lists each file given, in order, with its "status"
         (shrunk, unchanged, skipped or failed), its "input" path and "inputSize" in bytes, and,
-        when it shrank, its "output" path and "outputSize"; otherwise a "reason". An "error"
-        says why nothing could be done. Exits 1 when a file failed or Scrunch could not be
+        when it shrank, its "output" path and "outputSize", and its "format", the new extension,
+        when it is in another format; otherwise a "reason". An "error" says why nothing could be
+        done. Exits 1 when a file failed or Scrunch could not be
         reached, 2 when the arguments are wrong, and 0 otherwise.
 
         Options:
@@ -70,10 +71,11 @@ public enum CommandLineArguments {
                                  original first, then renamed over it, so a run that fails
                                  leaves the original as it was. It keeps the original's
                                  permissions and Finder tags. The original is backed up first,
-                                 in ~/Library/Application Support/Scrunch/CommandBackups, for
-                                 scrunch restore. In another format, the shrunk file goes beside
-                                 the original under the new extension, never over a file, and
-                                 the original is removed.
+                                 in ~/Library/Application Support/Scrunch/CommandBackups/
+                                 <application group>, a folder per Scrunch build, for scrunch
+                                 restore. In another format, the shrunk file goes beside the
+                                 original under the new extension, never over a file, and the
+                                 original is removed.
           -f, --force            Shrink files that Scrunch already shrank, which are skipped
                                  otherwise.
           -h, --help             Show this help.
@@ -83,8 +85,9 @@ public enum CommandLineArguments {
         place, under its own name; otherwise the original is written beside it as a new file,
         and the file stays as it is. The backup is then deleted. Prints one JSON object: "files"
         lists each file given with its "status" (restored, restoredAsNewFile or failed), its
-        "input" path, and the "output" path of the original, or a "reason". Exits 1 when a file
-        failed, 2 when the arguments are wrong, and 0 otherwise. Backups that Scrunch's History
+        "input" path, and the "output" path of the original, or a "reason". A file restored after
+        a format change whose new file could not be removed also has a "reason". Exits 1 when a
+        file failed or has a "reason", 2 when the arguments are wrong, and 0 otherwise. Backups that Scrunch's History
         no longer uses are deleted at each run. To shrink a file named restore, give it after --.
 
         scrunch mcp runs an MCP server for AI agents over standard input and output, with no

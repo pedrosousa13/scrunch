@@ -1,4 +1,5 @@
 import Foundation
+import ScrunchDecoderProtocol
 import ScrunchServiceProtocol
 
 /// The way to the running app's local interface (#141): `XPCShrinkServiceConnection`, or a fake in
@@ -30,13 +31,15 @@ public struct ShrinkServiceFailure: Error, Equatable, Sendable {
 }
 
 /// The new files a run made and has not yet given as results (#141): the hidden files beside the
-/// originals, and the files in the output folder. The command's SIGINT and SIGTERM handler
-/// removes them, so Ctrl-C or kill leaves no `.name.scrunch-XXXXXX` behind. Thread safe.
+/// originals, and the files in the output folder; and the backups made for files whose result is
+/// not yet in place (#256). The command's SIGINT and SIGTERM handler removes them, so Ctrl-C or
+/// kill leaves no `.name.scrunch-XXXXXX` and no backup of a file left as it was. Thread safe.
 public final class NewFiles: @unchecked Sendable {
     /// The command's own.
     public static let shared = NewFiles()
     private let lock = NSLock()
     private var paths: Set<String> = []
+    private var backups: [CommandBackupStore.ID: CommandBackupStore] = [:]
 
     public init() {}
 
@@ -49,14 +52,29 @@ public final class NewFiles: @unchecked Sendable {
         lock.withLock { _ = paths.remove(path) }
     }
 
-    /// Deletes each new file not yet a result.
+    /// The backup `id` in `store` is of a file whose result is not yet in place: a signal deletes
+    /// it.
+    func addBackup(_ id: CommandBackupStore.ID, in store: CommandBackupStore) {
+        lock.withLock { backups[id] = store }
+    }
+
+    /// The file's result is in place, or the backup is deleted: a signal leaves it.
+    func removeBackup(_ id: CommandBackupStore.ID) {
+        lock.withLock { _ = backups.removeValue(forKey: id) }
+    }
+
+    /// Deletes each new file not yet a result, and each backup of a file whose result is not yet
+    /// in place.
     public func removeAll() {
-        let all = lock.withLock {
-            defer { paths = [] }
-            return paths
+        let (all, backups) = lock.withLock {
+            defer { (paths, backups) = ([], [:]) }
+            return (paths, backups)
         }
         for path in all {
             unlink(path)
+        }
+        for (id, store) in backups {
+            store.delete(id)
         }
     }
 }
@@ -166,6 +184,7 @@ public enum CommandLineTool {
                 if let backups, let inPlace = file.inPlace {
                     do {
                         let id = try backups.backUp(inPlace.target)
+                        newFiles.addBackup(id, in: backups)
                         file.backup = id
                         file.file.backup = id
                         file.file.path = backups.record(of: id)?.path
@@ -238,6 +257,10 @@ public enum CommandLineTool {
             removeNewFiles([file], newFiles, backups)
             return ShrinkFileResult(status: status, input: file.path, inputSize: shrunk.inputSize, reason: reason)
         }
+        // The format names the file: only a known format's extension, never a path.
+        if let format = shrunk.format, ImageType(fileExtension: format) == nil {
+            return failed(.failed, "Scrunch answered with an unknown format: \(format)")
+        }
         /// The file written; in place, the file renamed over, not `path`: a link in it may lead
         /// elsewhere by now.
         let written: String
@@ -275,6 +298,8 @@ public enum CommandLineTool {
                 if let failure = replace(target, with: temporary) { return failed(.failed, failure.reason) }
                 written = target
             }
+            // The result is in place: a signal now keeps its backup.
+            if let backup = file.backup { newFiles.removeBackup(backup) }
             dates?.apply(to: written, dateAdded: true)
         } else if let format = shrunk.format {
             let name = "\(((file.path as NSString).lastPathComponent as NSString).deletingPathExtension).\(format)"
@@ -301,15 +326,13 @@ public enum CommandLineTool {
     /// taken, with " 2", " 3" and so on before the extension, as `newFile` names a file. The new
     /// path.
     private static func rename(_ source: String, toNew name: String, in folder: String, numbered: Bool) -> Result<String, Failure> {
-        let stem = (name as NSString).deletingPathExtension
-        let suffix = (name as NSString).pathExtension
-        for number in 1...(numbered ? 10_000 : 1) {
-            let base = number == 1 ? stem : "\(stem) \(number)"
-            let path = (folder as NSString).appendingPathComponent(suffix.isEmpty ? base : "\(base).\(suffix)")
-            if renamex_np(source, path, UInt32(RENAME_EXCL)) == 0 { return .success(path) }
-            if errno != EEXIST { break }
+        let renamed = FreeFileName.first(for: name, in: folder, tries: numbered ? 10_000 : 1) { path in
+            renamex_np(source, path, UInt32(RENAME_EXCL)) == 0 ? path : nil
         }
-        return .failure(Failure("could not save the file as \(name): \(String(cString: strerror(errno)))"))
+        guard let renamed else {
+            return .failure(Failure("could not save the file as \(name): \(String(cString: strerror(errno)))"))
+        }
+        return .success(renamed)
     }
 
     /// Gives `temporary` the permissions and extended attributes of `target`, such as Finder
@@ -390,16 +413,14 @@ public enum CommandLineTool {
     /// Makes a new, empty file in `folder` under `name`, or, when that is taken, with " 2", " 3"
     /// and so on before the extension, as the app's output folder does. Never replaces a file.
     private static func newFile(named name: String, in folder: URL) -> Result<(String, Int32), Failure> {
-        let stem = (name as NSString).deletingPathExtension
-        let suffix = (name as NSString).pathExtension
-        for number in 1...10_000 {
-            let base = number == 1 ? stem : "\(stem) \(number)"
-            let path = folder.appending(path: suffix.isEmpty ? base : "\(base).\(suffix)").path(percentEncoded: false)
+        let made = FreeFileName.first(for: name, in: folder.path(percentEncoded: false)) { path -> (String, Int32)? in
             let descriptor = Darwin.open(path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o666)
-            if descriptor >= 0 { return .success((path, descriptor)) }
-            if errno != EEXIST { break }
+            return descriptor >= 0 ? (path, descriptor) : nil
         }
-        return .failure(Failure("could not make the new file in the output folder: \(String(cString: strerror(errno)))"))
+        guard let made else {
+            return .failure(Failure("could not make the new file in the output folder: \(String(cString: strerror(errno)))"))
+        }
+        return .success(made)
     }
 
     /// Deletes the new files made for `files`, which got no result: in the output folder, or
@@ -409,7 +430,10 @@ public enum CommandLineTool {
         for file in files {
             unlink(file.written)
             newFiles.remove(file.written)
-            if let backup = file.backup { backups?.delete(backup) }
+            if let backup = file.backup {
+                newFiles.removeBackup(backup)
+                backups?.delete(backup)
+            }
         }
     }
 

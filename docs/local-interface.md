@@ -165,8 +165,10 @@ result for each file, in request order:
 - `keepsFileDatesAndTags`: whether "Keep file dates and tags" is on in Settings (#256).
 - `error`: present when Scrunch did nothing with the request, with the reason.
 
-`input` and `output` are not set: the `scrunch` command fills them in with the paths it knows. A
-caller should ignore keys it does not know: later versions of Scrunch can add keys.
+`input` and `output` are not set: the `scrunch` command fills them in with the paths it knows. The
+command prints `format` as it gets it, with `output` the new file under that extension; it accepts
+only the extension of a format Scrunch writes, and fails a file with any other. A caller should
+ignore keys it does not know: later versions of Scrunch can add keys.
 
 ## The Debug build
 

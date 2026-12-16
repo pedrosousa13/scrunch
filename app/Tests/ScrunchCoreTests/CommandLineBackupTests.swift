@@ -1,5 +1,5 @@
 import Foundation
-import ScrunchCommandLine
+@testable import ScrunchCommandLine
 import ScrunchCore
 import ScrunchServiceProtocol
 import Synchronization
@@ -187,6 +187,42 @@ import Testing
 
     /// The new name is taken: never over that file. The run fails, the original stays as it was,
     /// and no backup is left.
+    /// A format in the app's answer that is not a known format's extension never names a file:
+    /// the file fails, as it was, and leaves no backup.
+    @Test(arguments: [("../x", "photo..."), ("a/b", "photo.a")])
+    func aReplyWithAnUnknownFormatFails(_ format: String, _ folderItWouldReach: String) async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let input = try setup.file("photo.png")
+            let reached = setup.folder.appending(path: folderItWouldReach, directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: reached, withIntermediateDirectories: false)
+
+            let output = await setup.run(["photo.png"], Self.app(format: format))
+
+            #expect(try shrinkJSON(output).files.map(\.status) == [.failed])
+            #expect(output.status == 1)
+            #expect(try Data(contentsOf: input) == Data("original".utf8))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: reached.path(percentEncoded: false)).isEmpty)
+            #expect(setup.backups.ids().isEmpty)
+        }
+    }
+
+    /// Into an output folder too.
+    @Test func aReplyWithAnUnknownFormatFailsInTheOutputFolder() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            _ = try setup.file("photo.png")
+            let out = setup.folder.appending(path: "out", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: out.appending(path: "photo.a"), withIntermediateDirectories: true)
+
+            let output = await setup.run(["-o", "out", "photo.png"], Self.app(format: "a/b"))
+
+            #expect(try shrinkJSON(output).files.map(\.status) == [.failed])
+            #expect(try FileManager.default.contentsOfDirectory(atPath: out.path(percentEncoded: false)) == ["photo.a"])
+            #expect(try FileManager.default.contentsOfDirectory(atPath: out.appending(path: "photo.a").path(percentEncoded: false)).isEmpty)
+        }
+    }
+
     @Test func aFileWhoseNewNameIsTakenFailsAndLeavesNoBackup() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)
@@ -337,6 +373,75 @@ import Testing
         }
     }
 
+    /// A link put at the path after the run is never followed: the file it leads to stays as it
+    /// is, and the original is a new file beside the link.
+    @Test func restoreDoesNotFollowALinkAtThePath() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let input = try setup.file("photo.png")
+            _ = await setup.run(["photo.png"])
+            // The file as the command left it, now behind a link: the same size, date and bytes.
+            let other = setup.folder.appending(path: "other.png")
+            try FileManager.default.moveItem(at: input, to: other)
+            try FileManager.default.createSymbolicLink(at: input, withDestinationURL: other)
+
+            let output = await setup.run(["restore", "photo.png"])
+
+            let beside = setup.folder.appending(path: "photo 2.png")
+            #expect(try restoreJSON(output) == RestoreResponse(files: [
+                .init(status: .restoredAsNewFile, input: shown(input), output: beside.path(percentEncoded: false)),
+            ]))
+            #expect(try Data(contentsOf: other) == Data("tiny".utf8))
+            #expect(try FileManager.default.destinationOfSymbolicLink(atPath: input.path(percentEncoded: false)) != "")
+            #expect(try Data(contentsOf: beside) == Data("original".utf8))
+        }
+    }
+
+    /// The original goes back in place at once: when writing it fails partway, the file is as it
+    /// was, and no new file is left beside it.
+    @Test func restoreInPlaceThatFailsToWriteLeavesTheFileAsItWas() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let input = try setup.file("photo.png", Data("tiny".utf8))
+            let original = try setup.file("backup", Data("original".utf8))
+            let before = try FileManager.default.contentsOfDirectory(atPath: setup.folder.path(percentEncoded: false))
+
+            let failure = CommandLineTool.putBack(
+                original.path(percentEncoded: false), over: input.path(percentEncoded: false)
+            ) { _, destination in
+                _ = "orig".withCString { write(destination, $0, 4) }
+                errno = EIO
+                return -1
+            }
+
+            #expect(failure != nil)
+            #expect(try Data(contentsOf: input) == Data("tiny".utf8))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: setup.folder.path(percentEncoded: false)).sorted() == before.sorted())
+        }
+    }
+
+    /// The new file of a format change cannot be removed: the original is back, and the result
+    /// says why the new file is still there.
+    @Test func restoreThatCannotRemoveTheNewFileSaysSo() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let input = try setup.file("photo.png")
+            _ = await setup.run(["photo.png"], Self.app(format: "webp"))
+            let webp = setup.folder.appending(path: "photo.webp").path(percentEncoded: false)
+            #expect(chflags(webp, UInt32(UF_IMMUTABLE)) == 0)
+            defer { chflags(webp, 0) }
+
+            let output = await setup.run(["restore", "photo.png"])
+
+            let restored = try #require(try restoreJSON(output).files.first)
+            #expect(restored.status == .restored)
+            #expect(restored.output == input.path(percentEncoded: false))
+            #expect(restored.reason?.hasPrefix("could not remove photo.webp") == true)
+            #expect(output.status == 1)
+            #expect(try Data(contentsOf: input) == Data("original".utf8))
+        }
+    }
+
     @Test func restoreOfAFileWithNoBackupFails() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)
@@ -399,6 +504,8 @@ import Testing
     @Test func theHelpDocumentsRestore() {
         #expect(CommandLineArguments.help.contains("scrunch restore <file>..."))
         #expect(CommandLineArguments.help.contains("restoredAsNewFile"))
+        #expect(CommandLineArguments.help.contains("<application group>"))
+        #expect(CommandLineArguments.help.contains("\"format\""))
         #expect(CommandLineArguments.parse(["restore", "a.png", "--", "-b.png"]) == .success(.restore(["a.png", "-b.png"])))
         guard case let .failure(error) = CommandLineArguments.parse(["restore", "-f", "a.png"]) else {
             Issue.record("an option given to restore is not an error")
@@ -406,6 +513,27 @@ import Testing
         }
         #expect(error.message == "unknown option for restore: -f")
         #expect(CommandLineArguments.parse(["--", "restore"]) == .success(.shrink(.init(files: ["restore"], preset: nil, output: nil, force: false))))
+    }
+
+    // MARK: Ctrl-C
+
+    /// Ctrl-C or kill: the backups of files whose result is not yet in place go with the new
+    /// files; a file done keeps its backup.
+    @Test func aSignalDeletesTheBackupsOfFilesNotDone() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let source = try setup.file("photo.png").path(percentEncoded: false)
+            let newFiles = NewFiles()
+            let pending = try setup.backups.backUp(source)
+            let done = try setup.backups.backUp(source)
+            newFiles.addBackup(pending, in: setup.backups)
+            newFiles.addBackup(done, in: setup.backups)
+            newFiles.removeBackup(done)
+
+            newFiles.removeAll()
+
+            #expect(setup.backups.ids() == [done])
+        }
     }
 
     // MARK: Prune

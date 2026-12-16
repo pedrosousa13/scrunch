@@ -100,26 +100,4 @@ extension ImageType {
         case .webm: return "WebM"
         }
     }
-
-    /// The file name extension of a file Scrunch writes in this format (#159).
-    public var fileExtension: String {
-        switch self {
-        case .png: return "png"
-        case .jpeg: return "jpg"
-        case .webp: return "webp"
-        case .avif: return "avif"
-        case .heic: return "heic"
-        case .tiff: return "tiff"
-        case .gif: return "gif"
-        case .mp4: return "mp4"
-        case .mov: return "mov"
-        case .wav: return "wav"
-        case .aiff: return "aiff"
-        case .flac: return "flac"
-        case .mp3: return "mp3"
-        case .m4a: return "m4a"
-        case .pdf: return "pdf"
-        case .webm: return "webm"
-        }
-    }
 }

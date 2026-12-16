@@ -467,4 +467,7 @@ This note changes the decision above. The text above stays as it was written.
     app. The original goes back in place only while the file is as the command left it (size,
     modification date and hash); after a format change, under its own name, and the new file
     goes. Otherwise the original is written beside the file as a new file, never over a file.
-    The backup is then deleted. History does not learn of the restore.
+    In place, the original is written to a new hidden file beside the file, then renamed over
+    it, so a restore that fails leaves the file as it was; a link at the path is never followed,
+    and counts as a changed file. The backup is then deleted. History does not learn of the
+    restore.

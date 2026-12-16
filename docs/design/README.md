@@ -31,11 +31,12 @@ Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-
 - No accounts, telemetry, analytics, crash reporting or identifiers.
 - Nothing leaves the Mac, except update checks that the user turns on.
 - History and Recent never show the source app name, window titles, file names, paths, or text
-  in images, and never store them on disk. An entry has only sizes, formats, preset, time,
-  whether HDR was kept or lost (#13), the quality score of its result (#153), a thumbnail and the
-  image data for Restore and Compare (#24). The one exception is in memory only: the path of a
-  copied image file, so History's Restore can put that file back while Scrunch runs (#79). On
-  disk, an entry records only that its source was a copied file, never which one (#88).
+  in images, and never store them on disk, with one exception: the path of a file entry of the
+  **scrunch command**, below. An entry has only sizes, formats, preset, time, whether HDR was
+  kept or lost (#13), the quality score of its result (#153), a thumbnail and the image data for
+  Restore and Compare (#24). In memory only, while Scrunch runs, History also keeps the path of a
+  copied image file, so its Restore can put that file back (#79). On disk, an entry records only
+  that its source was a copied file, never which one (#88).
 - A file entry, from a user file Scrunch wrote over, keeps a backup of the original and a
   bookmark to that file until the entry is pruned, deleted or cleared (#105). The bookmark is
   never shown, and is read only to restore. A file saved in place in another format (#159) also
