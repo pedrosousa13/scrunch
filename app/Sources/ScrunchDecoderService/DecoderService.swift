@@ -443,7 +443,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func convertVideoToGIF(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
-        cancellableVideoJob(request.id, watchdog: Self.watchdog(for: request), reply: { reply($0 ?? 0, $1) }) { cancellation in
+        cancellableVideoJob(request.id, watchdog: Self.watchdog(for: request), reply: Self.sizeReply(reply)) { cancellation in
             try await VideoGIF.convert(
                 input: request.input, output: request.output, type: request.type, quality: request.quality,
                 cancellation: cancellation
@@ -452,7 +452,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func convertVideoToWebM(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
-        cancellableVideoJob(request.id, watchdog: Self.watchdog(for: request), reply: { reply($0 ?? 0, $1) }) { cancellation in
+        cancellableVideoJob(request.id, watchdog: Self.watchdog(for: request), reply: Self.sizeReply(reply)) { cancellation in
             try await VideoWebM.convert(
                 input: request.input, output: request.output, type: request.type, quality: request.quality,
                 cancellation: cancellation
@@ -463,6 +463,13 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     /// How long the helper lets a Convert to GIF (#126) or to WebM (#130) run before it exits:
     /// the request's own `watchdog`, which grows with the video for a WebM.
     static func watchdog(for request: VideoConvertRequest) -> Duration { request.watchdog }
+
+    /// `reply` for a job that gives a file's size: with no size, a cancelled job's, it sends 0.
+    private static func sizeReply(
+        _ reply: @escaping @Sendable (Int, String?) -> Void
+    ) -> @Sendable (Int?, String?) -> Void {
+        { reply($0 ?? 0, $1) }
+    }
 
     /// Runs `job`, a video shrink or resize (#125, #129), a Convert to GIF (#126) or to WebM
     /// (#130), or a Remove audio (#127), under `watchdog`, and replies with what it gives.
@@ -500,7 +507,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     public func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
         cancellableVideoJob(
-            request.id, watchdog: DecoderHelper.videoWatchdogTimeout, reply: { reply($0 ?? 0, $1) }
+            request.id, watchdog: DecoderHelper.videoWatchdogTimeout, reply: Self.sizeReply(reply)
         ) { [work] cancellation in
             try await Video.removeAudio(
                 input: request.input, output: request.output, type: request.type, metadata: request.metadata,
