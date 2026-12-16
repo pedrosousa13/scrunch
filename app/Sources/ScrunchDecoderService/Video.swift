@@ -44,8 +44,7 @@ public enum Video {
         let folder = work.appending(path: "video-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let fileExtension = type == .mov ? "mov" : "mp4"
-        let fileType: AVFileType = type == .mov ? .mov : .mp4
+        let (fileExtension, fileType) = container(of: type)
         let source = folder.appending(path: "original.\(fileExtension)")
         try copy(from: input, to: source)
         let originalSize = try size(of: source)
@@ -94,13 +93,13 @@ public enum Video {
         let folder = work.appending(path: "silent-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let fileExtension = type == .mov ? "mov" : "mp4"
+        let (fileExtension, fileType) = container(of: type)
         let source = folder.appending(path: "original.\(fileExtension)")
         try copy(from: input, to: source)
         let asset = AVURLAsset(url: source)
         let result = folder.appending(path: "result.\(fileExtension)")
         try await write(
-            try await Tracks(asset), of: asset, to: result, as: type == .mov ? .mov : .mp4, encoding: nil,
+            try await Tracks(asset), of: asset, to: result, as: fileType, encoding: nil,
             metadata: metadata, keepsAudio: false
         )
         try copy(from: result, to: output)
@@ -277,6 +276,11 @@ public enum Video {
 
     private static func fourCharacterCode(_ code: FourCharCode) -> String {
         String(decoding: [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: code >> $0) }, as: UTF8.self)
+    }
+
+    /// The file extension and container a video of `type`, an MP4 or a MOV, is written in.
+    private static func container(of type: ImageType) -> (fileExtension: String, fileType: AVFileType) {
+        type == .mov ? ("mov", .mov) : ("mp4", .mp4)
     }
 
     private static func size(of url: URL) throws -> Int {

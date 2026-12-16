@@ -148,6 +148,47 @@ import Testing
         }
     }
 
+    /// The helper writes the video, but the shrunk MOV cannot be written over: the capsule says
+    /// it could not, and the file stays as it is.
+    @Test func aResultThatCannotBeWrittenOverIsAFailure() async throws {
+        try await withTemporaryFolder { folder in
+            let drop = try await drop(in: folder, engine: GIFEngine())
+            try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: drop.file.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: drop.file.path) }
+
+            #expect(await drop.converter.removeAudio() == .failed)
+            #expect(try Data(contentsOf: drop.file) == Self.shrunk)
+        }
+    }
+
+    /// The helper writes the copied video, but its new copy cannot be saved, as a file now holds
+    /// the copies' folder: the capsule says it could not, and the clipboard stays as it is.
+    @Test func aCopyThatCannotBeSavedIsAFailure() async throws {
+        try await withTemporaryFolder { folder in
+            let file = folder.appending(path: "Clip.mov")
+            try Self.movie.write(to: file)
+            let pasteboard = FakePasteboard(files: [file])
+            let original = OriginalKeeper(pasteboard: pasteboard)
+            let engine = GIFEngine(shrinks: false)
+            let copies = folder.appending(path: "Copies")
+            let optimizer = ClipboardOptimizer(
+                pasteboard: pasteboard, engine: engine, original: original, metadata: Self.policy,
+                copies: ShrunkCopyStore(directory: copies), encoders: EncoderSwitches()
+            )
+            _ = await optimizer.runAutomatic(sourceApp: "com.apple.finder", rules: ClipboardRules(), quality: .smallest)
+            let converter = VideoConverter(
+                source: try #require(original.videoSource), backups: BackupStore(directory: folder.appending(path: "B")),
+                engine: engine, keepFileAttributes: true
+            )
+            try FileManager.default.removeItem(at: copies)
+            try Data().write(to: copies)
+
+            #expect(await converter.removeAudio() == .failed)
+            #expect(!engine.audioRequests.isEmpty)
+            #expect(await pasteboard.files == [file])
+        }
+    }
+
     /// A copied MOV (#125): the copy on the clipboard is written again without audio into a new
     /// copy, which takes its place there; Undo puts the original clipboard back.
     @Test(arguments: [true, false])

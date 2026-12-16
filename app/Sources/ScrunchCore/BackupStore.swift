@@ -370,13 +370,15 @@ public final class BackupStore: Sendable {
     /// fails, which may leave the file part-written: Restore then finds it changed and puts the
     /// original on the clipboard as a new file.
     public func rewrite(_ id: ID, with data: Data, keepFileAttributes: Bool) -> Bool {
-        rewrite(id, keepFileAttributes: keepFileAttributes) { try access.write(data, into: $0) }
+        (try? rewrite(id, keepFileAttributes: keepFileAttributes) { try access.write(data, into: $0) }) ?? false
     }
 
     /// `rewrite(_:with:keepFileAttributes:)` with the bytes of the file at `source`, copied from
-    /// file to file, never all in memory: Remove audio (#127) writes a video result again.
-    public func rewrite(_ id: ID, withContentsOf source: URL, keepFileAttributes: Bool) -> Bool {
-        rewrite(id, keepFileAttributes: keepFileAttributes) { file in
+    /// file to file, never all in memory: Remove audio (#127) writes a video result again. False,
+    /// and nothing written, when the file is gone, out of reach or changed since; throws
+    /// `Failure.couldNotWrite` when the file cannot be written or the write fails.
+    public func rewrite(_ id: ID, withContentsOf source: URL, keepFileAttributes: Bool) throws -> Bool {
+        try rewrite(id, keepFileAttributes: keepFileAttributes) { file in
             let handle = try FileHandle(forWritingTo: file)
             defer { try? handle.close() }
             try handle.truncate(atOffset: 0)
@@ -397,21 +399,26 @@ public final class BackupStore: Sendable {
         }
     }
 
-    /// `write`s into the file Scrunch wrote for backup `id`, as `rewrite` says.
-    private func rewrite(_ id: ID, keepFileAttributes: Bool, write: (URL) throws -> Void) -> Bool {
+    /// `write`s into the file Scrunch wrote for backup `id`, as
+    /// `rewrite(_:withContentsOf:keepFileAttributes:)` says.
+    private func rewrite(_ id: ID, keepFileAttributes: Bool, write: (URL) throws -> Void) throws -> Bool {
         guard let file = currentFile(id) else { return false }
-        return access.withAccess(to: file) {
-            guard FileManager.default.isWritableFile(atPath: file.path(percentEncoded: false)),
-                  let written = try? Data(contentsOf: fingerprintFile(id)), Self.matches(file, fingerprint: written) else {
+        return try access.withAccess(to: file) {
+            guard let written = try? Data(contentsOf: fingerprintFile(id)), Self.matches(file, fingerprint: written) else {
                 return false
             }
+            guard FileManager.default.isWritableFile(atPath: file.path(percentEncoded: false)) else {
+                throw Failure.couldNotWrite
+            }
             let attributes = keepFileAttributes ? FileAttributes.capture(file) : nil
-            guard (try? write(file)) != nil else { return false }
+            guard (try? write(file)) != nil else { throw Failure.couldNotWrite }
             attributes?.apply(to: file)
             // After the dates, since the mark records the modification date (#115).
             ShrunkMark.mark(file)
-            guard let fingerprint = Self.fingerprint(of: file) else { return false }
-            return (try? fingerprint.write(to: fingerprintFile(id))) != nil
+            guard let fingerprint = Self.fingerprint(of: file), (try? fingerprint.write(to: fingerprintFile(id))) != nil else {
+                throw Failure.couldNotWrite
+            }
+            return true
         }
     }
 

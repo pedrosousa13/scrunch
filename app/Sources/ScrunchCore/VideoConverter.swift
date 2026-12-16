@@ -63,29 +63,21 @@ public struct VideoSource: Equatable, Sendable {
 
         /// Puts a new copy of the file at `result`, a video in `type` named as `name`, on the
         /// clipboard in place of `current`, and keeps the original clipboard for Undo. False, and
-        /// nothing written, after a new copy.
-        func replace(with result: URL, named name: String, type: ImageType) async -> Bool {
-            guard let copy = try? store.save(Data(), named: name) else { return false }
+        /// nothing written, after a new copy; throws when the new copy cannot be saved.
+        func replace(with result: URL, named name: String, type: ImageType) async throws -> Bool {
+            let copy = try store.save(Data(), named: name)
             do {
                 let handle = try FileHandle(forWritingTo: copy)
                 defer { try? handle.close() }
                 try DroppedFileShrinker.copy(result, into: handle)
             } catch {
                 store.discard(copy)
-                return false
+                throw error
             }
-            ShrunkMark.mark(copy)
-            guard let kept = await keeper.original(before: changeCount),
-                  let written = await pasteboard.writeFiles(
-                      [0: ShrunkFile(url: copy, image: Data(), type: type)], ifChangeCountIs: changeCount
-                  )
-            else {
-                store.discard(copy)
-                return false
-            }
-            store.commit([copy], wroteAt: written)
-            keeper.keep(kept, wroteAt: written)
-            return true
+            return await ClipboardOptimizer.writeCopy(
+                copy, in: [0: ShrunkFile(url: copy, image: Data(), type: type)], store: store, pasteboard: pasteboard,
+                keeper: keeper, changeCount: changeCount
+            ) != nil
         }
     }
 
@@ -132,7 +124,8 @@ public enum AudioRemovalResult: Equatable, Sendable {
     /// The video was written again without audio: `before`, the original's size, and `after`,
     /// the new file's.
     case removed(before: Int, after: Int)
-    /// The helper failed; the result is as it was.
+    /// The helper failed, or its video could not be put in the result's place; the result is as
+    /// it was.
     case failed
     /// Nothing was written, and nothing changed: the video has no audio, the file or the
     /// clipboard changed since the run, another action ran, or Cancel stopped it.
@@ -157,9 +150,10 @@ public actor VideoConverter {
     private let engine: any Engine
     private let keepFileAttributes: Bool
     private let history: HistoryStore?
-    private var isConverting = false
-    /// The GIF, or the video without audio, is written: a video gets one of them, once.
-    private var isConverted = false
+    /// Convert to GIF or Remove audio runs: one action at a time.
+    private var isWorking = false
+    /// Convert to GIF or Remove audio wrote its result: a video gets one of them, once.
+    private var hasActed = false
     /// What Undo puts back: the run's file, or, once a video the run left as it is was
     /// converted, the GIF's. Nil until then.
     public private(set) var userFileRun: HistoryStore.UserFileRun?
@@ -186,9 +180,9 @@ public actor VideoConverter {
     /// stops it, or when the file changed since the run; `.refused` when something already has
     /// the GIF's name; `.failed` when the helper fails.
     public func convert(to target: ImageType) async -> ConvertResult {
-        guard target == .gif, source.offersConvertToGIF, !isConverting, !isConverted else { return .notConverted }
-        isConverting = true
-        defer { isConverting = false }
+        guard target == .gif, source.offersConvertToGIF, !isWorking, !hasActed else { return .notConverted }
+        isWorking = true
+        defer { isWorking = false }
         let temporary = FileManager.default.temporaryDirectory
             .appending(path: "scrunch-\(UUID().uuidString).gif", directoryHint: .notDirectory)
         defer { try? FileManager.default.removeItem(at: temporary) }
@@ -233,10 +227,10 @@ public actor VideoConverter {
             )
             userFileRun = HistoryStore.UserFileRun(backup: backup, originalType: source.type)
         case .clipboard:
-            // A copied video is never offered Convert to GIF.
-            return .notConverted
+            // A copied video is never offered Convert to GIF: the guard above returned.
+            preconditionFailure("a copied video is not offered Convert to GIF")
         }
-        isConverted = true
+        hasActed = true
         return .converted(
             before: source.originalSize, after: gif.count, from: source.type, to: .gif, dimensions: nil,
             toSDR: source.facts.isHDR
@@ -246,11 +240,12 @@ public actor VideoConverter {
     /// Remove audio (#127): writes the result again without its audio tracks, and puts it where
     /// the result went. `.notRemoved`, and nothing written, for a video with no audio, while an
     /// action runs, after one, when Cancel stops it, or when the file or the clipboard changed
-    /// since the run; `.failed` when the helper fails.
+    /// since the run; `.failed` when the helper fails, or its video cannot be put in the result's
+    /// place.
     public func removeAudio() async -> AudioRemovalResult {
-        guard source.offersRemoveAudio, !isConverting, !isConverted else { return .notRemoved }
-        isConverting = true
-        defer { isConverting = false }
+        guard source.offersRemoveAudio, !isWorking, !hasActed else { return .notRemoved }
+        isWorking = true
+        defer { isWorking = false }
         // The result as the user has it now: the run's file, or the video it left as it is.
         let input: FileHandle? = switch source.destination {
         case let .result(backup, _): backups.openWrittenFile(backup)
@@ -282,8 +277,12 @@ public actor VideoConverter {
         guard size > 0, written == size else { return .failed }
         switch source.destination {
         case let .result(backup, entry):
-            guard backups.rewrite(backup, withContentsOf: temporary, keepFileAttributes: keepFileAttributes) else {
-                return .notRemoved
+            do {
+                guard try backups.rewrite(backup, withContentsOf: temporary, keepFileAttributes: keepFileAttributes) else {
+                    return .notRemoved
+                }
+            } catch {
+                return .failed
             }
             if let entry { await history?.replaceOptimizedSize(of: entry, with: size, type: source.type) }
         case let .original(placement):
@@ -299,8 +298,12 @@ public actor VideoConverter {
             )
             userFileRun = HistoryStore.UserFileRun(backup: backup, originalType: source.type)
         case let .clipboard(copy):
-            guard await copy.replace(with: temporary, named: source.original.lastPathComponent, type: source.type) else {
-                return .notRemoved
+            do {
+                guard try await copy.replace(with: temporary, named: source.original.lastPathComponent, type: source.type) else {
+                    return .notRemoved
+                }
+            } catch {
+                return .failed
             }
             if let entry = copy.historyEntry {
                 await history?.replaceOptimizedSize(of: entry, with: size, type: source.type)
@@ -311,7 +314,7 @@ public actor VideoConverter {
                 )
             }
         }
-        isConverted = true
+        hasActed = true
         return .removed(before: source.originalSize, after: size)
     }
 }

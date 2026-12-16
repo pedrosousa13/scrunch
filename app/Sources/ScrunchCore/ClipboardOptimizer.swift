@@ -258,19 +258,17 @@ public struct ClipboardOptimizer: Sendable {
                 )
                 break
             }
-            ShrunkMark.mark(copy)
             var onClipboard = run.copies
             onClipboard[index] = ShrunkFile(url: copy, image: Data(), type: type)
             let fileItems = run.files.map { [PasteboardEntry(type: UTType.fileURL.identifier, data: Data($0.absoluteString.utf8))] }
-            let kept = await original?.original(before: changeCount) ?? fileItems
-            guard let written = await pasteboard.writeFiles(onClipboard, ifChangeCountIs: changeCount) else {
-                run.store.discard(copy)
+            guard let written = await Self.writeCopy(
+                copy, in: onClipboard, store: run.store, pasteboard: pasteboard, keeper: original, fallback: fileItems,
+                changeCount: changeCount
+            ) else {
                 return .clipboardChanged
             }
             run.copies = onClipboard
             run.changeCount = written
-            run.store.commit(onClipboard.values.map(\.url), wroteAt: written)
-            original?.keep(kept, wroteAt: written)
             let entry = history?.recordSizesLater(
                 originalSize: originalSize, type: type, optimizedSize: size, preset: quality, originalFile: file
             )
@@ -283,6 +281,27 @@ public struct ClipboardOptimizer: Sendable {
         }
         run.store.discard(copy)
         return outcome
+    }
+
+    /// Puts `files`, which hold `copy`, a new copy in `store`, on the clipboard in place of the
+    /// one at `changeCount`, `copy` marked as Scrunch's (#115), and keeps what the clipboard held
+    /// in `keeper` for Undo: its kept original, or else `fallback`. Returns the new change count;
+    /// nil, and `copy` discarded, after a new copy. For a copied video (#125) and Remove audio
+    /// (#127).
+    static func writeCopy(
+        _ copy: URL, in files: [Int: ShrunkFile], store: ShrunkCopyStore, pasteboard: any Pasteboard,
+        keeper: OriginalKeeper?, fallback: [[PasteboardEntry]]? = nil, changeCount: Int
+    ) async -> Int? {
+        ShrunkMark.mark(copy)
+        guard let kept = await keeper?.original(before: changeCount) ?? fallback,
+              let written = await pasteboard.writeFiles(files, ifChangeCountIs: changeCount)
+        else {
+            store.discard(copy)
+            return nil
+        }
+        store.commit(files.values.map(\.url), wroteAt: written)
+        keeper?.keep(kept, wroteAt: written)
+        return written
     }
 
     /// Offers the capsule's Remove audio (#127) for `file`, a run's one copied video, shrunk or
