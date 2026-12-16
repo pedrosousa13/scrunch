@@ -294,6 +294,36 @@ import Testing
         }
     }
 
+    /// Cancel during a copied video's shrink (#133): the clipboard is not written, the copied
+    /// file keeps its bytes, and no shrunk copy or temporary file is left.
+    @Test func cancelDuringACopiedVideosShrinkLeavesTheClipboardAndTheFileAsTheyWere() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Clip.mov", Self.movie)
+            let pasteboard = FakePasteboard(files: [file])
+            let copies = folder.appending(path: "Copies", directoryHint: .isDirectory)
+            let engine = ExportsUntilCancelled()
+            let optimizer = ClipboardOptimizer(
+                pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy(), history: setup.history,
+                copies: ShrunkCopyStore(directory: copies), encoders: EncoderSwitches()
+            )
+
+            let run = Task {
+                await optimizer.runAutomatic(sourceApp: "com.apple.finder", rules: ClipboardRules(), quality: .balanced)
+            }
+            try await XPCEngineTests.eventually { engine.temporaryFile != nil }
+            run.cancel()
+            let outcome = await run.value
+
+            #expect(outcome == .cancelled)
+            #expect(await pasteboard.writeCount == 0)
+            #expect(try Data(contentsOf: file) == Self.movie)
+            let temporary = try #require(engine.temporaryFile)
+            #expect(!FileManager.default.fileExists(atPath: temporary.path))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: copies.path).isEmpty)
+        }
+    }
+
     /// Cancel during a video's export (#133): the original keeps its bytes and its modification
     /// date, the output folder and the run's temporary file are gone or empty, and the run ends
     /// as cancelled, with the files left as they were.
