@@ -126,24 +126,35 @@ fn has_attachment_in_reads(file: &File, chunk: usize) -> std::io::Result<bool> {
     // Enough of the end of each read kept to find a name that two reads cut, with every
     // character after its slash written as `#xx`: three bytes each.
     const KEPT: usize = 3 * b"/FileAttachment".len() - 1;
+    let mut bytes = Vec::new();
+    any_read(file, chunk, |read| {
+        bytes.extend_from_slice(read);
+        let unescaped = unescape_names(&bytes);
+        bytes.drain(..bytes.len() - KEPT.min(bytes.len()));
+        NAMES
+            .iter()
+            .any(|name| find_from(&unescaped, name, 0).is_some())
+    })
+}
+
+/// Reads `file` from its start, `chunk` bytes at a time, and gives each read to `found` until it
+/// returns true: whether it did before the end of the file.
+fn any_read(
+    file: &File,
+    chunk: usize,
+    mut found: impl FnMut(&[u8]) -> bool,
+) -> std::io::Result<bool> {
     let mut buffer = vec![0; chunk];
-    let (mut offset, mut kept) = (0, 0);
+    let mut offset = 0;
     loop {
-        let read = file.read_at(&mut buffer[kept..], offset)?;
+        let read = file.read_at(&mut buffer, offset)?;
         if read == 0 {
             return Ok(false);
         }
         offset += read as u64;
-        let filled = kept + read;
-        let bytes = unescape_names(&buffer[..filled]);
-        if NAMES
-            .iter()
-            .any(|name| find_from(&bytes, name, 0).is_some())
-        {
+        if found(&buffer[..read]) {
             return Ok(true);
         }
-        kept = KEPT.min(filled);
-        buffer.copy_within(filled - kept..filled, 0);
     }
 }
 
@@ -168,10 +179,11 @@ fn unescape_names(bytes: &[u8]) -> Vec<u8> {
 }
 
 /// Whether the PDF in `file` is digitally signed (#135): it has a signature dictionary, one with
-/// `/Type /Sig` (a signature) or `/Type /DocTimeStamp` (a document time stamp) and a
-/// `/ByteRange`, the bytes the signature covers. An empty signature field, `/FT /Sig` with no
-/// value, has no such dictionary: not signed. The bytes are read as tokens ([`SignatureScan`]),
-/// a megabyte at a time.
+/// a `/ByteRange`, the bytes the signature covers, and either `/Type /Sig` (a signature) or
+/// `/Type /DocTimeStamp` (a document time stamp), or, as the type is optional, `/Contents` (the
+/// signature) and a `/Filter` or `/SubFilter` (its handler). An empty signature field, `/FT /Sig`
+/// with no value, has no such dictionary: not signed. The bytes are read as tokens
+/// ([`SignatureScan`]), a megabyte at a time.
 fn is_signed(file: &File) -> std::io::Result<bool> {
     is_signed_in_reads(file, 1 << 20)
 }
@@ -179,18 +191,7 @@ fn is_signed(file: &File) -> std::io::Result<bool> {
 /// [`is_signed`], reading `file` `chunk` bytes at a time.
 fn is_signed_in_reads(file: &File, chunk: usize) -> std::io::Result<bool> {
     let mut scan = SignatureScan::default();
-    let mut buffer = vec![0; chunk];
-    let mut offset = 0;
-    loop {
-        let read = file.read_at(&mut buffer, offset)?;
-        if read == 0 {
-            return Ok(scan.finish());
-        }
-        offset += read as u64;
-        if scan.feed(&buffer[..read]) {
-            return Ok(true);
-        }
-    }
+    Ok(any_read(file, chunk, |read| scan.feed(read))? || scan.finish())
 }
 
 /// Runs the signature check on `bytes` at once and in reads of 1 to 7 bytes: each must give the
@@ -270,6 +271,10 @@ struct Open {
     signature: bool,
     /// The dictionary has `/ByteRange`.
     byte_range: bool,
+    /// The dictionary has `/Contents`.
+    contents: bool,
+    /// The dictionary has `/Filter` or `/SubFilter`.
+    filter: bool,
 }
 
 impl SignatureScan {
@@ -419,9 +424,11 @@ impl SignatureScan {
             Some(b"Sig" | b"DocTimeStamp") if after_type => open.signature = true,
             Some(b"Type") => open.after_type = true,
             Some(b"ByteRange") => open.byte_range = true,
+            Some(b"Contents") => open.contents = true,
+            Some(b"Filter" | b"SubFilter") => open.filter = true,
             _ => {}
         }
-        self.signed |= open.signature && open.byte_range;
+        self.signed |= open.byte_range && (open.signature || (open.contents && open.filter));
     }
 
     /// A dictionary or an array starts.
@@ -1301,6 +1308,72 @@ mod tests {
             "0a".repeat(20_000)
         );
         assert!(signed_in(&object(long.as_bytes()), 64));
+    }
+
+    /// A signature dictionary with no type, which the PDF standard allows: a byte range, the
+    /// signature and the handler that made it.
+    const TYPELESS_SIGNATURE: &[u8] = b"<< /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+        /ByteRange [0 840 1866 310] /Contents <3082 0a1b ff00> >>";
+
+    /// A signature dictionary with no `/Type`, with a byte range, a signature and a filter or a
+    /// subfilter, is a signed PDF.
+    #[test]
+    fn a_signature_dictionary_with_no_type_makes_a_pdf_signed() {
+        for body in [
+            TYPELESS_SIGNATURE,
+            b"<< /Filter /Adobe.PPKLite /ByteRange [0 10 20 30] /Contents <00> >>",
+            b"<</Contents<00>/SubFilter/ETSI.RFC3161/ByteRange[0 10 20 30]>>",
+        ] {
+            assert!(
+                signed_in(&object(body), 1 << 20),
+                "{}",
+                String::from_utf8_lossy(body)
+            );
+        }
+    }
+
+    /// With no `/Type /Sig`, a byte range alone, or without a signature or a filter in the same
+    /// dictionary, is not signed.
+    #[test]
+    fn a_byte_range_without_a_signature_and_a_filter_is_not_signed() {
+        for body in [
+            &b"<< /ByteRange [0 1 2 3] >>"[..],
+            b"<< /ByteRange [0 1 2 3] /Contents <00> >>",
+            b"<< /ByteRange [0 1 2 3] /Filter /Adobe.PPKLite >>",
+            b"<< /ByteRange [0 1 2 3] /Filter /Adobe.PPKLite /V << /Contents <00> >> >>",
+            b"<< /ByteRange [0 1 2 3] /Contents <00> /V [ /SubFilter ] >>",
+            b"<< /ByteRange [0 1 2 3] /Contents <00> /T (/Filter) >>",
+        ] {
+            assert!(
+                !signed_in(&object(body), 1 << 20),
+                "{}",
+                String::from_utf8_lossy(body)
+            );
+        }
+    }
+
+    /// A signature dictionary with no type is found wherever reads cut it, and with its names
+    /// written with escapes.
+    #[test]
+    fn a_signature_dictionary_with_no_type_that_reads_cut_or_escapes_is_found() {
+        let pdf = object(TYPELESS_SIGNATURE);
+        for chunk in 1..=pdf.len() {
+            assert!(signed_in(&pdf, chunk), "reads of {chunk} bytes");
+        }
+        let names = format!(
+            "<< {} /x {} [0 1 2 3] {} <00> >>",
+            escaped("/SubFilter"),
+            escaped("/ByteRange"),
+            escaped("/Contents")
+        );
+        let escaped = object(names.as_bytes());
+        for chunk in [1, 2, 3, 7, 40, 1 << 20] {
+            assert!(signed_in(&escaped, chunk), "reads of {chunk} bytes");
+        }
+        assert!(signed_in(
+            &object(b"<< /F#69lter /x /Byte#52ange [] /#43ontents <00> >>"),
+            1 << 20
+        ));
     }
 
     /// A PDF cut short anywhere, or bytes that are no PDF, never stop the check: it answers.
