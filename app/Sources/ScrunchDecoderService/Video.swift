@@ -99,7 +99,7 @@ public enum Video {
         size: PixelSize, crop: PixelRect?, table: VideoQuality = .calibrated,
         cancellation: Cancellation = Cancellation(), work: URL = FileManager.default.temporaryDirectory
     ) async throws -> VideoResult {
-        guard type.isVideo else { throw Failure.unreadable("\(type.rawValue) is not a video type") }
+        guard type.isVideo else { throw EngineError.CannotResize(reason: "\(type.rawValue) is not a video type") }
         guard size.width >= 2, size.height >= 2, size.width.isMultiple(of: 2), size.height.isMultiple(of: 2) else {
             throw EngineError.CannotResize(reason: "a video's size has even sides")
         }
