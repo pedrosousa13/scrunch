@@ -21,6 +21,7 @@ mod content;
 mod convert;
 mod fit;
 mod foreign;
+mod gif_encode;
 mod gif_search;
 mod hdr;
 mod jpeg;
@@ -49,6 +50,7 @@ pub use convert::convert;
 #[doc(hidden)]
 pub use foreign::search_foreign_from_bytes;
 pub use foreign::{ForeignCodec, ForeignImage, ForeignSearch, search_foreign};
+pub use gif_encode::{GIF_MAX_FRAME_RATE, GIF_MAX_SIDE, GifEncoder, GifPlan, gif_plan};
 use jpeg_encode::JpegEncoder;
 pub use pdf::{PdfOutcome, shrink_pdf};
 #[doc(hidden)]
