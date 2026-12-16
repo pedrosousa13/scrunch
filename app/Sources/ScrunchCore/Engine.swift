@@ -182,6 +182,13 @@ public protocol Engine: Sendable {
     func convertVideoToGIF(
         input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset
     ) async throws(EngineFailure) -> Int
+    /// Writes the MP4 or MOV (`type`) that `input` reads again without its audio tracks (#127),
+    /// into `output`, an empty file open for reading and writing: the helper copies the video
+    /// track's samples as they are, and keeps the metadata `metadata` keeps. Returns the new
+    /// file's size. No video bytes cross XPC. No time limit but a hang guard.
+    func removeAudio(
+        input: FileHandle, output: FileHandle, type: ImageType, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> Int
 }
 
 public extension Engine {
@@ -205,6 +212,13 @@ public extension Engine {
         input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset
     ) async throws(EngineFailure) -> Int {
         throw .rejected("this engine does not convert videos")
+    }
+
+    /// By default, no audio removal: for engines that only shrink images.
+    func removeAudio(
+        input: FileHandle, output: FileHandle, type: ImageType, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> Int {
+        throw .rejected("this engine does not remove audio")
     }
 
     /// By default, no PDF: for engines that only shrink images.

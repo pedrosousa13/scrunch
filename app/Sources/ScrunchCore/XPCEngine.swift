@@ -292,6 +292,21 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         }
     }
 
+    public func removeAudio(
+        input: FileHandle, output: FileHandle, type: ImageType, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> Int {
+        let request = AudioRemovalRequest(input: input, output: output, type: type, metadata: metadata)
+        return try await call(limits: videoLimits) { helper, finish in
+            helper.removeAudio(request) { size, error in
+                if error == nil, size > 0 {
+                    finish(.success(size))
+                } else {
+                    finish(.failure(.rejected(error ?? "the decoder sent no video")))
+                }
+            }
+        }
+    }
+
     public func shrinkPDF(
         input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy
     ) async throws(EngineFailure) -> PDFOutcome {

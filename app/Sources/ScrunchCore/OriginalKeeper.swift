@@ -11,6 +11,7 @@ typealias DownscalePromise = @Sendable (Data, ImageType) -> PromisedFormats?
 public final class OriginalKeeper: Sendable {
     private let pasteboard: any Pasteboard
     private let kept = Mutex<Kept?>(nil)
+    private let video = Mutex<VideoSource?>(nil)
 
     private struct Kept {
         let items: [[PasteboardEntry]]
@@ -78,6 +79,17 @@ public final class OriginalKeeper: Sendable {
     /// later copy makes `replaceShrunk` refuse.
     public var downscaleSource: DownscaleSource? {
         kept.withLock { $0?.source }
+    }
+
+    /// The last run's one copied video, for the capsule's Remove audio (#127): nil when the last
+    /// run had none. The optimizer sets it at each run; a new copy since makes Remove audio
+    /// write nothing.
+    public var videoSource: VideoSource? {
+        video.withLock { $0 }
+    }
+
+    func offerVideo(_ source: VideoSource?) {
+        video.withLock { $0 = source }
     }
 
     /// Writes `image`, a downscale of `downscaleSource`, over Scrunch's last write (#116), promised

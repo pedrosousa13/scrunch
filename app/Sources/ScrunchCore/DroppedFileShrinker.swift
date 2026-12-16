@@ -24,8 +24,9 @@ public final class DroppedFileShrinker: Sendable {
         /// What the capsule's minus button downscales (#116): the drop's one file, when it wrote
         /// exactly one, in its own format and not HDR. Nil otherwise.
         public var downscaleSource: DownscaleSource?
-        /// What the capsule's Convert to GIF converts (#126): the drop's one file, when it is a
-        /// video it shrank or left as it is that `VideoSource.offersConvertToGIF`. Nil otherwise.
+        /// What the capsule's Convert to GIF (#126) converts and Remove audio (#127) writes
+        /// again: the drop's one file, when it is a video it shrank or left as it is that offers
+        /// either. Nil otherwise.
         public var videoSource: VideoSource?
     }
 
@@ -400,7 +401,7 @@ public final class DroppedFileShrinker: Sendable {
             if let run = handled.userFileRun { runs.append(run) }
             if let facts {
                 videoSource = self.videoSource(
-                    for: urls[index], type, facts: facts, handled: handled, preset: options.quality, into: folder
+                    for: urls[index], type, facts: facts, handled: handled, options: options, into: folder
                 )
             }
             return handled.outcome
@@ -525,28 +526,33 @@ public final class DroppedFileShrinker: Sendable {
         guard written == data.count else { throw CocoaError(.fileWriteUnknown) }
     }
 
-    /// What Convert to GIF (#126) converts for `file`, a video the run shrank or left as it is
-    /// (`handled`), when the capsule offers it (`VideoSource.offersConvertToGIF`); nil otherwise.
-    /// The original is the backup's copy when the run wrote over the file, and the file itself,
-    /// never changed, when the run wrote into the output folder or left the file as it is.
+    /// What Convert to GIF (#126) converts and Remove audio (#127) writes again for `file`, a
+    /// video the run shrank or left as it is (`handled`), when the capsule offers either
+    /// (`VideoSource.offersConvertToGIF`, `.offersRemoveAudio`); nil otherwise. The original is
+    /// the backup's copy when the run wrote over the file, and the file itself, never changed,
+    /// when the run wrote into the output folder or left the file as it is.
     private func videoSource(
-        for file: URL, _ type: ImageType, facts: VideoFacts, handled: HandleRun, preset: QualityPreset,
+        for file: URL, _ type: ImageType, facts: VideoFacts, handled: HandleRun, options: Options,
         into folder: OutputTarget?
     ) -> VideoSource? {
-        guard VideoSource.offersConvertToGIF(duration: facts.duration, outcome: handled.outcome) else { return nil }
+        let offersGIF = VideoSource.offersConvertToGIF(duration: facts.duration, outcome: handled.outcome)
+        let offersRemoveAudio = VideoSource.offersRemoveAudio(facts: facts, outcome: handled.outcome)
+        guard offersGIF || offersRemoveAudio else { return nil }
+        let offers = VideoSource.Offers(convertToGIF: offersGIF, removeAudio: offersRemoveAudio)
+        let (preset, metadata) = (options.quality, options.metadata)
         switch handled.outcome {
         case let .replaced(before, _, _, _, _):
             guard let run = handled.userFileRun,
                   let original = folder == nil ? backups.originalCopyURL(of: run.backup) : file
             else { return nil }
             return VideoSource(
-                original: original, type: type, originalSize: before, preset: preset, facts: facts,
-                destination: .result(backup: run.backup, historyEntry: handled.historyEntry)
+                original: original, type: type, originalSize: before, preset: preset, metadata: metadata, facts: facts,
+                offers: offers, destination: .result(backup: run.backup, historyEntry: handled.historyEntry)
             )
         case let .unchanged(size, _):
             return VideoSource(
-                original: file, type: type, originalSize: size, preset: preset, facts: facts,
-                destination: .original(GIFPlacement(shrinker: self, file: file, folder: folder))
+                original: file, type: type, originalSize: size, preset: preset, metadata: metadata, facts: facts,
+                offers: offers, destination: .original(VideoPlacement(shrinker: self, file: file, folder: folder))
             )
         default:
             return nil
@@ -555,8 +561,8 @@ public final class DroppedFileShrinker: Sendable {
 
     /// Where Convert to GIF (#126) saves the GIF of a video the run left as it is: as a file in
     /// another format is (#159), beside `file` with the original in a backup, or as a new file in
-    /// the output `folder`.
-    struct GIFPlacement: Equatable, Sendable {
+    /// the output `folder`. Remove audio (#127) writes its video as a shrunk video is written.
+    struct VideoPlacement: Equatable, Sendable {
         let shrinker: DroppedFileShrinker
         let file: URL
         let folder: OutputTarget?
@@ -570,6 +576,14 @@ public final class DroppedFileShrinker: Sendable {
                 guard let backup = try shrinker.place(data, named: name, into: placement, keepFileAttributes: keepFileAttributes)
                 else { throw BackupStore.Failure.couldNotWrite }
                 return backup
+            }
+        }
+
+        /// Writes the video at `result` for the file, over it after a backup or as a new file in
+        /// the output folder, as a shrunk video is written (`placeFile`), and returns its backup.
+        func placeFile(_ result: URL, keepFileAttributes: Bool) throws -> BackupStore.ID {
+            try shrinker.writing.withLock { _ in
+                try shrinker.placeFile(result, for: file, into: folder, keepFileAttributes: keepFileAttributes)
             }
         }
 
@@ -648,7 +662,7 @@ public final class DroppedFileShrinker: Sendable {
     }
 
     /// Appends the bytes of the file at `source` to `handle`.
-    private static func copy(_ source: URL, into handle: FileHandle) throws {
+    static func copy(_ source: URL, into handle: FileHandle) throws {
         let input = try FileHandle(forReadingFrom: source)
         defer { try? input.close() }
         while let chunk = try input.read(upToCount: 4 << 20), !chunk.isEmpty {

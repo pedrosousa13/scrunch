@@ -128,6 +128,7 @@ public struct ClipboardOptimizer: Sendable {
     /// Automatic mode: optimizes only when `ClipboardPolicy` allows it, with the source app's
     /// preset rule when it has one, or else `quality`.
     public func runAutomatic(sourceApp: String?, rules: ClipboardRules, quality: QualityPreset) async -> ClipboardOutcome {
+        original?.offerVideo(nil)
         let (types, checked) = await pasteboard.itemTypes()
         let preset = rules.preset(for: sourceApp, global: quality)
         switch ClipboardPolicy.decide(items: types, sourceApp: sourceApp, rules: rules, shrinksFiles: copies != nil) {
@@ -146,6 +147,7 @@ public struct ClipboardOptimizer: Sendable {
     /// With "Shrink copied image files" on, copied files take the same path as in automatic
     /// mode (#65, #73); a clipboard Scrunch wrote a copy to is not shrunk again.
     public func run(quality: QualityPreset) async -> ClipboardOutcome {
+        original?.offerVideo(nil)
         if copies != nil {
             let (types, checked) = await pasteboard.itemTypes()
             switch ClipboardPolicy.decideFiles(items: types) {
@@ -209,7 +211,8 @@ public struct ClipboardOptimizer: Sendable {
 
     /// A copied MP4 or MOV (#125): the helper shrinks it through file handles into a new copy,
     /// which goes on the clipboard in the file's place, as its file URL only, when it is smaller.
-    /// The copied file is only read. A new copy cancels the shrink.
+    /// The copied file is only read. A new copy cancels the shrink. A run's one copied video
+    /// with audio, shrunk or left as it is, is offered Remove audio (#127).
     private func shrinkVideo(at index: Int, of run: FileRun, type: ImageType, quality: QualityPreset) async -> ClipboardOutcome {
         let file = run.files[index]
         let copy: URL
@@ -242,11 +245,17 @@ public struct ClipboardOptimizer: Sendable {
         case nil: outcome = .clipboardChanged
         case .failure(.cancelled)?: outcome = .cancelled
         case let .failure(error)?: outcome = .failed(reason: error.reason)
-        case let .success(.unchanged(reason, _))?: outcome = .unchanged(size: originalSize, reason: reason)
+        case let .success(.unchanged(reason, facts))?:
+            outcome = .unchanged(size: originalSize, reason: reason)
+            offerVideo(file, type, facts: facts, outcome: outcome, of: run, current: file, entry: nil, quality: quality)
         // Never a larger file, whatever the helper says: the size on disk decides.
         case let .success(.shrunk(result))?:
             guard let size, size == result.size, size < originalSize else {
                 outcome = .unchanged(size: originalSize, reason: .alreadyOptimal)
+                offerVideo(
+                    file, type, facts: VideoOutcome.shrunk(result).facts, outcome: outcome, of: run, current: file, entry: nil,
+                    quality: quality
+                )
                 break
             }
             ShrunkMark.mark(copy)
@@ -262,11 +271,43 @@ public struct ClipboardOptimizer: Sendable {
             run.changeCount = written
             run.store.commit(onClipboard.values.map(\.url), wroteAt: written)
             original?.keep(kept, wroteAt: written)
-            history?.recordSizesLater(originalSize: originalSize, type: type, optimizedSize: size, preset: quality, originalFile: file)
-            return .replaced(before: originalSize, after: size)
+            let entry = history?.recordSizesLater(
+                originalSize: originalSize, type: type, optimizedSize: size, preset: quality, originalFile: file
+            )
+            let replaced = ClipboardOutcome.replaced(before: originalSize, after: size)
+            offerVideo(
+                file, type, facts: VideoOutcome.shrunk(result).facts, outcome: replaced, of: run, current: copy, entry: entry,
+                quality: quality
+            )
+            return replaced
         }
         run.store.discard(copy)
         return outcome
+    }
+
+    /// Offers the capsule's Remove audio (#127) for `file`, a run's one copied video, shrunk or
+    /// left as it is (`outcome`), when it has audio: the clipboard holds `current`, the run's copy
+    /// with History's `entry`, or the file itself.
+    private func offerVideo(
+        _ file: URL, _ type: ImageType, facts: VideoFacts, outcome: ClipboardOutcome, of run: FileRun, current: URL,
+        entry: HistoryEntry.ID?, quality: QualityPreset
+    ) {
+        guard run.files.count == 1, let original, VideoSource.offersRemoveAudio(facts: facts, outcome: outcome) else { return }
+        let originalSize: Int
+        switch outcome {
+        case let .replaced(before, _, _, _, _): originalSize = before
+        case let .unchanged(size, _): originalSize = size
+        default: return
+        }
+        let copy = VideoSource.ClipboardCopy(
+            pasteboard: pasteboard, store: run.store, keeper: original, current: current, changeCount: run.changeCount,
+            historyEntry: entry
+        )
+        original.offerVideo(VideoSource(
+            original: file, type: type, originalSize: originalSize, preset: quality, metadata: metadata, facts: facts,
+            // A copied video is not offered Convert to GIF.
+            offers: VideoSource.Offers(convertToGIF: false, removeAudio: true), destination: .clipboard(copy)
+        ))
     }
 
     /// The outcome of a run over several files, from each image file's outcome in order.
