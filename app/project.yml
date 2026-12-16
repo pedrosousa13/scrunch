@@ -122,7 +122,14 @@ targets:
             CFBundleTypeRole: None
             LSHandlerRank: None
             NSIsRelatedItemType: true
-            LSItemContentTypes: [public.png, public.jpeg, org.webmproject.webp, public.avif, public.heic, public.heif, public.tiff]
+            LSItemContentTypes: [public.png, public.jpeg, org.webmproject.webp, public.avif, public.heic, public.heif, public.tiff, com.compuserve.gif]
+          # Convert to GIF (#126) writes the GIF beside its video, and Restore the video back
+          # beside the GIF.
+          - CFBundleTypeName: Video
+            CFBundleTypeRole: None
+            LSHandlerRank: None
+            NSIsRelatedItemType: true
+            LSItemContentTypes: [public.mpeg-4, com.apple.quicktime-movie]
         # URL actions (#147): scrunch://shrink-clipboard, pause, resume and settings, with no
         # file path. Debug has its own scheme, scrunch-debug, so a URL never reaches the other
         # build (#7).

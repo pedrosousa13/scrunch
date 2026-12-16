@@ -79,14 +79,15 @@ final class ResultCapsulePresenter {
 
     /// The run ended with `outcome`: shows its result, if it has one, with the minus button, Crop
     /// and Convert when the run's downscaler can downscale it, in `format`, and Fit under when
-    /// it also `offersFitUnder` (#116, #121, #118, #122).
+    /// it also `offersFitUnder` (#116, #121, #118, #122). A video (#126) gets Convert alone, to
+    /// a GIF.
     func show(_ outcome: ClipboardOutcome, downscaling format: ImageType?, offersFitUnder: Bool) {
         state.minus = nil
         state.offersFitUnder = false
         state.convertFrom = nil
         model.show(outcome)
         if let format, let shown = model.shown, shown.outcome == outcome, case .shrunk = shown.content {
-            state.minus = .ready
+            state.minus = format.isVideo ? nil : .ready
             state.offersFitUnder = offersFitUnder
             state.convertFrom = format
         }

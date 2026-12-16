@@ -444,6 +444,9 @@ final class AppModel {
     @ObservationIgnored private var lastUserFileRuns: [HistoryStore.UserFileRun] = []
     /// The capsule's minus button for the last run's result (#116); nil when it has none.
     @ObservationIgnored private var downscaler: ResultDownscaler?
+    /// The capsule's Convert to GIF for the last run's one shrunk video (#126); nil when it has
+    /// none.
+    @ObservationIgnored private var videoConverter: VideoConverter?
     /// Shrinks the files the user sent, by a drop on the menu bar icon or the drop zone (#103,
     /// #104) or Shrink with Scrunch (#107), one request after another, in place or into the
     /// output folder (#109).
@@ -819,11 +822,19 @@ final class AppModel {
 
     /// The capsule's Convert (#122): converts the last run's original to `format`, at the run's
     /// preset, where the run put its result, as a run: Shrinking shows, and Cancel stops it, as
-    /// for Fit under. The capsule says what it did; Undo then puts the original back.
+    /// for Fit under. The capsule says what it did; Undo then puts the original back. For a
+    /// shrunk video, Convert to GIF (#126), the same way.
     func convertResult(to format: ImageType) {
-        guard let downscaler else { return }
+        let convert: @Sendable () async -> ConvertResult
+        if let downscaler {
+            convert = { await downscaler.convert(to: format) }
+        } else if let videoConverter {
+            convert = { await videoConverter.convert(to: format) }
+        } else {
+            return
+        }
         gate.start { [weak self] in
-            let result = await downscaler.convert(to: format)
+            let result = await convert()
             guard let self else { return }
             capsule.show(result)
             if case .converted = result { refreshHistory() }
@@ -1173,7 +1184,10 @@ final class AppModel {
         Task { [weak self] in
             let result = await run.value
             guard let self else { return }
-            finish(result.outcome, userFileRuns: result.userFileRuns, downscaleSource: result.downscaleSource)
+            finish(
+                result.outcome, userFileRuns: result.userFileRuns, downscaleSource: result.downscaleSource,
+                videoSource: result.videoSource
+            )
             if result.outcome == .skipped(.outputFolderNotFound) { refreshOutputFolder() }
             runEnded()
         }
@@ -1261,17 +1275,28 @@ final class AppModel {
 
     /// A run from the hotkey, automatic mode or a drop ended: show it, count it, and offer
     /// Restore. `userFileRuns` are the user files the run wrote over (#103, #108, #109), and
-    /// `downscaleSource` the drop's one file, for the minus button (#116).
+    /// `downscaleSource` the drop's one file, for the minus button (#116), and `videoSource` its
+    /// one shrunk video, for Convert to GIF (#126).
     private func finish(
-        _ outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun] = [], downscaleSource: DownscaleSource? = nil
+        _ outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun] = [], downscaleSource: DownscaleSource? = nil,
+        videoSource: VideoSource? = nil
     ) {
         lastOutcome = outcome
         lastUserFileRuns = userFileRuns
         downscaler = makeDownscaler(for: outcome, userFileRuns: userFileRuns, fileSource: downscaleSource)
+        videoConverter = videoSource.map {
+            VideoConverter(
+                source: $0, backups: backups, engine: engine, keepFileAttributes: settings.keepFileDatesAndTags,
+                history: history
+            )
+        }
         statistics.record(outcome)
         imagesOptimized = statistics.imagesOptimized
         bytesSaved = statistics.bytesSaved
-        capsule.show(outcome, downscaling: downscaler?.runResultFormat, offersFitUnder: downscaler?.offersFitUnder ?? false)
+        capsule.show(
+            outcome, downscaling: downscaler?.runResultFormat ?? videoConverter?.runResultFormat,
+            offersFitUnder: downscaler?.offersFitUnder ?? false
+        )
         refreshRestore()
         switch outcome {
         case .replaced, .filesReplaced: refreshHistory()
@@ -1359,6 +1384,7 @@ final class AppModel {
     func restoreOriginal() {
         capsule.hide()
         downscaler = nil
+        videoConverter = nil
         let runs = lastUserFileRuns
         lastUserFileRuns = []
         let keepFileAttributes = settings.keepFileDatesAndTags
