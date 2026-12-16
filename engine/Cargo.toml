@@ -74,6 +74,18 @@ moxcms = "=0.8.1"
 rav1d = { version = "=1.1.0", default-features = false, features = ["bitdepth_16"] }
 # The AVIF encoder (ADR-0001), with rav1e.
 ravif = { version = "=0.13.0", default-features = false, features = ["threading"] }
+# rav1e (BSD-2-Clause, already here through ravif) used directly for a video's AV1 track in a
+# WebM (#130). Pinned to ravif's version, with ravif's features: one rav1e in the tree.
+rav1e = { version = "=0.8.1", default-features = false, features = ["threading"] }
+# libopus 1.6.1 (BSD-3-Clause), built from the source this crate bundles with CMake, for a
+# WebM's Opus track (#130). Pinned exactly: a new release can bring another libopus.
+opusic-sys = { version = "=0.7.9", default-features = false, features = ["bundled"] }
+# Pure-Rust WebM muxer (MIT OR Apache-2.0, no dependencies), for the WebM of a video (#130).
+# Pinned exactly: a 0.x release can change the API and the bytes it writes.
+webm-muxer = "=0.1.0"
+# Pure-Rust Matroska and WebM demuxer (Zlib OR MIT OR Apache-2.0, no dependencies): reads back
+# the engine's own WebM (`read_webm`, #130), never input. Pinned exactly, like the muxer.
+matroska-demuxer = "=0.8.2"
 thiserror = "2"
 zune-jpeg = "0.5.15"
 uniffi.workspace = true
