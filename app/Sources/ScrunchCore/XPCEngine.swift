@@ -387,8 +387,10 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         let request = PDFRequest(
             input: input, output: output, quality: quality, metadata: metadata, shrinkSigned: shrinkSigned
         )
-        // Cancel stops the helper's ladder too, after its step, not only the wait for it.
-        return try await call(endsSearchWhenCancelled: request.id, limits: pdfLimits) { helper, finish in
+        // A hang guard that grows with the PDF and the ladder's steps, which the helper's watchdog
+        // follows. Cancel stops the helper's ladder too, after its step, not only the wait for it.
+        let limits = Limits(timeout: request.fitTimeout, watchdog: request.fitWatchdog)
+        return try await call(endsSearchWhenCancelled: request.id, limits: limits) { helper, finish in
             helper.fitPDF(request, maxBytes: maxBytes) { reply, error in
                 if let reply {
                     finish(.success(reply.outcome))

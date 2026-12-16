@@ -32,6 +32,19 @@ public final class PDFRequest: NSObject, NSSecureCoding, Sendable {
         self.shrinkSigned = shrinkSigned
     }
 
+    /// How long the app waits for the reply to a Fit under (#136) of this request:
+    /// `DecoderHelper.pdfFitTimeout(bytes:quality:)` for the input's size, which the app and the
+    /// helper both read from the input's file descriptor.
+    public var fitTimeout: Duration {
+        var info = stat()
+        let bytes = fstat(input.fileDescriptor, &info) == 0 ? Int(info.st_size) : 0
+        return DecoderHelper.pdfFitTimeout(bytes: bytes, quality: quality)
+    }
+
+    /// How long the helper lets a Fit under run before it exits: a second past `fitTimeout`, so
+    /// the app reports the timeout first.
+    public var fitWatchdog: Duration { fitTimeout + .seconds(1) }
+
     public static var supportsSecureCoding: Bool { true }
 
     public func encode(with coder: NSCoder) {

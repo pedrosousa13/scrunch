@@ -156,12 +156,12 @@ fn write_step(
     written
 }
 
-/// What Fit under gave for a PDF (#136): how it ended, and the size of the PDF it wrote, 0 when
-/// it wrote none.
+/// What Fit under gave for a PDF (#136): how it ended, and the size of the PDF it wrote, None
+/// when it wrote none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct PdfFit {
     pub outcome: FitOutcome,
-    pub size: u64,
+    pub size: Option<u64>,
 }
 
 /// Fit under (#136): shrinks the PDF that `input` reads into `output`, a file open for reading
@@ -213,7 +213,10 @@ fn fit_with(
     cancellation: &Cancellation,
     mut after_step: impl FnMut(usize),
 ) -> Result<PdfFit, EngineError> {
-    let ended = |outcome| PdfFit { outcome, size: 0 };
+    let ended = |outcome| PdfFit {
+        outcome,
+        size: None,
+    };
     let (input_file, mut output_file) = open_pair(input, output)?;
     if stays_as_it_is(&input_file, policy, shrink_signed)?.is_some() {
         return Ok(ended(FitOutcome::DoesNotFit));
@@ -233,7 +236,7 @@ fn fit_with(
             let downscaled = step.downscaled;
             return Ok(PdfFit {
                 outcome: FitOutcome::Fitted { downscaled },
-                size,
+                size: Some(size),
             });
         }
     }
@@ -894,19 +897,20 @@ const FIT_RESOLUTIONS: [u32; 5] = [300, 200, 150, 100, 72];
 
 /// Fit under's ladder for `quality` (#136): the preset's own shrink first, then each lower image
 /// quality at the preset's resolution, every JPEG encoded again; then each resolution at or
-/// below the preset's, at the lowest quality, every image above it downsampled. Only images
-/// change: every step keeps text and vectors as they are.
+/// below the preset's, at the lowest quality, every image above it downsampled. Only a
+/// resolution below the preset's own is downscaled. Only images change: every step keeps text
+/// and vectors as they are.
 fn fit_ladder(quality: Quality) -> Vec<FitStep> {
     let own = ImageSettings::of(quality);
     let resolution = own.and_then(|own| own.resolution);
     let own_q = own.map_or(0.0, |own| own.q_factor);
     let lowest = FIT_Q_FACTORS[FIT_Q_FACTORS.len() - 1];
-    let step = |resolution, q_factor, downscaled| FitStep {
+    let step = |resolution, q_factor, tight, downscaled| FitStep {
         images: Some(ImageSettings {
             resolution,
             q_factor,
             recompress: true,
-            tight: downscaled,
+            tight,
         }),
         downscaled,
     };
@@ -915,11 +919,14 @@ fn fit_ladder(quality: Quality) -> Vec<FitStep> {
         downscaled: false,
     }];
     let qualities = FIT_Q_FACTORS.into_iter().filter(|&q| q > own_q);
-    steps.extend(qualities.map(|q| step(resolution, q, false)));
+    steps.extend(qualities.map(|q| step(resolution, q, false, false)));
     let resolutions = FIT_RESOLUTIONS
         .into_iter()
         .filter(|&r| resolution.is_none_or(|own| r <= own));
-    steps.extend(resolutions.map(|r| step(Some(r), lowest, true)));
+    steps.extend(resolutions.map(|r| {
+        let downscaled = resolution.is_none_or(|own| r < own);
+        step(Some(r), lowest, true, downscaled)
+    }));
     steps
 }
 
@@ -1128,7 +1135,7 @@ mod tests {
 
     /// The ladder starts at the preset's own shrink, then lowers the image quality at the
     /// preset's resolution, then lowers the resolution, 300 down to 72 dpi, at the lowest
-    /// quality.
+    /// quality. Only a resolution below the preset's own counts as downscaled.
     #[test]
     fn the_fit_ladder_lowers_quality_first_then_resolution() {
         let lossless = ladder_of(Quality::Lossless);
@@ -1155,7 +1162,7 @@ mod tests {
                 (Some(150), Some(0.76), false, true),
                 (Some(150), Some(1.3), false, true),
                 (Some(150), Some(2.4), false, true),
-                (Some(150), Some(2.4), true, true),
+                (Some(150), Some(2.4), false, true),
                 (Some(100), Some(2.4), true, true),
                 (Some(72), Some(2.4), true, true),
             ]
@@ -1166,7 +1173,7 @@ mod tests {
                 (Some(100), Some(0.76), false, false),
                 (Some(100), Some(1.3), false, true),
                 (Some(100), Some(2.4), false, true),
-                (Some(100), Some(2.4), true, true),
+                (Some(100), Some(2.4), false, true),
                 (Some(72), Some(2.4), true, true),
             ]
         );
@@ -1842,9 +1849,19 @@ mod tests {
         object
     }
 
+    /// The CMap of [`pdf_of_pages`]'s OCR font: each code from space to tilde is its own
+    /// Unicode character, as an OCR tool's font maps its glyphs to the text it read.
+    const OCR_TO_UNICODE: &[u8] = b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap \
+        /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def \
+        /CMapName /Adobe-Identity-UCS def /CMapType 2 def \
+        1 begincodespacerange <00> <FF> endcodespacerange \
+        1 beginbfrange <20> <7E> <0020> endbfrange \
+        endcmap CMapName currentdict /CMap defineresource pop end end";
+
     /// Letter pages, each with `content` drawn and a line of Helvetica text, "Scanned page N",
-    /// over the image `images` gives for it, when it gives one, as a scanned page with its
-    /// text layer is.
+    /// over the image `images` gives for it, when it gives one, then the page's OCR text,
+    /// "Words read on page N", invisible (`3 Tr`) in a font with a ToUnicode map, as a scanned
+    /// page with its text layer is.
     fn pdf_of_pages(
         pages: usize,
         mut image: impl FnMut(usize) -> Option<(u32, u32, Vec<u8>)>,
@@ -1854,6 +1871,10 @@ mod tests {
             b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
             Vec::new(),
             b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding \
+               /ToUnicode 5 0 R >>"
+                .to_vec(),
+            stream("", OCR_TO_UNICODE),
         ];
         let mut kids = Vec::new();
         for page in 1..=pages {
@@ -1878,10 +1899,11 @@ mod tests {
                 objects.push(Vec::new());
             }
             drawn.extend(content);
-            drawn.extend(format!("BT /F1 18 Tf 72 720 Td (Scanned page {page}) Tj ET").bytes());
+            drawn.extend(format!("BT /F1 18 Tf 72 720 Td (Scanned page {page}) Tj ET\n").bytes());
+            drawn.extend(format!("BT 3 Tr /F2 12 Tf 72 600 Td ({}) Tj ET", ocr_text(page)).bytes());
             objects[first - 1] = format!(
                 "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {} 0 R \
-                 /Resources << /Font << /F1 3 0 R >> {xobjects} >> >>",
+                 /Resources << /Font << /F1 3 0 R /F2 4 0 R >> {xobjects} >> >>",
                 first + 1
             )
             .into_bytes();
@@ -1893,6 +1915,11 @@ mod tests {
         )
         .into_bytes();
         assemble(&objects)
+    }
+
+    /// The OCR text [`pdf_of_pages`] puts on `page`, invisible.
+    fn ocr_text(page: usize) -> String {
+        format!("Words read on page {page}")
     }
 
     /// Numbers from a seed, the same on every run.
@@ -1951,6 +1978,18 @@ mod tests {
         shrink_signed: bool,
         cancel_after: Option<usize>,
     ) -> (Result<PdfFit, EngineError>, Vec<u8>, Vec<usize>) {
+        fit_in_files_timed(pdf, limit, quality, shrink_signed, cancel_after, |_| {})
+    }
+
+    /// [`fit_in_files`], calling `on_step` with each step's index once it ran.
+    fn fit_in_files_timed(
+        pdf: &[u8],
+        limit: u64,
+        quality: Quality,
+        shrink_signed: bool,
+        cancel_after: Option<usize>,
+        mut on_step: impl FnMut(usize),
+    ) -> (Result<PdfFit, EngineError>, Vec<u8>, Vec<usize>) {
         use std::os::fd::AsRawFd;
         let folder = std::env::temp_dir().join(format!(
             "scrunch-pdf-fit-test-{}-{:?}",
@@ -1982,6 +2021,7 @@ mod tests {
             &cancellation,
             |step| {
                 ran.push(step);
+                on_step(step);
                 if cancel_after == Some(step) {
                     cancellation.cancel();
                 }
@@ -2015,12 +2055,27 @@ mod tests {
     /// The text each page's content stream of `pdf` shows, as a text layer is selected and
     /// copied: the strings its text operators show, joined, with no spaces.
     fn page_texts(pdf: &[u8]) -> Vec<String> {
-        streams(pdf)
+        page_contents(pdf)
             .iter()
+            .map(|content| text_of(content))
+            .collect()
+    }
+
+    /// The strings `content` shows, joined, with no spaces.
+    fn text_of(content: &[u8]) -> String {
+        shown_strings(content).replace(' ', "")
+    }
+
+    /// Each page's content stream in `pdf`: the streams with text operators and text.
+    fn page_contents(pdf: &[u8]) -> Vec<Vec<u8>> {
+        streams(pdf)
+            .into_iter()
             .filter(|content| find_from(content, b"BT", 0).is_some())
-            .map(|content| shown_strings(content).replace(' ', ""))
             // An image's or a font's bytes can hold "BT" too.
-            .filter(|text| !text.is_empty() && text.bytes().all(|b| b.is_ascii_alphanumeric()))
+            .filter(|content| {
+                let text = text_of(content);
+                !text.is_empty() && text.bytes().all(|b| b.is_ascii_alphanumeric())
+            })
             .collect()
     }
 
@@ -2076,7 +2131,8 @@ mod tests {
 
     /// The issue's case (#136): a 40 MB scanned PDF, whose preset's own shrink copies its JPEGs
     /// and stays over the limit, fits under 25 MB at a lower quality, with every page and its
-    /// text still there as text.
+    /// text still there as text. The OCR text stays invisible on every page, in a font that
+    /// keeps its ToUnicode map, so it is still selected and copied as the words read.
     #[test]
     fn a_large_scanned_pdf_fits_under_25_mb_with_every_page_and_its_text() {
         let (pdf, pages) = scanned_pdf();
@@ -2085,22 +2141,79 @@ mod tests {
         let (fit, written, ran) = fit_in_files(&pdf, limit, Quality::Balanced, false, None);
         let fit = fit.unwrap();
         assert!(matches!(fit.outcome, FitOutcome::Fitted { .. }), "{fit:?}");
-        assert_eq!(fit.size, written.len() as u64);
-        assert!(fit.size <= limit, "{} bytes", fit.size);
+        assert_eq!(fit.size, Some(written.len() as u64));
+        assert!(fit.size.unwrap() <= limit, "{:?} bytes", fit.size);
         // The preset's own shrink was too large: a lower quality fitted.
         assert!(ran.len() >= 2, "{ran:?}");
         // Every page, with its text still text, in a font: selectable as it was.
         let texts = page_texts(&written);
         let expected: Vec<String> = (1..=pages)
-            .map(|page| format!("Scannedpage{page}"))
+            .map(|page| format!("Scannedpage{page}{}", ocr_text(page).replace(' ', "")))
             .collect();
         assert_eq!(texts, expected);
-        let fonts = [written.clone()].into_iter().chain(streams(&written));
-        assert!(
-            fonts
-                .into_iter()
-                .any(|bytes| find_from(&bytes, b"/BaseFont", 0).is_some())
-        );
+        let objects: Vec<_> = [written.clone()]
+            .into_iter()
+            .chain(streams(&written))
+            .collect();
+        let has = |key: &[u8]| objects.iter().any(|b| find_from(b, key, 0).is_some());
+        assert!(has(b"/BaseFont"));
+        // What each page shows after `3 Tr` is its OCR text, all of it.
+        for (page, content) in (1..).zip(page_contents(&written)) {
+            let invisible =
+                find_from(&content, b"3 Tr", 0).unwrap_or_else(|| panic!("page {page}: no 3 Tr"));
+            let ocr = text_of(&content[invisible..]);
+            assert_eq!(ocr, ocr_text(page).replace(' ', ""), "page {page}");
+        }
+        // The OCR font's ToUnicode map: each character of the OCR text is still its own
+        // Unicode character, one by one or in the fixture's whole range.
+        assert!(has(b"/ToUnicode"));
+        let cmaps: Vec<String> = objects
+            .iter()
+            .filter(|b| find_from(b, b"begincmap", 0).is_some())
+            .map(|b| {
+                String::from_utf8_lossy(b)
+                    .to_uppercase()
+                    .replace([' ', '\n'], "")
+            })
+            .collect();
+        let maps = |c: u8| {
+            let one = format!("<{c:02X}><00{c:02X}>");
+            let range = format!("<{c:02X}><{c:02X}><00{c:02X}>");
+            cmaps.iter().any(|cmap| {
+                cmap.contains("<20><7E><0020>") || cmap.contains(&one) || cmap.contains(&range)
+            })
+        };
+        for c in "Words read on page 0123456789".bytes() {
+            assert!(maps(c), "{:?} in {cmaps:?}", c as char);
+        }
+    }
+
+    /// Measures Fit under's ladder on the 40 MB scan (#136; ADR-0002's amendment for its hang
+    /// guard): each step's time and the whole ladder's, at each preset, with a limit no step
+    /// meets, so every step runs. Run it in release mode on an idle machine.
+    #[test]
+    #[ignore = "benchmark; run in release mode with --ignored --nocapture"]
+    fn fit_ladder_steps_on_a_40_mb_scan() {
+        use std::time::Instant;
+        let (pdf, pages) = scanned_pdf();
+        println!("{} bytes, {pages} pages", pdf.len());
+        for quality in PRESETS {
+            let start = Instant::now();
+            let mut last = start;
+            let mut slowest = 0.0f64;
+            let (fit, _, ran) = fit_in_files_timed(&pdf, 1, quality, false, None, |step| {
+                let took = last.elapsed().as_secs_f64();
+                last = Instant::now();
+                slowest = slowest.max(took);
+                println!("{quality:?} step {step}: {took:.1} s");
+            });
+            assert_eq!(fit.unwrap().outcome, FitOutcome::DoesNotFit);
+            let total = start.elapsed().as_secs_f64();
+            println!(
+                "{quality:?}: {} steps in {total:.1} s, slowest {slowest:.1} s",
+                ran.len()
+            );
+        }
     }
 
     /// A PDF of vector drawings, which no image step makes smaller, cannot fit under 1 MB:
@@ -2116,7 +2229,11 @@ mod tests {
         let pdf = pdf_of_pages(1, |_| None, &drawing);
         assert!(pdf.len() > 2_000_000, "{} bytes", pdf.len());
         let (fit, written, ran) = fit_in_files(&pdf, 1_000_000, Quality::Balanced, false, None);
-        assert_eq!(fit.unwrap().outcome, FitOutcome::DoesNotFit);
+        let none = PdfFit {
+            outcome: FitOutcome::DoesNotFit,
+            size: None,
+        };
+        assert_eq!(fit.unwrap(), none);
         assert!(written.is_empty());
         assert_eq!(ran.len(), fit_ladder(Quality::Balanced).len());
     }
@@ -2159,6 +2276,6 @@ mod tests {
         let (fit, written, _) = fit_in_files(&pdf, 1_000_000, Quality::Balanced, true, None);
         let fit = fit.unwrap();
         assert_eq!(fit.outcome, FitOutcome::Fitted { downscaled: false });
-        assert_eq!(fit.size, written.len() as u64);
+        assert_eq!(fit.size, Some(written.len() as u64));
     }
 }
