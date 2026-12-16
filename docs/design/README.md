@@ -310,6 +310,16 @@ capsule"). That setting does not cover Restored (#87).
   "Skipped: could not convert" when the engine fails. When nothing was converted for another
   reason (the clipboard or the file changed), the capsule stays as it was. The Fitted capsule
   has no Convert.
+- **Convert to GIF (#126).** A shrunk MP4 or MOV, dropped or sent as a file, shows Convert after
+  Undo, a menu with GIF alone; no minus button, Crop, Fit under or Compare. Picking GIF turns the
+  original video into an animated GIF that loops forever, at the source frame rate up to 15
+  frames a second and at most 800 pixels on its longest side, never upscaled, without its
+  sound, at the run's preset, as a run: Shrinking shows after 150 ms, and Cancel stops it and
+  leaves no GIF. The GIF is saved as Convert saves a file: in place, beside the original
+  under the .gif extension, with the original in its backup; in the output folder, in place of
+  the run's new file. The capsule shows "10 MB → **4 MB** −60% MOV → GIF", then Undo, which
+  puts the original video back and removes the GIF, as History's Restore does. The GIF has no
+  Convert. When the helper fails, "Skipped: could not convert".
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
   An animated image (a HEIC, WebP or AVIF) shows "Skipped: animated image", and a TIFF with more

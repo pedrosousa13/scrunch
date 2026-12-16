@@ -137,7 +137,10 @@ of the size a **Downscale** reached and with the last **Crop**. The result repla
 one where it went: the clipboard, in the new format; the **User file**, under the new extension
 beside its original, which goes to the **Backup**; or the new file in the **Output folder**,
 under the new extension. Undo puts the original back. A **Downscale**, a **Crop** and **Fit
-under** after it keep the new format.
+under** after it keep the new format. A shrunk MP4 or MOV dropped or sent as a file (#126)
+converts to GIF only: its original video becomes an animated GIF that loops forever, at most
+15 frames a second and 800 pixels on its longest side, never upscaled, with no sound, at the
+run's preset. It is saved as above; Undo puts the original video back and removes the GIF.
 _Avoid_: Export, save as, transcode
 
 **Maximum size**:
