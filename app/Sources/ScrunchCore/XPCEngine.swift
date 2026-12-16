@@ -380,6 +380,27 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         }
     }
 
+    public func fitPDF(
+        input: FileHandle, output: FileHandle, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy,
+        shrinkSigned: Bool
+    ) async throws(EngineFailure) -> PDFFitOutcome {
+        let request = PDFRequest(
+            input: input, output: output, quality: quality, metadata: metadata, shrinkSigned: shrinkSigned
+        )
+        // Cancel stops the helper's ladder too, after its step, not only the wait for it.
+        return try await call(endsSearchWhenCancelled: request.id, limits: pdfLimits) { helper, finish in
+            helper.fitPDF(request, maxBytes: maxBytes) { reply, error in
+                if let reply {
+                    finish(.success(reply.outcome))
+                } else if error == DecoderHelper.cancelled {
+                    finish(.failure(.cancelled))
+                } else {
+                    finish(.failure(.rejected(error ?? "the decoder sent no PDF")))
+                }
+            }
+        }
+    }
+
     #if DEBUG
     /// Makes the helper crash. Throws the `.helperFailed` that the crash causes.
     public func crashHelperForTesting() async throws(EngineFailure) {
@@ -440,9 +461,9 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     /// Sends one request and waits for its reply, a connection error, the timeout or the
     /// cancellation of the calling task, whichever comes first.
     /// - Parameters:
-    ///   - endsSearchWhenCancelled: the ID of the `optimize`, `fitUnder` or `convert` request
-    ///     sent; on cancellation, also ask the helper to end it, so it answers at once rather
-    ///     than when its work ends (#28, #42, #207).
+    ///   - endsSearchWhenCancelled: the ID of the `optimize`, `fitUnder`, `convert` or `fitPDF`
+    ///     request sent, or of a video job's; on cancellation, also ask the helper to end it, so
+    ///     it answers at once rather than when its work ends (#28, #42, #207, #136).
     ///   - limits: the request's timeout and the helper's watchdog for it; `limits` unless given.
     private func call<T: Sendable>(
         endsSearchWhenCancelled search: UUID? = nil, limits: Limits? = nil,

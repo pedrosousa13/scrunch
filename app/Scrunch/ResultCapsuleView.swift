@@ -94,10 +94,11 @@ final class ResultCapsulePresenter {
     /// it also `offersFitUnder` (#116, #121, #118, #122). The run's one `video`, whether it was
     /// shrunk or left as it is, gets what it offers: Convert, to a GIF (#126) or a WebM (#130),
     /// Remove audio (#127), and the minus button and Crop (#129). A drop's one signed PDF, left as
-    /// it is, gets Shrink anyway (#135) when it `offersShrinkAnyway`.
+    /// it is, gets Shrink anyway (#135) when it `offersShrinkAnyway`, and its one `pdf` it shrank
+    /// gets Fit under (#136).
     func show(
         _ outcome: ClipboardOutcome, downscaling format: ImageType?, offersFitUnder: Bool, video: VideoSource? = nil,
-        offersShrinkAnyway: Bool = false
+        offersShrinkAnyway: Bool = false, pdf: PDFSource? = nil
     ) {
         state.minus = nil
         state.offersFitUnder = false
@@ -116,6 +117,8 @@ final class ResultCapsulePresenter {
                 state.minus = .ready
                 state.offersFitUnder = offersFitUnder
                 state.convertFrom = format
+            } else if ResultCapsule.offersPDFFitUnder(pdf, showing: shown.content) {
+                state.offersFitUnder = true
             }
             if isVideoMinus { state.minus = .ready }
         }

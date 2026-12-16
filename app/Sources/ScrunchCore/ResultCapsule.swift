@@ -68,6 +68,14 @@ public enum ResultCapsule: Equatable, Sendable {
     /// bytes, as the capsule shows sizes.
     public static let fitUnderLimits = [1, 8, 10, 25].map { $0 * 1_000_000 }
 
+    /// Whether the capsule showing `content` offers Fit under for a run's one PDF (#136), with
+    /// the same sizes as for an image: a PDF the run shrank, which has a `PDFSource`, while its
+    /// Shrunk capsule shows. A PDF left as it is, signed (#135) or already optimal, has none.
+    public static func offersPDFFitUnder(_ pdf: PDFSource?, showing content: ResultCapsule?) -> Bool {
+        guard pdf != nil, case .shrunk? = content else { return false }
+        return true
+    }
+
     /// The formats Convert offers (#122) for a result in `format`: WebP, AVIF, JPEG and PNG, in
     /// that order, without the result's own format. For a video, GIF (#126) and WebM (#130); a
     /// video's own result offers those of them its `VideoSource.convertFormats` says.

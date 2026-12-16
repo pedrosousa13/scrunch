@@ -130,6 +130,9 @@ The result replaces the last one where it went: the clipboard, the **User file**
 file in the **Output folder**. Undo puts the original back. It also works on a WebP or AVIF
 result of a PNG or JPEG original, after **Convert** or from Settings > Formats (#246): the result
 as **Convert** makes it first, then lower WebP or AVIF quality, then smaller sizes, in that format.
+A PDF the drop shrank gets the same menu (#136): its original is shrunk again from the run's
+preset down, its images first at lower quality, then at lower resolution (300 down to 72 dpi);
+text and vectors stay as they are. A signed PDF gets it only when it was shrunk anyway.
 _Avoid_: Target size, size cap, compress to size
 
 **Convert**:

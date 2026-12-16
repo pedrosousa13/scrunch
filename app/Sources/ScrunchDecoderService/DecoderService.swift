@@ -472,10 +472,10 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     /// Runs `job`, a video shrink or resize (#125, #129), a Convert to GIF (#126) or to WebM
-    /// (#130), or a Remove audio (#127), under `watchdog`, and replies with what it gives.
-    /// `cancelOptimize` with `id` ends it as it ends a search (#133): the reply goes at once, with
-    /// no value and the cancelled error, and the job stops at its next frame, draining as a
-    /// search's step does.
+    /// (#130), a Remove audio (#127), or a PDF's Fit under (#136), under `watchdog`, and replies
+    /// with what it gives. `cancelOptimize` with `id` ends it as it ends a search (#133): the
+    /// reply goes at once, with no value and the cancelled error, and the job stops at its next
+    /// frame, or a PDF's after its step, draining as a search's step does.
     private func cancellableVideoJob<Value: Sendable>(
         _ id: UUID, watchdog: Duration, reply: @escaping @Sendable (Value?, String?) -> Void,
         _ job: @escaping @Sendable (Cancellation) async throws -> Value
@@ -533,6 +533,27 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 }
             } catch {
                 reply(nil, Self.message(error))
+            }
+        }
+    }
+
+    /// Fit under for a PDF (#136): the engine's ladder, under the PDF watchdog. `cancelOptimize`
+    /// ends it as it ends a video job: the reply goes at once, and the engine stops after its step.
+    public func fitPDF(
+        _ request: PDFRequest, maxBytes: Int, reply: @escaping @Sendable (PDFFitReply?, String?) -> Void
+    ) {
+        cancellableVideoJob(request.id, watchdog: DecoderHelper.pdfWatchdogTimeout, reply: reply) { cancellation in
+            let fit = try ScrunchEngine.fitPdf(
+                input: request.input.fileDescriptor, output: request.output.fileDescriptor,
+                maxBytes: UInt64(max(maxBytes, 0)), quality: request.quality.engineQuality,
+                policy: Self.metadata(removeLocation: request.metadata.removeLocation, keepOther: request.metadata.keepOther),
+                shrinkSigned: request.shrinkSigned, cancellation: cancellation
+            )
+            switch fit.outcome {
+            case let .fitted(downscaled): return PDFFitReply(.fitted(size: Int(fit.size), downscaled: downscaled))
+            case .underLimit: return PDFFitReply(.underLimit)
+            case .doesNotFit: return PDFFitReply(.doesNotFit)
+            case .cancelled: throw EngineError.Cancelled
             }
         }
     }

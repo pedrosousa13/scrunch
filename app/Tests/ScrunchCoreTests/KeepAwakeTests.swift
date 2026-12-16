@@ -185,6 +185,9 @@ final class RecordsTheActivity: NSObject, DecoderXPC, @unchecked Sendable {
         arrived("shrinkPDF")
         reply(nil, "refused")
     }
+    func fitPDF(_ request: PDFRequest, maxBytes: Int, reply: @escaping @Sendable (PDFFitReply?, String?) -> Void) {
+        reply(nil, "refused")
+    }
 
     #if DEBUG
     func crashForTesting(reply: @escaping @Sendable () -> Void) {}

@@ -19,6 +19,8 @@ public typealias PixelSize = ScrunchDecoderProtocol.PixelSize
 public typealias PixelRect = ScrunchDecoderProtocol.PixelRect
 /// What shrinking a PDF gave (#134); see `ScrunchDecoderProtocol.PDFOutcome`.
 public typealias PDFOutcome = ScrunchDecoderProtocol.PDFOutcome
+/// What Fit under gave for a PDF (#136); see `ScrunchDecoderProtocol.PDFFitOutcome`.
+public typealias PDFFitOutcome = ScrunchDecoderProtocol.PDFFitOutcome
 
 /// What optimizing one image gave.
 public enum OptimizeOutcome: Equatable, Sendable {
@@ -189,6 +191,16 @@ public protocol Engine: Sendable {
     func shrinkPDF(
         input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy, shrinkSigned: Bool
     ) async throws(EngineFailure) -> PDFOutcome
+    /// Fit under for a PDF (#136): shrinks the PDF that `input` reads into `output`, an empty file
+    /// open for reading and writing, to at most `maxBytes` bytes, from `quality`'s own shrink
+    /// down: lower image quality first, then lower image resolution; text and vectors are never
+    /// rasterized. `output` holds the result only when the outcome is `.fitted`. A signed PDF
+    /// does not fit unless `shrinkSigned` (#135). No PDF bytes cross XPC. No time limit but a
+    /// hang guard; a cancel of the calling task ends it in the helper too.
+    func fitPDF(
+        input: FileHandle, output: FileHandle, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy,
+        shrinkSigned: Bool
+    ) async throws(EngineFailure) -> PDFFitOutcome
     /// Converts the MP4 or MOV (`type`) that `input` reads into an animated GIF (#126), written
     /// into `output`, an empty file open for reading and writing, at `quality`: the helper
     /// decodes the frames and gifski encodes them. Audio is dropped. Returns the GIF's size. No
@@ -263,6 +275,14 @@ public extension Engine {
         input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy, shrinkSigned: Bool
     ) async throws(EngineFailure) -> PDFOutcome {
         throw .rejected("this engine does not shrink PDFs")
+    }
+
+    /// By default, no PDF: for engines that only shrink images.
+    func fitPDF(
+        input: FileHandle, output: FileHandle, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy,
+        shrinkSigned: Bool
+    ) async throws(EngineFailure) -> PDFFitOutcome {
+        throw .rejected("this engine does not fit PDFs")
     }
 
     /// By default, no size: for engines that only shrink.

@@ -138,6 +138,22 @@ struct LocalEngine: Engine {
         return outcome
     }
 
+    /// The helper's own Fit under for a PDF (`DecoderService.fitPDF`, #136), in the test process:
+    /// the engine's ladder and Ghostscript, through the two handles.
+    func fitPDF(
+        input: FileHandle, output: FileHandle, under maxBytes: Int, quality: QualityPreset,
+        metadata: ScrunchCore.MetadataPolicy, shrinkSigned: Bool
+    ) async throws(EngineFailure) -> PDFFitOutcome {
+        let request = PDFRequest(
+            input: input, output: output, quality: quality, metadata: metadata, shrinkSigned: shrinkSigned
+        )
+        let reply: (PDFFitReply?, String?) = await withCheckedContinuation { continuation in
+            DecoderService().fitPDF(request, maxBytes: maxBytes) { continuation.resume(returning: ($0, $1)) }
+        }
+        guard let outcome = reply.0?.outcome else { throw .rejected(reply.1 ?? "the decoder sent no PDF") }
+        return outcome
+    }
+
     func shownSize(of image: Data) async throws(EngineFailure) -> PixelSize {
         do {
             let size = try ScrunchEngine.shownSize(input: image)

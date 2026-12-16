@@ -127,6 +127,14 @@ import Foundation
     /// the helper reads and writes through the handles. Replies with the outcome, or with an error
     /// alone. It has no time limit but `DecoderHelper.pdfWatchdogTimeout`.
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void)
+    /// Fit under for a PDF (#136): shrinks `request`'s input into its output, as `shrinkPDF` does,
+    /// down a ladder from its preset, lower image quality first and then lower image resolution,
+    /// until the result is at most `maxBytes` bytes; text and vectors are never rasterized.
+    /// Replies with the outcome, or with an error alone. It has no time limit but
+    /// `DecoderHelper.pdfWatchdogTimeout`. `cancelOptimize` with the request's `id` ends it: the
+    /// reply goes at once, with `DecoderHelper.cancelled` as its error, and the helper stops
+    /// after the step it is in and writes nothing.
+    func fitPDF(_ request: PDFRequest, maxBytes: Int, reply: @escaping @Sendable (PDFFitReply?, String?) -> Void)
     #if DEBUG
     // Test hooks, never compiled into release builds.
     /// Makes the helper crash, to test that the app recovers.
