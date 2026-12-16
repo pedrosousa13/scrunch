@@ -127,7 +127,7 @@ fn has_attachment_in_reads(file: &File, chunk: usize) -> std::io::Result<bool> {
     // character after its slash written as `#xx`: three bytes each.
     const KEPT: usize = 3 * b"/FileAttachment".len() - 1;
     let mut bytes = Vec::new();
-    any_read(file, chunk, |read| {
+    read_until(file, chunk, |read| {
         bytes.extend_from_slice(read);
         let unescaped = unescape_names(&bytes);
         bytes.drain(..bytes.len() - KEPT.min(bytes.len()));
@@ -137,12 +137,12 @@ fn has_attachment_in_reads(file: &File, chunk: usize) -> std::io::Result<bool> {
     })
 }
 
-/// Reads `file` from its start, `chunk` bytes at a time, and gives each read to `found` until it
-/// returns true: whether it did before the end of the file.
-fn any_read(
+/// Reads `file` from its start, `chunk` bytes at a time, and gives each read to `stop`, which
+/// returns whether to stop reading: whether it stopped before the end of the file.
+fn read_until(
     file: &File,
     chunk: usize,
-    mut found: impl FnMut(&[u8]) -> bool,
+    mut stop: impl FnMut(&[u8]) -> bool,
 ) -> std::io::Result<bool> {
     let mut buffer = vec![0; chunk];
     let mut offset = 0;
@@ -152,7 +152,7 @@ fn any_read(
             return Ok(false);
         }
         offset += read as u64;
-        if found(&buffer[..read]) {
+        if stop(&buffer[..read]) {
             return Ok(true);
         }
     }
@@ -191,7 +191,7 @@ fn is_signed(file: &File) -> std::io::Result<bool> {
 /// [`is_signed`], reading `file` `chunk` bytes at a time.
 fn is_signed_in_reads(file: &File, chunk: usize) -> std::io::Result<bool> {
     let mut scan = SignatureScan::default();
-    Ok(any_read(file, chunk, |read| scan.feed(read))? || scan.finish())
+    Ok(read_until(file, chunk, |read| scan.feed(read))? || scan.finish())
 }
 
 /// Runs the signature check on `bytes` at once and in reads of 1 to 7 bytes: each must give the
@@ -1177,16 +1177,21 @@ mod tests {
         assert!(!attachment_in(pdf, 1 << 20));
     }
 
-    /// An escaped name, three times as long, is still found where two reads cut it, wherever
-    /// the cut is.
+    /// An escaped name, three times as long, is still found where reads cut it, wherever the
+    /// cut is, with reads of every size from one byte to more than the bytes kept between them.
     #[test]
-    fn an_escaped_attachment_name_that_two_reads_cut_is_found() {
+    fn an_escaped_attachment_name_that_reads_cut_is_found() {
         for name in [escaped("/FileAttachment"), escaped("/EmbeddedFile")] {
             for at in 0..130 {
                 let mut pdf = vec![b' '; at];
                 pdf.extend(name.as_bytes());
                 pdf.extend(b" >>\n");
-                assert!(attachment_in(&pdf, 64), "{name} at {at}");
+                for chunk in 1..=64 {
+                    assert!(
+                        attachment_in(&pdf, chunk),
+                        "{name} at {at}, reads of {chunk} bytes"
+                    );
+                }
             }
         }
     }
