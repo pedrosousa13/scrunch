@@ -168,8 +168,10 @@ impl GifEncoder {
             return Err(invalid("the frame has no time"));
         }
         let pixels: Vec<RGBA8> = rgba
-            .chunks_exact(4)
-            .map(|p| RGBA8::new(p[0], p[1], p[2], p[3]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&[r, g, b, a]| RGBA8::new(r, g, b, a))
             .collect();
         let collector = encode
             .collector
