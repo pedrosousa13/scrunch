@@ -444,7 +444,8 @@ final class AppModel {
     @ObservationIgnored private var lastUserFileRuns: [HistoryStore.UserFileRun] = []
     /// The capsule's minus button for the last run's result (#116); nil when it has none.
     @ObservationIgnored private var downscaler: ResultDownscaler?
-    /// The capsule's Convert to GIF for the last run's one video (#126); nil when it has none.
+    /// The capsule's Convert to GIF (#126) and Remove audio (#127) for the last run's one video;
+    /// nil when it has none.
     @ObservationIgnored private var videoConverter: VideoConverter?
     /// Shrinks the files the user sent, by a drop on the menu bar icon or the drop zone (#103,
     /// #104) or Shrink with Scrunch (#107), one request after another, in place or into the
@@ -485,6 +486,7 @@ final class AppModel {
         crop: { [weak self] in await self?.cropResult(to: $0) },
         fitUnder: { [weak self] in self?.fitUnder($0) },
         convert: { [weak self] in self?.convertResult(to: $0) },
+        removeAudio: { [weak self] in self?.removeAudio() },
         compareEntry: { [history] in await ResultCapsule.compare($0, in: history) }
     )
     @ObservationIgnored private var watcher: ClipboardWatcher?
@@ -581,7 +583,8 @@ final class AppModel {
                     self?.dropOriginalIfCopied()
                     return
                 }
-                self?.finish(outcome)
+                // A copied video's Remove audio (#127) comes from the run, as the keeper holds it.
+                self?.finish(outcome, videoSource: self?.original.videoSource)
             }
         )
         self.watcher = watcher
@@ -801,7 +804,7 @@ final class AppModel {
                 return
             }
             let outcome = await optimizer.run(quality: quality)
-            finish(outcome)
+            finish(outcome, videoSource: original.videoSource)
         }
     }
 
@@ -838,6 +841,31 @@ final class AppModel {
                 if case .converted = result, let run { lastUserFileRuns = [run] }
                 showConverted(result)
             }
+        }
+    }
+
+    /// The capsule's Remove audio (#127): writes the last run's one video again without its
+    /// audio, where the run put it, as a run: Shrinking shows, and Cancel stops it, as for
+    /// Convert. The capsule says what it did; Undo then puts the original back: from the backup,
+    /// or, for a copied video, the original clipboard.
+    func removeAudio() {
+        guard let videoConverter else { return }
+        gate.start { [weak self] in
+            let result = await videoConverter.removeAudio()
+            let run = await videoConverter.userFileRun
+            guard let self else { return }
+            if case .removed = result, let run { lastUserFileRuns = [run] }
+            capsule.show(result)
+            guard case .removed = result else { return }
+            refreshHistory()
+            refreshRestore()
+            // A copied video's new copy is on the clipboard: Restore holds the original until
+            // the next copy, and the run's copy goes.
+            Task { [weak self] in
+                guard let self, await original.canRestore else { return }
+                originalTimer.startOnMainActor { [weak self] in self?.dropOriginalIfCopied() }
+            }
+            pruneCopies()
         }
     }
 
@@ -1300,7 +1328,8 @@ final class AppModel {
         bytesSaved = statistics.bytesSaved
         capsule.show(
             outcome, downscaling: downscaler?.runResultFormat, offersFitUnder: downscaler?.offersFitUnder ?? false,
-            videoFormat: videoConverter?.videoType
+            videoFormat: videoSource?.offersConvertToGIF == true ? videoConverter?.videoType : nil,
+            offersRemoveAudio: videoSource?.offersRemoveAudio ?? false
         )
         refreshRestore()
         switch outcome {

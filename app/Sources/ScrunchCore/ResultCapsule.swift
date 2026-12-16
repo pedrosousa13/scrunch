@@ -163,6 +163,23 @@ public enum ResultCapsule: Equatable, Sendable {
         }
     }
 
+    /// What Remove audio shows (#127): the new size against the original's, as a shrunk result;
+    /// Skipped when the helper failed. Nil when nothing was written and nothing changed.
+    public init?(_ removal: AudioRemovalResult) {
+        switch removal {
+        case let .removed(before, after):
+            self = .shrunk(
+                before: FileSize.string(before), after: FileSize.string(after), change: FileSize.change(from: before, to: after),
+                formats: nil, dimensions: nil
+            )
+        case .failed: self = .skipped(reason: Self.couldNotRemoveAudioReason)
+        case .notRemoved: return nil
+        }
+    }
+
+    /// What the Skipped capsule says when the helper did not remove a video's audio (#127).
+    public static let couldNotRemoveAudioReason = "could not remove the audio"
+
     /// What the Skipped capsule says when the engine did not convert the result (#122).
     public static let couldNotConvertReason = "could not convert"
 
@@ -425,6 +442,12 @@ public final class ResultCapsuleModel {
     /// drops, as for Fit under. Nothing converted takes Shrinking away.
     public func show(_ convert: ConvertResult) {
         showCapsuleAction(ResultCapsule(convert))
+    }
+
+    /// A Remove audio run ended (#127): its result takes the Shrinking capsule's place, or a new
+    /// capsule drops, as for Convert. Nothing written takes Shrinking away.
+    public func show(_ removal: AudioRemovalResult) {
+        showCapsuleAction(ResultCapsule(removal))
     }
 
     /// A Fit under run ended (#121): its result takes the Shrinking capsule's place, or a new

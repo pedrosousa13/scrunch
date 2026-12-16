@@ -236,3 +236,22 @@ import Testing
         #expect(!VideoSource.offersRemoveAudio(facts: withAudio, outcome: .cancelled))
     }
 }
+
+/// What the capsule shows after Remove audio (#127).
+@Suite struct RemoveAudioCapsuleTests {
+    /// The new size against the original's, as a shrunk result shows; no format change.
+    @Test func aVideoWrittenWithoutAudioShowsItsNewSize() {
+        #expect(ResultCapsule(AudioRemovalResult.removed(before: 10_000_000, after: 4_000_000)) == .shrunk(
+            before: "10 MB", after: "4 MB", change: "−60%", formats: nil, dimensions: nil
+        ))
+    }
+
+    @Test func aRemovalTheHelperFailedIsSkipped() {
+        #expect(ResultCapsule(AudioRemovalResult.failed) == .skipped(reason: "could not remove the audio"))
+    }
+
+    /// Nothing written and nothing changed: the capsule stays as it was.
+    @Test func nothingRemovedShowsNoNewCapsule() {
+        #expect(ResultCapsule(AudioRemovalResult.notRemoved) == nil)
+    }
+}
