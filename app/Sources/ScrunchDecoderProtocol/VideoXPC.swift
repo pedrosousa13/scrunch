@@ -20,10 +20,13 @@ public final class VideoRequest: NSObject, NSSecureCoding, Sendable {
     public let size: PixelSize?
     /// The part of the video to keep, as it shows (#129); nil for all of it. Only with `size`.
     public let crop: PixelRect?
+    /// Names the request for `cancelOptimize`, which ends a resize (#129); a new one for each
+    /// request.
+    public let id: UUID
 
     public init(
         input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
-        size: PixelSize? = nil, crop: PixelRect? = nil
+        size: PixelSize? = nil, crop: PixelRect? = nil, id: UUID = UUID()
     ) {
         self.input = input
         self.output = output
@@ -32,6 +35,7 @@ public final class VideoRequest: NSObject, NSSecureCoding, Sendable {
         self.metadata = metadata
         self.size = size
         self.crop = size == nil ? nil : crop
+        self.id = id
     }
 
     public static var supportsSecureCoding: Bool { true }
@@ -43,6 +47,7 @@ public final class VideoRequest: NSObject, NSSecureCoding, Sendable {
         coder.encode(quality.rawValue, forKey: "quality")
         coder.encode(metadata.removeLocation, forKey: "removeLocation")
         coder.encode(metadata.keepOther, forKey: "keepOther")
+        coder.encode(id as NSUUID, forKey: "id")
         if let size {
             coder.encode(size.width, forKey: "width")
             coder.encode(size.height, forKey: "height")
@@ -61,12 +66,14 @@ public final class VideoRequest: NSObject, NSSecureCoding, Sendable {
               let output = coder.decodeObject(of: FileHandle.self, forKey: "output"),
               let type = (coder.decodeObject(of: NSString.self, forKey: "type") as String?).flatMap(ImageType.init),
               type.isVideo,
-              let quality = (coder.decodeObject(of: NSString.self, forKey: "quality") as String?).flatMap(QualityPreset.init)
+              let quality = (coder.decodeObject(of: NSString.self, forKey: "quality") as String?).flatMap(QualityPreset.init),
+              let id = coder.decodeObject(of: NSUUID.self, forKey: "id")
         else { return nil }
         self.input = input
         self.output = output
         self.type = type
         self.quality = quality
+        self.id = id as UUID
         metadata = MetadataPolicy(
             removeLocation: coder.decodeBool(forKey: "removeLocation"), keepOther: coder.decodeBool(forKey: "keepOther")
         )

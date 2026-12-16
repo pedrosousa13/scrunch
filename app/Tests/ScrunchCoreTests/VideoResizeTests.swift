@@ -2,6 +2,8 @@ import AVFoundation
 import Foundation
 import ScrunchDecoderProtocol
 @testable import ScrunchDecoderService
+import class ScrunchEngine.Cancellation
+import enum ScrunchEngine.EngineError
 import Testing
 
 /// The helper's video encode with an output size and a crop (#129): the minus button and Crop
@@ -163,6 +165,80 @@ import Testing
         }
     }
 
+    /// Cancel (`cancelOptimize` with the request's id) stops the helper's encode at the next
+    /// frame: it throws, and nothing is written.
+    @Test func aCancelledResizeStopsAtTheNextFrameAndWritesNothing() async throws {
+        try await withFolder { folder in
+            let input = folder.appending(path: "clip.mov")
+            try await VideoFixture.write(to: input, VideoFixture.Options(width: 640, height: 360, frames: 3))
+            let output = folder.appending(path: "out.mov")
+            FileManager.default.createFile(atPath: output.path, contents: nil)
+            let reading = try FileHandle(forReadingFrom: input)
+            let writing = try FileHandle(forUpdating: output)
+            defer {
+                try? reading.close()
+                try? writing.close()
+            }
+            let cancellation = Cancellation()
+            cancellation.cancel()
+
+            await #expect(throws: CancellationError.self) {
+                try await Video.resize(
+                    input: reading, output: writing, type: .mov, quality: .balanced, metadata: MetadataPolicy(),
+                    size: PixelSize(width: 320, height: 180), crop: nil, cancellation: cancellation
+                )
+            }
+
+            #expect(try Data(contentsOf: output).isEmpty)
+        }
+    }
+
+    /// The helper ends a resize that `cancelOptimize` names, as it ends a Convert to GIF: the
+    /// reply goes with the cancelled error, so the app reports a cancel, and nothing is written.
+    @Test func cancelOptimizeEndsAResizeInTheHelper() async throws {
+        try await withFolder { folder in
+            let input = folder.appending(path: "clip.mov")
+            try await VideoFixture.write(to: input, VideoFixture.Options(frames: 30))
+            let output = folder.appending(path: "out.mov")
+            FileManager.default.createFile(atPath: output.path, contents: nil)
+            let reading = try FileHandle(forReadingFrom: input)
+            let writing = try FileHandle(forUpdating: output)
+            defer {
+                try? reading.close()
+                try? writing.close()
+            }
+            let service = DecoderService()
+            let request = VideoRequest(
+                input: reading, output: writing, type: .mov, quality: .balanced, metadata: MetadataPolicy(),
+                size: PixelSize(width: 1440, height: 810)
+            )
+
+            async let reply: (VideoReply?, String?) = withCheckedContinuation { done in
+                DispatchQueue.global().async {
+                    service.shrinkVideo(request) { done.resume(returning: ($0, $1)) }
+                }
+            }
+            await withCheckedContinuation { done in service.cancelOptimize(id: request.id) { done.resume() } }
+            let (video, error) = await reply
+
+            #expect(video == nil)
+            #expect(error == DecoderHelper.gifCancelled)
+            #expect(try Data(contentsOf: output).isEmpty)
+        }
+    }
+
+    /// A size with an odd side is refused as an image downscale is, not as a failed write.
+    @Test func aSizeWithAnOddSideCannotBeDownscaled() async throws {
+        try await withFolder { folder in
+            let input = folder.appending(path: "clip.mov")
+            try await VideoFixture.write(to: input, VideoFixture.Options(width: 640, height: 360, frames: 3))
+
+            await #expect(throws: EngineError.CannotResize(reason: "a video's size has even sides")) {
+                try await resize(input, to: PixelSize(width: 321, height: 180))
+            }
+        }
+    }
+
     /// The request carries the size and the crop over XPC, and none when it has none.
     @Test func theRequestCarriesTheSizeAndTheCrop() throws {
         let file = FileManager.default.temporaryDirectory.appending(path: "VideoResizeTests-\(UUID().uuidString)")
@@ -183,6 +259,7 @@ import Testing
         #expect(decoded.crop == PixelRect(x: 420, y: 0, width: 1080, height: 1080))
         #expect(decodedPlain.size == nil)
         #expect(decodedPlain.crop == nil)
+        #expect(decoded.id == sized.id)
     }
 
     /// The facts of a video left as it is cross XPC with its shown size.

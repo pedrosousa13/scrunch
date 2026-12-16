@@ -281,10 +281,13 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         let request = VideoRequest(
             input: input, output: output, type: type, quality: quality, metadata: metadata, size: size, crop: crop
         )
-        return try await call(limits: videoLimits) { helper, finish in
+        // Cancel stops the helper's encode too, at its next frame, as for Convert to GIF.
+        return try await call(endsSearchWhenCancelled: request.id, limits: videoLimits) { helper, finish in
             helper.shrinkVideo(request) { reply, error in
                 if case let .shrunk(result)? = reply?.outcome {
                     finish(.success(result))
+                } else if error == DecoderHelper.gifCancelled {
+                    finish(.failure(.cancelled))
                 } else {
                     finish(.failure(.rejected(error ?? "the decoder sent no video")))
                 }

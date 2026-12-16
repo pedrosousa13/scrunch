@@ -553,10 +553,12 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     private var pending: [UUID: @Sendable () -> Void] = [:]
     private var searched: [UUID] = []
     private var converted: [UUID] = []
+    private var resized: [UUID] = []
     private var cancelled: [UUID] = []
     private var arrivedOn: [UUID: [ObjectIdentifier?]] = [:]
     var searches: [UUID] { lock.withLock { searched } }
     var conversions: [UUID] { lock.withLock { converted } }
+    var resizes: [UUID] { lock.withLock { resized } }
     var cancels: [UUID] { lock.withLock { cancelled } }
     /// The connections the requests with this ID arrived on: the request's, then its cancel's.
     func connections(of id: UUID) -> [ObjectIdentifier?] { lock.withLock { arrivedOn[id, default: []] } }
@@ -623,7 +625,15 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
 
     func shownSize(_ image: Data, reply: @escaping @Sendable (Int, Int, String?) -> Void) { reply(0, 0, "unused") }
 
-    func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) { reply(nil, "unused") }
+    /// Holds each resize (#129) until a `cancelOptimize` names its ID, then answers it as the
+    /// helper answers one that a cancel ended.
+    func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) {
+        guard request.size != nil else { return reply(nil, "unused") }
+        lock.withLock {
+            resized.append(request.id)
+            pending[request.id] = { reply(nil, DecoderHelper.gifCancelled) }
+        }
+    }
 
     /// Answers each Convert to GIF at once, as the helper answers one that a cancel ended.
     func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
@@ -701,6 +711,33 @@ extension XPCEngineTests {
         #expect(helper.cancels == [id])
         let connections = helper.connections(of: id)
         #expect(connections.count == 2 && connections[0] != nil && connections[0] != connections[1])
+    }
+
+    /// A cancelled video resize (#129) asks the helper to end it by its ID, as a Convert to GIF,
+    /// so the helper stops encoding and the next request does not wait behind it.
+    @Test func cancellingAVideoResizeAsksTheHelperToEndIt() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "resize-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (inputURL, outputURL) = (folder.appending(path: "in.mov"), folder.appending(path: "out.mov"))
+        try Data().write(to: inputURL)
+        try Data().write(to: outputURL)
+        let input = try FileHandle(forReadingFrom: inputURL)
+        let output = try FileHandle(forUpdating: outputURL)
+        let helper = AnswersWhenCancelled()
+        let engine = InProcessHelper(helper).engine(helperWatchdog: InProcessHelper.hangGuard)
+        let resize = Task {
+            try await engine.resizeVideo(
+                input: input, output: output, type: .mov, quality: .balanced, metadata: MetadataPolicy(),
+                size: PixelSize(width: 1440, height: 810), crop: nil
+            )
+        }
+        try await Self.eventually { helper.resizes.count == 1 }
+
+        resize.cancel()
+        await #expect(throws: EngineFailure.cancelled) { try await resize.value }
+        try await Self.eventually { helper.cancels.count == 1 }
+        #expect(helper.cancels == helper.resizes)
     }
 
     /// A Convert to GIF (#126) that the helper reports as cancelled fails as cancelled, not as

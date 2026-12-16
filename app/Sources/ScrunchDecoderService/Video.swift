@@ -1,6 +1,8 @@
 import AVFoundation
 import Foundation
 import ScrunchDecoderProtocol
+import class ScrunchEngine.Cancellation
+import enum ScrunchEngine.EngineError
 import Synchronization
 import VideoToolbox
 
@@ -89,16 +91,17 @@ public enum Video {
     /// `quality`'s value (`VideoQuality`), or at the highest quality at Lossless, which cannot copy
     /// the samples of a new size, and is always written: the user asked for the size. The
     /// container, the audio tracks, the preferred transform and the metadata `metadata` keeps
-    /// stay, as for `shrink`. An HDR video is refused: the 8-bit encode would flatten it. `work`
-    /// is where the temporary copies go.
+    /// stay, as for `shrink`. An HDR video is refused, as an HDR image's downscale is: the 8-bit
+    /// encode would flatten it. `work` is where the temporary copies go. Once `cancellation` is
+    /// cancelled, it throws at the next frame and writes nothing.
     public static func resize(
         input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
         size: PixelSize, crop: PixelRect?, table: VideoQuality = .calibrated,
-        work: URL = FileManager.default.temporaryDirectory
+        cancellation: Cancellation = Cancellation(), work: URL = FileManager.default.temporaryDirectory
     ) async throws -> VideoResult {
         guard type.isVideo else { throw Failure.unreadable("\(type.rawValue) is not a video type") }
         guard size.width >= 2, size.height >= 2, size.width.isMultiple(of: 2), size.height.isMultiple(of: 2) else {
-            throw Failure.writeFailed("a video's size has even sides")
+            throw EngineError.CannotResize(reason: "a video's size has even sides")
         }
         let folder = work.appending(path: "resize-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -108,17 +111,17 @@ public enum Video {
         try copy(from: input, to: source)
         let asset = AVURLAsset(url: source)
         let tracks = try await Tracks(asset)
-        if tracks.isHDR { throw Failure.unreadable("an HDR video is not resized") }
+        if tracks.isHDR { throw EngineError.CannotResize(reason: "it is an HDR video") }
         let whole = PixelRect(x: 0, y: 0, width: tracks.shown.width, height: tracks.shown.height)
         let kept = crop ?? whole
         guard kept.width > 0, kept.height > 0, kept.x >= 0, kept.y >= 0, kept.x + kept.width <= whole.width,
               kept.y + kept.height <= whole.height
-        else { throw Failure.writeFailed("the crop is not inside the video") }
+        else { throw EngineError.CannotResize(reason: "the crop is not inside the video") }
         let result = folder.appending(path: "result.\(fileExtension)")
         try await write(
             tracks, of: asset, to: result, as: fileType,
             encoding: (.hevc, table.value(for: quality, codec: .hevc) ?? 1), metadata: metadata,
-            resize: tracks.stored(crop: kept, size: size)
+            resize: tracks.stored(crop: kept, size: size), cancellation: cancellation
         )
         try copy(from: result, to: output)
         return try await describe(AVURLAsset(url: result), size: try Self.size(of: result), scores: [])
@@ -169,7 +172,7 @@ public enum Video {
         let transform: CGAffineTransform
         let isHDR: Bool
         /// The width and height as the picture shows, after `transform`.
-        let shown: (width: Int, height: Int)
+        let shown: PixelSize
 
         init(_ asset: AVAsset) async throws {
             let videos: [AVAssetTrack]
@@ -188,7 +191,7 @@ public enum Video {
             size = try await video.load(.naturalSize)
             transform = try await video.load(.preferredTransform)
             let upright = CGRect(origin: .zero, size: size).applying(transform).size
-            shown = (Int(abs(upright.width).rounded()), Int(abs(upright.height).rounded()))
+            shown = PixelSize(width: Int(abs(upright.width).rounded()), height: Int(abs(upright.height).rounded()))
             let transfer = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_TransferFunction)
             isHDR = transfer.map { transfer in
                 [kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG, kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ]
@@ -211,11 +214,12 @@ public enum Video {
     /// Writes `tracks` of `asset` into a new file at `url`: the video encoded again with
     /// `encoding`'s codec and quality, or its samples copied when `encoding` is nil, the audio
     /// copied unless `keepsAudio` is false (#127), and the metadata `metadata` keeps. With
-    /// `resize` (#129), and an `encoding`, each frame is cropped and scaled first.
+    /// `resize` (#129), and an `encoding`, each frame is cropped and scaled first. Once
+    /// `cancellation` is cancelled, it stops at the next sample and throws `CancellationError`.
     private static func write(
         _ tracks: Tracks, of asset: AVAsset, to url: URL, as fileType: AVFileType,
         encoding: (codec: VideoQuality.Codec, quality: Double)?, metadata policy: MetadataPolicy, keepsAudio: Bool = true,
-        resize: Resize? = nil
+        resize: Resize? = nil, cancellation: Cancellation? = nil
     ) async throws {
         let reader: AVAssetReader
         let writer: AVAssetWriter
@@ -264,14 +268,18 @@ public enum Video {
         writer.startSession(atSourceTime: .zero)
         let appended = await withTaskGroup(of: Bool.self) { group in
             for (output, input) in pairs {
-                let pair = Pair(output: output, input: input, scaler: input === videoInput ? scaler : nil)
+                let pair = Pair(
+                    output: output, input: input, scaler: input === videoInput ? scaler : nil, cancellation: cancellation
+                )
                 group.addTask { await pair.copy() }
             }
             return await group.reduce(true) { $0 && $1 }
         }
-        guard appended, reader.status != .failed else {
+        let cancelled = cancellation?.isCancelled() == true
+        guard appended, reader.status != .failed, !cancelled else {
             writer.cancelWriting()
             reader.cancelReading()
+            if cancelled { throw CancellationError() }
             throw Failure.writeFailed(writer.error?.localizedDescription ?? reader.error?.localizedDescription ?? "cannot copy")
         }
         await writer.finishWriting()
@@ -286,8 +294,11 @@ public enum Video {
         let input: AVAssetWriterInput
         /// Crops and scales each frame first (#129).
         let scaler: Scaler?
+        /// Stops the copy at the next sample once cancelled (#129).
+        let cancellation: Cancellation?
 
-        /// Appends every sample, as the writer is ready for them; false when one fails.
+        /// Appends every sample, as the writer is ready for them; false when one fails or the
+        /// copy is cancelled.
         func copy() async -> Bool {
             await withCheckedContinuation { continuation in
                 let done = Mutex(false)
@@ -298,6 +309,7 @@ public enum Video {
                 }
                 input.requestMediaDataWhenReady(on: DispatchQueue(label: "Video.copy")) {
                     while input.isReadyForMoreMediaData {
+                        if cancellation?.isCancelled() == true { return finish(false) }
                         guard let sample = output.copyNextSampleBuffer() else { return finish(true) }
                         let appended = scaler.map { $0.append(sample) } ?? input.append(sample)
                         guard appended else { return finish(false) }
