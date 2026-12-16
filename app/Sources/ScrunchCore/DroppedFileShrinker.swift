@@ -746,8 +746,6 @@ public final class DroppedFileShrinker: Sendable {
         return (outcome, run, capped ? best.data : nil)
     }
 
-    /// What the helper did with a file it shrinks through file handles: wrote a result of `size`
-    /// bytes, or left the file as it is.
     /// What `shrinkThroughHandles` did with one file: its outcome, and, when it wrote the file,
     /// the user file run for Undo and the History entry.
     private struct HandleRun {
@@ -762,6 +760,8 @@ public final class DroppedFileShrinker: Sendable {
         }
     }
 
+    /// What the helper did with a file it shrinks through file handles: wrote a result of `size`
+    /// bytes, or left the file as it is.
     private enum HandleOutcome {
         case shrunk(size: Int)
         case unchanged(UnchangedReason)
