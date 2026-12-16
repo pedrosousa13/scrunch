@@ -86,8 +86,9 @@ public final class VideoRequest: NSObject, NSSecureCoding, Sendable {
     }
 }
 
-/// What the app asks the helper to do for Convert to GIF (#126): the video to read and the empty
-/// file to write the GIF into, as file handles, never their bytes, as for `VideoRequest`.
+/// What the app asks the helper to do for Convert to GIF (#126), and for Convert to WebM (#130):
+/// the video to read and the empty file to write the GIF or the WebM into, as file handles, never
+/// their bytes, as for `VideoRequest`.
 @objc(SCGIFRequest)
 public final class GIFRequest: NSObject, NSSecureCoding, Sendable {
     /// The video, open for reading.

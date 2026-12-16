@@ -25,6 +25,7 @@ Scrunch is free software under the GNU General Public License, version 3 or late
 | zlib (bundled with Ghostscript) | commit 05631c2 | Zlib | https://zlib.net | Compression in PDFs |
 | Brotli (bundled with Ghostscript) | commit 05631c2 | MIT | https://github.com/google/brotli | Compression in PDFs |
 | LAME (libmp3lame, vendored in engine/third_party/lame) | 4.1 | LGPL-2.0-or-later | https://lame.sourceforge.io | MP3 encode |
+| libopus (built by the opusic-sys crate) | 1.6.1, opusic-sys 0.7.9 | BSD-3-Clause | https://opus-codec.org | Opus sound in a WebM |
 
 ## Frameworks
 
@@ -118,6 +119,7 @@ This list comes from the dependency tree of the engine, the only Rust code in th
 | log | 0.4.35 | MIT OR Apache-2.0 | https://github.com/rust-lang/log |
 | loop9 | 0.1.5 | MIT | https://gitlab.com/kornelski/loop9.git |
 | magetypes | 0.9.33 | MIT OR Apache-2.0 | https://github.com/imazen/archmage |
+| matroska-demuxer | 0.8.2 | Zlib OR MIT OR Apache-2.0 | https://github.com/hasenbanck/matroska-demuxer |
 | maybe-rayon | 0.1.1 | MIT | https://github.com/shssoichiro/maybe-rayon |
 | memchr | 2.8.3 | Unlicense OR MIT | https://github.com/BurntSushi/memchr |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
@@ -134,6 +136,7 @@ This list comes from the dependency tree of the engine, the only Rust code in th
 | num-rational | 0.4.2 | MIT OR Apache-2.0 | https://github.com/rust-num/num-rational |
 | num-traits | 0.2.19 | MIT OR Apache-2.0 | https://github.com/rust-num/num-traits |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 | https://github.com/matklad/once_cell |
+| opusic-sys | 0.7.9 | BSD-3-Clause | https://github.com/DoumanAsh/opusic-sys |
 | ordered-channel | 1.2.0 | MIT OR Apache-2.0 | https://gitlab.com/kornelski/ordered-channel |
 | ordered-float | 5.5.1 | MIT | https://github.com/reem/rust-ordered-float |
 | oxipng | 10.2.1 (patched, vendor/oxipng) | MIT | https://github.com/oxipng/oxipng |
@@ -208,6 +211,7 @@ This list comes from the dependency tree of the engine, the only Rust code in th
 | uniffi_meta | 0.33.0 | MPL-2.0 | https://github.com/mozilla/uniffi-rs |
 | uniffi_pipeline | 0.33.0 | MPL-2.0 | https://github.com/mozilla/uniffi-rs |
 | v_frame | 0.3.9 | BSD-2-Clause | https://github.com/rust-av/v_frame |
+| webm-muxer | 0.1.0 | MIT OR Apache-2.0 | https://github.com/AlakazamLabs/webm |
 | weezl | 0.1.12 | MIT OR Apache-2.0 | https://github.com/image-rs/weezl |
 | whereat | 0.1.5 | MIT OR Apache-2.0 | https://github.com/lilith/whereat |
 | wide | 1.7.1 | Zlib OR Apache-2.0 OR MIT | https://github.com/Lokathor/wide |
@@ -3649,6 +3653,8 @@ That's all there is to it!
 
 ```
 
+libopus is under the license file of the opusic-sys crate, under Rust crates below.
+
 ### Frameworks
 
 #### Sparkle: MIT, with the licenses of the code inside it
@@ -3795,7 +3801,7 @@ POSSIBILITY OF SUCH DAMAGE.
 
 ### Patent license of rav1e
 
-rav1e, the AV1 encoder behind AVIF, ships the Alliance for Open Media patent license next to its BSD-2-Clause license (listed with the other Rust crates).
+rav1e, the AV1 encoder behind AVIF and a WebM's video, ships the Alliance for Open Media patent license next to its BSD-2-Clause license (listed with the other Rust crates).
 
 #### rav1e: AOMedia Patent License 1.0
 
@@ -5430,6 +5436,58 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+```
+
+#### BSD 3-Clause "New" or "Revised" License (BSD-3-Clause)
+
+Used by: opusic-sys 0.7.9
+
+```text
+Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,
+                    Jean-Marc Valin, Timothy B. Terriberry,
+                    CSIRO, Gregory Maxwell, Mark Borgerding,
+                    Erik de Castro Lopo, Mozilla, Amazon
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+- Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+- Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+- Neither the name of Internet Society, IETF or IETF Trust, nor the
+names of specific contributors, may be used to endorse or promote
+products derived from this software without specific prior written
+permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
+OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Opus is subject to the royalty-free patent licenses which are
+specified at:
+
+Xiph.Org Foundation:
+https://datatracker.ietf.org/ipr/1524/
+
+Microsoft Corporation:
+https://datatracker.ietf.org/ipr/1914/
+
+Broadcom Corporation:
+https://datatracker.ietf.org/ipr/1526/
 
 ```
 
@@ -7382,6 +7440,39 @@ SOFTWARE.
 
 #### MIT License (MIT)
 
+Used by: matroska-demuxer 0.8.2
+
+```text
+Copyright (c) 2021 Nils Hasenbanck
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+```
+
+#### MIT License (MIT)
+
 Used by: linear-srgb 0.6.12
 
 ```text
@@ -8150,6 +8241,41 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+```
+
+#### MIT License (MIT)
+
+Used by: webm-muxer 0.1.0
+
+```text
+MIT License
+
+Copyright (c) 2026 Alakazam Labs
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 
 ```
 

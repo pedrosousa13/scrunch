@@ -71,7 +71,7 @@ import Testing
             #expect(try Data(contentsOf: drop.file) == Self.shrunk)
             let source = try #require(drop.result.videoSource)
             #expect(source.type == .mov)
-            #expect(ResultCapsule.convertFormats(from: source.type) == [.gif])
+            #expect(source.convertFormats == [.gif, .webm])
 
             let result = await drop.converter.convert(to: .gif)
 
@@ -241,8 +241,8 @@ import Testing
         }
     }
 
-    /// Only GIF: a video converts to no other format.
-    @Test func aVideoConvertsOnlyToGIF() async throws {
+    /// Only GIF and WebM (#130): a video converts to no other format.
+    @Test func aVideoConvertsOnlyToGIFOrWebM() async throws {
         try await withTemporaryFolder { folder in
             let engine = GIFEngine()
             let drop = try await drop(in: folder, engine: engine)
@@ -253,7 +253,8 @@ import Testing
     }
 }
 
-/// Shrinks videos into `VideoToGIFTests.shrunk`'s bytes, converts them to a GIF, writes them
+/// Shrinks videos into `VideoToGIFTests.shrunk`'s bytes, converts them to a GIF or a WebM (#130),
+/// writes them
 /// again without audio (#127) as `silent`, and at a new size (#129) as `resized(_:)`, through the
 /// file handles, as the helper does.
 final class GIFEngine: Engine, @unchecked Sendable {
@@ -261,6 +262,8 @@ final class GIFEngine: Engine, @unchecked Sendable {
         let input: Data
         let type: ImageType
         let quality: QualityPreset
+        /// What the video was converted to: GIF or WebM.
+        var target: ImageType = .gif
     }
 
     /// A Remove audio request (#127): the video the helper read, and what it was asked.
@@ -288,6 +291,8 @@ final class GIFEngine: Engine, @unchecked Sendable {
 
     private static let shrunk = Data(repeating: 3, count: 2_000)
     private static let gif = Data("GIF89a".utf8) + Data(repeating: 5, count: 900)
+    /// The WebM a conversion writes (#130): the EBML signature, then filler.
+    static let webm = Data([0x1A, 0x45, 0xDF, 0xA3]) + Data(repeating: 8, count: 700)
 
     private let shrinks: Bool
     private let facts: VideoFacts
@@ -310,10 +315,11 @@ final class GIFEngine: Engine, @unchecked Sendable {
         self.failure = failure
     }
 
-    var gifRequests: [Request] { received.withLock { $0.requests } }
+    var gifRequests: [Request] { received.withLock { $0.requests.filter { $0.target == .gif } } }
+    var webmRequests: [Request] { received.withLock { $0.requests.filter { $0.target == .webm } } }
     var audioRequests: [AudioRequest] { audioReceived.withLock { $0 } }
     var resizeRequests: [ResizeRequest] { resizeReceived.withLock { $0 } }
-    /// The path of the file the GIF went into, when the engine could find it.
+    /// The path of the file the GIF or WebM went into, when the engine could find it.
     var gifOutputPath: String? { received.withLock { $0.outputPath } }
 
     /// Returns once a conversion has started.
@@ -370,22 +376,36 @@ final class GIFEngine: Engine, @unchecked Sendable {
     func convertVideoToGIF(
         input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset
     ) async throws(EngineFailure) -> Int {
+        try await convert(input: input, output: output, request: Request(input: Data(), type: type, quality: quality))
+    }
+
+    func convertVideoToWebM(
+        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset
+    ) async throws(EngineFailure) -> Int {
+        try await convert(
+            input: input, output: output, request: Request(input: Data(), type: type, quality: quality, target: .webm)
+        )
+    }
+
+    /// Records `request` with the video `input` holds, and writes its GIF or WebM into `output`.
+    private func convert(input: FileHandle, output: FileHandle, request: Request) async throws(EngineFailure) -> Int {
         let data = (try? input.readToEnd()) ?? Data()
         let path = Self.path(of: output)
         received.withLock {
-            $0.requests.append(Request(input: data, type: type, quality: quality))
+            $0.requests.append(Request(input: data, type: request.type, quality: request.quality, target: request.target))
             $0.outputPath = path
         }
         if let failure { throw failure }
+        let converted = request.target == .webm ? Self.webm : Self.gif
         if waitsForCancel {
-            // Part of the GIF is written, as when the helper is part way through.
-            try? output.write(contentsOf: Self.gif.prefix(10))
+            // Part of the file is written, as when the helper is part way through.
+            try? output.write(contentsOf: converted.prefix(10))
             started.continuation.yield()
             while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
             throw .cancelled
         }
-        try? output.write(contentsOf: Self.gif)
-        return Self.gif.count
+        try? output.write(contentsOf: converted)
+        return converted.count
     }
 
     /// The path of the file `handle` writes to.

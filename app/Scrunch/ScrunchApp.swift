@@ -825,8 +825,8 @@ final class AppModel {
     /// The capsule's Convert (#122): converts the last run's original to `format`, at the run's
     /// preset, where the run put its result, as a run: Shrinking shows, and Cancel stops it, as
     /// for Fit under. The capsule says what it did; Undo then puts the original back. For a
-    /// video, Convert to GIF (#126), the same way; Undo of a video the run left as it is puts
-    /// back the GIF's own backup.
+    /// video, Convert to GIF (#126) or to WebM (#130), the same way; Undo of a video the run left
+    /// as it is puts back the new file's own backup.
     func convertResult(to format: ImageType) {
         if let downscaler {
             gate.start { [weak self] in

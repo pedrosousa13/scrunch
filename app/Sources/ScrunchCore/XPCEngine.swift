@@ -313,6 +313,24 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         }
     }
 
+    public func convertVideoToWebM(
+        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset
+    ) async throws(EngineFailure) -> Int {
+        let request = GIFRequest(input: input, output: output, type: type, quality: quality)
+        // Cancel stops the helper's work too, at its next frame, as for Convert to GIF.
+        return try await call(endsSearchWhenCancelled: request.id, limits: videoLimits) { helper, finish in
+            helper.convertVideoToWebM(request) { size, error in
+                if error == nil, size > 0 {
+                    finish(.success(size))
+                } else if error == DecoderHelper.cancelled {
+                    finish(.failure(.cancelled))
+                } else {
+                    finish(.failure(.rejected(error ?? "the decoder sent no WebM")))
+                }
+            }
+        }
+    }
+
     public func removeAudio(
         input: FileHandle, output: FileHandle, type: ImageType, metadata: MetadataPolicy
     ) async throws(EngineFailure) -> Int {

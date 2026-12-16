@@ -87,6 +87,12 @@ libdeflate_version="$(sed -n 's/^#define LIBDEFLATE_VERSION_STRING[[:space:]]*"\
 libwebp="$(crate_dir libwebp-sys)/vendor"
 libwebp_version="$(sed -nE 's/^#define ENC_(MAJ|MIN|REV)_VERSION[[:space:]]+([0-9]+).*/\2/p' "$libwebp/src/enc/vp8i_enc.h" | paste -sd. -)"
 rav1e="$(crate_dir rav1e)"
+# libopus, which the opusic-sys crate bundles and builds (#130): its version is in the source,
+# and its COPYING is the crate's LICENSE (about.toml).
+libopus="$(crate_dir opusic-sys)/opus"
+libopus_version="$(sed -nE 's/^PACKAGE_VERSION="([^"]+)"/\1/p' "$libopus/package_version")"
+cmp -s "$libopus/COPYING" "$(crate_dir opusic-sys)/LICENSE" \
+  || { echo "opusic-sys: its LICENSE is no longer libopus's COPYING; print COPYING here" >&2; exit 1; }
 # LAME's sources are vendored, not a submodule (#139): its version is in its version.h.
 lame_version="$(sed -nE 's/^# define LAME_(MAJOR|MINOR)_VERSION[[:space:]]+([0-9]+).*/\2/p' "$third_party/lame/libmp3lame/version.h" | paste -sd. -)"
 
@@ -136,6 +142,7 @@ Scrunch is free software under the GNU General Public License, version 3 or late
 | zlib (bundled with Ghostscript) | commit $(commit ghostpdl) | Zlib | https://zlib.net | Compression in PDFs |
 | Brotli (bundled with Ghostscript) | commit $(commit ghostpdl) | MIT | https://github.com/google/brotli | Compression in PDFs |
 | LAME (libmp3lame, vendored in engine/third_party/lame) | $lame_version | LGPL-2.0-or-later | https://lame.sourceforge.io | MP3 encode |
+| libopus (built by the opusic-sys crate) | $libopus_version, opusic-sys $(crate_version opusic-sys) | BSD-3-Clause | https://opus-codec.org | Opus sound in a WebM |
 
 ## Frameworks
 
@@ -186,6 +193,8 @@ EOF
   license_file "zlib: Zlib" "$ghostpdl/zlib/LICENSE" "engine/third_party/ghostpdl/zlib/LICENSE"
   license_file "Brotli: MIT" "$ghostpdl/brotli/LICENSE" "engine/third_party/ghostpdl/brotli/LICENSE"
   license_file "LAME: LGPL-2.0-or-later" "$third_party/lame/COPYING" "engine/third_party/lame/COPYING"
+  # libopus's COPYING is the opusic-sys crate's LICENSE, printed once with the Rust crates.
+  printf 'libopus is under the license file of the opusic-sys crate, under Rust crates below.\n\n'
   cat <<'EOF'
 ### Frameworks
 
@@ -194,7 +203,7 @@ EOF
   cat <<'EOF'
 ### Patent license of rav1e
 
-rav1e, the AV1 encoder behind AVIF, ships the Alliance for Open Media patent license next to its BSD-2-Clause license (listed with the other Rust crates).
+rav1e, the AV1 encoder behind AVIF and a WebM's video, ships the Alliance for Open Media patent license next to its BSD-2-Clause license (listed with the other Rust crates).
 
 EOF
   license_file "rav1e: AOMedia Patent License 1.0" "$rav1e/PATENTS" "rav1e $(crate_version rav1e)/PATENTS"

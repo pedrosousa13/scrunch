@@ -224,7 +224,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         case .jpeg: .jpeg
         case .webp: .webP
         case .avif: .avif
-        case .heic, .tiff, .gif, .mp4, .mov, .wav, .aiff, .flac, .mp3, .m4a, .pdf, nil: nil
+        case .heic, .tiff, .gif, .mp4, .mov, .wav, .aiff, .flac, .mp3, .m4a, .pdf, .webm, nil: nil
         }
     }
 
@@ -476,9 +476,31 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
-        // `cancelOptimize` ends it as it ends a search: the reply goes at once, with an error,
-        // and the frame loop stops at its next frame, draining as a search's step does. The size
-        // goes in the score's place.
+        convertVideo(request, reply: reply) { cancellation in
+            try await VideoGIF.convert(
+                input: request.input, output: request.output, type: request.type, quality: request.quality,
+                cancellation: cancellation
+            )
+        }
+    }
+
+    public func convertVideoToWebM(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
+        convertVideo(request, reply: reply) { cancellation in
+            try await VideoWebM.convert(
+                input: request.input, output: request.output, type: request.type, quality: request.quality,
+                cancellation: cancellation
+            )
+        }
+    }
+
+    /// Runs `convert`, a Convert to GIF (#126) or to WebM (#130), and replies with the size it
+    /// gives. `cancelOptimize` ends it as it ends a search: the reply goes at once, with an
+    /// error, and the frame loop stops at its next frame, draining as a search's step does. The
+    /// size goes in the score's place.
+    private func convertVideo(
+        _ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void,
+        _ convert: @escaping @Sendable (Cancellation) async throws -> Int
+    ) {
         let once = OptimizeReply { _, _, size, reason, error in
             reply(size?.intValue ?? 0, error ?? reason.map { _ in DecoderHelper.cancelled })
         }
@@ -489,10 +511,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             let done = DispatchSemaphore(value: 0)
             Task {
                 do {
-                    let size = try await VideoGIF.convert(
-                        input: request.input, output: request.output, type: request.type, quality: request.quality,
-                        cancellation: cancellation
-                    )
+                    let size = try await convert(cancellation)
                     once.send(nil, false, NSNumber(value: size), nil, nil)
                 } catch {
                     once.send(nil, false, nil, nil, Self.message(error))
@@ -595,6 +614,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         case let EngineError.CannotConvert(reason): return "cannot convert: \(reason)"
         case let EngineError.CannotResize(reason): return "cannot downscale: \(reason)"
         case let EngineError.CannotMakeGif(reason): return "cannot make the GIF: \(reason)"
+        case let EngineError.CannotMakeWebm(reason): return "cannot make the WebM: \(reason)"
+        case EngineError.Cancelled: return DecoderHelper.cancelled
         case let failure as ImageIOInput.Failure: return failure.message
         case let failure as Video.Failure: return failure.message
         case let failure as VideoGIF.Failure: return failure.message

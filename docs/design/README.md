@@ -311,9 +311,10 @@ capsule"). That setting does not cover Restored (#87).
   reason (the clipboard or the file changed), the capsule stays as it was. The Fitted capsule
   has no Convert.
 - **Convert to GIF (#126).** An MP4 or MOV of at most 60 s, dropped or sent as a file, shows
-  Convert, a menu with GIF alone: after Undo when it was shrunk, and also on Already optimal and
-  on "Skipped: HDR image" when it was left as it is. No Fit under or Compare (the minus button and
-  Crop are #129's, below); no GIF in Settings > Formats. A longer video has no Convert. Picking
+  Convert, a menu with GIF and "WebM (AV1)" (below): after Undo when it was shrunk, and also on
+  Already optimal and on "Skipped: HDR image" when it was left as it is. No Fit under or Compare
+  (the minus button and Crop are #129's, below); no GIF in Settings > Formats. A longer video has
+  no GIF. Picking
   GIF turns the original video into an animated GIF that loops forever, at the source frame rate
   up to 15 frames a second and at most 800 pixels on its longest side, never upscaled, without its
   sound, at the run's preset, as a run: Shrinking shows after 150 ms, and Cancel stops it and
@@ -323,6 +324,16 @@ capsule"). That setting does not cover Restored (#87).
   video back and removes the GIF, as History's Restore does. An HDR video's frames are tone-mapped
   to SDR, and the capsule shows "HDR MOV → SDR GIF". The GIF has no Convert. When the helper
   fails, "Skipped: could not convert".
+- **Convert to WebM (#130).** An MP4 or MOV dropped or sent as a file, of any length, shows
+  Convert with one more item, "WebM (AV1)", after GIF; a video longer than 60 s shows Convert with
+  it alone. A copied video has no Convert. Nothing converts on its own: only picking the item
+  does. It turns the original video into a WebM of AV1 video, every frame at its size, and Opus
+  sound (none when the video has none), at the run's preset, as a run: Shrinking shows, and
+  Cancel stops it and leaves no WebM. The encode can take minutes for a long video. The WebM is
+  saved as the GIF is, under the .webm extension, and the capsule shows "10 MB → **4 MB** −60%
+  MOV → WebM", then Undo, which puts the original video back and removes the WebM, as History's
+  Restore does. An HDR video's frames are tone-mapped to SDR ("HDR MOV → SDR WebM"). The WebM
+  has no Convert. When the helper fails, "Skipped: could not convert".
 - **Remove audio (#127).** An MP4 or MOV with sound, dropped, sent as a file or copied, shows
   "Remove audio", a capsule button after Convert: after Undo when it was shrunk, and also on
   Already optimal and on "Skipped: HDR image" when it was left as it is. A video with no sound

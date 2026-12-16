@@ -192,6 +192,7 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
     func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) { reply(nil, "unused") }
 
     func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
+    func convertVideoToWebM(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
     func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
 
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) { reply(nil, "unused") }
@@ -635,8 +636,11 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
         }
     }
 
-    /// Answers each Convert to GIF at once, as the helper answers one that a cancel ended.
+    /// Answers each Convert to GIF or WebM at once, as the helper answers one that a cancel ended.
     func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
+        reply(0, DecoderHelper.cancelled)
+    }
+    func convertVideoToWebM(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
         reply(0, DecoderHelper.cancelled)
     }
     func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
@@ -757,6 +761,24 @@ extension XPCEngineTests {
             try await engine.convertVideoToGIF(input: input, output: output, type: .mov, quality: .balanced)
         }
     }
+
+    /// A Convert to WebM (#130) that the helper reports as cancelled fails as cancelled, as a
+    /// Convert to GIF does.
+    @Test func aWebMTheHelperReportsCancelledFailsAsCancelled() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "webm-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (inputURL, outputURL) = (folder.appending(path: "in.mov"), folder.appending(path: "out.webm"))
+        try Data().write(to: inputURL)
+        try Data().write(to: outputURL)
+        let input = try FileHandle(forReadingFrom: inputURL)
+        let output = try FileHandle(forUpdating: outputURL)
+        let engine = InProcessHelper(AnswersWhenCancelled()).engine(helperWatchdog: InProcessHelper.hangGuard)
+
+        await #expect(throws: EngineFailure.cancelled) {
+            try await engine.convertVideoToWebM(input: input, output: output, type: .mov, quality: .balanced)
+        }
+    }
 }
 
 /// Stands in for the helper process, which serves every connection: a conversion stalls for
@@ -837,6 +859,7 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
     func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) { reply(nil, "unused") }
 
     func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
+    func convertVideoToWebM(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
     func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
 
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) { reply(nil, "unused") }
@@ -963,6 +986,7 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
     func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) { reply(nil, "unused") }
 
     func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
+    func convertVideoToWebM(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
     func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
 
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) { reply(nil, "unused") }

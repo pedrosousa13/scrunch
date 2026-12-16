@@ -94,6 +94,7 @@ extension ImageType {
         case .mp3: return "MP3"
         case .m4a: return "AAC"
         case .pdf: return "PDF"
+        case .webm: return "WebM"
         }
     }
 
@@ -115,6 +116,7 @@ extension ImageType {
         case .mp3: return "mp3"
         case .m4a: return "m4a"
         case .pdf: return "pdf"
+        case .webm: return "webm"
         }
     }
 }

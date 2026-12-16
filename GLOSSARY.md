@@ -140,11 +140,13 @@ of the size a **Downscale** reached and with the last **Crop**. The result repla
 one where it went: the clipboard, in the new format; the **User file**, under the new extension
 beside its original, which goes to the **Backup**; or the new file in the **Output folder**,
 under the new extension. Undo puts the original back. A **Downscale**, a **Crop** and **Fit
-under** after it keep the new format. An MP4 or MOV of at most 60 s dropped or sent as a file
-(#126), shrunk or left as it is, converts to GIF only: its original video becomes an animated
-GIF that loops forever, at most 15 frames a second and 800 pixels on its longest side, never
-upscaled, with no sound, at the run's preset. An HDR video's GIF is SDR, and the capsule says
-so. It is saved as above; Undo puts the original video back and removes the GIF.
+under** after it keep the new format. An MP4 or MOV dropped or sent as a file, shrunk or left
+as it is, converts to GIF (#126), when it is at most 60 s, or to WebM (#130), however long.
+For a GIF its original video becomes an animated GIF that loops forever, at most 15 frames a
+second and 800 pixels on its longest side, never upscaled, with no sound, at the run's preset.
+For a WebM it becomes AV1 video (rav1e) with every frame, at its size, and Opus sound (none
+when the video has none), at the run's preset. An HDR video's GIF or WebM is SDR, and the
+capsule says so. Either is saved as above; Undo puts the original video back and removes it.
 _Avoid_: Export, save as, transcode
 
 **Remove audio**:

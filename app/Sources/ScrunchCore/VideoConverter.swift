@@ -2,9 +2,9 @@ import Foundation
 import ScrunchDecoderProtocol
 import ScrunchServiceProtocol
 
-/// What Convert to GIF (#126) converts, Remove audio (#127) writes again, and the minus button
-/// and Crop (#129) encode again: the original of a run's one MP4 or MOV, shrunk or left as it
-/// is, where its bytes are now, and where the result goes.
+/// What Convert to GIF (#126) and to WebM (#130) convert, Remove audio (#127) writes again, and
+/// the minus button and Crop (#129) encode again: the original of a run's one MP4 or MOV, shrunk
+/// or left as it is, where its bytes are now, and where the result goes.
 public struct VideoSource: Equatable, Sendable {
     /// The original video: its backup's copy when the run wrote over the file, or the file itself
     /// when the run wrote a new file in the output folder (#109) or left the file as it is.
@@ -22,6 +22,9 @@ public struct VideoSource: Equatable, Sendable {
 
     /// Whether the capsule offers Convert to GIF (`offersConvertToGIF(duration:outcome:)`).
     public var offersConvertToGIF: Bool { offers.convertToGIF }
+    /// The formats the capsule's Convert menu offers: GIF (#126) and WebM (#130), each when
+    /// offered; empty for no Convert.
+    public var convertFormats: [ImageType] { offers.convertFormats }
     /// Whether the capsule offers Remove audio (`offersRemoveAudio(facts:outcome:)`).
     public var offersRemoveAudio: Bool { offers.removeAudio }
     /// Whether the capsule offers the minus button and Crop (`offersDownscale(facts:outcome:)`).
@@ -29,19 +32,26 @@ public struct VideoSource: Equatable, Sendable {
 
     struct Offers: Equatable, Sendable {
         var convertToGIF: Bool
+        var convertToWebM: Bool
         var removeAudio: Bool
         var downscale: Bool
 
         /// What the capsule offers for a run's one video, with `facts`, that ended with
-        /// `outcome`; `convertToGIF` only when `offersGIF`.
-        init(facts: VideoFacts, outcome: ClipboardOutcome, offersGIF: Bool = true) {
-            convertToGIF = offersGIF && VideoSource.offersConvertToGIF(duration: facts.duration, outcome: outcome)
+        /// `outcome`; Convert, to GIF or to WebM, only when `offersConvert`.
+        init(facts: VideoFacts, outcome: ClipboardOutcome, offersConvert: Bool = true) {
+            convertToGIF = offersConvert && VideoSource.offersConvertToGIF(duration: facts.duration, outcome: outcome)
+            convertToWebM = offersConvert && VideoSource.offersConvertToWebM(duration: facts.duration, outcome: outcome)
             removeAudio = VideoSource.offersRemoveAudio(facts: facts, outcome: outcome)
             downscale = VideoSource.offersDownscale(facts: facts, outcome: outcome)
         }
 
+        /// The formats Convert offers, in the menu's order.
+        var convertFormats: [ImageType] {
+            ResultCapsule.convertFormats(from: .mov).filter { $0 == .gif ? convertToGIF : convertToWebM }
+        }
+
         /// The capsule offers any of them.
-        var any: Bool { convertToGIF || removeAudio || downscale }
+        var any: Bool { convertToGIF || convertToWebM || removeAudio || downscale }
     }
 
     /// Where the result goes.
@@ -128,6 +138,17 @@ public struct VideoSource: Equatable, Sendable {
         }
     }
 
+    /// Whether the capsule offers Convert to WebM (#130) for a video that plays `duration` seconds
+    /// and whose run ended with `outcome`: a video shrunk or left as it is (Already optimal, or HDR
+    /// left as it is), however long. The encode is slow, so it runs only when the user picks it.
+    public static func offersConvertToWebM(duration: Double, outcome: ClipboardOutcome) -> Bool {
+        guard duration.isFinite, duration > 0 else { return false }
+        switch outcome {
+        case .replaced, .unchanged: return true
+        default: return false
+        }
+    }
+
     /// Whether the capsule offers the minus button and Crop (#129) for a result whose run ended
     /// with `outcome`: a video shrunk or left as it is whose `facts` give its size, and not HDR,
     /// which the 8-bit encode would flatten. An image has no facts, and is offered them by
@@ -168,13 +189,14 @@ public enum AudioRemovalResult: Equatable, Sendable {
     case notRemoved
 }
 
-/// The result capsule's Convert to GIF (#126) for a run's one video: the decoder helper turns
-/// the original video into an animated GIF at the run's preset (`Engine.convertVideoToGIF`),
-/// and the GIF is saved as a conversion is (#159, #122): in place, beside the original under the
-/// .gif extension, the original in its backup; in the output folder, as a new file, in place of
-/// the run's if it wrote one. Undo and History's Restore put the original back and remove the
-/// GIF. The GIF goes into a temporary file first, deleted at the end, so Cancel or a failure
-/// leaves no GIF, and the original as it was.
+/// The result capsule's Convert for a run's one video, to GIF (#126) or to WebM (#130): the
+/// decoder helper turns the original video into an animated GIF (`Engine.convertVideoToGIF`), or
+/// into a WebM of AV1 video and Opus sound (`Engine.convertVideoToWebM`), at the run's preset,
+/// and the new file is saved as a conversion is (#159, #122): in place, beside the original under
+/// the .gif or .webm extension, the original in its backup; in the output folder, as a new file,
+/// in place of the run's if it wrote one. Undo and History's Restore put the original back and
+/// remove the new file. It goes into a temporary file first, deleted at the end, so Cancel or a
+/// failure leaves no GIF or WebM, and the original as it was. It runs only when the user picks it.
 ///
 /// Its Remove audio (#127) has the helper write the result again without its audio tracks, and
 /// the new file takes the result's place where it went: the user file, written over or in the
@@ -191,9 +213,9 @@ public actor VideoConverter {
     private let engine: any Engine
     private let keepFileAttributes: Bool
     private let history: HistoryStore?
-    /// Convert to GIF or Remove audio runs: one action at a time.
+    /// Convert (to GIF or WebM) or Remove audio runs: one action at a time.
     private var isWorking = false
-    /// Convert to GIF or Remove audio wrote its result: a video gets one of them, once.
+    /// Convert (to GIF or WebM) or Remove audio wrote its result: a video gets one of them, once.
     private var hasActed = false
     /// Where the result is now: the run's, until the first press or crop (#129) of a video the
     /// run left as it is, or of a copied video, puts a new one somewhere else.
@@ -208,7 +230,7 @@ public actor VideoConverter {
     /// run's video, are no longer offered.
     private var isResized = false
     /// What Undo puts back: the run's file, or, once a video the run left as it is was
-    /// converted, the GIF's. Nil until then.
+    /// converted, the GIF's or WebM's. Nil until then.
     public private(set) var userFileRun: HistoryStore.UserFileRun?
 
     public init(
@@ -226,16 +248,16 @@ public actor VideoConverter {
         }
     }
 
-    /// Converts the original video to `target`, a GIF, and saves it. `.notConverted`, and
-    /// nothing written, for any other format, while a conversion runs, after one, when Cancel
-    /// stops it, or when the file changed since the run; `.refused` when something already has
-    /// the GIF's name; `.failed` when the helper fails.
+    /// Converts the original video to `target`, a GIF or a WebM that `source.convertFormats`
+    /// offers, and saves it. `.notConverted`, and nothing written, for any other format, while a
+    /// conversion runs, after one, when Cancel stops it, or when the file changed since the run;
+    /// `.refused` when something already has the new file's name; `.failed` when the helper fails.
     public func convert(to target: ImageType) async -> ConvertResult {
-        guard target == .gif, source.offersConvertToGIF, !isWorking, !hasActed, !isResized else { return .notConverted }
+        guard source.convertFormats.contains(target), !isWorking, !hasActed, !isResized else { return .notConverted }
         isWorking = true
         defer { isWorking = false }
         let temporary = FileManager.default.temporaryDirectory
-            .appending(path: "scrunch-\(UUID().uuidString).gif", directoryHint: .notDirectory)
+            .appending(path: "scrunch-\(UUID().uuidString).\(target.fileExtension)", directoryHint: .notDirectory)
         defer { try? FileManager.default.removeItem(at: temporary) }
         guard let opened = CopiedFile.openRegularFile(source.original),
               FileManager.default.createFile(atPath: temporary.path(percentEncoded: false), contents: nil),
@@ -247,43 +269,47 @@ public actor VideoConverter {
                 try? opened.handle.close()
                 try? output.close()
             }
-            size = try await engine.convertVideoToGIF(
-                input: opened.handle, output: output, type: source.type, quality: source.preset
-            )
+            size = target == .webm
+                ? try await engine.convertVideoToWebM(
+                    input: opened.handle, output: output, type: source.type, quality: source.preset
+                )
+                : try await engine.convertVideoToGIF(
+                    input: opened.handle, output: output, type: source.type, quality: source.preset
+                )
         } catch {
             if error == .cancelled || Task.isCancelled { return .notConverted }
             if case let .unchanged(reason) = error { return .unchanged(reason) }
             return .failed
         }
         guard !Task.isCancelled else { return .notConverted }
-        guard let gif = try? Data(contentsOf: temporary), gif.count == size, size > 0 else { return .failed }
+        guard let converted = try? Data(contentsOf: temporary), converted.count == size, size > 0 else { return .failed }
         switch source.destination {
         case let .result(backup, entry):
-            guard backups.rewrite(backup, with: gif, as: .gif, keepFileAttributes: keepFileAttributes) else {
+            guard backups.rewrite(backup, with: converted, as: target, keepFileAttributes: keepFileAttributes) else {
                 return .notConverted
             }
-            if let entry { await history?.replaceOptimizedSize(of: entry, with: gif.count, type: .gif) }
+            if let entry { await history?.replaceOptimizedSize(of: entry, with: converted.count, type: target) }
         case let .original(placement):
             let backup: BackupStore.ID
             do {
-                backup = try placement.place(gif, as: .gif, keepFileAttributes: keepFileAttributes)
+                backup = try placement.place(converted, as: target, keepFileAttributes: keepFileAttributes)
             } catch BackupStore.Failure.convertedFileNotWritten {
                 return .refused(.convertedFileNotWritten)
             } catch {
                 return .failed
             }
             history?.recordSizesLater(
-                originalSize: source.originalSize, type: source.type, optimizedSize: gif.count, optimizedType: .gif,
+                originalSize: source.originalSize, type: source.type, optimizedSize: converted.count, optimizedType: target,
                 preset: source.preset, backup: backup
             )
             userFileRun = HistoryStore.UserFileRun(backup: backup, originalType: source.type)
         case .clipboard:
-            // A copied video is never offered Convert to GIF: the guard above returned.
-            preconditionFailure("a copied video is not offered Convert to GIF")
+            // A copied video is never offered Convert: the guard above returned.
+            preconditionFailure("a copied video is not offered Convert")
         }
         hasActed = true
         return .converted(
-            before: source.originalSize, after: gif.count, from: source.type, to: .gif, dimensions: nil,
+            before: source.originalSize, after: converted.count, from: source.type, to: target, dimensions: nil,
             toSDR: source.facts.isHDR
         )
     }

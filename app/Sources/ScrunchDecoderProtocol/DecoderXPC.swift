@@ -108,6 +108,12 @@ import Foundation
     /// it ends a search: the reply goes at once, with `DecoderHelper.cancelled` as its error,
     /// and the helper stops decoding at the next frame and writes nothing.
     func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void)
+    /// Converts an MP4 or MOV to a WebM of AV1 video and Opus sound (#130), from `request`'s
+    /// input file handle into its output file handle, at its preset. No video or WebM bytes cross
+    /// XPC. Replies with the WebM's size, or with an error alone. It has no time limit but
+    /// `DecoderHelper.videoWatchdogTimeout`. `cancelOptimize` with the request's `id` ends it as
+    /// it ends a Convert to GIF.
+    func convertVideoToWebM(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void)
     /// Writes an MP4 or MOV again without its audio tracks (#127), from `request`'s input file
     /// handle into its output file handle: the video track's samples are copied as they are, and
     /// the movie keeps the metadata its policy keeps. No video bytes cross XPC. Replies with the
@@ -192,8 +198,8 @@ public enum DecoderHelper {
     /// only up to this, and the helper refuses a longer one. A constant, not a setting
     /// (ADR-0002): at 15 fps a GIF of a longer video holds too many frames in memory.
     public static let gifMaximumDuration: Double = 60
-    /// The error a Convert to GIF (#126) or a video resize (#129) replies with when
-    /// `cancelOptimize` ended it: the app reports it as a cancel, not as a failure.
+    /// The error a Convert to GIF (#126) or to WebM (#130), or a video resize (#129), replies
+    /// with when `cancelOptimize` ended it: the app reports it as a cancel, not as a failure.
     public static let cancelled = "cancelled"
     /// The helper's watchdog for a video shrink: as `watchdogTimeout`, past `videoTimeout`.
     public static let videoWatchdogTimeout: Duration = videoTimeout + .seconds(1)
@@ -232,6 +238,8 @@ public enum ImageType: String, CaseIterable, Codable, Sendable {
     case mp3 = "public.mp3"
     case m4a = "com.apple.m4a-audio"
     case pdf = "com.adobe.pdf"
+    /// A WebM of AV1 video and Opus sound (#130): output only, what a video converts to.
+    case webm = "org.webmproject.webm"
 
     /// An MP4 or MOV video (#125): the helper shrinks it from a file handle, never from bytes.
     public var isVideo: Bool { self == .mp4 || self == .mov }

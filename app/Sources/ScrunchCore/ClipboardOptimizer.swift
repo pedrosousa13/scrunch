@@ -312,8 +312,8 @@ public struct ClipboardOptimizer: Sendable {
         _ file: URL, _ type: ImageType, facts: VideoFacts, outcome: ClipboardOutcome, of run: FileRun, current: URL,
         entry: HistoryEntry.ID?, quality: QualityPreset
     ) {
-        // A copied video is not offered Convert to GIF.
-        let offers = VideoSource.Offers(facts: facts, outcome: outcome, offersGIF: false)
+        // A copied video is not offered Convert, to GIF or to WebM.
+        let offers = VideoSource.Offers(facts: facts, outcome: outcome, offersConvert: false)
         guard run.files.count == 1, let original, offers.any else { return }
         let originalSize: Int
         switch outcome {
