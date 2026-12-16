@@ -428,7 +428,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     /// A video shrink (#125), or with a size, the capsule's minus button or Crop (#129), always
     /// written at that size. `cancelOptimize` ends either (#133).
     public func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) {
-        cancellableVideo(request.id, reply: reply) { [work] cancellation in
+        cancellableVideoJob(request.id, watchdog: DecoderHelper.videoWatchdogTimeout, reply: reply) { [work] cancellation in
             if let size = request.size {
                 return VideoReply(.shrunk(try await Video.resize(
                     input: request.input, output: request.output, type: request.type, quality: request.quality,
@@ -442,40 +442,8 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         }
     }
 
-    /// Runs `work`, a video shrink or resize, and replies with what it gives. `cancelOptimize`
-    /// ends it as it ends a Convert to GIF: the reply goes at once, with an error, and the encode
-    /// stops at its next frame, draining as a search's step does.
-    private func cancellableVideo(
-        _ id: UUID, reply: @escaping @Sendable (VideoReply?, String?) -> Void,
-        _ work: @escaping @Sendable (Cancellation) async throws -> VideoReply
-    ) {
-        // The reply that goes once carries no video: the one `work` gives waits here for it.
-        let video = Mutex<VideoReply?>(nil)
-        let once = OptimizeReply { _, _, _, reason, error in
-            reply(video.withLock { $0 }, error ?? reason.map { _ in DecoderHelper.cancelled })
-        }
-        guard let (cancellation, _) = searches.start(id, once) else { return once.outOfTime() }
-        defer { searches.end(id) }
-        watched(for: DecoderHelper.videoWatchdogTimeout) {
-            // AVFoundation's reads and writes are async; this request's thread waits for them,
-            // so the watchdog and the count of requests in flight cover the whole shrink.
-            let done = DispatchSemaphore(value: 0)
-            Task {
-                do {
-                    let result = try await work(cancellation)
-                    video.withLock { $0 = result }
-                    once.send(nil, false, nil, nil, nil)
-                } catch {
-                    once.send(nil, false, nil, nil, Self.message(error))
-                }
-                done.signal()
-            }
-            done.wait()
-        }
-    }
-
     public func convertVideoToGIF(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
-        convertVideo(request.id, watchdog: Self.watchdog(for: request), reply: reply) { cancellation in
+        cancellableVideoJob(request.id, watchdog: Self.watchdog(for: request), reply: { reply($0 ?? 0, $1) }) { cancellation in
             try await VideoGIF.convert(
                 input: request.input, output: request.output, type: request.type, quality: request.quality,
                 cancellation: cancellation
@@ -484,7 +452,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func convertVideoToWebM(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
-        convertVideo(request.id, watchdog: Self.watchdog(for: request), reply: reply) { cancellation in
+        cancellableVideoJob(request.id, watchdog: Self.watchdog(for: request), reply: { reply($0 ?? 0, $1) }) { cancellation in
             try await VideoWebM.convert(
                 input: request.input, output: request.output, type: request.type, quality: request.quality,
                 cancellation: cancellation
@@ -496,26 +464,31 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     /// the request's own `watchdog`, which grows with the video for a WebM.
     static func watchdog(for request: VideoConvertRequest) -> Duration { request.watchdog }
 
-    /// Runs `convert`, a Convert to GIF (#126) or to WebM (#130), or a Remove audio (#127),
-    /// under `watchdog`, and replies with the size it gives. `cancelOptimize` with `id` ends it
-    /// as it ends a search: the reply goes at once, with an error, and the frame loop stops at
-    /// its next frame, draining as a search's step does. The size goes in the score's place.
-    private func convertVideo(
-        _ id: UUID, watchdog: Duration, reply: @escaping @Sendable (Int, String?) -> Void,
-        _ convert: @escaping @Sendable (Cancellation) async throws -> Int
+    /// Runs `job`, a video shrink or resize (#125, #129), a Convert to GIF (#126) or to WebM
+    /// (#130), or a Remove audio (#127), under `watchdog`, and replies with what it gives.
+    /// `cancelOptimize` with `id` ends it as it ends a search (#133): the reply goes at once, with
+    /// no value and the cancelled error, and the job stops at its next frame, draining as a
+    /// search's step does.
+    private func cancellableVideoJob<Value: Sendable>(
+        _ id: UUID, watchdog: Duration, reply: @escaping @Sendable (Value?, String?) -> Void,
+        _ job: @escaping @Sendable (Cancellation) async throws -> Value
     ) {
-        let once = OptimizeReply { _, _, size, reason, error in
-            reply(size?.intValue ?? 0, error ?? reason.map { _ in DecoderHelper.cancelled })
+        // The reply that goes once carries no value: the one `job` gives waits here for it.
+        let value = Mutex<Value?>(nil)
+        let once = OptimizeReply { _, _, _, reason, error in
+            reply(value.withLock { $0 }, error ?? reason.map { _ in DecoderHelper.cancelled })
         }
         guard let (cancellation, _) = searches.start(id, once) else { return once.outOfTime() }
         defer { searches.end(id) }
         watched(for: watchdog) {
-            // As for a video shrink: this request's thread waits for AVFoundation's async reads.
+            // AVFoundation's reads and writes are async; this request's thread waits for them,
+            // so the watchdog and the count of requests in flight cover the whole job.
             let done = DispatchSemaphore(value: 0)
             Task {
                 do {
-                    let size = try await convert(cancellation)
-                    once.send(nil, false, NSNumber(value: size), nil, nil)
+                    let result = try await job(cancellation)
+                    value.withLock { $0 = result }
+                    once.send(nil, false, nil, nil, nil)
                 } catch {
                     once.send(nil, false, nil, nil, Self.message(error))
                 }
@@ -526,7 +499,9 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
-        convertVideo(request.id, watchdog: DecoderHelper.videoWatchdogTimeout, reply: reply) { [work] cancellation in
+        cancellableVideoJob(
+            request.id, watchdog: DecoderHelper.videoWatchdogTimeout, reply: { reply($0 ?? 0, $1) }
+        ) { [work] cancellation in
             try await Video.removeAudio(
                 input: request.input, output: request.output, type: request.type, metadata: request.metadata,
                 cancellation: cancellation, work: work
