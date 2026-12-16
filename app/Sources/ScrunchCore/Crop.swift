@@ -42,18 +42,3 @@ public enum CropRatio: CaseIterable, Equatable, Sendable {
         return PixelRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
     }
 }
-
-/// A rectangle of an image in pixels, from its top left corner, as the image shows (upright).
-public struct PixelRect: Equatable, Sendable {
-    public let x: Int
-    public let y: Int
-    public let width: Int
-    public let height: Int
-
-    public init(x: Int, y: Int, width: Int, height: Int) {
-        self.x = x
-        self.y = y
-        self.width = width
-        self.height = height
-    }
-}

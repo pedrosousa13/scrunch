@@ -436,3 +436,30 @@ public enum QualityPreset: String, CaseIterable, Codable, Sendable {
     case balanced
     case smallest
 }
+
+/// A size in pixels: an image's as it shows (#116), or a video's (#129).
+public struct PixelSize: Equatable, Sendable {
+    public let width: Int
+    public let height: Int
+
+    public init(width: Int, height: Int) {
+        self.width = width
+        self.height = height
+    }
+}
+
+/// A rectangle of an image or a video in pixels, from its top left corner, as the picture shows
+/// (upright): a crop (#118, #129).
+public struct PixelRect: Equatable, Sendable {
+    public let x: Int
+    public let y: Int
+    public let width: Int
+    public let height: Int
+
+    public init(x: Int, y: Int, width: Int, height: Int) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}

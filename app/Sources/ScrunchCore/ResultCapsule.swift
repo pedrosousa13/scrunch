@@ -361,19 +361,11 @@ public extension ConvertResult {
 
 /// An image's size in pixels, as the result capsule shows it after a press of the minus button
 /// (#116): "1512 × 982".
-public struct PixelSize: Equatable, Sendable {
-    public let width: Int
-    public let height: Int
-
-    public init(width: Int, height: Int) {
-        self.width = width
-        self.height = height
-    }
-
+public extension PixelSize {
     /// "1512 × 982".
-    public var label: String { "\(width) × \(height)" }
+    var label: String { "\(width) × \(height)" }
     /// "1512 by 982 pixels", for VoiceOver.
-    public var spokenLabel: String { "\(width) by \(height) pixels" }
+    var spokenLabel: String { "\(width) by \(height) pixels" }
 }
 
 /// Which capsule shows, from a run's start to its result (docs/design/README.md, "Result

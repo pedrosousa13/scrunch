@@ -13,6 +13,10 @@ public typealias VideoOutcome = ScrunchDecoderProtocol.VideoOutcome
 public typealias VideoResult = ScrunchDecoderProtocol.VideoResult
 /// What the helper read of a video (#126); see `ScrunchDecoderProtocol.VideoFacts`.
 public typealias VideoFacts = ScrunchDecoderProtocol.VideoFacts
+/// A size in pixels; see `ScrunchDecoderProtocol.PixelSize`.
+public typealias PixelSize = ScrunchDecoderProtocol.PixelSize
+/// A rectangle in pixels (#118); see `ScrunchDecoderProtocol.PixelRect`.
+public typealias PixelRect = ScrunchDecoderProtocol.PixelRect
 /// What shrinking a PDF gave (#134); see `ScrunchDecoderProtocol.PDFOutcome`.
 public typealias PDFOutcome = ScrunchDecoderProtocol.PDFOutcome
 

@@ -38,6 +38,16 @@ public struct DownscaleSteps: Equatable, Sendable {
     }
 }
 
+public extension PixelSize {
+    /// The size a video of this size, as it shows, comes out at after the minus button and Crop
+    /// (#129): `crop`'s size, or the whole picture's, at `percent` of its width and height, each
+    /// side rounded down to an even number, as the encoder needs, and at least 2.
+    func videoSize(croppedTo crop: PixelRect?, percent: Int) -> PixelSize {
+        func side(_ length: Int) -> Int { max(2, length * percent / 100 / 2 * 2) }
+        return PixelSize(width: side(crop?.width ?? width), height: side(crop?.height ?? height))
+    }
+}
+
 /// What the result capsule asks to downscale: the minus button's next step (#116), or the share
 /// of the original a number key picked (#117).
 public enum DownscaleRequest: Equatable, Sendable {
