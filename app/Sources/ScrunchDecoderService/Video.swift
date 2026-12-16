@@ -258,7 +258,7 @@ public enum Video {
     private static let chunk = 4 << 20
 
     /// Copies everything `handle` holds, from its start, into a new file at `url`.
-    private static func copy(from handle: FileHandle, to url: URL) throws {
+    static func copy(from handle: FileHandle, to url: URL) throws {
         guard FileManager.default.createFile(atPath: url.path(percentEncoded: false), contents: nil) else {
             throw Failure.writeFailed("cannot make a temporary file")
         }

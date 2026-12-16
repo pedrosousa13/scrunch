@@ -97,6 +97,11 @@ import Foundation
     /// the helper reads and writes through the handles. Replies with the outcome, or with an
     /// error alone. It has no time limit but `DecoderHelper.videoWatchdogTimeout`.
     func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void)
+    /// Converts an MP4 or MOV to an animated GIF (#126), from `request`'s input file handle into
+    /// its output file handle, at its preset. No video or GIF bytes cross XPC. Replies with the
+    /// GIF's size, or with an error alone. It has no time limit but
+    /// `DecoderHelper.videoWatchdogTimeout`.
+    func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void)
     /// Shrinks a PDF (#134) from `request`'s input file handle into its output file handle, with
     /// Ghostscript, at its preset and with what its metadata policy keeps. No PDF bytes cross XPC:
     /// the helper reads and writes through the handles. Replies with the outcome, or with an error

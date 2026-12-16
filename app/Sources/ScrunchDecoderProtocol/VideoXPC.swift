@@ -50,6 +50,48 @@ public final class VideoRequest: NSObject, NSSecureCoding, Sendable {
     }
 }
 
+/// What the app asks the helper to do for Convert to GIF (#126): the video to read and the empty
+/// file to write the GIF into, as file handles, never their bytes, as for `VideoRequest`.
+@objc(SCGIFRequest)
+public final class GIFRequest: NSObject, NSSecureCoding, Sendable {
+    /// The video, open for reading.
+    public let input: FileHandle
+    /// An empty file, open for writing: the helper writes the GIF here, or nothing.
+    public let output: FileHandle
+    /// The video's container, `.mp4` or `.mov`.
+    public let type: ImageType
+    public let quality: QualityPreset
+
+    public init(input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset) {
+        self.input = input
+        self.output = output
+        self.type = type
+        self.quality = quality
+    }
+
+    public static var supportsSecureCoding: Bool { true }
+
+    public func encode(with coder: NSCoder) {
+        coder.encode(input, forKey: "input")
+        coder.encode(output, forKey: "output")
+        coder.encode(type.rawValue, forKey: "type")
+        coder.encode(quality.rawValue, forKey: "quality")
+    }
+
+    public init?(coder: NSCoder) {
+        guard let input = coder.decodeObject(of: FileHandle.self, forKey: "input"),
+              let output = coder.decodeObject(of: FileHandle.self, forKey: "output"),
+              let type = (coder.decodeObject(of: NSString.self, forKey: "type") as String?).flatMap(ImageType.init),
+              type.isVideo,
+              let quality = (coder.decodeObject(of: NSString.self, forKey: "quality") as String?).flatMap(QualityPreset.init)
+        else { return nil }
+        self.input = input
+        self.output = output
+        self.type = type
+        self.quality = quality
+    }
+}
+
 /// A shrunk video (#125), as the helper wrote it: what later video work (#126, #127, #129, #130,
 /// #132, #133) builds on.
 public struct VideoResult: Equatable, Sendable {
