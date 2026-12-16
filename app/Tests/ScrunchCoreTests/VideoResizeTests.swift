@@ -282,7 +282,7 @@ import Testing
 }
 
 /// A keyed coder that keeps what it is given, objects as they are, and gives it back.
-private final class KeepingCoder: NSCoder {
+final class KeepingCoder: NSCoder {
     private var values: [String: Any] = [:]
 
     override var allowsKeyedCoding: Bool { true }

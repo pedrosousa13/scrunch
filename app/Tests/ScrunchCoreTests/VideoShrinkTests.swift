@@ -124,6 +124,37 @@ import Testing
         }
     }
 
+    /// The helper ends a shrink that `cancelOptimize` names (#133), as it ends a resize: the
+    /// reply goes with the cancelled error, so the app reports a cancel, and nothing is written.
+    @Test func cancelOptimizeEndsAShrinkInTheHelper() async throws {
+        try await withFolder { folder in
+            let input = folder.appending(path: "clip.mov")
+            try await VideoFixture.write(to: input, VideoFixture.Options(frames: 30))
+            let output = folder.appending(path: "out.mov")
+            FileManager.default.createFile(atPath: output.path, contents: nil)
+            let reading = try FileHandle(forReadingFrom: input)
+            let writing = try FileHandle(forUpdating: output)
+            defer {
+                try? reading.close()
+                try? writing.close()
+            }
+            let service = DecoderService()
+            let request = VideoRequest(input: reading, output: writing, type: .mov, quality: .balanced, metadata: MetadataPolicy())
+
+            async let reply: (VideoReply?, String?) = withCheckedContinuation { done in
+                DispatchQueue.global().async {
+                    service.shrinkVideo(request) { done.resume(returning: ($0, $1)) }
+                }
+            }
+            await withCheckedContinuation { done in service.cancelOptimize(id: request.id) { done.resume() } }
+            let (video, error) = await reply
+
+            #expect(video == nil)
+            #expect(error == DecoderHelper.cancelled)
+            #expect(try Data(contentsOf: output).isEmpty)
+        }
+    }
+
     /// At Lossless the video is only written again in its container: the same video and audio
     /// samples, byte for byte, with the metadata the policy removes gone.
     @Test func losslessCopiesTheVideoAndAudioSamples() async throws {

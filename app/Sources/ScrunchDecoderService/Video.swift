@@ -38,10 +38,12 @@ public enum Video {
     }
 
     /// Shrinks the video `input` holds into `output`, which must be empty. Writes to `output`
-    /// only when the outcome is `.shrunk`. `work` is where the temporary copies go.
+    /// only when the outcome is `.shrunk`. `work` is where the temporary copies go. Once
+    /// `cancellation` is cancelled (#133), it throws at the next frame and writes nothing.
     public static func shrink(
         input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
-        table: VideoQuality = .calibrated, work: URL = FileManager.default.temporaryDirectory
+        table: VideoQuality = .calibrated, cancellation: Cancellation = Cancellation(),
+        work: URL = FileManager.default.temporaryDirectory
     ) async throws -> VideoOutcome {
         guard type.isVideo else { throw Failure.unreadable("\(type.rawValue) is not a video type") }
         let folder = work.appending(path: "video-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -67,9 +69,14 @@ public enum Video {
             let result = folder.appending(path: "result-\(index).\(fileExtension)")
             if let codec = candidate.codec {
                 guard let value = candidate.quality else { continue }
-                try await write(tracks, of: asset, to: result, as: fileType, encoding: (codec, value), metadata: metadata)
+                try await write(
+                    tracks, of: asset, to: result, as: fileType, encoding: (codec, value), metadata: metadata,
+                    cancellation: cancellation
+                )
             } else {
-                try await write(tracks, of: asset, to: result, as: fileType, encoding: nil, metadata: metadata)
+                try await write(
+                    tracks, of: asset, to: result, as: fileType, encoding: nil, metadata: metadata, cancellation: cancellation
+                )
             }
             let resultSize = try size(of: result)
             guard resultSize < originalSize else { continue }
@@ -79,6 +86,8 @@ public enum Video {
                 scores = try await VideoFrameScore.scores(of: shrunk, against: asset, target: target)
                 guard scores.allSatisfy({ $0 >= target }) else { continue }
             }
+            // A Cancel while the frames were scored: nothing is written.
+            if cancellation.isCancelled() { throw CancellationError() }
             try copy(from: result, to: output)
             return .shrunk(try await describe(shrunk, size: resultSize, scores: scores))
         }
@@ -130,10 +139,11 @@ public enum Video {
     /// Writes the video `input` holds into `output`, which must be empty, again without its audio
     /// tracks (#127): the video track's samples are copied as they are, with its preferred
     /// transform, in the same container, and the movie keeps the metadata `metadata` keeps.
-    /// Returns the new file's size. `work` is where the temporary copies go.
+    /// Returns the new file's size. `work` is where the temporary copies go. Once `cancellation`
+    /// is cancelled (#133), it throws at the next sample and writes nothing.
     public static func removeAudio(
         input: FileHandle, output: FileHandle, type: ImageType, metadata: MetadataPolicy,
-        work: URL = FileManager.default.temporaryDirectory
+        cancellation: Cancellation = Cancellation(), work: URL = FileManager.default.temporaryDirectory
     ) async throws -> Int {
         guard type.isVideo else { throw Failure.unreadable("\(type.rawValue) is not a video type") }
         let folder = work.appending(path: "silent-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -146,7 +156,7 @@ public enum Video {
         let result = folder.appending(path: "result.\(fileExtension)")
         try await write(
             try await Tracks(asset), of: asset, to: result, as: fileType, encoding: nil,
-            metadata: metadata, keepsAudio: false
+            metadata: metadata, keepsAudio: false, cancellation: cancellation
         )
         try copy(from: result, to: output)
         return try size(of: result)

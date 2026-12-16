@@ -96,10 +96,10 @@ import Foundation
     /// handle, at its preset and with what its metadata policy keeps. No video bytes cross XPC:
     /// the helper reads and writes through the handles. Replies with the outcome, or with an
     /// error alone. It has no time limit but `DecoderHelper.videoWatchdogTimeout`. With a size,
-    /// the capsule's minus button or Crop (#129), the outcome is always `.shrunk`, at that size,
-    /// and `cancelOptimize` with the request's `id` ends it as it ends a Convert to GIF: the
-    /// reply goes at once, with `DecoderHelper.cancelled` as its error, and the helper stops
-    /// encoding at the next frame and writes nothing.
+    /// the capsule's minus button or Crop (#129), the outcome is always `.shrunk`, at that size.
+    /// With a size or without (#133), `cancelOptimize` with the request's `id` ends it as it ends
+    /// a Convert to GIF: the reply goes at once, with `DecoderHelper.cancelled` as its error, and
+    /// the helper stops encoding at the next frame and writes nothing.
     func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void)
     /// Converts an MP4 or MOV to an animated GIF (#126), from `request`'s input file handle into
     /// its output file handle, at its preset. No video or GIF bytes cross XPC. Replies with the
@@ -119,7 +119,8 @@ import Foundation
     /// handle into its output file handle: the video track's samples are copied as they are, and
     /// the movie keeps the metadata its policy keeps. No video bytes cross XPC. Replies with the
     /// new file's size, or with an error alone. It has no time limit but
-    /// `DecoderHelper.videoWatchdogTimeout`.
+    /// `DecoderHelper.videoWatchdogTimeout`. `cancelOptimize` with the request's `id` ends it as
+    /// it ends a video shrink (#133).
     func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void)
     /// Shrinks a PDF (#134) from `request`'s input file handle into its output file handle, with
     /// Ghostscript, at its preset and with what its metadata policy keeps. No PDF bytes cross XPC:
@@ -199,8 +200,9 @@ public enum DecoderHelper {
     /// only up to this, and the helper refuses a longer one. A constant, not a setting
     /// (ADR-0002): at 15 fps a GIF of a longer video holds too many frames in memory.
     public static let gifMaximumDuration: Double = 60
-    /// The error a Convert to GIF (#126) or to WebM (#130), or a video resize (#129), replies
-    /// with when `cancelOptimize` ended it: the app reports it as a cancel, not as a failure.
+    /// The error a Convert to GIF (#126) or to WebM (#130), a video shrink or resize (#129, #133),
+    /// or a Remove audio (#133) replies with when `cancelOptimize` ended it: the app reports it
+    /// as a cancel, not as a failure.
     public static let cancelled = "cancelled"
     /// The helper's watchdog for a video shrink: as `watchdogTimeout`, past `videoTimeout`.
     public static let videoWatchdogTimeout: Duration = videoTimeout + .seconds(1)
