@@ -77,7 +77,9 @@ public enum CommandLineTool {
         let output: String
         /// In place: the new file and the file it replaces; `nil` into the output folder.
         let inPlace: InPlace?
-        let file: ShrinkRequest.File
+        var file: ShrinkRequest.File
+        /// The backup made of the original in the command's own folder (#256), in place only.
+        var backup: CommandBackupStore.ID?
 
         /// The new file the app wrote the result into.
         var written: String { inPlace?.temporary ?? output }
@@ -93,16 +95,23 @@ public enum CommandLineTool {
         }
     }
 
-    /// - Parameter newFiles: where the run keeps its new files until they are results, for the
-    ///   signal handler.
+    /// - Parameters:
+    ///   - newFiles: where the run keeps its new files until they are results, for the signal
+    ///     handler.
+    ///   - backups: where the command backs up each file it shrinks in place (#256), and where
+    ///     `scrunch restore` finds them; nil keeps no backup, and refuses a format change in place.
     public static func run(
         _ arguments: [String], currentDirectory: URL, connection: any ShrinkServiceConnection,
-        newFiles: NewFiles = .shared
+        newFiles: NewFiles = .shared, backups: CommandBackupStore? = nil
     ) async -> Output {
         let shrink: CommandLineArguments.Shrink
         switch CommandLineArguments.parse(arguments) {
         case .success(.help):
             return Output(standardOutput: CommandLineArguments.help + "\n", status: 0)
+        case let .success(.restore(files)):
+            guard let backups else { return restoreOutput(RestoreResponse(error: "this scrunch keeps no backups"), status: 1) }
+            let response = restore(files, currentDirectory: currentDirectory, backups: backups)
+            return restoreOutput(response, status: response.failed ? 1 : 0)
         // The command serves MCP itself (`MCPServer`), and never gets here with it.
         case .success(.mcp):
             return output(ShrinkResponse(error: "scrunch mcp runs the MCP server, which shrinks no file itself"), status: 2)
@@ -111,17 +120,22 @@ public enum CommandLineTool {
         case let .success(.shrink(arguments)):
             shrink = arguments
         }
-        let response = await self.shrink(shrink, currentDirectory: currentDirectory, connection: connection, newFiles: newFiles)
+        let response = await self.shrink(
+            shrink, currentDirectory: currentDirectory, connection: connection, newFiles: newFiles, backups: backups
+        )
         return output(response, status: response.failed ? 1 : 0)
     }
 
-    /// Runs `shrink` as the scrunch command does, for `client`: opens each file, sends the handles
-    /// to the app, and puts each new file in place. What happened to each file, or why nothing
-    /// could be done.
+    /// Runs `shrink` as the scrunch command does, for `client`: opens each file, backs up each one
+    /// it shrinks in place into `backups` (#256), sends the handles to the app, and puts each new
+    /// file in place, under the extension of its format. Then prunes the backups History no longer
+    /// uses. What happened to each file, or why nothing could be done. The MCP server (#146), a
+    /// `client`, keeps no backups.
     static func shrink(
         _ shrink: CommandLineArguments.Shrink, client: ShrinkRequest.Client? = nil, currentDirectory: URL,
-        connection: any ShrinkServiceConnection, newFiles: NewFiles
+        connection: any ShrinkServiceConnection, newFiles: NewFiles, backups: CommandBackupStore? = nil
     ) async -> ShrinkResponse {
+        let backups = client == nil ? backups : nil
         var folder: URL?
         if let output = shrink.output {
             let url = URL(filePath: output, relativeTo: currentDirectory).standardizedFileURL
@@ -146,7 +160,22 @@ public enum CommandLineTool {
                 continue
             }
             switch open(path, into: folder, as: shrink.format, handles: &handles, newFiles: newFiles) {
-            case let .success(file): opened.append((results.count - 1, file))
+            case var .success(file):
+                // The original as it is now, before the app answers: in place only, as the file
+                // in the output folder is a new one and the original is never changed.
+                if let backups, let inPlace = file.inPlace {
+                    do {
+                        let id = try backups.backUp(inPlace.target)
+                        file.backup = id
+                        file.file.backup = id
+                        file.file.path = backups.record(of: id)?.path
+                    } catch {
+                        removeNewFiles([file], newFiles)
+                        results[results.count - 1].reason = (error as? CommandBackupStore.Failure)?.reason ?? "could not back up the file"
+                        continue
+                    }
+                }
+                opened.append((results.count - 1, file))
             case let .failure(failure): results[results.count - 1].reason = failure.reason
             }
         }
@@ -158,21 +187,26 @@ public enum CommandLineTool {
             do {
                 response = try await connection.shrink(request, handles: handles)
             } catch {
-                removeNewFiles(opened.map(\.1), newFiles)
+                removeNewFiles(opened.map(\.1), newFiles, backups)
                 return ShrinkResponse(error: ShrinkServiceFailure.message(of: error))
             }
             guard response.error == nil, response.files.count == opened.count else {
-                removeNewFiles(opened.map(\.1), newFiles)
+                removeNewFiles(opened.map(\.1), newFiles, backups)
                 return ShrinkResponse(error: response.error ?? "Scrunch answered for the wrong files")
             }
+            let keepsDates = response.keepsFileDatesAndTags ?? false
             for ((index, file), var result) in zip(opened, response.files) {
                 result.input = file.path
                 if [.shrunk, .converted, .resized].contains(result.status) {
-                    result = finish(file, result, newFiles)
+                    result = finish(file, result, keepsDates: keepsDates, backups, newFiles)
                 } else {
-                    removeNewFiles([file], newFiles)
+                    removeNewFiles([file], newFiles, backups)
                 }
                 results[index] = result
+            }
+            // Only the backups History uses, and any run's in progress, this one's included, stay.
+            if let backups, let used = try? await connection.backupsInUse() {
+                backups.prune(keeping: used)
             }
         }
         return ShrinkResponse(files: results)
@@ -182,47 +216,116 @@ public enum CommandLineTool {
         Output(standardOutput: String(decoding: response.json(), as: UTF8.self) + "\n", status: status)
     }
 
-    /// A shrunk file's result, once its new file is checked: in place, renamed over the
-    /// original (`replace`). The file written gets the **Shrunk mark**: the app cannot write it
-    /// (`ShrinkRequest`).
-    private static func finish(_ file: Opened, _ shrunk: ShrinkFileResult, _ newFiles: NewFiles) -> ShrinkFileResult {
+    private static func restoreOutput(_ response: RestoreResponse, status: Int32) -> Output {
+        Output(standardOutput: String(decoding: response.json(), as: UTF8.self) + "\n", status: status)
+    }
+
+    /// A shrunk file's result, once its new file is checked: in place, renamed over the original
+    /// (`replace`), or, in another format (#256), beside it under the format's extension, never
+    /// over a file, with the original removed: it is in the backup. In the output folder, the new
+    /// file takes the format's extension. With `keepsDates` ("Keep file dates and tags"), the
+    /// file gets the original's dates (`FileDates`). The file written gets the **Shrunk mark**
+    /// last, since it records the modification date: the app cannot write it (`ShrinkRequest`).
+    /// Then the backup records the file as the command left it. A file that does not end up in
+    /// place leaves no backup.
+    private static func finish(
+        _ file: Opened, _ shrunk: ShrinkFileResult, keepsDates: Bool, _ backups: CommandBackupStore?, _ newFiles: NewFiles
+    ) -> ShrinkFileResult {
         var result = shrunk
+        func failed(_ status: ShrinkFileResult.Status, _ reason: String) -> ShrinkFileResult {
+            removeNewFiles([file], newFiles, backups)
+            return ShrinkFileResult(status: status, input: file.path, inputSize: shrunk.inputSize, reason: reason)
+        }
+        /// The file written; in place, the file renamed over, not `path`: a link in it may lead
+        /// elsewhere by now.
+        let written: String
+        var newName: String?
         if let inPlace = file.inPlace {
             let (temporary, target) = (inPlace.temporary, inPlace.target)
             var original = stat()
             guard stat(target, &original) == 0 else {
-                let reason = "could not find the file: \(String(cString: strerror(errno)))"
-                removeNewFiles([file], newFiles)
-                return ShrinkFileResult(status: .failed, input: file.path, inputSize: shrunk.inputSize, reason: reason)
+                return failed(.failed, "could not find the file: \(String(cString: strerror(errno)))")
             }
             // Never a shrink that is not smaller over the original, whatever the answer says. A
             // resize (#146) was asked for, whatever its size.
-            var written = stat()
-            guard stat(temporary, &written) == 0,
-                shrunk.status != .shrunk || written.st_size < original.st_size
-            else {
-                removeNewFiles([file], newFiles)
-                return ShrinkFileResult(status: .unchanged, input: file.path, inputSize: shrunk.inputSize, reason: "not smaller")
+            var new = stat()
+            guard stat(temporary, &new) == 0, shrunk.status != .shrunk || new.st_size < original.st_size else {
+                return failed(.unchanged, "not smaller")
             }
-            if let failure = replace(target, with: temporary) {
-                removeNewFiles([file], newFiles)
-                return ShrinkFileResult(status: .failed, input: file.path, inputSize: shrunk.inputSize, reason: failure.reason)
+            let dates = keepsDates ? FileDates(of: target) : nil
+            let folder = (target as NSString).deletingLastPathComponent
+            let name = shrunk.format.map { "\(((target as NSString).lastPathComponent as NSString).deletingPathExtension).\($0)" }
+            if let name, name != (target as NSString).lastPathComponent {
+                guard file.backup != nil else { return failed(.failed, "could not back up the file") }
+                copyAttributes(of: target, to: temporary)
+                switch rename(temporary, toNew: name, in: folder, numbered: false) {
+                case let .failure(failure): return failed(.failed, failure.reason)
+                case let .success(path): written = path
+                }
+                newFiles.remove(temporary)
+                guard unlink(target) == 0 else {
+                    let reason = "could not remove the original: \(String(cString: strerror(errno)))"
+                    unlink(written)
+                    return failed(.failed, reason)
+                }
+                newName = name
+            } else {
+                if let failure = replace(target, with: temporary) { return failed(.failed, failure.reason) }
+                written = target
             }
+            dates?.apply(to: written, dateAdded: true)
+        } else if let format = shrunk.format {
+            let name = "\(((file.path as NSString).lastPathComponent as NSString).deletingPathExtension).\(format)"
+            switch rename(file.output, toNew: name, in: (file.output as NSString).deletingLastPathComponent, numbered: true) {
+            case let .failure(failure): return failed(.failed, failure.reason)
+            case let .success(path): written = path
+            }
+            newFiles.remove(file.output)
+            // A new file in the folder keeps its own Date Added, as a drop's (#110).
+            if keepsDates { FileDates(of: file.path)?.apply(to: written, dateAdded: false) }
+        } else {
+            written = file.output
+            if keepsDates { FileDates(of: file.path)?.apply(to: written, dateAdded: false) }
         }
         newFiles.remove(file.written)
-        result.output = file.output
-        // In place, the file renamed over, not `path`: a link in it may lead elsewhere by now.
-        ShrunkMark.mark(URL(filePath: file.inPlace?.target ?? file.output))
+        // The path given, when the file kept its name.
+        result.output = file.inPlace != nil && newName == nil ? file.output : written
+        ShrunkMark.mark(URL(filePath: written))
+        if let backup = file.backup { backups?.recordLeft(backup, newName: newName) }
         return result
     }
 
-    /// Renames `temporary` over `target`, the resolved path (`InPlace.target`), at once. It keeps
-    /// the original's permissions and extended attributes, such as Finder **Tags**, but not its
-    /// dates. The reason when it cannot.
-    private static func replace(_ target: String, with temporary: String) -> Failure? {
-        // Best effort: a file that cannot take them still shrinks.
+    /// Renames `source` to `name` in `folder`, never over a file; `numbered`: when the name is
+    /// taken, with " 2", " 3" and so on before the extension, as `newFile` names a file. The new
+    /// path.
+    private static func rename(_ source: String, toNew name: String, in folder: String, numbered: Bool) -> Result<String, Failure> {
+        let stem = (name as NSString).deletingPathExtension
+        let suffix = (name as NSString).pathExtension
+        for number in 1...(numbered ? 10_000 : 1) {
+            let base = number == 1 ? stem : "\(stem) \(number)"
+            let path = (folder as NSString).appendingPathComponent(suffix.isEmpty ? base : "\(base).\(suffix)")
+            if renamex_np(source, path, UInt32(RENAME_EXCL)) == 0 { return .success(path) }
+            if errno != EEXIST { break }
+        }
+        return .failure(Failure("could not save the file as \(name): \(String(cString: strerror(errno)))"))
+    }
+
+    /// Gives `temporary` the permissions and extended attributes of `target`, such as Finder
+    /// **Tags**, and keeps its own dates: copying the attributes can bring the original's dates
+    /// along, which only "Keep file dates and tags" gives (`FileDates`). Best effort: a file that
+    /// cannot take them still shrinks.
+    private static func copyAttributes(of target: String, to temporary: String) {
+        let own = FileDates(of: temporary)
         _ = copyfile(target, temporary, nil, copyfile_flags_t(COPYFILE_SECURITY | COPYFILE_XATTR))
-        guard rename(temporary, target) == 0 else {
+        own?.apply(to: temporary, dateAdded: false)
+    }
+
+    /// Renames `temporary` over `target`, the resolved path (`InPlace.target`), at once, with the
+    /// original's permissions and extended attributes (`copyAttributes`). The reason when it
+    /// cannot.
+    private static func replace(_ target: String, with temporary: String) -> Failure? {
+        copyAttributes(of: target, to: temporary)
+        guard Darwin.rename(temporary, target) == 0 else {
             return Failure("could not replace the file: \(String(cString: strerror(errno)))")
         }
         return nil
@@ -298,15 +401,17 @@ public enum CommandLineTool {
     }
 
     /// Deletes the new files made for `files`, which got no result: in the output folder, or
-    /// beside the original.
-    private static func removeNewFiles(_ files: [Opened], _ newFiles: NewFiles) {
+    /// beside the original; and their backups, in `backups` (#256): the originals stay as they
+    /// were.
+    private static func removeNewFiles(_ files: [Opened], _ newFiles: NewFiles, _ backups: CommandBackupStore? = nil) {
         for file in files {
             unlink(file.written)
             newFiles.remove(file.written)
+            if let backup = file.backup { backups?.delete(backup) }
         }
     }
 
-    private struct Failure: Error {
+    struct Failure: Error {
         let reason: String
         init(_ reason: String) { self.reason = reason }
     }

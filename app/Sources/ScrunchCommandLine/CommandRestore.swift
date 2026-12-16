@@ -1,0 +1,118 @@
+import Foundation
+import ScrunchServiceProtocol
+
+/// What `scrunch restore` (#256) did with each file, in the order given, or why it could do
+/// nothing. Printed as JSON, in the shape of the shrink's (`ShrinkResponse`).
+public struct RestoreResponse: Codable, Equatable, Sendable {
+    public var files: [RestoreFileResult]
+    public var error: String?
+
+    public init(files: [RestoreFileResult] = [], error: String? = nil) {
+        self.files = files
+        self.error = error
+    }
+
+    /// A file failed, or nothing could be done. A file restored as a new file is no failure.
+    public var failed: Bool {
+        error != nil || files.contains { $0.status == .failed }
+    }
+
+    /// The JSON the command prints: keys sorted, indented, slashes as they are.
+    public func json() -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(self)) ?? Data()
+    }
+}
+
+/// What happened to one file `scrunch restore` was given.
+public struct RestoreFileResult: Codable, Equatable, Sendable {
+    public enum Status: String, Codable, Sendable {
+        /// The original is back under its own name, in place of the file the command left.
+        case restored
+        /// The file changed since the command left it, or is gone: it is as it is, and the
+        /// original is a new file beside it, `output`.
+        case restoredAsNewFile
+        /// Nothing was written; `reason` says why.
+        case failed
+    }
+
+    public var status: Status
+    /// The path given.
+    public var input: String
+    /// The original's path: the file restored, or the new file.
+    public var output: String?
+    public var reason: String?
+
+    public init(status: Status, input: String, output: String? = nil, reason: String? = nil) {
+        self.status = status
+        self.input = input
+        self.output = output
+        self.reason = reason
+    }
+}
+
+extension CommandLineTool {
+    /// `scrunch restore` (#256): puts back the newest backup of each file in `paths`, with no app.
+    /// The original goes back in place only while the file is as the command left it (same size,
+    /// modification date and hash); after a format change, under its own name, and the new file
+    /// goes. Otherwise the original is written beside it as a new file, never over a file, and the
+    /// file stays as it is. Once the original is written, the backup is deleted.
+    static func restore(_ paths: [String], currentDirectory: URL, backups: CommandBackupStore) -> RestoreResponse {
+        RestoreResponse(files: paths.map { path in
+            let path = URL(filePath: path, relativeTo: currentDirectory).standardizedFileURL.path(percentEncoded: false)
+            guard let id = backups.newest(for: path), let record = backups.record(of: id) else {
+                return RestoreFileResult(status: .failed, input: path, reason: "no backup")
+            }
+            let result = restore(record, from: backups.originalURL(of: id).path(percentEncoded: false), asLeft: backups.isAsLeft(id))
+            switch result {
+            case let .success((output, inPlace)):
+                backups.delete(id)
+                return RestoreFileResult(status: inPlace ? .restored : .restoredAsNewFile, input: path, output: output)
+            case let .failure(failure):
+                return RestoreFileResult(status: .failed, input: path, reason: failure.reason)
+            }
+        })
+    }
+
+    /// Writes the original at `original` back for `record`: the original's path and whether it
+    /// went back in place.
+    private static func restore(
+        _ record: CommandBackupStore.Record, from original: String, asLeft: Bool
+    ) -> Result<(String, Bool), Failure> {
+        if asLeft, record.newName == nil {
+            // Into the file itself, which keeps its other attributes, then without the mark, which
+            // no longer matches.
+            guard copyfile(original, record.path, nil, copyfile_flags_t(COPYFILE_DATA)) == 0 else {
+                return .failure(Failure("could not write the original: \(String(cString: strerror(errno)))"))
+            }
+            ShrunkMark.unmark(URL(filePath: record.path))
+            return .success((record.path, true))
+        }
+        let folder = (record.path as NSString).deletingLastPathComponent
+        // A format change: the original under its own name, then the new file goes. When the name
+        // is taken, the new file stays and the original is a new file beside it.
+        let written = newFile(copying: original, named: record.name, in: folder)
+        guard case let .success(path) = written else { return written.map { ($0, false) } }
+        if asLeft, path == record.path {
+            unlink(record.currentPath)
+            return .success((path, true))
+        }
+        return .success((path, false))
+    }
+
+    /// Copies the file at `source` to a new file `name` in `folder`, with its attributes, or, when
+    /// that is taken, with " 2", " 3" and so on before the extension. Never over a file.
+    private static func newFile(copying source: String, named name: String, in folder: String) -> Result<String, Failure> {
+        let stem = (name as NSString).deletingPathExtension
+        let suffix = (name as NSString).pathExtension
+        for number in 1...10_000 {
+            let base = number == 1 ? stem : "\(stem) \(number)"
+            let path = (folder as NSString).appendingPathComponent(suffix.isEmpty ? base : "\(base).\(suffix)")
+            // A clone where the disk can; fails when anything is at `path`.
+            if copyfile(source, path, nil, copyfile_flags_t(COPYFILE_CLONE)) == 0 { return .success(path) }
+            if errno != EEXIST { break }
+        }
+        return .failure(Failure("could not write the original: \(String(cString: strerror(errno)))"))
+    }
+}

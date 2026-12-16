@@ -42,13 +42,20 @@ public final class CommandBackupStore: @unchecked Sendable {
     /// The lock files this process holds, by backup.
     private var locks: [ID: Int32] = [:]
 
-    /// `~/Library/Application Support/Scrunch/CommandBackups`.
-    public static var defaultDirectory: URL {
-        URL.applicationSupportDirectory.appending(path: "Scrunch/CommandBackups", directoryHint: .isDirectory)
+    /// `~/Library/Application Support/Scrunch/CommandBackups/<appGroup>`: one folder per
+    /// build's application group, so the Debug command never prunes the backups the Release
+    /// app's History uses.
+    public static func directory(appGroup: String) -> URL {
+        URL.applicationSupportDirectory.appending(path: "Scrunch/CommandBackups/\(appGroup)", directoryHint: .isDirectory)
     }
 
-    public init(directory: URL = CommandBackupStore.defaultDirectory) {
+    public init(directory: URL) {
         self.directory = directory
+    }
+
+    /// The run is over: its backups are no longer in progress, and a prune may delete them.
+    deinit {
+        for descriptor in locks.values { close(descriptor) }
     }
 
     public struct Failure: Error, Equatable {
@@ -56,11 +63,11 @@ public final class CommandBackupStore: @unchecked Sendable {
     }
 
     /// Copies the file at `path` into a new backup, a clone where the disk can clone (APFS), and
-    /// records its path. The backup stays locked until this process exits. Throws, and keeps
-    /// nothing, when the file cannot be copied.
+    /// records its path. The backup stays locked until this store goes, at the end of the run.
+    /// It is made under a hidden name and renamed to its id once whole, so a prune never sees a
+    /// backup half made. Throws, and keeps nothing, when the file cannot be copied.
     public func backUp(_ path: String) throws -> ID {
         let id = UUID()
-        let folder = folder(id)
         do {
             try FileManager.default.createDirectory(
                 at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
@@ -68,24 +75,50 @@ public final class CommandBackupStore: @unchecked Sendable {
         } catch {
             throw Failure(reason: "could not make the backup folder")
         }
-        guard mkdir(folder.path(percentEncoded: false), 0o700) == 0 else { throw Failure(reason: "could not make the backup") }
-        let descriptor = open(file(id, "lock"), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        let new = directory.appending(path: ".new-\(id.uuidString)", directoryHint: .isDirectory)
+        let newPath = new.path(percentEncoded: false)
+        guard mkdir(newPath, 0o700) == 0 else { throw Failure(reason: "could not make the backup") }
+        let descriptor = open("\(newPath)/lock", O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
         guard descriptor >= 0, flock(descriptor, LOCK_SH) == 0 else {
             if descriptor >= 0 { close(descriptor) }
-            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: new)
             throw Failure(reason: "could not make the backup")
         }
-        lock.withLock { locks[id] = descriptor }
         do {
-            guard copyfile(path, file(id, "original"), nil, copyfile_flags_t(COPYFILE_CLONE)) == 0 else {
+            guard copyfile(path, "\(newPath)/original", nil, copyfile_flags_t(COPYFILE_CLONE)) == 0 else {
                 throw Failure(reason: "could not back up the file: \(String(cString: strerror(errno)))")
             }
-            try write(Record(path: Self.canonical(path), date: Date()), of: id)
+            try JSONEncoder().encode(Record(path: Self.canonical(path), date: Date()))
+                .write(to: new.appending(path: "record.json"), options: .withoutOverwriting)
+            guard rename(newPath, folder(id).path(percentEncoded: false)) == 0 else {
+                throw Failure(reason: "could not make the backup")
+            }
         } catch {
-            delete(id)
+            close(descriptor)
+            try? FileManager.default.removeItem(at: new)
             throw (error as? Failure) ?? Failure(reason: "could not back up the file")
         }
+        lock.withLock { locks[id] = descriptor }
         return id
+    }
+
+    /// Deletes every backup but `kept`, and but those of a run in progress, this one's included:
+    /// a run holds a lock on each backup it made until it ends. A backup half made and left by a
+    /// run that stopped goes too.
+    public func prune(keeping kept: Set<ID>) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
+        for name in names {
+            let id = UUID(uuidString: name) ?? (name.hasPrefix(".new-") ? UUID(uuidString: String(name.dropFirst(5))) : nil)
+            guard let id, !kept.contains(id), lock.withLock({ locks[id] }) == nil else { continue }
+            let folder = directory.appending(path: name, directoryHint: .isDirectory)
+            let descriptor = open(folder.appending(path: "lock").path(percentEncoded: false), O_RDONLY | O_CLOEXEC)
+            if descriptor >= 0 {
+                defer { close(descriptor) }
+                // Another run holds it: in progress.
+                guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { continue }
+            }
+            try? FileManager.default.removeItem(at: folder)
+        }
     }
 
     /// The backup's record; nil when there is no such backup.

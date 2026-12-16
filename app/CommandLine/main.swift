@@ -39,7 +39,11 @@ if case .success(.mcp) = CommandLineArguments.parse(arguments) {
     withExtendedLifetime(signals) {}
     exit(0)
 }
-let output = await CommandLineTool.run(arguments, currentDirectory: currentDirectory, connection: connection)
+// The command's own backups (#256), outside the app's sandbox and the group container.
+let backups = CommandBackupStore(directory: CommandBackupStore.directory(appGroup: group))
+let output = await CommandLineTool.run(
+    arguments, currentDirectory: currentDirectory, connection: connection, backups: backups
+)
 FileHandle.standardOutput.write(Data(output.standardOutput.utf8))
 withExtendedLifetime(signals) {}
 exit(output.status)
