@@ -16,8 +16,9 @@ public final class KeepAwake: @unchecked Sendable {
     /// job's result, so a job holds one activity from its start until its result is placed.
     public static let forVideos = KeepAwake(activity: ProcessActivity())
 
+    private static let reason = "Working on a video"
+
     private let activity: any SystemActivity
-    private let reason = "Working on a video"
     private let lock = NSLock()
     private var jobs = 0
 
@@ -33,7 +34,7 @@ public final class KeepAwake: @unchecked Sendable {
         // the activity ended after its own begin.
         lock.withLock {
             jobs += 1
-            if jobs == 1 { activity.begin(reason: reason) }
+            if jobs == 1 { activity.begin(reason: Self.reason) }
         }
         defer {
             lock.withLock {
