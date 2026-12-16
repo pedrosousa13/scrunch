@@ -226,6 +226,30 @@ import Testing
         }
     }
 
+    /// A copied video is never offered Convert to GIF, even one short enough that a drop offers it:
+    /// VideoConverter has no clipboard path for the GIF.
+    @Test(arguments: [true, false])
+    func aCopiedVideoIsNeverOfferedConvertToGIF(_ shrinks: Bool) async throws {
+        try await withTemporaryFolder { folder in
+            let dropped = try await drop(in: folder, engine: GIFEngine(shrinks: shrinks))
+            #expect(dropped.result.videoSource?.offersConvertToGIF == true)
+
+            let file = folder.appending(path: "Copied.mov")
+            try Self.movie.write(to: file)
+            let pasteboard = FakePasteboard(files: [file])
+            let original = OriginalKeeper(pasteboard: pasteboard)
+            let optimizer = ClipboardOptimizer(
+                pasteboard: pasteboard, engine: GIFEngine(shrinks: shrinks), original: original,
+                metadata: Self.policy, copies: ShrunkCopyStore(directory: folder.appending(path: "Copies")),
+                encoders: EncoderSwitches()
+            )
+            _ = await optimizer.runAutomatic(sourceApp: "com.apple.finder", rules: ClipboardRules(), quality: .smallest)
+
+            let source = try #require(original.videoSource)
+            #expect(!source.offersConvertToGIF)
+        }
+    }
+
     /// A new copy after the run: nothing is written, and the clipboard is left as it is.
     @Test func aNewCopyAfterTheRunLeavesTheClipboardAlone() async throws {
         try await withTemporaryFolder { folder in

@@ -74,7 +74,7 @@ public struct VideoSource: Equatable, Sendable {
                 store.discard(copy)
                 throw error
             }
-            return await ClipboardOptimizer.writeCopy(
+            return await ClipboardOptimizer.putCopy(
                 copy, in: [0: ShrunkFile(url: copy, image: Data(), type: type)], store: store, pasteboard: pasteboard,
                 keeper: keeper, changeCount: changeCount
             ) != nil

@@ -261,7 +261,7 @@ public struct ClipboardOptimizer: Sendable {
             var onClipboard = run.copies
             onClipboard[index] = ShrunkFile(url: copy, image: Data(), type: type)
             let fileItems = run.files.map { [PasteboardEntry(type: UTType.fileURL.identifier, data: Data($0.absoluteString.utf8))] }
-            guard let written = await Self.writeCopy(
+            guard let written = await Self.putCopy(
                 copy, in: onClipboard, store: run.store, pasteboard: pasteboard, keeper: original, fallback: fileItems,
                 changeCount: changeCount
             ) else {
@@ -286,9 +286,9 @@ public struct ClipboardOptimizer: Sendable {
     /// Puts `files`, which hold `copy`, a new copy in `store`, on the clipboard in place of the
     /// one at `changeCount`, `copy` marked as Scrunch's (#115), and keeps what the clipboard held
     /// in `keeper` for Undo: its kept original, or else `fallback`. Returns the new change count;
-    /// nil, and `copy` discarded, after a new copy. For a copied video (#125) and Remove audio
-    /// (#127).
-    static func writeCopy(
+    /// nil, and `copy` discarded, after a new copy or when there is no original for Undo.
+    /// For a copied video (#125) and Remove audio (#127).
+    static func putCopy(
         _ copy: URL, in files: [Int: ShrunkFile], store: ShrunkCopyStore, pasteboard: any Pasteboard,
         keeper: OriginalKeeper?, fallback: [[PasteboardEntry]]? = nil, changeCount: Int
     ) async -> Int? {
