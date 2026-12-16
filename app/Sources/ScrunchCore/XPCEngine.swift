@@ -283,6 +283,8 @@ public final class XPCEngine: Engine, @unchecked Sendable {
             helper.convertVideoToGIF(request) { size, error in
                 if error == nil, size > 0 {
                     finish(.success(size))
+                } else if error == DecoderHelper.gifCancelled {
+                    finish(.failure(.cancelled))
                 } else {
                     finish(.failure(.rejected(error ?? "the decoder sent no GIF")))
                 }

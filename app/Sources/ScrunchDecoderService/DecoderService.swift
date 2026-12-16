@@ -446,7 +446,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         // and the frame loop stops at its next frame, draining as a search's step does. The size
         // goes in the score's place.
         let once = OptimizeReply { _, _, size, reason, error in
-            reply(size?.intValue ?? 0, error ?? reason.map { _ in "cancelled" })
+            reply(size?.intValue ?? 0, error ?? reason.map { _ in DecoderHelper.gifCancelled })
         }
         guard let (cancellation, _) = searches.start(request.id, once) else { return once.outOfTime() }
         defer { searches.end(request.id) }
