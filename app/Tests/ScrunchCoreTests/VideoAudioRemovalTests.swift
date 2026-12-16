@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import ScrunchDecoderProtocol
 @testable import ScrunchDecoderService
+import class ScrunchEngine.Cancellation
 import Testing
 
 /// Remove audio (#127) in the decoder helper: the helper reports whether a video has audio, for
@@ -144,6 +145,30 @@ import Testing
 
             #expect(size == 0)
             #expect(error == DecoderHelper.cancelled)
+            #expect(try Data(contentsOf: output).isEmpty)
+        }
+    }
+
+    /// A Cancel before the first copy of the input stops a Remove audio there (#133), as it stops
+    /// a shrink: the input is never read as a video, and nothing is written. The input here is not
+    /// a video, so a Remove audio that went on would fail as unreadable, not as cancelled.
+    @Test func aCancelBeforeTheFirstCopyStopsARemoveAudioAndWritesNothing() async throws {
+        try await withFolder { folder in
+            let input = folder.appending(path: "clip.mov")
+            try Data(repeating: 7, count: 10_000_000).write(to: input)
+            let (reading, writing, output) = try handles(input, output: "silent.mov")
+            defer {
+                try? reading.close()
+                try? writing.close()
+            }
+            let cancellation = Cancellation()
+            cancellation.cancel()
+
+            await #expect(throws: CancellationError.self) {
+                try await Video.removeAudio(
+                    input: reading, output: writing, type: .mov, metadata: MetadataPolicy(), cancellation: cancellation
+                )
+            }
             #expect(try Data(contentsOf: output).isEmpty)
         }
     }

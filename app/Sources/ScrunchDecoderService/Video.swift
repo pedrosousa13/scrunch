@@ -120,7 +120,7 @@ public enum Video {
         defer { try? FileManager.default.removeItem(at: folder) }
         let (fileExtension, fileType) = container(of: type)
         let source = folder.appending(path: "original.\(fileExtension)")
-        try copy(from: input, to: source)
+        try copy(from: input, to: source, cancellation: cancellation)
         let asset = AVURLAsset(url: source)
         let tracks = try await Tracks(asset)
         if tracks.isHDR { throw EngineError.CannotResize(reason: "it is an HDR video") }
@@ -154,7 +154,7 @@ public enum Video {
         defer { try? FileManager.default.removeItem(at: folder) }
         let (fileExtension, fileType) = container(of: type)
         let source = folder.appending(path: "original.\(fileExtension)")
-        try copy(from: input, to: source)
+        try copy(from: input, to: source, cancellation: cancellation)
         let asset = AVURLAsset(url: source)
         let result = folder.appending(path: "result.\(fileExtension)")
         try await write(
