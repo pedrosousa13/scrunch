@@ -412,7 +412,7 @@ final class AppModel {
     @ObservationIgnored private let statistics = Statistics()
     /// Its start and end drive the glyph fill and the Shrinking capsule (#64, #72).
     @ObservationIgnored private lazy var gate = RunGate(
-        onStart: { [weak self] in _ = self?.runs.start() }, onEnd: { [weak self] in _ = self?.runs.end() }
+        onStart: { [weak self] in self?.runs.start() }, onEnd: { [weak self] in self?.runs.end() }
     )
     /// The menu bar glyph's working state. With the menu bar icon hidden, it has nothing to fill.
     @ObservationIgnored private let glyphFill = GlyphFill()
