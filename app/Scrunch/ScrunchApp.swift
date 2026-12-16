@@ -1538,11 +1538,37 @@ final class AppModel {
         let keepFileAttributes = settings.keepFileDatesAndTags
         Task {
             let result = await history.copyOriginal(of: entry, keepFileAttributes: keepFileAttributes, to: pasteboard)
+            if case let .restoreWithCommand(command) = result {
+                showRestoreCommand(command)
+                return
+            }
             if result == .restored || result.putsNewFile { lastOutcome = nil }
             // A user file's original put on the clipboard as a new file is a shrunk copy (#105).
             if result.putsNewFile { pruneCopies() }
             refreshRestore()
             if let content = ResultCapsule(result) { capsule.show(content) }
+        }
+    }
+
+    /// Restore of a command-line entry (#256): the app cannot reach the scrunch command's backup,
+    /// so it shows the command that puts the original back, with Copy Command, which puts it on
+    /// the clipboard as text. Nothing else changes.
+    private func showRestoreCommand(_ command: String) {
+        let alert = NSAlert()
+        alert.messageText = "Restore with the scrunch command"
+        alert.informativeText = """
+            The scrunch command keeps this file's backup. To put the original back, run this \
+            in Terminal:
+
+            \(command)
+            """
+        alert.addButton(withTitle: "Copy Command")
+        alert.addButton(withTitle: "Close")
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        Task { [pasteboard] in
+            let text = [PasteboardEntry(type: UTType.utf8PlainText.identifier, data: Data(command.utf8))]
+            _ = await pasteboard.writeContents([text], ifChangeCountIs: await pasteboard.changeCount)
         }
     }
 

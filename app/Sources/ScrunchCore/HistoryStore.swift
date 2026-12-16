@@ -534,6 +534,9 @@ public actor HistoryStore {
         case originalMissing
         /// The clipboard changed while Restore wrote: nothing was written.
         case clipboardChanged
+        /// A command-line entry (#256): the app cannot reach the scrunch command's backup, so
+        /// nothing was written; the user runs this command, `HistoryEntry.restoreCommand`.
+        case restoreWithCommand(String)
 
         /// Nothing was written: no original could be saved as a new file, and a video's bytes
         /// never go on the clipboard (#125).
@@ -616,8 +619,10 @@ public actor HistoryStore {
     /// the menu's Restore Original does (#71, #79); when the file is gone, or after a relaunch,
     /// its original goes back as a new file, "Original.png", rebuilt from History's copy (#88).
     /// An entry from a user file Scrunch wrote over goes back in that file (#105), with
-    /// `keepFileAttributes` ("Keep file dates and tags", #110).
+    /// `keepFileAttributes` ("Keep file dates and tags", #110). An entry of the scrunch command
+    /// (#256) changes nothing: its Restore is the command's.
     public func copyOriginal(of entry: HistoryEntry, keepFileAttributes: Bool, to pasteboard: any Pasteboard) async -> RestoreResult {
+        if let command = entry.restoreCommand { return .restoreWithCommand(command) }
         if let backup = entry.backup, backups != nil {
             return await restore(
                 backup: backup, originalType: entry.originalType, keepFileAttributes: keepFileAttributes,

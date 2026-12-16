@@ -136,7 +136,8 @@ public enum ResultCapsule: Equatable, Sendable {
     /// What the Original missing capsule shows and VoiceOver reads.
     public static let originalMissingText = "Original is gone: nothing copied"
 
-    /// What a History Restore shows (#79); nil when the clipboard changed while it wrote.
+    /// What a History Restore shows (#79); nil when the clipboard changed while it wrote, and for
+    /// a command-line entry's command (#256).
     public init?(_ restore: HistoryStore.RestoreResult) {
         switch restore {
         case .restored: self = .restored
@@ -150,7 +151,8 @@ public enum ResultCapsule: Equatable, Sendable {
         case .fileChanged: self = .fileChanged
         case .backupMissing: self = .backupMissing
         case .originalMissing: self = .originalMissing
-        case .clipboardChanged: return nil
+        // The app shows the command to run instead (#256).
+        case .clipboardChanged, .restoreWithCommand: return nil
         }
     }
 
