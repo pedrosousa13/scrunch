@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import ScrunchDecoderProtocol
 @testable import ScrunchDecoderService
+import class ScrunchEngine.Cancellation
 import Testing
 
 /// The helper's video shrink (#125): AVFoundation reads the video from one file handle and
@@ -152,6 +153,50 @@ import Testing
             #expect(video == nil)
             #expect(error == DecoderHelper.cancelled)
             #expect(try Data(contentsOf: output).isEmpty)
+        }
+    }
+
+    /// A Cancel before or during the first copy of the input stops the shrink there (#133): the
+    /// input is never read as a video, and nothing is written. The input here is not a video, so
+    /// a shrink that went on would fail as unreadable, not as cancelled.
+    @Test func aCancelDuringTheFirstCopyStopsTheShrinkAndWritesNothing() async throws {
+        try await withFolder { folder in
+            let input = folder.appending(path: "clip.mov")
+            try Data(repeating: 7, count: 10_000_000).write(to: input)
+            let output = folder.appending(path: "out.mov")
+            FileManager.default.createFile(atPath: output.path, contents: nil)
+            let reading = try FileHandle(forReadingFrom: input)
+            let writing = try FileHandle(forWritingTo: output)
+            defer {
+                try? reading.close()
+                try? writing.close()
+            }
+            let cancellation = Cancellation()
+            cancellation.cancel()
+
+            await #expect(throws: CancellationError.self) {
+                try await Video.shrink(
+                    input: reading, output: writing, type: .mov, quality: .balanced, metadata: MetadataPolicy(),
+                    cancellation: cancellation
+                )
+            }
+            #expect(try Data(contentsOf: output).isEmpty)
+        }
+    }
+
+    /// A Cancel while a shrunk video's frames are scored stops the scoring at the next sample
+    /// (#133), not after the last one.
+    @Test func aCancelStopsTheFrameScoresAtTheNextSample() async throws {
+        try await withFolder { folder in
+            let input = folder.appending(path: "clip.mov")
+            try await VideoFixture.write(to: input, VideoFixture.Options(frames: 30))
+            let asset = AVURLAsset(url: input)
+            let cancellation = Cancellation()
+            cancellation.cancel()
+
+            await #expect(throws: CancellationError.self) {
+                try await VideoFrameScore.scores(of: asset, against: asset, target: 75, cancellation: cancellation)
+            }
         }
     }
 

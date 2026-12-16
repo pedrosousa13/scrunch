@@ -39,7 +39,8 @@ public enum Video {
 
     /// Shrinks the video `input` holds into `output`, which must be empty. Writes to `output`
     /// only when the outcome is `.shrunk`. `work` is where the temporary copies go. Once
-    /// `cancellation` is cancelled (#133), it throws at the next frame and writes nothing.
+    /// `cancellation` is cancelled (#133), it throws at the next chunk of the input's copy, frame
+    /// or scored sample, and writes nothing.
     public static func shrink(
         input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
         table: VideoQuality = .calibrated, cancellation: Cancellation = Cancellation(),
@@ -51,7 +52,7 @@ public enum Video {
         defer { try? FileManager.default.removeItem(at: folder) }
         let (fileExtension, fileType) = container(of: type)
         let source = folder.appending(path: "original.\(fileExtension)")
-        try copy(from: input, to: source)
+        try copy(from: input, to: source, cancellation: cancellation)
         let originalSize = try size(of: source)
         let asset = AVURLAsset(url: source)
         let tracks = try await Tracks(asset)
@@ -83,7 +84,9 @@ public enum Video {
             let shrunk = AVURLAsset(url: result)
             var scores: [Double] = []
             if let target = VideoQuality.target(for: quality) {
-                scores = try await VideoFrameScore.scores(of: shrunk, against: asset, target: target)
+                scores = try await VideoFrameScore.scores(
+                    of: shrunk, against: asset, target: target, cancellation: cancellation
+                )
                 guard scores.allSatisfy({ $0 >= target }) else { continue }
             }
             // A Cancel while the frames were scored: nothing is written.
@@ -442,8 +445,9 @@ public enum Video {
 
     private static let chunk = 4 << 20
 
-    /// Copies everything `handle` holds, from its start, into a new file at `url`.
-    static func copy(from handle: FileHandle, to url: URL) throws {
+    /// Copies everything `handle` holds, from its start, into a new file at `url`. Once
+    /// `cancellation` is cancelled (#133), it throws `CancellationError` before the next chunk.
+    static func copy(from handle: FileHandle, to url: URL, cancellation: Cancellation? = nil) throws {
         guard FileManager.default.createFile(atPath: url.path(percentEncoded: false), contents: nil) else {
             throw Failure.writeFailed("cannot make a temporary file")
         }
@@ -451,12 +455,13 @@ public enum Video {
         defer { try? file.close() }
         do {
             try handle.seek(toOffset: 0)
-            while let data = try handle.read(upToCount: chunk), !data.isEmpty {
+            while cancellation?.isCancelled() != true, let data = try handle.read(upToCount: chunk), !data.isEmpty {
                 try file.write(contentsOf: data)
             }
         } catch {
             throw Failure.unreadable(error.localizedDescription)
         }
+        if cancellation?.isCancelled() == true { throw CancellationError() }
     }
 
     /// Writes the file at `url` into `handle`, from its start.
