@@ -85,10 +85,11 @@ final class ResultCapsulePresenter {
     /// and Convert when the run's downscaler can downscale it, in `format`, and Fit under when
     /// it also `offersFitUnder` (#116, #121, #118, #122). A video, whose own format is
     /// `videoFormat` (#126), gets Convert alone, to a GIF, whether it was shrunk or left as it is,
-    /// and Remove audio when it `offersRemoveAudio` (#127).
+    /// Remove audio when it `offersRemoveAudio` (#127), and the minus button and Crop when it
+    /// `offersVideoDownscale` (#129).
     func show(
         _ outcome: ClipboardOutcome, downscaling format: ImageType?, offersFitUnder: Bool, videoFormat: ImageType? = nil,
-        offersRemoveAudio: Bool = false
+        offersRemoveAudio: Bool = false, offersVideoDownscale: Bool = false
     ) {
         state.minus = nil
         state.offersFitUnder = false
@@ -104,6 +105,7 @@ final class ResultCapsulePresenter {
                 state.offersFitUnder = offersFitUnder
                 state.convertFrom = format
             }
+            if offersVideoDownscale { state.minus = .ready }
         }
         updateKeys()
     }
@@ -130,6 +132,18 @@ final class ResultCapsulePresenter {
         }
     }
 
+    /// A video's press of the minus button or crop ran as a run (#129): its new size shows with
+    /// the minus button and Crop, as after an image's press, and no Convert or Remove audio,
+    /// which start from the run's video. When nothing was written, the capsule keeps its
+    /// controls.
+    func show(_ pressed: ResultDownscaler.Pressed?) {
+        showCapsuleAction(offersFitUnder: pressed == nil ? nil : false, show: { model.show(pressed) }) {
+            state.minus = pressed?.canDownscale == true ? .ready : .done
+            state.convertFrom = nil
+            state.offersRemoveAudio = false
+        }
+    }
+
     /// A Fit under run ended (#121): shows what it did, if it did anything. A fitted result
     /// offers Fit under again, for another size. When nothing was fitted, the capsule keeps its
     /// minus button and Fit under.
@@ -141,8 +155,8 @@ final class ResultCapsulePresenter {
         }
     }
 
-    /// An action from the capsule ended, Fit under (#121), Convert (#122) or Remove audio (#127),
-    /// and `show` shows it.
+    /// An action from the capsule ended, Fit under (#121), Convert (#122), Remove audio (#127) or
+    /// a video's press or crop (#129), and `show` shows it.
     /// Nil `offersFitUnder` when it did nothing: the capsule keeps its controls. Otherwise
     /// `setControls` sets them first, and Fit under shows as `offersFitUnder` says.
     private func showCapsuleAction(offersFitUnder: Bool?, show: () -> Void, setControls: () -> Void) {
@@ -565,9 +579,15 @@ private struct ResultCapsuleView: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(content.accessibilityLabel)
                     .accessibilityFocused($focused, equals: .result)
-                    // A video left as it is still converts to a GIF (#126), and loses its audio
-                    // (#127).
-                    if let format = state.convertFrom { convertMenu(from: format) }
+                    // A video left as it is is still made smaller and cropped (#129), converts
+                    // to a GIF (#126), and loses its audio (#127).
+                    if let minus = state.minus {
+                        MinusButton(action: downscale)
+                            .disabled(minus != .ready)
+                            .accessibilityFocused($focused, equals: .minus)
+                        cropMenu.disabled(minus == .running)
+                    }
+                    if let format = state.convertFrom { convertMenu(from: format).disabled(state.minus == .running) }
                     if state.offersRemoveAudio { removeAudioButton }
                 case let .skipped(reason):
                     quiet(content, symbol: "nosign", symbolStyle: .secondary, text: "Skipped: \(reason)")

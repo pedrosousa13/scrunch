@@ -107,7 +107,9 @@ result smaller in pixels, from its original: 75%, 50%, then 10 points less down 
 original's width and height. The image is optimized at the run's preset, in its format, and
 replaces the result where it went: the clipboard, the **User file**, or the new file in the
 **Output folder**. Undo puts the original back. Keys 1 to 9, while the pointer is over the
-capsule, downscale the same way to 10% to 90% (#117).
+capsule, downscale the same way to 10% to 90% (#117). A video result that is not HDR, shrunk or
+left as it is (#129), is downscaled the same way: the decoder helper encodes the original video
+again at the run's preset, each side rounded down to an even number, with its sound and length.
 _Avoid_: Scale down, downsample, shrink (a **Downscale** is a shrink in pixels, not in bytes)
 
 **Crop**:
@@ -115,7 +117,8 @@ What the result capsule's "Crop" menu does (#118). The user picks a ratio (16:9,
 9:16), and the largest centred part of the original with that ratio, as the image shows, is kept
 and optimized at the run's preset, in its format, at the share of the size a **Downscale**
 reached. The result replaces the last one where it went: the clipboard, the **User file**, or the
-new file in the **Output folder**. Undo puts the original back.
+new file in the **Output folder**. Undo puts the original back. A video result is cropped the
+same way (#129), as a video **Downscale** is.
 _Avoid_: Trim, aspect fit
 
 **Fit under**:

@@ -442,6 +442,13 @@ public final class ResultCapsuleModel {
         showCapsuleAction(ResultCapsule(removal))
     }
 
+    /// A video's press of the minus button or crop ran as a run (#129): its new size takes the
+    /// Shrinking capsule's place, or a new capsule drops, as for Remove audio. Nil, nothing
+    /// written, takes Shrinking away.
+    public func show(_ pressed: ResultDownscaler.Pressed?) {
+        showCapsuleAction(pressed.map(ResultCapsule.init))
+    }
+
     /// A Fit under run ended (#121): its result takes the Shrinking capsule's place, or a new
     /// capsule drops, as for a run's result. Nothing fitted takes Shrinking away. Fit under is the
     /// user's own action from a capsule, so it shows as a restore does.
