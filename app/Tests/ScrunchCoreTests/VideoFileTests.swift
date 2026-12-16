@@ -294,6 +294,39 @@ import Testing
         }
     }
 
+    /// Cancel during a video's export (#133): the original keeps its bytes and its modification
+    /// date, the output folder and the run's temporary file are gone or empty, and the run ends
+    /// as cancelled, with the files left as they were.
+    @Test func cancelDuringAVideoExportLeavesTheOriginalAndNoPartialFile() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Clip.mov", Self.movie)
+            let modified = Date(timeIntervalSince1970: 1_700_000_000)
+            try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: file.path)
+            let output = folder.appending(path: "Out", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+            let destination = ShrunkFileDestination.folder(bookmark: try SecurityScopedFileAccess().bookmark(for: output))
+            let engine = ExportsUntilCancelled()
+            let shrinker = setup.shrinker(engine)
+
+            let run = shrinker.enqueue([file], options: options(destination))
+            try await XPCEngineTests.eventually { engine.temporaryFile != nil }
+            shrinker.cancel()
+            let result = await run.value
+
+            #expect(try Data(contentsOf: file) == Self.movie)
+            let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+            #expect(attributes[.modificationDate] as? Date == modified)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: output.path).isEmpty)
+            let temporary = try #require(engine.temporaryFile)
+            #expect(!FileManager.default.fileExists(atPath: temporary.path))
+            #expect(result.outcome == .filesCancelled)
+            #expect(result.outcome.summary == "Cancelled; files left as they were")
+            #expect(result.userFileRuns.isEmpty)
+            #expect(folders(in: setup.backups.directory).isEmpty)
+        }
+    }
+
     /// The Mac stays awake until the shrunk video is in place, not only while the helper works
     /// on it (#132).
     @Test func aDroppedVideoHoldsTheActivityUntilItsResultIsPlaced() async throws {
@@ -377,6 +410,53 @@ final class VideoEngine: Engine, @unchecked Sendable {
         return .shrunk(VideoResult(
             size: writes.count, codec: "hvc1", scores: [95], duration: 1, width: 1920, height: 1080, hasAudio: true
         ))
+    }
+
+    func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> OptimizeOutcome {
+        throw .rejected("images are not this engine's")
+    }
+
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome {
+        throw .rejected("images are not this engine's")
+    }
+
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> Data {
+        throw .rejected("images are not this engine's")
+    }
+
+    func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
+        throw .rejected("images are not this engine's")
+    }
+
+    func fit(
+        _ image: Data, under maxBytes: Int, as format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> FitOutcome {
+        throw .rejected("images are not this engine's")
+    }
+}
+
+/// Exports a video as the helper does, until the task is cancelled (#133): writes part of a
+/// result to the output, then waits, and fails as cancelled, as `XPCEngine` does on Cancel.
+final class ExportsUntilCancelled: Engine, @unchecked Sendable {
+    private let output = Mutex<URL?>(nil)
+
+    /// The file the export writes into, once it has started writing.
+    var temporaryFile: URL? { output.withLock { $0 } }
+
+    func shrinkVideo(
+        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> VideoOutcome {
+        try? output.write(contentsOf: Data(repeating: 3, count: 500))
+        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        let url = fcntl(output.fileDescriptor, F_GETPATH, &path) == 0 ? URL(filePath: String(cString: path)) : nil
+        self.output.withLock { $0 = url }
+        try? await Task.sleep(for: InProcessHelper.hangGuard)
+        throw .cancelled
     }
 
     func optimize(
