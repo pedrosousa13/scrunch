@@ -1,8 +1,8 @@
 //! Replays the committed fuzz corpus through the engine: every input must return, not panic.
 //! The corpus has valid images too, so every encoder runs.
 use scrunch_engine::{
-    ImageFormat, MetadataPolicy, OptimizeOptions, Quality, convert, decode, optimize,
-    optimize_fast, search_foreign_from_bytes, shrink_pdf,
+    ImageFormat, MetadataPolicy, OptimizeOptions, Quality, convert, decode, fuzz_pdf_signature,
+    optimize, optimize_fast, search_foreign_from_bytes, shrink_pdf,
 };
 
 #[test]
@@ -131,9 +131,17 @@ fn every_pdf_fuzz_corpus_input_returns() {
                     remove_location,
                     keep_other: !remove_location,
                 };
-                let _ = shrink_pdf(input.as_raw_fd(), output.as_raw_fd(), quality, policy);
+                let shrink_signed = quality == Quality::Smallest;
+                let _ = shrink_pdf(
+                    input.as_raw_fd(),
+                    output.as_raw_fd(),
+                    quality,
+                    policy,
+                    shrink_signed,
+                );
             }
         }
+        fuzz_pdf_signature(&std::fs::read(&path).unwrap());
         count += 1;
     }
     std::fs::remove_dir_all(&scratch).unwrap();

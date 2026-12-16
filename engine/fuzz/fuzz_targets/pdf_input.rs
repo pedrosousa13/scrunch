@@ -1,6 +1,7 @@
 //! Feeds arbitrary bytes behind a PDF header to the engine's PDF path (#134): Ghostscript's PDF
 //! interpreter and its pdfwrite device, run on file descriptors as the helper runs them, and the
-//! metadata blanking of the JPEGs in its output. Any crash, hang or out-of-memory is a bug;
+//! metadata blanking of the JPEGs in its output. The signature check (#135) runs on each input,
+//! read whole and in short reads, which must agree. Any crash, hang or out-of-memory is a bug;
 //! errors are fine.
 #![no_main]
 
@@ -10,7 +11,7 @@ use std::os::unix::fs::FileExt;
 use std::sync::OnceLock;
 
 use libfuzzer_sys::fuzz_target;
-use scrunch_engine::{MetadataPolicy, Quality, shrink_pdf};
+use scrunch_engine::{MetadataPolicy, Quality, fuzz_pdf_signature, shrink_pdf};
 
 /// The input and output files, made once per process and written over for each input.
 fn files() -> &'static (File, File) {
@@ -49,5 +50,7 @@ fuzz_target!(|data: &[u8]| {
         remove_location: input.len() % 2 == 0,
         keep_other: input.len() % 4 >= 2,
     };
-    let _ = shrink_pdf(file.as_raw_fd(), output.as_raw_fd(), quality, policy);
+    let signed = fuzz_pdf_signature(&input);
+    // A signed input goes through Ghostscript too, as "Shrink anyway" sends it.
+    let _ = shrink_pdf(file.as_raw_fd(), output.as_raw_fd(), quality, policy, signed);
 });
