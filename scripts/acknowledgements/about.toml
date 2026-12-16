@@ -57,3 +57,14 @@ license = "IJG AND Zlib AND BSD-3-Clause"
 path = "LICENSE"
 license = "BSD-3-Clause"
 checksum = "59c9ef25a8178687f4cc220c4bd7ad8f746f612485d04e9335ebae24c0271b8d"
+
+# opusic-sys bundles libopus's C sources (#130), whose comment headers carry license notices, as
+# mozjpeg-sys's do. Its LICENSE file is libopus's COPYING, unchanged: BSD-3-Clause with its
+# copyright lines. Update the checksum when an opusic-sys upgrade changes that file.
+[opusic-sys.clarify]
+license = "BSD-3-Clause"
+
+[[opusic-sys.clarify.files]]
+path = "LICENSE"
+license = "BSD-3-Clause"
+checksum = "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551"

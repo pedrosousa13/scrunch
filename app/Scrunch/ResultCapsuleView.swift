@@ -89,8 +89,8 @@ final class ResultCapsulePresenter {
     /// The run ended with `outcome`: shows its result, if it has one, with the minus button, Crop
     /// and Convert when the run's downscaler can downscale it, in `format`, and Fit under when
     /// it also `offersFitUnder` (#116, #121, #118, #122). The run's one `video`, whether it was
-    /// shrunk or left as it is, gets what it offers: Convert, to a GIF (#126), Remove audio
-    /// (#127), and the minus button and Crop (#129).
+    /// shrunk or left as it is, gets what it offers: Convert, to a GIF (#126) or a WebM (#130),
+    /// Remove audio (#127), and the minus button and Crop (#129).
     func show(
         _ outcome: ClipboardOutcome, downscaling format: ImageType?, offersFitUnder: Bool, video: VideoSource? = nil
     ) {
@@ -102,8 +102,9 @@ final class ResultCapsulePresenter {
         model.show(outcome)
         if let shown = model.shown, shown.outcome == outcome {
             state.offersRemoveAudio = video?.offersRemoveAudio == true
-            if let video, video.offersConvertToGIF {
+            if let video, !video.convertFormats.isEmpty {
                 state.convertFrom = video.type
+                state.videoConvertFormats = video.convertFormats
             } else if let format, case .shrunk = shown.content {
                 state.minus = .ready
                 state.offersFitUnder = offersFitUnder
@@ -452,6 +453,8 @@ private final class CapsuleState {
     var offersFitUnder = false
     /// The result's format, for the Convert menu (#122), which lists the others; nil for no menu.
     var convertFrom: ImageType?
+    /// What the Convert menu lists for a video result: GIF (#126) and WebM (#130), as offered.
+    var videoConvertFormats: [ImageType] = []
     /// The capsule has Remove audio (#127), for a video result with audio.
     var offersRemoveAudio = false
     var isShown = false
@@ -685,12 +688,13 @@ private struct ResultCapsuleView: View {
         .accessibilityFocused($focused, equals: .crop)
     }
 
-    /// Convert (#122): a menu of WebP, AVIF, JPEG and PNG, without the result's own format,
-    /// styled as Fit under.
+    /// Convert (#122): a menu of WebP, AVIF, JPEG and PNG, without the result's own format, or
+    /// for a video GIF (#126) and "WebM (AV1)" (#130), styled as Fit under.
     private func convertMenu(from format: ImageType) -> some View {
         Menu("Convert") {
-            ForEach(ResultCapsule.convertFormats(from: format), id: \.self) { format in
-                Button(format.name) { convert(format) }
+            let formats = format.isVideo ? state.videoConvertFormats : ResultCapsule.convertFormats(from: format)
+            ForEach(formats, id: \.self) { format in
+                Button(ResultCapsule.convertMenuTitle(for: format)) { convert(format) }
             }
         }
         .menuIndicator(.hidden)

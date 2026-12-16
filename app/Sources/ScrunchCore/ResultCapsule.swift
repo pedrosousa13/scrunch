@@ -69,10 +69,20 @@ public enum ResultCapsule: Equatable, Sendable {
     public static let fitUnderLimits = [1, 8, 10, 25].map { $0 * 1_000_000 }
 
     /// The formats Convert offers (#122) for a result in `format`: WebP, AVIF, JPEG and PNG, in
-    /// that order, without the result's own format. For a video (#126), GIF only.
+    /// that order, without the result's own format. For a video, GIF (#126) and WebM (#130); a
+    /// video's own result offers those of them its `VideoSource.convertFormats` says.
     public static func convertFormats(from format: ImageType) -> [ImageType] {
-        if format.isVideo { return [.gif] }
+        if format.isVideo { return videoConvertFormats }
         return [.webp, .avif, .jpeg, .png].filter { $0 != format }
+    }
+
+    /// The formats Convert offers for any video, MP4 or MOV, in the menu's order.
+    public static let videoConvertFormats: [ImageType] = [.gif, .webm]
+
+    /// The name of `format` in the Convert menu: its name, and for a WebM (#130) its video codec,
+    /// "WebM (AV1)".
+    public static func convertMenuTitle(for format: ImageType) -> String {
+        format == .webm ? "WebM (AV1)" : format.name
     }
 
     /// What the HDR lost capsule shows and VoiceOver reads.

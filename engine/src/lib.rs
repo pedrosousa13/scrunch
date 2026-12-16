@@ -37,6 +37,7 @@ mod score;
 #[cfg(test)]
 #[path = "../tests/common/mod.rs"]
 mod test_common;
+mod webm;
 mod webp;
 
 use std::sync::Arc;
@@ -58,6 +59,7 @@ pub use png_search::{compressions_running, palette_trial};
 #[doc(hidden)]
 pub use quantize::{Quantized, quantize};
 pub use resize::{CropRect, Resize, ResizedImage, ShownSize};
+pub use webm::{WebmEncoder, WebmFile, read_webm, webm_sample_rate};
 
 /// The SSIMULACRA2 score [`Quality::Balanced`] must reach: the middle of the competitors' default
 /// scores (78.2 to 82.0, #92), below the #29 calibration's 85.
@@ -91,6 +93,28 @@ impl Quality {
         };
         (score < 100.0).then_some(score)
     }
+
+    /// The preset this quality reaches, for an encoder with a setting per preset rather than a
+    /// score to search for: a Target score of 100 or more (or NaN) is Lossless, at least
+    /// [`BALANCED_SCORE`] is Balanced, and anything lower is Smallest.
+    pub(crate) fn preset(self) -> Preset {
+        match self {
+            Quality::Lossless => Preset::Lossless,
+            Quality::Balanced => Preset::Balanced,
+            Quality::Smallest => Preset::Smallest,
+            Quality::Target { score } if score.is_nan() || score >= 100.0 => Preset::Lossless,
+            Quality::Target { score } if score >= BALANCED_SCORE => Preset::Balanced,
+            Quality::Target { .. } => Preset::Smallest,
+        }
+    }
+}
+
+/// The three presets of [`Quality`], with a Target score mapped to one ([`Quality::preset`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Preset {
+    Lossless,
+    Balanced,
+    Smallest,
 }
 
 /// What the output keeps of the input's metadata (#10). Color data (ICC profiles, and the PNG
@@ -310,6 +334,13 @@ pub enum EngineError {
     /// plan were not what [`GifEncoder`] takes.
     #[error("cannot make the GIF: {reason}")]
     CannotMakeGif { reason: String },
+    /// A video's frames and sound could not become a WebM (#130): rav1e, libopus or the muxer
+    /// failed, or the frames or the sound were not what [`WebmEncoder`] takes.
+    #[error("cannot make the WebM: {reason}")]
+    CannotMakeWebm { reason: String },
+    /// The work was cancelled: the [`Cancellation`] it was given was cancelled.
+    #[error("cancelled")]
+    Cancelled,
 }
 
 /// Decoded pixels: 8-bit RGBA, unpremultiplied, rows top to bottom with no padding.

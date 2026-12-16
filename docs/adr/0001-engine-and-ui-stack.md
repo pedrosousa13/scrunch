@@ -403,8 +403,23 @@ This note changes the decision above. The text above stays as it was written.
   at Lossless, 90 at Balanced and 70 at Smallest; the GIF loops forever, and the sound is
   dropped. An HDR video's frames are tone-mapped to SDR (`forceSDR`). The limits, and the 60 s
   cap on the videos offered, are in ADR-0002's 2026-12-16 amendment. The GIF goes back through
-  the other file handle (`GIFRequest`); no video or GIF bytes cross XPC, and no entitlement is
-  added. `scripts/check-decode-sources.sh` and
+  the other file handle (`VideoConvertRequest`); no video or GIF bytes cross XPC, and no
+  entitlement is added. `scripts/check-decode-sources.sh` and
   `scripts/check-engine-isolation.sh` still pass. The app declares GIF, MPEG-4 and QuickTime
   movies as related items (`NSIsRelatedItemType`), so the GIF can be written beside its video
   and Restore can write the video back beside the GIF.
+- **Video to WebM (#130).** An MP4 or MOV converts to a WebM of AV1 video and Opus sound, only
+  from the capsule's Convert menu ("WebM (AV1)"). Apple Silicon has no AV1 hardware encoder, so
+  the engine encodes AV1 with rav1e (BSD-2-Clause), already in the tree through ravif, now also a
+  direct dependency pinned to ravif's version, at speed 6 and a quantizer of 60 (Lossless), 100
+  (Balanced) or 140 (Smallest), 8-bit 4:2:0 BT.709. Three dependencies are added, each pinned
+  exactly: opusic-sys 0.7.9 (BSD-3-Clause), which builds libopus 1.6.1 (BSD-3-Clause) from the
+  source it bundles, with CMake, for the sound at 64 kbps a channel at Balanced; webm-muxer 0.1.0
+  (MIT OR Apache-2.0), a pure-Rust WebM muxer with no dependencies; and matroska-demuxer 0.8.2
+  (Zlib OR MIT OR Apache-2.0), pure Rust with no dependencies, which reads back the engine's own
+  WebM (`read_webm`) for tests, never input. No VP9 and no SVT-AV1. As for a GIF, the engine
+  never reads the video: the decoder helper decodes every frame, upright, as BT.709 SDR, and the
+  mixed sound at 48 kHz in one or two channels, with AVFoundation (`VideoWebM.swift`), and hands
+  them to the engine's `WebmEncoder`. The request is a `VideoConvertRequest`; no video or WebM
+  bytes cross XPC, and no entitlement is added. The app declares WebM (`org.webmproject.webm`) a
+  related item, as for a GIF, so the WebM can be written beside its video.

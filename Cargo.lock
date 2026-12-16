@@ -1023,6 +1023,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "matroska-demuxer"
+version = "0.8.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "522194b06f9d60b4cd3fefc3fd9befec7a8871c40afd51a15a4d6d1ab64baab6"
+
+[[package]]
 name = "maybe-rayon"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1213,6 +1219,16 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "opusic-sys"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c7b752cb64088a92cecccb3de3a6f23db8c237faa3ed2191f3ba4479af91532"
+dependencies = [
+ "cmake",
+ "pkg-config",
+]
 
 [[package]]
 name = "ordered-channel"
@@ -1773,18 +1789,22 @@ dependencies = [
  "kamadak-exif",
  "libc",
  "libwebp-sys",
+ "matroska-demuxer",
  "miniz_oxide 0.8.9",
  "moxcms",
  "mozjpeg-sys",
+ "opusic-sys",
  "oxipng",
  "png",
  "quantette",
  "rav1d",
+ "rav1e",
  "ravif",
  "rayon",
  "ssimulacra2",
  "thiserror",
  "uniffi",
+ "webm-muxer",
  "zenjpeg",
  "zenwebp",
  "zune-jpeg",
@@ -2334,6 +2354,12 @@ checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
 ]
+
+[[package]]
+name = "webm-muxer"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee07b04fe593573d34152c7146d748911650e9517368f528a21ea4edce32977e"
 
 [[package]]
 name = "webp-rust"

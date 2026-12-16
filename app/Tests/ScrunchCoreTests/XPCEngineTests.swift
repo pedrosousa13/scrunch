@@ -2,7 +2,7 @@ import Foundation
 import ImageIO
 import ScrunchCore
 import ScrunchDecoderProtocol
-import ScrunchDecoderService
+@testable import ScrunchDecoderService
 import Testing
 
 /// Serves an exported object on an in-process anonymous listener, standing in for the helper.
@@ -191,7 +191,8 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
 
     func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) { reply(nil, "unused") }
 
-    func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
+    func convertVideoToGIF(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
+    func convertVideoToWebM(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
     func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
 
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) { reply(nil, "unused") }
@@ -555,6 +556,11 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     private var converted: [UUID] = []
     private var resized: [UUID] = []
     private var cancelled: [UUID] = []
+    private var webmDecoded: [VideoConvertRequest] = []
+    /// Each Convert to WebM (#130) request, as the helper decoded it.
+    var webmRequests: [VideoConvertRequest] { lock.withLock { webmDecoded } }
+    /// The `timeout` of each Convert to WebM request, as the helper decoded it.
+    var webmWaits: [Duration] { webmRequests.map(\.timeout) }
     private var arrivedOn: [UUID: [ObjectIdentifier?]] = [:]
     var searches: [UUID] { lock.withLock { searched } }
     var conversions: [UUID] { lock.withLock { converted } }
@@ -635,8 +641,12 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
         }
     }
 
-    /// Answers each Convert to GIF at once, as the helper answers one that a cancel ended.
-    func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
+    /// Answers each Convert to GIF or WebM at once, as the helper answers one that a cancel ended.
+    func convertVideoToGIF(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
+        reply(0, DecoderHelper.cancelled)
+    }
+    func convertVideoToWebM(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
+        lock.withLock { webmDecoded.append(request) }
         reply(0, DecoderHelper.cancelled)
     }
     func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
@@ -757,6 +767,54 @@ extension XPCEngineTests {
             try await engine.convertVideoToGIF(input: input, output: output, type: .mov, quality: .balanced)
         }
     }
+
+    /// A Convert to WebM (#130) that the helper reports as cancelled fails as cancelled, as a
+    /// Convert to GIF does. The request carries the wait for the video, `webmTimeout(for:)`.
+    @Test func aWebMTheHelperReportsCancelledFailsAsCancelled() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "webm-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (inputURL, outputURL) = (folder.appending(path: "in.mov"), folder.appending(path: "out.webm"))
+        try Data().write(to: inputURL)
+        try Data().write(to: outputURL)
+        let input = try FileHandle(forReadingFrom: inputURL)
+        let output = try FileHandle(forUpdating: outputURL)
+        let helper = AnswersWhenCancelled()
+        let engine = InProcessHelper(helper).engine(helperWatchdog: InProcessHelper.hangGuard)
+        let facts = VideoFacts(duration: 7_200, isHDR: false, width: 1920, height: 1080)
+
+        await #expect(throws: EngineFailure.cancelled) {
+            try await engine.convertVideoToWebM(
+                input: input, output: output, type: .mov, quality: .balanced, facts: facts
+            )
+        }
+        // The helper gets the wait that grows with the video, for its watchdog to follow.
+        #expect(helper.webmWaits == [DecoderHelper.webmTimeout(for: facts)])
+    }
+
+    /// The helper's watchdog for a Convert to WebM (#130) it decoded is the request's, a second
+    /// past the wait that grows with the video, not the video shrink's
+    /// `videoWatchdogTimeout`; a Convert to GIF's request keeps the video shrink's.
+    @Test func theHelpersWatchdogForADecodedWebMIsTheRequests() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "webm-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (inputURL, outputURL) = (folder.appending(path: "in.mov"), folder.appending(path: "out.webm"))
+        try Data().write(to: inputURL)
+        try Data().write(to: outputURL)
+        let input = try FileHandle(forReadingFrom: inputURL)
+        let output = try FileHandle(forUpdating: outputURL)
+        let helper = AnswersWhenCancelled()
+        let engine = InProcessHelper(helper).engine(helperWatchdog: InProcessHelper.hangGuard)
+        let facts = VideoFacts(duration: 7_200, isHDR: false, width: 1920, height: 1080)
+        _ = try? await engine.convertVideoToWebM(input: input, output: output, type: .mov, quality: .balanced, facts: facts)
+
+        let decoded = try #require(helper.webmRequests.first)
+        #expect(DecoderService.watchdog(for: decoded) == DecoderHelper.webmTimeout(for: facts) + .seconds(1))
+        #expect(DecoderService.watchdog(for: decoded) > DecoderHelper.videoWatchdogTimeout)
+        let gif = VideoConvertRequest(input: input, output: output, type: .mov, quality: .balanced)
+        #expect(DecoderService.watchdog(for: gif) == DecoderHelper.videoWatchdogTimeout)
+    }
 }
 
 /// Stands in for the helper process, which serves every connection: a conversion stalls for
@@ -836,7 +894,8 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
 
     func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) { reply(nil, "unused") }
 
-    func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
+    func convertVideoToGIF(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
+    func convertVideoToWebM(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
     func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
 
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) { reply(nil, "unused") }
@@ -962,7 +1021,8 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
 
     func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) { reply(nil, "unused") }
 
-    func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
+    func convertVideoToGIF(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
+    func convertVideoToWebM(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
     func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
 
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) { reply(nil, "unused") }
