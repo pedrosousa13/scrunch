@@ -156,12 +156,18 @@ import Testing
         }
     }
 
+    /// A request in the helper that `cancelOptimize` ends (#133).
+    enum CancelledRequest: CaseIterable {
+        case shrink, removeAudio
+    }
+
     /// After `cancelOptimize`, the helper's temporary copies of a video shrink and of a Remove
     /// audio are gone from its work folder (#133), not only the output left empty.
-    @Test func aCancelledShrinkOrRemoveAudioLeavesNoCopyInTheWorkFolder() async throws {
+    @Test(arguments: CancelledRequest.allCases)
+    func aCancelledShrinkOrRemoveAudioLeavesNoCopyInTheWorkFolder(_ request: CancelledRequest) async throws {
         try await withFolder { folder in
             let input = folder.appending(path: "clip.mov")
-            // 30 s, so each request is still at work when the cancel comes.
+            // 30 s, so the request is still at work when the cancel comes.
             try await VideoFixture.write(
                 to: input, VideoFixture.Options(width: 640, height: 360, frames: 900, bitRate: 2_000_000)
             )
@@ -170,45 +176,44 @@ import Testing
             let service = DecoderService(work: work)
             func inWork() -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: work.path)) ?? [] }
 
-            for request in ["shrink", "remove audio"] {
-                let output = folder.appending(path: "out-\(request).mov")
-                FileManager.default.createFile(atPath: output.path, contents: nil)
-                let reading = try FileHandle(forReadingFrom: input)
-                let writing = try FileHandle(forUpdating: output)
-                defer {
-                    try? reading.close()
-                    try? writing.close()
-                }
-                let id = UUID()
-                async let error: String? = withCheckedContinuation { done in
-                    DispatchQueue.global().async {
-                        if request == "shrink" {
-                            service.shrinkVideo(VideoRequest(
-                                input: reading, output: writing, type: .mov, quality: .balanced,
-                                metadata: MetadataPolicy(), id: id
-                            )) { done.resume(returning: $1) }
-                        } else {
-                            service.removeAudio(AudioRemovalRequest(
-                                input: reading, output: writing, type: .mov, metadata: MetadataPolicy(), id: id
-                            )) { done.resume(returning: $1) }
-                        }
+            let output = folder.appending(path: "out.mov")
+            FileManager.default.createFile(atPath: output.path, contents: nil)
+            let reading = try FileHandle(forReadingFrom: input)
+            let writing = try FileHandle(forUpdating: output)
+            defer {
+                try? reading.close()
+                try? writing.close()
+            }
+            let id = UUID()
+            async let error: String? = withCheckedContinuation { done in
+                DispatchQueue.global().async {
+                    switch request {
+                    case .shrink:
+                        service.shrinkVideo(VideoRequest(
+                            input: reading, output: writing, type: .mov, quality: .balanced,
+                            metadata: MetadataPolicy(), id: id
+                        )) { done.resume(returning: $1) }
+                    case .removeAudio:
+                        service.removeAudio(AudioRemovalRequest(
+                            input: reading, output: writing, type: .mov, metadata: MetadataPolicy(), id: id
+                        )) { done.resume(returning: $1) }
                     }
                 }
-                try await XPCEngineTests.eventually { !inWork().isEmpty }
-                await withCheckedContinuation { done in service.cancelOptimize(id: id) { done.resume() } }
-
-                #expect(await error == DecoderHelper.cancelled, "\(request)")
-                // The encode stops at its next sample, then deletes its copies.
-                try await XPCEngineTests.eventually { inWork().isEmpty }
-                #expect(try Data(contentsOf: output).isEmpty, "\(request)")
             }
+            try await XPCEngineTests.eventually { !inWork().isEmpty }
+            await withCheckedContinuation { done in service.cancelOptimize(id: id) { done.resume() } }
+
+            #expect(await error == DecoderHelper.cancelled)
+            // The encode stops at its next sample, then deletes its copies.
+            try await XPCEngineTests.eventually { inWork().isEmpty }
+            #expect(try Data(contentsOf: output).isEmpty)
         }
     }
 
-    /// A Cancel before or during the first copy of the input stops the shrink there (#133): the
-    /// input is never read as a video, and nothing is written. The input here is not a video, so
-    /// a shrink that went on would fail as unreadable, not as cancelled.
-    @Test func aCancelDuringTheFirstCopyStopsTheShrinkAndWritesNothing() async throws {
+    /// A Cancel before the first copy of the input stops the shrink there (#133): the input is
+    /// never read as a video, and nothing is written. The input here is not a video, so a shrink
+    /// that went on would fail as unreadable, not as cancelled.
+    @Test func aCancelBeforeTheFirstCopyStopsTheShrinkAndWritesNothing() async throws {
         try await withFolder { folder in
             let input = folder.appending(path: "clip.mov")
             try Data(repeating: 7, count: 10_000_000).write(to: input)
