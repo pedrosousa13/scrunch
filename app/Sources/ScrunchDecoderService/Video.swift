@@ -51,10 +51,11 @@ public enum Video {
         let originalSize = try size(of: source)
         let asset = AVURLAsset(url: source)
         let tracks = try await Tracks(asset)
+        let facts = VideoFacts(duration: try await asset.load(.duration).seconds, isHDR: tracks.isHDR)
 
         var candidates: [(codec: VideoQuality.Codec?, quality: Double?)] = [(nil, nil)]
         if quality != .lossless {
-            if tracks.isHDR { return .unchanged(.hdr) }
+            if tracks.isHDR { return .unchanged(.hdr, facts) }
             candidates = VideoQuality.Codec.allCases.map { ($0, table.value(for: quality, codec: $0)) }
         }
         for (index, candidate) in candidates.enumerated() {
@@ -76,7 +77,7 @@ public enum Video {
             try copy(from: result, to: output)
             return .shrunk(try await describe(shrunk, size: resultSize, scores: scores))
         }
-        return .unchanged(.alreadyOptimal)
+        return .unchanged(.alreadyOptimal, facts)
     }
 
     /// Encodes the video track of the file at `source` again with `codec` at `quality` into a
@@ -243,7 +244,7 @@ public enum Video {
         return VideoResult(
             size: size, codec: fourCharacterCode(CMFormatDescriptionGetMediaSubType(tracks.videoFormat)), scores: scores,
             duration: try await asset.load(.duration).seconds, width: Int(tracks.size.width),
-            height: Int(tracks.size.height), hasAudio: !tracks.audio.isEmpty
+            height: Int(tracks.size.height), hasAudio: !tracks.audio.isEmpty, isHDR: tracks.isHDR
         )
     }
 
@@ -258,7 +259,7 @@ public enum Video {
     private static let chunk = 4 << 20
 
     /// Copies everything `handle` holds, from its start, into a new file at `url`.
-    private static func copy(from handle: FileHandle, to url: URL) throws {
+    static func copy(from handle: FileHandle, to url: URL) throws {
         guard FileManager.default.createFile(atPath: url.path(percentEncoded: false), contents: nil) else {
             throw Failure.writeFailed("cannot make a temporary file")
         }

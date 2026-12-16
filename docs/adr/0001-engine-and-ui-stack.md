@@ -1,8 +1,8 @@
 # 0001: Engine and UI stack
 
 Status: accepted (2026-11-27). Amended 2026-11-28, 2026-11-29, 2026-11-30, 2026-12-01,
-2026-12-04, 2026-12-06, 2026-12-07, 2026-12-09, 2026-12-10 and 2026-12-11 (see the amendments at
-the end).
+2026-12-04, 2026-12-06, 2026-12-07, 2026-12-09, 2026-12-10, 2026-12-11, 2026-12-13 and 2026-12-16
+(see the amendments at the end).
 The license section is superseded by [ADR-0003](0003-gpl-license.md).
 
 ## Context
@@ -388,3 +388,23 @@ This note changes the decision above. The text above stays as it was written.
 - **Sparkle prerelease (#262).** Sparkle moves from 2.10.1 to 2.11.0-beta.2, for
   GHSA-rw5q-p75w-q253. This replaces the version in the 2026-12-01 "Updates (built)" note. The
   app stays on this prerelease until Sparkle 2.11.0 is stable, then moves to that release.
+
+## Amendment (2026-12-16)
+
+- **Video to GIF (#126).** An MP4 or MOV converts to an animated GIF with gifski
+  (AGPL-3.0-or-later, which [ADR-0003](0003-gpl-license.md)'s 2026-12-05 amendment allows), in
+  the engine. This narrows the GIF row's "gifski is AGPL": gifski encodes a video's frames only;
+  a GIF still shrinks with the gif crate and libimagequant (#131). The engine never reads the
+  video. The decoder helper reads it from a file handle, as for a video shrink (#125), and
+  decodes with AVFoundation (`AVAssetImageGenerator`, `VideoGIF.swift`) the frames the
+  engine's plan asks for (`gif_plan`): the source frame rate capped at 15 fps, the longest side
+  at most 800 px, upright, never upscaled. These caps are constants, not settings. It hands
+  each frame and its time to the engine's encoder (`GifEncoder`), whose gifski quality is 100
+  at Lossless, 90 at Balanced and 70 at Smallest; the GIF loops forever, and the sound is
+  dropped. An HDR video's frames are tone-mapped to SDR (`forceSDR`). The limits, and the 60 s
+  cap on the videos offered, are in ADR-0002's 2026-12-16 amendment. The GIF goes back through
+  the other file handle (`GIFRequest`); no video or GIF bytes cross XPC, and no entitlement is
+  added. `scripts/check-decode-sources.sh` and
+  `scripts/check-engine-isolation.sh` still pass. The app declares GIF, MPEG-4 and QuickTime
+  movies as related items (`NSIsRelatedItemType`), so the GIF can be written beside its video
+  and Restore can write the video back beside the GIF.

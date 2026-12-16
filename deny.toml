@@ -37,6 +37,7 @@ allow = [
     # Scrunch takes the AGPL side, so no exception is needed. See the 2026-12-05 amendment to
     # docs/adr/0003-gpl-license.md.
     "AGPL-3.0-only",
+    # AGPL-3.0-or-later: gifski, which turns a video into a GIF (#126).
     "AGPL-3.0-or-later",
 ]
 confidence-threshold = 0.9

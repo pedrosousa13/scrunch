@@ -97,6 +97,13 @@ import Foundation
     /// the helper reads and writes through the handles. Replies with the outcome, or with an
     /// error alone. It has no time limit but `DecoderHelper.videoWatchdogTimeout`.
     func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void)
+    /// Converts an MP4 or MOV to an animated GIF (#126), from `request`'s input file handle into
+    /// its output file handle, at its preset. No video or GIF bytes cross XPC. Replies with the
+    /// GIF's size, or with an error alone. It has no time limit but
+    /// `DecoderHelper.videoWatchdogTimeout`. `cancelOptimize` with the request's `id` ends it as
+    /// it ends a search: the reply goes at once, with `DecoderHelper.gifCancelled` as its error,
+    /// and the helper stops decoding at the next frame and writes nothing.
+    func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void)
     /// Shrinks a PDF (#134) from `request`'s input file handle into its output file handle, with
     /// Ghostscript, at its preset and with what its metadata policy keeps. No PDF bytes cross XPC:
     /// the helper reads and writes through the handles. Replies with the outcome, or with an error
@@ -171,6 +178,13 @@ public enum DecoderHelper {
     /// Not a time limit: a hang guard. A video takes about as long to encode again as to play,
     /// or less; one hour covers a feature-length video, encoded twice.
     public static let videoTimeout: Duration = .seconds(60 * 60)
+    /// The longest video, in seconds, that Convert to GIF (#126) takes: the capsule offers it
+    /// only up to this, and the helper refuses a longer one. A constant, not a setting
+    /// (ADR-0002): at 15 fps a GIF of a longer video holds too many frames in memory.
+    public static let gifMaximumDuration: Double = 60
+    /// The error a Convert to GIF (#126) replies with when `cancelOptimize` ended it: the app
+    /// reports it as a cancel, not as a failure.
+    public static let gifCancelled = "cancelled"
     /// The helper's watchdog for a video shrink: as `watchdogTimeout`, past `videoTimeout`.
     public static let videoWatchdogTimeout: Duration = videoTimeout + .seconds(1)
     /// How long the app waits for the reply to a PDF shrink (#134) before it fails the request.

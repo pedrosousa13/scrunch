@@ -13,7 +13,8 @@ kept as bookmarks, the only paths watched folders store; amended (2026-12-09): a
 the user starts may carry folder paths; amended (2026-12-09): History stores each result's quality
 score; amended (2026-12-10): an image over Maximum size gets no first tier; amended (2026-12-11):
 sound output formats and bitrates are fixed, and a sound gets no first tier; amended (2026-12-12):
-watched folders, with each folder's preset and output format, are in General
+watched folders, with each folder's preset and output format, are in General; amended
+(2026-12-16): Convert to GIF's frame rate, size, quality and length cap are fixed
 
 ## Context
 
@@ -126,6 +127,16 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   bitrate setting" out of scope, and the maintainer confirmed the Lossless rule and these
   bitrates on 2026-12-10. The preset still chooses the bitrate, and at Lossless a sound stays as
   it is. This is an exception to the rule above that agents never hard-code a format.
+- Amendment (2026-12-16): the maintainer decided (#126) that Convert to GIF has no settings. Its
+  limits are constants: the source frame rate capped at 15 fps, the longest side at most 800 px
+  (never upscaled), and gifski's quality 100 at Lossless, 90 at Balanced and 70 at Smallest (a
+  Target score gets the quality of the preset whose score it reaches). The capsule offers it only
+  for a video of at most 60 s (`DecoderHelper.gifMaximumDuration`), and the helper refuses a
+  longer one: every frame of a GIF is held in memory while it is encoded. The capsule's Convert
+  menu is the only place it is offered; GIF is not a video output format in Settings > Formats.
+  The preset still chooses the quality. This is an exception to the rule above that agents never
+  hard-code a policy. Budget: no first tier; the conversion runs in the decoder helper with no
+  time limit but the video hang guard, and Cancel stops it at the next frame and leaves no GIF.
 
 ### Privacy
 

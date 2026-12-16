@@ -50,6 +50,54 @@ public final class VideoRequest: NSObject, NSSecureCoding, Sendable {
     }
 }
 
+/// What the app asks the helper to do for Convert to GIF (#126): the video to read and the empty
+/// file to write the GIF into, as file handles, never their bytes, as for `VideoRequest`.
+@objc(SCGIFRequest)
+public final class GIFRequest: NSObject, NSSecureCoding, Sendable {
+    /// The video, open for reading.
+    public let input: FileHandle
+    /// An empty file, open for writing: the helper writes the GIF here, or nothing.
+    public let output: FileHandle
+    /// The video's container, `.mp4` or `.mov`.
+    public let type: ImageType
+    public let quality: QualityPreset
+    /// Names the request for `cancelOptimize`, which ends it; a new one for each request.
+    public let id: UUID
+
+    public init(input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, id: UUID = UUID()) {
+        self.input = input
+        self.output = output
+        self.type = type
+        self.quality = quality
+        self.id = id
+    }
+
+    public static var supportsSecureCoding: Bool { true }
+
+    public func encode(with coder: NSCoder) {
+        coder.encode(input, forKey: "input")
+        coder.encode(output, forKey: "output")
+        coder.encode(type.rawValue, forKey: "type")
+        coder.encode(quality.rawValue, forKey: "quality")
+        coder.encode(id as NSUUID, forKey: "id")
+    }
+
+    public init?(coder: NSCoder) {
+        guard let input = coder.decodeObject(of: FileHandle.self, forKey: "input"),
+              let output = coder.decodeObject(of: FileHandle.self, forKey: "output"),
+              let type = (coder.decodeObject(of: NSString.self, forKey: "type") as String?).flatMap(ImageType.init),
+              type.isVideo,
+              let quality = (coder.decodeObject(of: NSString.self, forKey: "quality") as String?).flatMap(QualityPreset.init),
+              let id = coder.decodeObject(of: NSUUID.self, forKey: "id")
+        else { return nil }
+        self.input = input
+        self.output = output
+        self.type = type
+        self.quality = quality
+        self.id = id as UUID
+    }
+}
+
 /// A shrunk video (#125), as the helper wrote it: what later video work (#126, #127, #129, #130,
 /// #132, #133) builds on.
 public struct VideoResult: Equatable, Sendable {
@@ -68,8 +116,14 @@ public struct VideoResult: Equatable, Sendable {
     public var height: Int
     /// Whether the video has an audio track; it is copied as it is.
     public var hasAudio: Bool
+    /// Whether the video is HDR (a PQ or HLG transfer): only at Lossless, which copies the
+    /// samples (#126).
+    public var isHDR: Bool
 
-    public init(size: Int, codec: String, scores: [Double], duration: Double, width: Int, height: Int, hasAudio: Bool) {
+    public init(
+        size: Int, codec: String, scores: [Double], duration: Double, width: Int, height: Int, hasAudio: Bool,
+        isHDR: Bool = false
+    ) {
         self.size = size
         self.codec = codec
         self.scores = scores
@@ -77,6 +131,19 @@ public struct VideoResult: Equatable, Sendable {
         self.width = width
         self.height = height
         self.hasAudio = hasAudio
+        self.isHDR = isHDR
+    }
+}
+
+/// What the helper read of a video it shrank or left as it is, for Convert to GIF's offer
+/// (#126): how long it plays, in seconds, and whether it is HDR.
+public struct VideoFacts: Equatable, Sendable {
+    public var duration: Double
+    public var isHDR: Bool
+
+    public init(duration: Double, isHDR: Bool) {
+        self.duration = duration
+        self.isHDR = isHDR
     }
 }
 
@@ -84,8 +151,16 @@ public struct VideoResult: Equatable, Sendable {
 public enum VideoOutcome: Equatable, Sendable {
     /// A smaller video was written to the output.
     case shrunk(VideoResult)
-    /// Nothing was written; the video stays as it is.
-    case unchanged(UnchangedReason)
+    /// Nothing was written; the video stays as it is. `facts` are the original's.
+    case unchanged(UnchangedReason, VideoFacts)
+
+    /// The facts of the video the user now has: the shrunk one, or the original left as it is.
+    public var facts: VideoFacts {
+        switch self {
+        case let .shrunk(result): VideoFacts(duration: result.duration, isHDR: result.isHDR)
+        case let .unchanged(_, facts): facts
+        }
+    }
 }
 
 /// A `VideoOutcome` over XPC.
@@ -101,8 +176,10 @@ public final class VideoReply: NSObject, NSSecureCoding, Sendable {
 
     public func encode(with coder: NSCoder) {
         switch outcome {
-        case let .unchanged(reason):
+        case let .unchanged(reason, facts):
             coder.encode(reason.rawValue, forKey: "unchanged")
+            coder.encode(facts.duration, forKey: "duration")
+            coder.encode(facts.isHDR, forKey: "isHDR")
         case let .shrunk(result):
             coder.encode(result.size, forKey: "size")
             coder.encode(result.codec, forKey: "codec")
@@ -111,13 +188,16 @@ public final class VideoReply: NSObject, NSSecureCoding, Sendable {
             coder.encode(result.width, forKey: "width")
             coder.encode(result.height, forKey: "height")
             coder.encode(result.hasAudio, forKey: "hasAudio")
+            coder.encode(result.isHDR, forKey: "isHDR")
         }
     }
 
     public init?(coder: NSCoder) {
         if let reason = coder.decodeObject(of: NSString.self, forKey: "unchanged") {
             guard let reason = UnchangedReason(rawValue: reason as String) else { return nil }
-            outcome = .unchanged(reason)
+            outcome = .unchanged(
+                reason, VideoFacts(duration: coder.decodeDouble(forKey: "duration"), isHDR: coder.decodeBool(forKey: "isHDR"))
+            )
             return
         }
         guard let codec = coder.decodeObject(of: NSString.self, forKey: "codec"),
@@ -126,7 +206,8 @@ public final class VideoReply: NSObject, NSSecureCoding, Sendable {
         outcome = .shrunk(VideoResult(
             size: coder.decodeInteger(forKey: "size"), codec: codec as String, scores: scores.map(\.doubleValue),
             duration: coder.decodeDouble(forKey: "duration"), width: coder.decodeInteger(forKey: "width"),
-            height: coder.decodeInteger(forKey: "height"), hasAudio: coder.decodeBool(forKey: "hasAudio")
+            height: coder.decodeInteger(forKey: "height"), hasAudio: coder.decodeBool(forKey: "hasAudio"),
+            isHDR: coder.decodeBool(forKey: "isHDR")
         ))
     }
 }

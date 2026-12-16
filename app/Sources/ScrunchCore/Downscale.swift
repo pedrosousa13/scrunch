@@ -144,8 +144,9 @@ public enum FitResult: Equatable, Sendable {
 public enum ConvertResult: Equatable, Sendable {
     /// The result's place holds the original, of `before` bytes, converted from `from` to `to`,
     /// of `after` bytes. `dimensions` when a press of the minus button or a crop made it smaller
-    /// in pixels: its size then.
-    case converted(before: Int, after: Int, from: ImageType, to: ImageType, dimensions: PixelSize?)
+    /// in pixels: its size then. `toSDR` when the original is HDR and the result is not: a GIF of
+    /// an HDR video (#126).
+    case converted(before: Int, after: Int, from: ImageType, to: ImageType, dimensions: PixelSize?, toSDR: Bool = false)
     /// The engine did not convert it: an HDR, animated or multi-page image, which the format
     /// would flatten or cut to one frame or page. The result stays as it was.
     case unchanged(UnchangedReason)

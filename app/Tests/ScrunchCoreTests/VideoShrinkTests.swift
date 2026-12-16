@@ -111,7 +111,14 @@ import Testing
 
             let (outcome, output) = try await shrink(input, as: .mov, quality: .balanced, table: highest)
 
-            #expect(outcome == .unchanged(.alreadyOptimal))
+            // With the original's facts, for Convert to GIF's offer (#126): 15 frames at 30 fps.
+            guard case let .unchanged(reason, facts) = outcome else {
+                Issue.record("not unchanged: \(outcome)")
+                return
+            }
+            #expect(reason == .alreadyOptimal)
+            #expect(abs(facts.duration - 0.5) < 0.05)
+            #expect(!facts.isHDR)
             #expect(try size(output) == 0)
             #expect(try Data(contentsOf: input) == original)
         }

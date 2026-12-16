@@ -242,7 +242,7 @@ public struct ClipboardOptimizer: Sendable {
         case nil: outcome = .clipboardChanged
         case .failure(.cancelled)?: outcome = .cancelled
         case let .failure(error)?: outcome = .failed(reason: error.reason)
-        case let .success(.unchanged(reason))?: outcome = .unchanged(size: originalSize, reason: reason)
+        case let .success(.unchanged(reason, _))?: outcome = .unchanged(size: originalSize, reason: reason)
         // Never a larger file, whatever the helper says: the size on disk decides.
         case let .success(.shrunk(result))?:
             guard let size, size == result.size, size < originalSize else {

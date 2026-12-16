@@ -21,6 +21,7 @@ mod content;
 mod convert;
 mod fit;
 mod foreign;
+mod gif_encode;
 mod gif_search;
 mod hdr;
 mod jpeg;
@@ -49,6 +50,7 @@ pub use convert::convert;
 #[doc(hidden)]
 pub use foreign::search_foreign_from_bytes;
 pub use foreign::{ForeignCodec, ForeignImage, ForeignSearch, search_foreign};
+pub use gif_encode::{GIF_MAX_FRAME_RATE, GIF_MAX_SIDE, GifEncoder, GifPlan, gif_plan};
 use jpeg_encode::JpegEncoder;
 pub use pdf::{PdfOutcome, shrink_pdf};
 #[doc(hidden)]
@@ -304,6 +306,10 @@ pub enum EngineError {
     /// Pixels handed to [`search_foreign`] do not match their size.
     #[error("the image is not valid: {reason}")]
     InvalidImage { reason: String },
+    /// A video's frames could not become a GIF (#126): gifski failed, or the frames or the
+    /// plan were not what [`GifEncoder`] takes.
+    #[error("cannot make the GIF: {reason}")]
+    CannotMakeGif { reason: String },
 }
 
 /// Decoded pixels: 8-bit RGBA, unpremultiplied, rows top to bottom with no padding.

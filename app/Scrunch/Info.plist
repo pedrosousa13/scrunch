@@ -24,6 +24,22 @@
 				<string>public.heic</string>
 				<string>public.heif</string>
 				<string>public.tiff</string>
+				<string>com.compuserve.gif</string>
+			</array>
+			<key>NSIsRelatedItemType</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Video</string>
+			<key>CFBundleTypeRole</key>
+			<string>None</string>
+			<key>LSHandlerRank</key>
+			<string>None</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.mpeg-4</string>
+				<string>com.apple.quicktime-movie</string>
 			</array>
 			<key>NSIsRelatedItemType</key>
 			<true/>

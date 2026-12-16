@@ -24,6 +24,9 @@ public final class DroppedFileShrinker: Sendable {
         /// What the capsule's minus button downscales (#116): the drop's one file, when it wrote
         /// exactly one, in its own format and not HDR. Nil otherwise.
         public var downscaleSource: DownscaleSource?
+        /// What the capsule's Convert to GIF converts (#126): the drop's one file, when it is a
+        /// video it shrank or left as it is that `VideoSource.offersConvertToGIF`. Nil otherwise.
+        public var videoSource: VideoSource?
     }
 
     /// The settings one drop runs with, read when it comes.
@@ -368,6 +371,7 @@ public final class DroppedFileShrinker: Sendable {
         defer { history?.endRunLater(runID) }
         var runs: [HistoryStore.UserFileRun] = []
         var source: DownscaleSource?
+        var videoSource: VideoSource?
         let outcome = await CopiedFile.shrinkEach(urls, skipShrunkFiles: options.skipShrunkFiles) { index, data, type in
             let (outcome, run, capped) = await shrink(
                 data, type, options: options, into: .userFile(urls[index], folder: folder), run: runID
@@ -383,30 +387,38 @@ public final class DroppedFileShrinker: Sendable {
             }
             return outcome
         } video: { index, type in
-            let (outcome, run) = await self.shrinkThroughHandles(
+            var facts: VideoFacts?
+            let handled = await self.shrinkThroughHandles(
                 urls[index], type, options: options, into: folder, run: runID
             ) { input, output throws(EngineFailure) in
-                HandleOutcome(try await self.engine.shrinkVideo(
+                let outcome = try await self.engine.shrinkVideo(
                     input: input, output: output, type: type, quality: options.quality, metadata: options.metadata
-                ))
+                )
+                facts = outcome.facts
+                return HandleOutcome(outcome)
             }
-            if let run { runs.append(run) }
-            return outcome
+            if let run = handled.userFileRun { runs.append(run) }
+            if let facts {
+                videoSource = self.videoSource(
+                    for: urls[index], type, facts: facts, handled: handled, preset: options.quality, into: folder
+                )
+            }
+            return handled.outcome
         } pdf: { index in
-            let (outcome, run) = await self.shrinkThroughHandles(
+            let handled = await self.shrinkThroughHandles(
                 urls[index], .pdf, options: options, into: folder, run: runID
             ) { input, output throws(EngineFailure) in
                 HandleOutcome(try await self.engine.shrinkPDF(
                     input: input, output: output, quality: options.quality, metadata: options.metadata
                 ))
             }
-            if let run { runs.append(run) }
-            return outcome
+            if let run = handled.userFileRun { runs.append(run) }
+            return handled.outcome
         }
         // A cancelled run of files left the files as they were, not the clipboard (#175).
         return Result(
             outcome: outcome == .cancelled ? .filesCancelled : outcome, userFileRuns: runs,
-            downscaleSource: runs.count == 1 ? source : nil
+            downscaleSource: runs.count == 1 ? source : nil, videoSource: urls.count == 1 ? videoSource : nil
         )
     }
 
@@ -513,8 +525,61 @@ public final class DroppedFileShrinker: Sendable {
         guard written == data.count else { throw CocoaError(.fileWriteUnknown) }
     }
 
+    /// What Convert to GIF (#126) converts for `file`, a video the run shrank or left as it is
+    /// (`handled`), when the capsule offers it (`VideoSource.offersConvertToGIF`); nil otherwise.
+    /// The original is the backup's copy when the run wrote over the file, and the file itself,
+    /// never changed, when the run wrote into the output folder or left the file as it is.
+    private func videoSource(
+        for file: URL, _ type: ImageType, facts: VideoFacts, handled: HandleRun, preset: QualityPreset,
+        into folder: OutputTarget?
+    ) -> VideoSource? {
+        guard VideoSource.offersConvertToGIF(duration: facts.duration, outcome: handled.outcome) else { return nil }
+        switch handled.outcome {
+        case let .replaced(before, _, _, _, _):
+            guard let run = handled.userFileRun,
+                  let original = folder == nil ? backups.originalCopyURL(of: run.backup) : file
+            else { return nil }
+            return VideoSource(
+                original: original, type: type, originalSize: before, preset: preset, facts: facts,
+                destination: .result(backup: run.backup, historyEntry: handled.historyEntry)
+            )
+        case let .unchanged(size, _):
+            return VideoSource(
+                original: file, type: type, originalSize: size, preset: preset, facts: facts,
+                destination: .original(GIFPlacement(shrinker: self, file: file, folder: folder))
+            )
+        default:
+            return nil
+        }
+    }
+
+    /// Where Convert to GIF (#126) saves the GIF of a video the run left as it is: as a file in
+    /// another format is (#159), beside `file` with the original in a backup, or as a new file in
+    /// the output `folder`.
+    struct GIFPlacement: Equatable, Sendable {
+        let shrinker: DroppedFileShrinker
+        let file: URL
+        let folder: OutputTarget?
+
+        /// Writes `data`, in `type`, for the file, and returns its backup. Throws
+        /// `BackupStore.Failure.convertedFileNotWritten` when something has the new file's name.
+        func place(_ data: Data, as type: ImageType, keepFileAttributes: Bool) throws -> BackupStore.ID {
+            try shrinker.writing.withLock { _ in
+                let placement = Placement.userFile(file, folder: folder)
+                let name = type.renaming(file.lastPathComponent)
+                guard let backup = try shrinker.place(data, named: name, into: placement, keepFileAttributes: keepFileAttributes)
+                else { throw BackupStore.Failure.couldNotWrite }
+                return backup
+            }
+        }
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.shrinker === rhs.shrinker && lhs.file == rhs.file && lhs.folder == rhs.folder
+        }
+    }
+
     /// The output folder a run writes in (#109), and its bookmark, for Restore to delete a copy.
-    private struct OutputTarget {
+    struct OutputTarget: Equatable {
         let url: URL
         let bookmark: Data
     }
@@ -681,6 +746,20 @@ public final class DroppedFileShrinker: Sendable {
         return (outcome, run, capped ? best.data : nil)
     }
 
+    /// What `shrinkThroughHandles` did with one file: its outcome, and, when it wrote the file,
+    /// the user file run for Undo and the History entry.
+    private struct HandleRun {
+        var outcome: ClipboardOutcome
+        var userFileRun: HistoryStore.UserFileRun?
+        var historyEntry: HistoryEntry.ID?
+
+        init(_ outcome: ClipboardOutcome, _ userFileRun: HistoryStore.UserFileRun? = nil, entry: HistoryEntry.ID? = nil) {
+            self.outcome = outcome
+            self.userFileRun = userFileRun
+            historyEntry = entry
+        }
+    }
+
     /// What the helper did with a file it shrinks through file handles: wrote a result of `size`
     /// bytes, or left the file as it is.
     private enum HandleOutcome {
@@ -690,7 +769,7 @@ public final class DroppedFileShrinker: Sendable {
         init(_ outcome: VideoOutcome) {
             switch outcome {
             case let .shrunk(result): self = .shrunk(size: result.size)
-            case let .unchanged(reason): self = .unchanged(reason)
+            case let .unchanged(reason, _): self = .unchanged(reason)
             }
         }
 
@@ -711,11 +790,11 @@ public final class DroppedFileShrinker: Sendable {
     private func shrinkThroughHandles(
         _ file: URL, _ type: ImageType, options: Options, into folder: OutputTarget?, run runID: HistoryStore.RunID,
         shrink: (_ input: FileHandle, _ output: FileHandle) async throws(EngineFailure) -> HandleOutcome
-    ) async -> (ClipboardOutcome, HistoryStore.UserFileRun?) {
+    ) async -> HandleRun {
         let temporary = FileManager.default.temporaryDirectory
             .appending(path: "scrunch-\(UUID().uuidString).\(type.fileExtension)", directoryHint: .notDirectory)
         defer { try? FileManager.default.removeItem(at: temporary) }
-        guard let opened = CopiedFile.openRegularFile(file) else { return (.skipped(.fileNotAvailable), nil) }
+        guard let opened = CopiedFile.openRegularFile(file) else { return HandleRun(.skipped(.fileNotAvailable)) }
         let input = opened.handle
         let output: FileHandle
         do {
@@ -724,7 +803,7 @@ public final class DroppedFileShrinker: Sendable {
             }
             output = try FileHandle(forUpdating: temporary)
         } catch {
-            return (.skipped(.fileNotAvailable), nil)
+            return HandleRun(.skipped(.fileNotAvailable))
         }
         let originalSize = Int(opened.info.st_size)
         let outcome: HandleOutcome
@@ -735,18 +814,18 @@ public final class DroppedFileShrinker: Sendable {
             }
             outcome = try await shrink(input, output)
         } catch {
-            return (error == .cancelled || Task.isCancelled ? .cancelled : .failed(reason: error.reason), nil)
+            return HandleRun(error == .cancelled || Task.isCancelled ? .cancelled : .failed(reason: error.reason))
         }
-        if Task.isCancelled { return (.cancelled, nil) }
+        if Task.isCancelled { return HandleRun(.cancelled) }
         let reported: Int
         switch outcome {
         case let .shrunk(size): reported = size
-        case let .unchanged(reason): return (.unchanged(size: originalSize, reason: reason), nil)
+        case let .unchanged(reason): return HandleRun(.unchanged(size: originalSize, reason: reason))
         }
         // Never a larger file, whatever the helper says: the size on disk decides.
         let size = (try? temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? nil
         guard let size, size == reported, size < originalSize else {
-            return (.unchanged(size: originalSize, reason: .alreadyOptimal), nil)
+            return HandleRun(.unchanged(size: originalSize, reason: .alreadyOptimal))
         }
         let written = writing.withLock { _ -> Swift.Result<BackupStore.ID, any Error>? in
             guard !Task.isCancelled else { return nil }
@@ -756,15 +835,19 @@ public final class DroppedFileShrinker: Sendable {
         }
         let backup: BackupStore.ID
         switch written {
-        case nil: return (.cancelled, nil)
+        case nil: return HandleRun(.cancelled)
         case let .success(id)?: backup = id
-        case .failure?: return (.failed(reason: "could not write the file"), nil)
+        case .failure?: return HandleRun(.failed(reason: "could not write the file"))
         }
-        history?.recordSizesLater(
+        let entry = history?.recordSizesLater(
             originalSize: originalSize, type: type, optimizedSize: size, preset: options.quality, backup: backup, run: runID
         )
         // No History entry in the outcome: the capsule offers no Compare for a video or a PDF.
-        return (.replaced(before: originalSize, after: size), HistoryStore.UserFileRun(backup: backup, originalType: type))
+        // It comes back on its own, for Convert to GIF (#126).
+        return HandleRun(
+            .replaced(before: originalSize, after: size), HistoryStore.UserFileRun(backup: backup, originalType: type),
+            entry: entry
+        )
     }
 
     /// Shrinks one file into `target`, another format (#159), with the engine's conversion at the

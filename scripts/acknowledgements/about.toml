@@ -21,6 +21,9 @@ accepted = [
     # behind the "Pure-Rust JPEG encoder" setting (#186): "AGPL-3.0-only OR
     # LicenseRef-Imazen-Commercial", taken under AGPL-3.0-only (ADR-0003, 2026-12-05 amendment).
     "AGPL-3.0-only",
+    # gifski, a video converted to a GIF (#126): AGPL-3.0-or-later (ADR-0003, 2026-12-05
+    # amendment).
+    "AGPL-3.0-or-later",
     "IJG",
 ]
 # The app runs only on Apple Silicon Macs.

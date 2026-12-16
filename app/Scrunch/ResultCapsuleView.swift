@@ -79,16 +79,21 @@ final class ResultCapsulePresenter {
 
     /// The run ended with `outcome`: shows its result, if it has one, with the minus button, Crop
     /// and Convert when the run's downscaler can downscale it, in `format`, and Fit under when
-    /// it also `offersFitUnder` (#116, #121, #118, #122).
-    func show(_ outcome: ClipboardOutcome, downscaling format: ImageType?, offersFitUnder: Bool) {
+    /// it also `offersFitUnder` (#116, #121, #118, #122). A video, whose own format is
+    /// `videoFormat` (#126), gets Convert alone, to a GIF, whether it was shrunk or left as it is.
+    func show(_ outcome: ClipboardOutcome, downscaling format: ImageType?, offersFitUnder: Bool, videoFormat: ImageType? = nil) {
         state.minus = nil
         state.offersFitUnder = false
         state.convertFrom = nil
         model.show(outcome)
-        if let format, let shown = model.shown, shown.outcome == outcome, case .shrunk = shown.content {
-            state.minus = .ready
-            state.offersFitUnder = offersFitUnder
-            state.convertFrom = format
+        if let shown = model.shown, shown.outcome == outcome {
+            if let videoFormat {
+                state.convertFrom = videoFormat
+            } else if let format, case .shrunk = shown.content {
+                state.minus = .ready
+                state.offersFitUnder = offersFitUnder
+                state.convertFrom = format
+            }
         }
         updateKeys()
     }
@@ -531,8 +536,12 @@ private struct ResultCapsuleView: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(content.accessibilityLabel)
                     .accessibilityFocused($focused, equals: .result)
+                    // A video left as it is still converts to a GIF (#126).
+                    if let format = state.convertFrom { convertMenu(from: format) }
                 case let .skipped(reason):
                     quiet(content, symbol: "nosign", symbolStyle: .secondary, text: "Skipped: \(reason)")
+                    // An HDR video left as it is still converts to a GIF, in SDR (#126).
+                    if let format = state.convertFrom { convertMenu(from: format) }
                 case .shrinking:
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)

@@ -49,18 +49,21 @@ public enum OutputFormat: String, CaseIterable, Sendable {
 public struct FormatChange: Equatable, Sendable {
     public let from: ImageType
     public let to: ImageType
+    /// The original is HDR and the new file is SDR: a GIF of an HDR video (#126), which says so.
+    public let toSDR: Bool
 
     /// Nil when the file kept its format.
-    public init?(from: ImageType, to: ImageType) {
+    public init?(from: ImageType, to: ImageType, toSDR: Bool = false) {
         guard from != to else { return nil }
         self.from = from
         self.to = to
+        self.toSDR = toSDR
     }
 
-    /// "PNG → WebP".
-    public var label: String { "\(from.name) → \(to.name)" }
-    /// "PNG to WebP", for VoiceOver.
-    public var spokenLabel: String { "\(from.name) to \(to.name)" }
+    /// "PNG → WebP"; "HDR MOV → SDR GIF" when HDR became SDR.
+    public var label: String { toSDR ? "HDR \(from.name) → SDR \(to.name)" : "\(from.name) → \(to.name)" }
+    /// "PNG to WebP", for VoiceOver; "HDR MOV to SDR GIF".
+    public var spokenLabel: String { toSDR ? "HDR \(from.name) to SDR \(to.name)" : "\(from.name) to \(to.name)" }
 }
 
 extension ImageType {

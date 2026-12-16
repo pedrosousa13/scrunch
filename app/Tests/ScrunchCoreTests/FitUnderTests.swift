@@ -72,7 +72,7 @@ import Testing
     func afterConvertToWebPOrAVIFFitUnderFitsInThatFormat(_ format: ImageType) async throws {
         try await withTemporaryFolder { folder in
             let run = try await clipboardRun(in: folder)
-            guard case let .converted(_, converted, _, _, _) = await run.downscaler.convert(to: format) else {
+            guard case let .converted(_, converted, _, _, _, _) = await run.downscaler.convert(to: format) else {
                 Issue.record("not converted")
                 return
             }

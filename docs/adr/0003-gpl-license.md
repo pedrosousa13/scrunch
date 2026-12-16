@@ -2,7 +2,8 @@
 
 Status: accepted (2026-11-28), amended (2026-12-01): Sparkle is built; amended (2026-12-05): AGPL
 dependencies are allowed; amended (2026-12-11): Ghostscript shrinks PDFs; amended (2026-12-14):
-a PDF keeps less metadata, and one left as it is for its attachments says so.
+a PDF keeps less metadata, and one left as it is for its attachments says so. Amended (2026-12-16):
+gifski turns videos into GIFs.
 Supersedes the license section of [ADR-0001](0001-engine-and-ui-stack.md).
 
 ## Context
@@ -139,3 +140,12 @@ it can.
   corpus.
 - **Not in this change.** A PDF copied to the clipboard is left as it is. Signed PDFs (#135) and
   Fit under for PDFs (#136) have their own issues.
+
+## Amendment (2026-12-16): gifski for video to GIF (#126)
+
+- gifski 1.34.0 (AGPL-3.0-or-later), a crates.io dependency of the engine with no default
+  features, encodes the frames of a video converted to a GIF. It combines with Scrunch as the
+  2026-12-05 amendment says, and as it is "or later", it adds no version lock. `deny.toml`
+  already allowed `AGPL-3.0-or-later`; `scripts/acknowledgements/about.toml` now accepts it too,
+  and `ACKNOWLEDGEMENTS.md` lists gifski with the AGPL text. Its source is on crates.io at the
+  version `Cargo.lock` names, as for the other crates.

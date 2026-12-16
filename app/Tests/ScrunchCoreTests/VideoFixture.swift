@@ -52,22 +52,48 @@ enum VideoFixture {
         writer.startSession(atSourceTime: .zero)
         let grain = Self.grain(width: options.width, height: options.height)
         let samplesPerFrame = Int(sampleRate) / Int(options.framesPerSecond)
-        for frame in 0..<options.frames {
-            let time = CMTime(value: Int64(frame), timescale: options.framesPerSecond)
-            try await waitUntilReady(video, writer)
-            guard let pool = adaptor.pixelBufferPool else { throw CocoaError(.fileWriteUnknown) }
-            var buffer: CVPixelBuffer?
-            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
-            guard let buffer else { throw CocoaError(.fileWriteUnknown) }
-            draw(frame, scene: options.scene, grain: grain, strength: options.grain, into: buffer)
-            adaptor.append(buffer, withPresentationTime: time)
-            if let audio {
-                try await waitUntilReady(audio, writer)
-                audio.append(try tone(from: frame * samplesPerFrame, count: samplesPerFrame))
+        // Each input is fed as soon as it is ready, not in turn: the writer interleaves the
+        // tracks, so it can hold one input until the other has given more. Waiting for one input
+        // while the other is starved left the writer and this loop waiting on each other forever
+        // (#126). Each input is marked finished after its last sample, so the other is not held.
+        var (frame, audioFrame) = (0, options.audio ? 0 : options.frames)
+        var lastProgress = ContinuousClock.now
+        while frame < options.frames || audioFrame < options.frames {
+            if writer.status == .failed { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+            var progressed = false
+            if frame < options.frames, video.isReadyForMoreMediaData {
+                guard let pool = adaptor.pixelBufferPool else { throw CocoaError(.fileWriteUnknown) }
+                var buffer: CVPixelBuffer?
+                CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
+                guard let buffer else { throw CocoaError(.fileWriteUnknown) }
+                draw(frame, scene: options.scene, grain: grain, strength: options.grain, into: buffer)
+                let time = CMTime(value: Int64(frame), timescale: options.framesPerSecond)
+                guard adaptor.append(buffer, withPresentationTime: time) else {
+                    throw writer.error ?? CocoaError(.fileWriteUnknown)
+                }
+                frame += 1
+                if frame == options.frames { video.markAsFinished() }
+                progressed = true
+            }
+            if let audio, audioFrame < options.frames, audio.isReadyForMoreMediaData {
+                guard audio.append(try tone(from: audioFrame * samplesPerFrame, count: samplesPerFrame)) else {
+                    throw writer.error ?? CocoaError(.fileWriteUnknown)
+                }
+                audioFrame += 1
+                if audioFrame == options.frames { audio.markAsFinished() }
+                progressed = true
+            }
+            if progressed {
+                lastProgress = .now
+            } else {
+                // A safety net, not a budget: a writer that takes nothing for this long is stuck,
+                // and the test fails instead of hanging the whole run.
+                if ContinuousClock.now - lastProgress > stallLimit {
+                    throw Stalled(videoFrames: frame, audioFrames: audioFrame, of: options.frames)
+                }
+                try await Task.sleep(for: .milliseconds(2))
             }
         }
-        video.markAsFinished()
-        audio?.markAsFinished()
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
     }
@@ -93,10 +119,18 @@ enum VideoFixture {
 
     private static let sampleRate: Double = 44_100
 
-    private static func waitUntilReady(_ input: AVAssetWriterInput, _ writer: AVAssetWriter) async throws {
-        while !input.isReadyForMoreMediaData {
-            if writer.status == .failed { throw writer.error ?? CocoaError(.fileWriteUnknown) }
-            try await Task.sleep(for: .milliseconds(2))
+    /// How long the writer may take no sample before `write` gives up.
+    private static let stallLimit: Duration = .seconds(60)
+
+    /// The writer took no sample for `stallLimit`.
+    struct Stalled: Error, CustomStringConvertible {
+        let videoFrames: Int
+        let audioFrames: Int
+        let of: Int
+
+        var description: String {
+            "the fixture's writer took no sample for \(stallLimit): \(videoFrames) of \(of) video frames "
+                + "and \(audioFrames) of \(of) audio frames written"
         }
     }
 

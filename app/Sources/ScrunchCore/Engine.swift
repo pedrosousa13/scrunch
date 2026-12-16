@@ -11,6 +11,8 @@ public typealias MetadataPolicy = ScrunchDecoderProtocol.MetadataPolicy
 public typealias VideoOutcome = ScrunchDecoderProtocol.VideoOutcome
 /// A shrunk video (#125); see `ScrunchDecoderProtocol.VideoResult`.
 public typealias VideoResult = ScrunchDecoderProtocol.VideoResult
+/// What the helper read of a video (#126); see `ScrunchDecoderProtocol.VideoFacts`.
+public typealias VideoFacts = ScrunchDecoderProtocol.VideoFacts
 /// What shrinking a PDF gave (#134); see `ScrunchDecoderProtocol.PDFOutcome`.
 public typealias PDFOutcome = ScrunchDecoderProtocol.PDFOutcome
 
@@ -173,6 +175,13 @@ public protocol Engine: Sendable {
     func shrinkPDF(
         input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy
     ) async throws(EngineFailure) -> PDFOutcome
+    /// Converts the MP4 or MOV (`type`) that `input` reads into an animated GIF (#126), written
+    /// into `output`, an empty file open for reading and writing, at `quality`: the helper
+    /// decodes the frames and gifski encodes them. Audio is dropped. Returns the GIF's size. No
+    /// video or GIF bytes cross XPC. No time limit but a hang guard.
+    func convertVideoToGIF(
+        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset
+    ) async throws(EngineFailure) -> Int
 }
 
 public extension Engine {
@@ -189,6 +198,13 @@ public extension Engine {
         input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy
     ) async throws(EngineFailure) -> VideoOutcome {
         throw .rejected("this engine does not shrink videos")
+    }
+
+    /// By default, no GIF: for engines that only shrink images.
+    func convertVideoToGIF(
+        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset
+    ) async throws(EngineFailure) -> Int {
+        throw .rejected("this engine does not convert videos")
     }
 
     /// By default, no PDF: for engines that only shrink images.

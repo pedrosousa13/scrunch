@@ -69,9 +69,10 @@ public enum ResultCapsule: Equatable, Sendable {
     public static let fitUnderLimits = [1, 8, 10, 25].map { $0 * 1_000_000 }
 
     /// The formats Convert offers (#122) for a result in `format`: WebP, AVIF, JPEG and PNG, in
-    /// that order, without the result's own format.
+    /// that order, without the result's own format. For a video (#126), GIF only.
     public static func convertFormats(from format: ImageType) -> [ImageType] {
-        [.webp, .avif, .jpeg, .png].filter { $0 != format }
+        if format.isVideo { return [.gif] }
+        return [.webp, .avif, .jpeg, .png].filter { $0 != format }
     }
 
     /// What the HDR lost capsule shows and VoiceOver reads.
@@ -150,10 +151,10 @@ public enum ResultCapsule: Equatable, Sendable {
     /// the engine failed. Nil when nothing was converted and nothing changed.
     public init?(_ convert: ConvertResult) {
         switch convert {
-        case let .converted(before, after, from, to, dimensions):
+        case let .converted(before, after, from, to, dimensions, toSDR):
             self = .shrunk(
                 before: FileSize.string(before), after: FileSize.string(after), change: FileSize.change(from: before, to: after),
-                formats: FormatChange(from: from, to: to), dimensions: dimensions
+                formats: FormatChange(from: from, to: to, toSDR: toSDR), dimensions: dimensions
             )
         case let .unchanged(reason): self = .skipped(reason: reason.capsuleLabel ?? Self.couldNotConvertReason)
         case let .refused(reason): self = .skipped(reason: reason.capsuleLabel)
@@ -322,9 +323,9 @@ public extension FitResult {
 
 public extension ConvertResult {
     /// The result's format after this conversion, for Convert's menu (#122); nil when nothing was
-    /// converted.
+    /// converted, and after a video's conversion to a GIF (#126), which converts no further.
     var convertedFormat: ImageType? {
-        guard case let .converted(_, _, _, to, _) = self else { return nil }
+        guard case let .converted(_, _, from, to, _, _) = self, !from.isVideo else { return nil }
         return to
     }
 
@@ -335,7 +336,7 @@ public extension ConvertResult {
     var offersFitUnder: Bool? {
         switch self {
         case .notConverted: nil
-        case let .converted(_, _, from, to, _): ImageType.fitsUnder(to, from: from)
+        case let .converted(_, _, from, to, _, _): ImageType.fitsUnder(to, from: from)
         default: false
         }
     }

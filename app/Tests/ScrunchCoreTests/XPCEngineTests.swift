@@ -191,6 +191,8 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
 
     func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) { reply(nil, "unused") }
 
+    func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
+
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) { reply(nil, "unused") }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
@@ -622,6 +624,11 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
 
     func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) { reply(nil, "unused") }
 
+    /// Answers each Convert to GIF at once, as the helper answers one that a cancel ended.
+    func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
+        reply(0, DecoderHelper.gifCancelled)
+    }
+
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) { reply(nil, "unused") }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
@@ -692,6 +699,24 @@ extension XPCEngineTests {
         #expect(helper.cancels == [id])
         let connections = helper.connections(of: id)
         #expect(connections.count == 2 && connections[0] != nil && connections[0] != connections[1])
+    }
+
+    /// A Convert to GIF (#126) that the helper reports as cancelled fails as cancelled, not as
+    /// rejected, even when the calling task was not cancelled.
+    @Test func aGIFTheHelperReportsCancelledFailsAsCancelled() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "gif-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (inputURL, outputURL) = (folder.appending(path: "in.mov"), folder.appending(path: "out.gif"))
+        try Data().write(to: inputURL)
+        try Data().write(to: outputURL)
+        let input = try FileHandle(forReadingFrom: inputURL)
+        let output = try FileHandle(forUpdating: outputURL)
+        let engine = InProcessHelper(AnswersWhenCancelled()).engine(helperWatchdog: InProcessHelper.hangGuard)
+
+        await #expect(throws: EngineFailure.cancelled) {
+            try await engine.convertVideoToGIF(input: input, output: output, type: .mov, quality: .balanced)
+        }
     }
 }
 
@@ -771,6 +796,8 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
     func shownSize(_ image: Data, reply: @escaping @Sendable (Int, Int, String?) -> Void) { reply(0, 0, "unused") }
 
     func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) { reply(nil, "unused") }
+
+    func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
 
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) { reply(nil, "unused") }
 
@@ -894,6 +921,8 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
     func shownSize(_ image: Data, reply: @escaping @Sendable (Int, Int, String?) -> Void) { reply(0, 0, "unused") }
 
     func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) { reply(nil, "unused") }
+
+    func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
 
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) { reply(nil, "unused") }
 

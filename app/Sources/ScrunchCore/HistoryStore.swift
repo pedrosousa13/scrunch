@@ -174,11 +174,12 @@ public actor HistoryStore {
     /// user file or into the output folder with `backup`, or a copied video's shrunk copy
     /// (`originalFile`). History keeps its sizes, not copies of the files, so it has no Compare
     /// or thumbnail; Restore puts the original back from the backup, or the copied file's URL
-    /// while it is there.
+    /// while it is there. `optimizedType` when the result is in another format: a GIF of a video
+    /// (#126).
     @discardableResult
     public nonisolated func recordSizesLater(
-        originalSize: Int, type: ImageType, optimizedSize: Int, preset: QualityPreset, originalFile: URL? = nil,
-        backup: BackupStore.ID? = nil, run: RunID? = nil
+        originalSize: Int, type: ImageType, optimizedSize: Int, optimizedType: ImageType? = nil, preset: QualityPreset,
+        originalFile: URL? = nil, backup: BackupStore.ID? = nil, run: RunID? = nil
     ) -> HistoryEntry.ID? {
         let off = isOff.withLock { $0 }
         guard !off || backups != nil else { return nil }
@@ -188,8 +189,8 @@ public actor HistoryStore {
             last = Task {
                 await previous?.value
                 await self.record(
-                    sizes: (originalSize, optimizedSize), images: nil, originalType: type, optimizedType: type,
-                    preset: preset, score: nil, hdr: nil, originalFile: originalFile, backup: backup, run: run, id: id
+                    sizes: (originalSize, optimizedSize), images: nil, originalType: type,
+                    optimizedType: optimizedType ?? type, preset: preset, score: nil, hdr: nil, originalFile: originalFile, backup: backup, run: run, id: id
                 )
             }
         }
@@ -328,6 +329,18 @@ public actor HistoryStore {
               (try? optimized.write(to: file(id, .optimized), options: .atomic)) != nil else { return }
         try? FileManager.default.removeItem(at: file(id, .thumbnail))
         entries[index] = entries[index].withOptimizedSize(optimized.count, type: type)
+        loaded = entries
+        try? save()
+        applyRetention()
+    }
+
+    /// Convert to GIF (#126) wrote a GIF of `size` bytes in place of a video entry's result,
+    /// which keeps no image data: the entry gets the new size and `type`. Nothing when the entry
+    /// is not in History.
+    public func replaceOptimizedSize(of id: HistoryEntry.ID, with size: Int, type: ImageType) {
+        var entries = load()
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[index] = entries[index].withOptimizedSize(size, type: type)
         loaded = entries
         try? save()
         applyRetention()
