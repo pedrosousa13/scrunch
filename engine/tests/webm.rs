@@ -287,3 +287,60 @@ fn read_webm_says_what_the_webm_holds() {
 
     assert!(read_webm(b"not a WebM".to_vec()).is_err());
 }
+
+/// rav1e's throughput at the app's speed (`WebmEncoder::new`), in megapixels a second, on 2 s
+/// of 1080p at 30 fps: the frames above, and noise, new in every frame, the worst case for an
+/// encoder. ADR-0002's amendment for the WebM hang guard (#130) records it. Run it in release
+/// mode and read the table:
+///
+///     cargo test --release -p scrunch-engine --test webm rav1e_throughput -- --ignored --nocapture
+#[test]
+#[ignore = "benchmark; run in release mode with --ignored --nocapture"]
+fn rav1e_throughput_at_1080p() {
+    const FRAMES: usize = 60;
+    let (width, height) = (1920u32, 1080u32);
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut noise = || {
+        (0..width as usize * height as usize)
+            .flat_map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                let [r, g, b, ..] = seed.to_le_bytes();
+                [r, g, b, 255]
+            })
+            .collect::<Vec<u8>>()
+    };
+    let noise: Vec<Vec<u8>> = (0..FRAMES).map(|_| noise()).collect();
+    let moving: Vec<Vec<u8>> = (0..FRAMES).map(|i| frame(width, height, i)).collect();
+    for (content, frames) in [("moving square", &moving), ("noise", &noise)] {
+        for quality in [Quality::Lossless, Quality::Balanced, Quality::Smallest] {
+            let output = Output::new();
+            let start = std::time::Instant::now();
+            let encoder = WebmEncoder::new(
+                output.fd(),
+                width,
+                height,
+                30.0,
+                None,
+                quality,
+                Cancellation::new(),
+            )
+            .expect("the encoder starts");
+            for (index, rgba) in frames.iter().enumerate() {
+                encoder
+                    .add_frame(rgba.clone(), index as f64 / 30.0)
+                    .expect("the frame is taken");
+            }
+            let size = encoder.finish().expect("the WebM is written");
+            let seconds = start.elapsed().as_secs_f64();
+            let megapixels = (FRAMES as f64) * f64::from(width * height) / 1e6;
+            println!(
+                "{content}, {quality:?}: {FRAMES} frames in {seconds:.1} s, {:.1} fps, {:.1} Mpx/s, {} KB",
+                FRAMES as f64 / seconds,
+                megapixels / seconds,
+                size / 1000
+            );
+        }
+    }
+}

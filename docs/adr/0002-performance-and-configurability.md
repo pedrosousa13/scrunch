@@ -106,6 +106,20 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   only result, and it is not on the clipboard within 150 ms. Budget: that conversion is the final
   tier, with no time limit, in the decoder helper, and the user can cancel it (#172). It is kept
   only when it is smaller.
+- Amendment (2026-12-16): Convert to WebM (#130) has a hang guard that grows with the video,
+  because rav1e encodes AV1 slower than a video plays. The app waits
+  `DecoderHelper.webmTimeout(for:)`: each frame at 60 fps gets its pixels' share of 400,000
+  pixels a second, never less than the video shrink's hour (`videoTimeout`) and never more than
+  30 days. A video whose size is not known counts as 4K. The request carries the wait, and the
+  helper's watchdog is 1 s past it. Measured on the rig (AMD Ryzen 5 7600, 6 cores and 12
+  threads, Linux, release engine, `rav1e_throughput_at_1080p` in `engine/tests/webm.rs`), rav1e
+  at the app's speed 6 encodes 2 s of 1080p at 30 fps at 5.8 to 6.3 Mpx/s (about 3 fps) for a
+  moving square on gradients, and at 1.2 to 1.3 Mpx/s (0.6 fps) for noise that is new in every
+  frame, the worst case, at each of the three presets. The guard's 400,000 pixels a second is
+  about 3 times slower than that worst case. The rate first chosen, 2 Mpx/s, was not measured and
+  is faster than rav1e encodes noise, so it was not a margin. Apple silicon was not measured: on
+  a Mac with slower cores than the rig, the margin is smaller. As for the search's hang guard,
+  this is a guard against a stuck helper, not a user policy, and it has no setting.
 
 ### Configurability
 

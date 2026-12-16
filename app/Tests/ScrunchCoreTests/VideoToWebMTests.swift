@@ -224,10 +224,10 @@ import Testing
         #expect(timeout(0) == DecoderHelper.videoTimeout)
     }
 
-    /// Every frame at 60 fps gets its pixels' share of 2 million pixels a second: a 2 h 1080p
-    /// video gets 7200 x 60 x 2,073,600 / 2,000,000 s, far past its own length.
+    /// Every frame at 60 fps gets its pixels' share of 400,000 pixels a second: a 2 h 1080p
+    /// video gets 7200 x 60 x 2,073,600 / 400,000 s, far past its own length.
     @Test func aLongVideoGetsTimeForEveryFrame() {
-        #expect(timeout(7_200) == .seconds(447_898))
+        #expect(timeout(7_200) == .seconds(2_239_488))
         #expect(timeout(7_200) > .seconds(7_200 * 10))
         #expect(timeout(7_200, 3840, 2160) > timeout(7_200))
         #expect(timeout(14_400) > timeout(7_200))
@@ -236,7 +236,8 @@ import Testing
     /// A video whose size is not known counts as 4K; a nonsensical length still gives a finite
     /// wait, and the helper's watchdog is a second past the app's.
     @Test func anUnknownSizeCountsAs4KAndTheWaitIsFinite() {
-        #expect(timeout(3_600, 0, 0) == timeout(3_600, 3840, 2160))
+        #expect(timeout(600, 0, 0) == timeout(600, 3840, 2160))
+        #expect(timeout(600, 0, 0) < DecoderHelper.webmLongestTimeout)
         #expect(timeout(.infinity) == DecoderHelper.webmLongestTimeout)
         #expect(timeout(1e300) == DecoderHelper.webmLongestTimeout)
         let request = VideoConvertRequest(

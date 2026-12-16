@@ -299,8 +299,10 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset
     ) async throws(EngineFailure) -> Int {
         let request = VideoConvertRequest(input: input, output: output, type: type, quality: quality)
-        // Cancel stops the helper's work too, at its next frame, not only the wait for it.
-        return try await call(endsSearchWhenCancelled: request.id, limits: videoLimits) { helper, finish in
+        // The video hang guard, which the request carries for the helper's watchdog. Cancel stops
+        // the helper's work too, at its next frame, not only the wait for it.
+        let limits = Limits(timeout: request.timeout, watchdog: request.watchdog)
+        return try await call(endsSearchWhenCancelled: request.id, limits: limits) { helper, finish in
             helper.convertVideoToGIF(request) { size, error in
                 if error == nil, size > 0 {
                     finish(.success(size))

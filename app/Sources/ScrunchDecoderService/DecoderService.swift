@@ -493,6 +493,10 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         }
     }
 
+    /// How long the helper lets a Convert to GIF (#126) or to WebM (#130) run before it exits:
+    /// the request's own `watchdog`, which grows with the video for a WebM.
+    static func watchdog(for request: VideoConvertRequest) -> Duration { request.watchdog }
+
     /// Runs `convert`, a Convert to GIF (#126) or to WebM (#130), under the request's
     /// `watchdog`, and replies with the size it gives. `cancelOptimize` ends it as it ends a
     /// search: the reply goes at once, with an error, and the frame loop stops at its next frame,
@@ -506,7 +510,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         }
         guard let (cancellation, _) = searches.start(request.id, once) else { return once.outOfTime() }
         defer { searches.end(request.id) }
-        watched(for: request.watchdog) {
+        watched(for: Self.watchdog(for: request)) {
             // As for a video shrink: this request's thread waits for AVFoundation's async reads.
             let done = DispatchSemaphore(value: 0)
             Task {

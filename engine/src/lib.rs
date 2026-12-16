@@ -59,7 +59,7 @@ pub use png_search::{compressions_running, palette_trial};
 #[doc(hidden)]
 pub use quantize::{Quantized, quantize};
 pub use resize::{CropRect, Resize, ResizedImage, ShownSize};
-pub use webm::{WEBM_SAMPLE_RATE, WebmEncoder, WebmFile, read_webm, webm_sample_rate};
+pub use webm::{WebmEncoder, WebmFile, read_webm, webm_sample_rate};
 
 /// The SSIMULACRA2 score [`Quality::Balanced`] must reach: the middle of the competitors' default
 /// scores (78.2 to 82.0, #92), below the #29 calibration's 85.

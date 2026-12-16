@@ -103,10 +103,11 @@ import Foundation
     func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void)
     /// Converts an MP4 or MOV to an animated GIF (#126), from `request`'s input file handle into
     /// its output file handle, at its preset. No video or GIF bytes cross XPC. Replies with the
-    /// GIF's size, or with an error alone. It has no time limit but
-    /// `DecoderHelper.videoWatchdogTimeout`. `cancelOptimize` with the request's `id` ends it as
-    /// it ends a search: the reply goes at once, with `DecoderHelper.cancelled` as its error,
-    /// and the helper stops decoding at the next frame and writes nothing.
+    /// GIF's size, or with an error alone. It has no time limit but the request's `watchdog`, a
+    /// second past its `timeout`, `DecoderHelper.videoTimeout`. `cancelOptimize` with the
+    /// request's `id` ends it as it ends a search: the reply goes at once, with
+    /// `DecoderHelper.cancelled` as its error, and the helper stops decoding at the next frame
+    /// and writes nothing.
     func convertVideoToGIF(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void)
     /// Converts an MP4 or MOV to a WebM of AV1 video and Opus sound (#130), from `request`'s
     /// input file handle into its output file handle, at its preset. No video or WebM bytes cross
@@ -205,23 +206,27 @@ public enum DecoderHelper {
     public static let videoWatchdogTimeout: Duration = videoTimeout + .seconds(1)
     /// The frame rate `webmTimeout(for:)` allows for: the video's own is not known before the
     /// helper reads it, and few videos are faster.
-    public static let webmFrameRate: Double = 60
+    static let webmFrameRate: Double = 60
     /// The pixels a second `webmTimeout(for:)` allows rav1e to encode at the app's speed: about
-    /// one 1080p frame a second, a few times slower than it encodes 1080p on Apple silicon, so
-    /// only a hang reaches the limit.
-    public static let webmPixelsPerSecond: Double = 2_000_000
+    /// a third of its slowest measured rate, 1.2 million on 1080p noise (ADR-0002, amendment of
+    /// 2026-12-16 for #130).
+    static let webmPixelsPerSecond: Double = 400_000
+    /// The pixels of a frame `webmTimeout(for:)` counts for a video whose size is not known: 4K's.
+    static let webmUnknownFramePixels: Double = 3840 * 2160
     /// The longest `webmTimeout(for:)`, 30 days, so a nonsensical duration still gives a time.
     public static let webmLongestTimeout: Duration = .seconds(30 * 24 * 60 * 60)
 
     /// How long the app waits for the reply to a Convert to WebM (#130) of a video with `facts`
     /// before it fails the request; the helper's watchdog is a second past it
     /// (`VideoConvertRequest.watchdog`). Not a time limit: a hang guard that grows with the work,
-    /// since rav1e encodes slower than the video plays. It allows every frame at `webmFrameRate`
-    /// to take its pixels' share of `webmPixelsPerSecond`, and is never shorter than
-    /// `videoTimeout` nor longer than `webmLongestTimeout`. A video whose size is not known
-    /// counts as 4K.
+    /// since rav1e encodes slower than the video plays: about 3 times rav1e's worst measured
+    /// time (ADR-0002, amendment of 2026-12-16 for #130). It allows every frame at
+    /// `webmFrameRate` to take its pixels' share of `webmPixelsPerSecond`, and is never shorter
+    /// than `videoTimeout` nor longer than `webmLongestTimeout`. A video whose size is not known
+    /// counts as 4K (`webmUnknownFramePixels`).
     public static func webmTimeout(for facts: VideoFacts) -> Duration {
-        let pixels = facts.width > 0 && facts.height > 0 ? Double(facts.width) * Double(facts.height) : 3840 * 2160
+        let pixels = facts.width > 0 && facts.height > 0
+            ? Double(facts.width) * Double(facts.height) : webmUnknownFramePixels
         let duration = facts.duration.isFinite ? max(facts.duration, 0) : .infinity
         let seconds = duration * webmFrameRate * pixels / webmPixelsPerSecond
         let longest = Double(webmLongestTimeout.components.seconds)

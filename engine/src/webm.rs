@@ -26,13 +26,15 @@ use webm_muxer::{AudioTrack, FrameOptions, Muxer, Options, TrackId, VideoCodec, 
 use crate::{Cancellation, EngineError, Preset, Quality};
 
 /// The sample rate of the sound a [`WebmEncoder`] takes, in Hz: Opus's own.
-pub const WEBM_SAMPLE_RATE: u32 = 48_000;
+const WEBM_SAMPLE_RATE: u32 = 48_000;
 
-/// [`WEBM_SAMPLE_RATE`], for the decoder helper, which reads the sound at that rate.
+/// The sample rate of the sound a [`WebmEncoder`] takes, in Hz, 48 kHz (Opus's own), for the
+/// decoder helper, which reads the sound at that rate.
 #[uniffi::export]
 pub fn webm_sample_rate() -> u32 {
     WEBM_SAMPLE_RATE
 }
+
 /// rav1e's speed (0, slowest, to 10) for the app: its default, a balance of size and time.
 const SPEED: u8 = 6;
 /// The samples of one channel in an Opus packet: 20 ms at 48 kHz.
@@ -51,12 +53,12 @@ fn quantizer(quality: Quality) -> usize {
     }
 }
 
-/// The Opus bit rate for each channel, in bits per second, at `quality`'s rav1e quantizer.
+/// The Opus bit rate for each channel, in bits per second, for the preset `quality` reaches.
 fn opus_bitrate_per_channel(quality: Quality) -> i32 {
-    match quantizer(quality) {
-        ..=60 => 80_000,
-        61..=100 => 64_000,
-        _ => 48_000,
+    match quality.preset() {
+        Preset::Lossless => 80_000,
+        Preset::Balanced => 64_000,
+        Preset::Smallest => 48_000,
     }
 }
 
@@ -116,7 +118,7 @@ impl WebmEncoder {
     /// from its current offset; the encoder writes through its own copy of the descriptor, so the
     /// caller keeps `output` open only for this call. Frames are `width` x `height` at about
     /// `frame_rate` frames a second (0 or not finite for 30), and, with `audio_channels` (1 or 2),
-    /// sound at [`WEBM_SAMPLE_RATE`], at `quality`. `cancellation` stops it.
+    /// sound at [`webm_sample_rate`], at `quality`. `cancellation` stops it.
     #[uniffi::constructor]
     pub fn new(
         output: i32,
@@ -140,7 +142,8 @@ impl WebmEncoder {
     }
 
     /// [`WebmEncoder::new`] at rav1e's `speed` (0 to 10), for tests, which use the fastest (10).
-    /// The app uses `new`.
+    /// The app uses `new`. An error for a speed past 10.
+    #[doc(hidden)]
     #[uniffi::constructor]
     #[allow(clippy::too_many_arguments)]
     pub fn with_speed(
@@ -157,6 +160,9 @@ impl WebmEncoder {
             return Err(webm_error(
                 "a WebM's video is 1 to 16384 pixels on each side",
             ));
+        }
+        if speed > 10 {
+            return Err(webm_error("rav1e's speed is 0 to 10"));
         }
         let output = open(output)?;
         let rate = if frame_rate.is_finite() && frame_rate > 0.0 {
@@ -239,7 +245,7 @@ impl WebmEncoder {
         encode.drain(&self.cancellation)
     }
 
-    /// Adds sound: 32-bit float samples at [`WEBM_SAMPLE_RATE`], full scale ±1, interleaved when
+    /// Adds sound: 32-bit float samples at [`webm_sample_rate`], full scale ±1, interleaved when
     /// there are two channels, following the sound added before. Refused after the first frame.
     pub fn add_audio(&self, samples: Vec<f32>) -> Result<(), EngineError> {
         self.check_cancelled()?;
@@ -763,6 +769,49 @@ mod tests {
         for (quality, expected) in cases {
             assert_eq!(quantizer(quality), expected, "{quality:?}");
         }
+    }
+
+    /// Each preset's Opus bit rate for a channel.
+    #[test]
+    fn each_preset_maps_to_its_opus_bitrate() {
+        let cases = [
+            (Quality::Lossless, 80_000),
+            (Quality::Balanced, 64_000),
+            (Quality::Smallest, 48_000),
+            (Quality::Target { score: 79.9 }, 48_000),
+        ];
+        for (quality, expected) in cases {
+            assert_eq!(opus_bitrate_per_channel(quality), expected, "{quality:?}");
+        }
+    }
+
+    /// rav1e's speeds are 0 to 10: an encoder at a speed past 10 is refused.
+    #[test]
+    fn with_speed_refuses_a_speed_past_10() {
+        let path =
+            std::env::temp_dir().join(format!("scrunch-webm-speed-{}.webm", std::process::id()));
+        let file = File::create(&path).expect("the output file is made");
+        let start = |speed| {
+            use std::os::fd::AsRawFd;
+            WebmEncoder::with_speed(
+                file.as_raw_fd(),
+                16,
+                16,
+                30.0,
+                None,
+                Quality::Balanced,
+                Cancellation::new(),
+                speed,
+            )
+        };
+        let refused = [11, u8::MAX].map(|speed| match start(speed) {
+            Err(EngineError::CannotMakeWebm { reason }) => reason.contains("speed"),
+            _ => false,
+        });
+        let started = [0, 10].map(|speed| start(speed).is_ok());
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(refused, [true, true]);
+        assert_eq!(started, [true, true]);
     }
 
     /// White, black and pure red become their limited-range BT.709 values.
