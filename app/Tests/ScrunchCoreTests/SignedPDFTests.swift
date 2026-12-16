@@ -126,6 +126,28 @@ import Testing
         }
     }
 
+    /// A signed PDF dropped with another file stays byte for byte as it was, and the other file
+    /// shrinks. Shrink anyway is offered only for a drop of one file.
+    @Test func aSignedPDFDroppedWithAnotherFileStaysAsItIsAndTheOtherShrinks() async throws {
+        let signed = try Self.updated(Fixture.pdf("scanned"), adding: Self.signature)
+        let other = Fixture.pdf("scanned")
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let signedFile = try setup.file("Contract.pdf", signed)
+            let otherFile = try setup.file("Scan.pdf", other)
+
+            let result = await setup.shrinker.enqueue([signedFile, otherFile], options: options()).value
+
+            let shrunk = try Data(contentsOf: otherFile)
+            #expect(try Data(contentsOf: signedFile) == signed)
+            #expect(shrunk.count < other.count)
+            #expect(result.outcome == .filesReplaced(shrunk: 1, files: 2, before: other.count, after: shrunk.count))
+            #expect(result.userFileRuns.map(\.originalType) == [.pdf])
+            #expect(result.signedPDF == nil)
+            #expect(result.showsCapsule)
+        }
+    }
+
     /// A PDF with an empty signature field, which no one signed, shrinks as any PDF does.
     @Test func aPDFWithAnEmptySignatureFieldShrinks() async throws {
         let unsigned = try Self.updated(Fixture.pdf("scanned"), adding: Self.emptyField)
