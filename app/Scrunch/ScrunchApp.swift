@@ -445,6 +445,8 @@ final class AppModel {
     /// The capsule's Convert to GIF (#126), Remove audio (#127), minus button and Crop (#129)
     /// for the last run's one video; nil when it has none.
     @ObservationIgnored private var videoConverter: VideoConverter?
+    /// The signed PDF the last drop left as it is (#135), for the capsule's Shrink anyway.
+    @ObservationIgnored private var signedPDF: DroppedFileShrinker.SignedPDF?
     /// Shrinks the files the user sent, by a drop on the menu bar icon or the drop zone (#103,
     /// #104) or Shrink with Scrunch (#107), one request after another, in place or into the
     /// output folder (#109).
@@ -487,6 +489,7 @@ final class AppModel {
         fitUnder: { [weak self] in self?.fitUnder($0) },
         convert: { [weak self] in self?.convertResult(to: $0) },
         removeAudio: { [weak self] in self?.removeAudio() },
+        shrinkAnyway: { [weak self] in self?.shrinkSignedPDFAnyway() },
         compareEntry: { [history] in await ResultCapsule.compare($0, in: history) }
     )
     @ObservationIgnored private var watcher: ClipboardWatcher?
@@ -842,6 +845,15 @@ final class AppModel {
                 showConverted(result)
             }
         }
+    }
+
+    /// The capsule's Shrink anyway (#135): shrinks the signed PDF the last drop left as it is, as
+    /// a run, as a drop of it would without its signature: in place after a backup, or in the
+    /// output folder, with Undo. Its signature becomes invalid.
+    func shrinkSignedPDFAnyway() {
+        guard let signedPDF else { return }
+        self.signedPDF = nil
+        finishWhenDone(sentFileShrinker.shrinkAnyway(signedPDF))
     }
 
     /// The capsule's Remove audio (#127): writes the last run's one video again without its
@@ -1203,7 +1215,7 @@ final class AppModel {
             guard let self else { return }
             finish(
                 result.outcome, userFileRuns: result.userFileRuns, downscaleSource: result.downscaleSource,
-                videoSource: result.videoSource
+                videoSource: result.videoSource, signedPDF: result.signedPDF, showsCapsule: result.showsCapsule
             )
             if result.outcome == .skipped(.outputFolderNotFound) { refreshOutputFolder() }
         }
@@ -1213,10 +1225,7 @@ final class AppModel {
     /// (#144), in place. A file whose folder is no longer in the list follows Settings.
     func shrinkWatchedFiles(_ urls: [URL]) {
         for (folder, files) in WatchedFolder.group(urls, in: watchedFolderLocations) {
-            finishWhenDone(
-                folder.map { sentFileShrinker.enqueue(files, settings: settings, watchedFolder: $0) }
-                    ?? sentFileShrinker.enqueue(files, settings: settings, alwaysInPlace: true)
-            )
+            finishWhenDone(sentFileShrinker.enqueue(files, settings: settings, watchedFolder: folder))
         }
     }
 
@@ -1285,10 +1294,11 @@ final class AppModel {
     /// A run from the hotkey, automatic mode or a drop ended: show it, count it, and offer
     /// Restore. `userFileRuns` are the user files the run wrote over (#103, #108, #109), and
     /// `downscaleSource` the drop's one file, for the minus button (#116), and `videoSource` its
-    /// one video, for Convert to GIF (#126).
+    /// one video, for Convert to GIF (#126). `signedPDF` its one signed PDF left as it is, for
+    /// Shrink anyway (#135). With `showsCapsule` false, a watched folder's signed PDF, no capsule.
     private func finish(
         _ outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun] = [], downscaleSource: DownscaleSource? = nil,
-        videoSource: VideoSource? = nil
+        videoSource: VideoSource? = nil, signedPDF: DroppedFileShrinker.SignedPDF? = nil, showsCapsule: Bool = true
     ) {
         lastOutcome = outcome
         lastUserFileRuns = userFileRuns
@@ -1299,16 +1309,20 @@ final class AppModel {
                 history: history
             )
         }
+        self.signedPDF = signedPDF
         statistics.record(outcome)
         imagesOptimized = statistics.imagesOptimized
         bytesSaved = statistics.bytesSaved
-        capsule.show(
-            outcome, downscaling: downscaler?.runResultFormat, offersFitUnder: downscaler?.offersFitUnder ?? false,
-            video: videoSource
-        )
+        if showsCapsule {
+            capsule.show(
+                outcome, downscaling: downscaler?.runResultFormat, offersFitUnder: downscaler?.offersFitUnder ?? false,
+                video: videoSource, offersShrinkAnyway: signedPDF != nil
+            )
+        }
         refreshRestore()
         switch outcome {
-        case .replaced, .filesReplaced: refreshHistory()
+        // A watched folder's signed PDF (#135) is in History, with no capsule.
+        case .replaced, .filesReplaced, .skipped(.signedPDF): refreshHistory()
         default: break
         }
         Task { [weak self] in
@@ -1660,19 +1674,26 @@ struct MenuView: View {
                         recentButton("Restore") { model.restoreFromHistory(entry) }
                             .accessibilityLabel("Restore original, \(entry.accessibilityLabel)")
                     }
-                    recentButton("Copy") { model.copyAgain(entry) }
-                        .accessibilityLabel("Copy shrunk image, \(entry.accessibilityLabel)")
+                    // A skip (#135) changed nothing: nothing to copy or restore.
+                    if entry.skipped == nil {
+                        recentButton("Copy") { model.copyAgain(entry) }
+                            .accessibilityLabel("Copy shrunk image, \(entry.accessibilityLabel)")
+                    }
                 }
                 .padding(4)
                 .padding(.horizontal, 6)
                 .contentShape(.rect)
                 .contextMenu {
-                    Button("Restore Original") { model.restoreFromHistory(entry) }
+                    if entry.skipped == nil { Button("Restore Original") { model.restoreFromHistory(entry) } }
                 }
                 // One container element carries the action; its children stay separate, so
                 // Restore and Copy keep their own labels and are still activatable on their own.
                 .accessibilityElement(children: .contain)
-                .accessibilityAction(named: "Restore Original") { model.restoreFromHistory(entry) }
+                .accessibilityActions {
+                    if entry.skipped == nil {
+                        Button("Restore Original") { model.restoreFromHistory(entry) }
+                    }
+                }
             }
         }
     }

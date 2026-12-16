@@ -184,9 +184,10 @@ public protocol Engine: Sendable {
     /// Shrinks the PDF that `input` reads into `output`, an empty file open for reading and
     /// writing, at `quality` and with the metadata `metadata` keeps (#134). The helper reads and
     /// writes through the handles: no PDF bytes cross XPC. `output` holds the result only when
-    /// the outcome is `.shrunk`. No time limit but a hang guard.
+    /// the outcome is `.shrunk`. A digitally signed PDF is left as it is, `.signed`, unless
+    /// `shrinkSigned` (#135). No time limit but a hang guard.
     func shrinkPDF(
-        input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy
+        input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy, shrinkSigned: Bool
     ) async throws(EngineFailure) -> PDFOutcome
     /// Converts the MP4 or MOV (`type`) that `input` reads into an animated GIF (#126), written
     /// into `output`, an empty file open for reading and writing, at `quality`: the helper
@@ -259,7 +260,7 @@ public extension Engine {
 
     /// By default, no PDF: for engines that only shrink images.
     func shrinkPDF(
-        input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy
+        input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy, shrinkSigned: Bool
     ) async throws(EngineFailure) -> PDFOutcome {
         throw .rejected("this engine does not shrink PDFs")
     }

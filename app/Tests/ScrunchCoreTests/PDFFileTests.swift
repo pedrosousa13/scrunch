@@ -221,6 +221,28 @@ import Testing
         }
     }
 
+    /// The capsule offers Shrink anyway (#135) only for a drop of one PDF left as it is for its
+    /// signature: not in a drop of several files, and not for a PDF left for another reason.
+    @Test func shrinkAnywayIsOfferedOnlyForADropOfOneSignedPDF() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let signed = try setup.file("Signed.pdf", Self.pdf)
+            let other = try setup.file("Other.pdf", Self.pdf)
+
+            let one = await setup.shrinker(PDFEngine(writes: Self.shrunk, answer: .signed)).enqueue([signed], options: options())
+            let two = await setup.shrinker(PDFEngine(writes: Self.shrunk, answer: .signed))
+                .enqueue([signed, other], options: options()).value
+            let attached = await setup.shrinker(PDFEngine(writes: Self.shrunk, answer: .attachment))
+                .enqueue([signed], options: options()).value
+
+            let offer = await one.value.signedPDF
+            #expect(await one.value.outcome == .skipped(.signedPDF))
+            #expect(offer?.file == signed)
+            #expect(two.signedPDF == nil)
+            #expect(attached.signedPDF == nil)
+        }
+    }
+
     /// In a drop of a PDF and a file that is neither an image nor a PDF, the PDF shrinks and the
     /// other file is left as it is.
     @Test func aDroppedPDFAndTextFileEachGoTheirWay() async throws {
@@ -252,12 +274,16 @@ final class PDFEngine: Engine, @unchecked Sendable {
         case fails
         /// Nothing is written: the PDF has attachments that Remove location would drop.
         case attachment
+        /// The PDF is signed (#135): nothing is written unless the request asks to shrink it
+        /// anyway, and then it shrinks.
+        case signed
     }
 
     struct Request: Sendable {
         let input: Data
         let quality: QualityPreset
         let metadata: MetadataPolicy
+        let shrinkSigned: Bool
     }
 
     private let writes: Data
@@ -277,18 +303,19 @@ final class PDFEngine: Engine, @unchecked Sendable {
     var requests: [Request] { received.withLock { $0 } }
 
     func shrinkPDF(
-        input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy
+        input: FileHandle, output: FileHandle, quality: QualityPreset, metadata: MetadataPolicy, shrinkSigned: Bool
     ) async throws(EngineFailure) -> PDFOutcome {
         let data = (try? input.readToEnd()) ?? Data()
         let answer = received.withLock { received in
-            received.append(Request(input: data, quality: quality, metadata: metadata))
+            received.append(Request(input: data, quality: quality, metadata: metadata, shrinkSigned: shrinkSigned))
             return answers[min(received.count, answers.count) - 1]
         }
         switch answer {
         case .unchanged: return .unchanged(.alreadyOptimal)
         case .attachment: return .unchanged(.hasAttachment)
         case .fails: throw .rejected("cannot shrink the PDF: Ghostscript failed")
-        case .shrunk, .larger:
+        case .signed where !shrinkSigned: return .signed
+        case .shrunk, .larger, .signed:
             try? output.write(contentsOf: writes)
             return .shrunk(size: writes.count)
         }

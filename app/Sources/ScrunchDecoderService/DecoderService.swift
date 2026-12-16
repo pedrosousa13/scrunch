@@ -522,12 +522,14 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 let outcome = try ScrunchEngine.shrinkPdf(
                     input: request.input.fileDescriptor, output: request.output.fileDescriptor,
                     quality: request.quality.engineQuality,
-                    policy: Self.metadata(removeLocation: request.metadata.removeLocation, keepOther: request.metadata.keepOther)
+                    policy: Self.metadata(removeLocation: request.metadata.removeLocation, keepOther: request.metadata.keepOther),
+                    shrinkSigned: request.shrinkSigned
                 )
                 switch outcome {
                 case let .shrunk(size): reply(PDFReply(.shrunk(size: Int(size))), nil)
                 case .unchanged: reply(PDFReply(.unchanged(.alreadyOptimal)), nil)
                 case .hasAttachment: reply(PDFReply(.unchanged(.hasAttachment)), nil)
+                case .signed: reply(PDFReply(.signed), nil)
                 }
             } catch {
                 reply(nil, Self.message(error))

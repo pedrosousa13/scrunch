@@ -31,7 +31,8 @@ import Testing
         let input = try FileHandle(forReadingFrom: inputURL)
         let output = try FileHandle(forUpdating: outputURL)
         let request = PDFRequest(
-            input: input, output: output, quality: .smallest, metadata: MetadataPolicy(removeLocation: false, keepOther: true)
+            input: input, output: output, quality: .smallest, metadata: MetadataPolicy(removeLocation: false, keepOther: true),
+            shrinkSigned: true
         )
         let receiver = PDFRequestReceiver()
 
@@ -41,7 +42,21 @@ import Testing
         #expect(received.outputInode == inode(of: output))
         #expect(received.quality == .smallest)
         #expect(received.metadata == MetadataPolicy(removeLocation: false, keepOther: true))
+        #expect(received.shrinkSigned == true)
         #expect(try Data(contentsOf: outputURL) == Data("written by the helper".utf8))
+    }
+
+    /// A signed PDF's outcome (#135) comes back from the helper as itself, not as another reason
+    /// to leave it as it is, and a request asks to shrink one only when told to.
+    @Test func aSignedOutcomeCrossesXPCAndShrinkingSignedPDFsIsOffByDefault() throws {
+        for outcome in [PDFOutcome.signed, .unchanged(.hasAttachment), .shrunk(size: 12)] {
+            let data = try NSKeyedArchiver.archivedData(withRootObject: PDFReply(outcome), requiringSecureCoding: true)
+            let reply = try #require(try NSKeyedUnarchiver.unarchivedObject(ofClass: PDFReply.self, from: data))
+            #expect(reply.outcome == outcome)
+        }
+        try withTwoFiles { input, output in
+            #expect(!PDFRequest(input: input, output: output, quality: .balanced, metadata: MetadataPolicy()).shrinkSigned)
+        }
     }
 
     private func withTwoFiles(_ body: (FileHandle, FileHandle) throws -> Void) throws {
@@ -80,10 +95,11 @@ private struct Received: Sendable {
     let outputInode: UInt64
     let quality: QualityPreset?
     let metadata: MetadataPolicy?
+    let shrinkSigned: Bool
 }
 
 @objc private protocol PDFRequestEcho {
-    func receive(_ request: PDFRequest, reply: @escaping @Sendable (UInt64, UInt64, String, Bool, Bool) -> Void)
+    func receive(_ request: PDFRequest, reply: @escaping @Sendable (UInt64, UInt64, String, Bool, Bool, Bool) -> Void)
 }
 
 /// Serves `PDFRequestEcho` on an in-process anonymous listener: it reads what the request
@@ -104,11 +120,11 @@ private final class PDFRequestReceiver: NSObject, NSXPCListenerDelegate, PDFRequ
         return true
     }
 
-    func receive(_ request: PDFRequest, reply: @escaping @Sendable (UInt64, UInt64, String, Bool, Bool) -> Void) {
+    func receive(_ request: PDFRequest, reply: @escaping @Sendable (UInt64, UInt64, String, Bool, Bool, Bool) -> Void) {
         try? request.output.write(contentsOf: Data("written by the helper".utf8))
         reply(
             inode(of: request.input), inode(of: request.output), request.quality.rawValue, request.metadata.removeLocation,
-            request.metadata.keepOther
+            request.metadata.keepOther, request.shrinkSigned
         )
     }
 
@@ -119,10 +135,11 @@ private final class PDFRequestReceiver: NSObject, NSXPCListenerDelegate, PDFRequ
         defer { connection.invalidate() }
         return try await withCheckedThrowingContinuation { continuation in
             let proxy = connection.remoteObjectProxyWithErrorHandler { continuation.resume(throwing: $0) }
-            (proxy as? PDFRequestEcho)?.receive(request) { input, output, quality, removeLocation, keepOther in
+            (proxy as? PDFRequestEcho)?.receive(request) { input, output, quality, removeLocation, keepOther, shrinkSigned in
                 continuation.resume(returning: Received(
                     inputInode: input, outputInode: output, quality: QualityPreset(rawValue: quality),
-                    metadata: MetadataPolicy(removeLocation: removeLocation, keepOther: keepOther)
+                    metadata: MetadataPolicy(removeLocation: removeLocation, keepOther: keepOther),
+                    shrinkSigned: shrinkSigned
                 ))
             }
         }

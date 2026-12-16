@@ -79,12 +79,15 @@ private struct HistoryRow: View {
         HStack(spacing: 10) {
             EntryRowLabel(entry: entry, model: model, showsFormat: true)
             Spacer(minLength: 8)
-            Button("Restore") { model.restoreFromHistory(entry) }
-                .help("Put the original back on the clipboard")
-            // An HDR entry has no Compare: HistoryRowText.hasCompare.
-            if text.hasCompare { Button("Compare", action: compare) }
-            Button("Copy Again") { model.copyAgain(entry) }
-                .help(text.copyAgainHelp)
+            // A skip (#135) changed nothing: nothing to restore, compare or copy.
+            if entry.skipped == nil {
+                Button("Restore") { model.restoreFromHistory(entry) }
+                    .help("Put the original back on the clipboard")
+                // An HDR entry has no Compare: HistoryRowText.hasCompare.
+                if text.hasCompare { Button("Compare", action: compare) }
+                Button("Copy Again") { model.copyAgain(entry) }
+                    .help(text.copyAgainHelp)
+            }
             Button {
                 model.deleteFromHistory(entry)
             } label: {
@@ -97,10 +100,12 @@ private struct HistoryRow: View {
         .controlSize(.small)
         .padding(.vertical, 4)
         .contextMenu {
-            Button("Restore Original") { model.restoreFromHistory(entry) }
-            if text.hasCompare { Button("Compare", action: compare) }
-            Button("Copy Again") { model.copyAgain(entry) }
-            Divider()
+            if entry.skipped == nil {
+                Button("Restore Original") { model.restoreFromHistory(entry) }
+                if text.hasCompare { Button("Compare", action: compare) }
+                Button("Copy Again") { model.copyAgain(entry) }
+                Divider()
+            }
             Button("Delete", role: .destructive) { model.deleteFromHistory(entry) }
         }
     }
@@ -135,11 +140,21 @@ struct EntryRowLabel: View {
 
 /// "2.4 MB → **380 KB**": the new size is the hero, the old one quiet. Where one line is too
 /// narrow, as in a Recent row with Restore and Copy (#178), the new size goes on a second line,
-/// so neither size truncates or breaks inside.
+/// so neither size truncates or breaks inside. A skip (#135) shows its one size.
 struct EntrySizes: View {
     let entry: HistoryEntry
 
     var body: some View {
+        if entry.skipped != nil {
+            Text(FileSize.string(entry.originalSize)).bold()
+                .monospacedDigit()
+                .accessibilityLabel(entry.accessibilityLabel)
+        } else {
+            sizes
+        }
+    }
+
+    private var sizes: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: 4) { oldSize; newSize }
             VStack(alignment: .leading, spacing: 1) { oldSize; newSize }

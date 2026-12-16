@@ -362,6 +362,11 @@ capsule"). That setting does not cover Restored (#87).
   than one page "Skipped: multi-page image" (#164): Scrunch keeps no single frame or page.
   A PDF with attachments while Remove location is on shows "Skipped: has attachments; turn off
   Remove location to shrink" (#134): a shrink would drop the attachments.
+  A digitally signed PDF shows "Skipped: signed PDF" and stays byte for byte as it was (#135):
+  a shrink would make the signature invalid. Its capsule offers Shrink anyway, whose help says
+  the signature becomes invalid; it shrinks the PDF as any PDF, with Undo. A PDF with an empty
+  signature field is not signed. A watched folder skips a signed PDF with no capsule; History
+  lists the skip, with no Restore, Copy or Compare.
   A file to save in another format (#159) is skipped with "Skipped: has transparency" (JPEG
   output of an image with transparency), "Skipped: new file not written" (the file in the new
   format could not be written beside its original) or "Skipped: lossy format at Lossless" (JPEG

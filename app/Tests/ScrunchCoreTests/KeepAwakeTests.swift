@@ -268,7 +268,9 @@ final class RecordsTheActivity: NSObject, DecoderXPC, @unchecked Sendable {
         _ = try? await engine.convert(
             Fixture.minimal, to: .mp3, quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches()
         )
-        _ = try? await engine.shrinkPDF(input: input, output: output, quality: .balanced, metadata: MetadataPolicy())
+        _ = try? await engine.shrinkPDF(
+            input: input, output: output, quality: .balanced, metadata: MetadataPolicy(), shrinkSigned: false
+        )
 
         #expect(Set(helper.eventsAtArrival.keys) == ["optimize", "optimizeFast", "convert", "shrinkPDF"])
         #expect(activity.events.isEmpty)

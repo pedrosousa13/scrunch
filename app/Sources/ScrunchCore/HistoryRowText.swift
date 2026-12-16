@@ -16,6 +16,7 @@ public struct HistoryRowText: Sendable {
     /// "−84%", or the HDR outcome: "HDR kept, metadata removed", "HDR lost", or "−84%, HDR kept"
     /// for an HDR entry that got smaller.
     public var change: String {
+        if let skipped = entry.skipped { return "Skipped: \(skipped.reason.capsuleLabel)" }
         switch entry.hdr {
         case nil: return FileSize.change(from: entry.originalSize, to: entry.optimizedSize)
         case .kept? where isSmaller: return "\(FileSize.change(from: entry.originalSize, to: entry.optimizedSize)), HDR kept"
@@ -37,6 +38,7 @@ public struct HistoryRowText: Sendable {
     public func spokenDetail(showsFormat: Bool, now: Date) -> String {
         let percent = FileSize.spokenChange(from: entry.originalSize, to: entry.optimizedSize)
         let spoken = switch entry.hdr {
+        case _ where entry.skipped != nil: change
         case nil: percent
         case .kept? where isSmaller: "\(percent), HDR kept"
         default: change
@@ -47,6 +49,7 @@ public struct HistoryRowText: Sendable {
     /// What VoiceOver reads for the sizes: "Shrunk from 2.4 megabytes to 380 kilobytes, 84
     /// percent smaller", or for an HDR entry of the same size "2.4 megabytes, same size".
     public var sizesLabel: String {
+        if entry.skipped != nil { return "\(FileSize.spoken(entry.originalSize)), left as it is" }
         guard entry.hdr == nil || isSmaller else { return "\(FileSize.spoken(entry.originalSize)), same size" }
         return ResultCapsule(.replaced(before: entry.originalSize, after: entry.optimizedSize))?.accessibilityLabel ?? ""
     }
@@ -63,7 +66,7 @@ public struct HistoryRowText: Sendable {
     /// removed would look the same on both sides, and one that got smaller (#171) would be
     /// judged without its HDR. A file saved as WebP or AVIF (#159) has none either: the engine
     /// does not decode those.
-    public var hasCompare: Bool { entry.hdr == nil && entry.optimizedType.isDecodable }
+    public var hasCompare: Bool { entry.hdr == nil && entry.skipped == nil && entry.optimizedType.isDecodable }
 
     /// The formats of a file saved in another format (#159); nil for one that kept its format.
     private var formats: FormatChange? { FormatChange(from: entry.originalType, to: entry.optimizedType) }
