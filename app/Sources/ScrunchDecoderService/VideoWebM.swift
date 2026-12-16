@@ -62,7 +62,7 @@ public enum VideoWebM {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let source = folder.appending(path: "original.\(type == .mov ? "mov" : "mp4")")
-        try Video.copy(from: input, to: source)
+        try Video.copy(from: input, to: source, cancellation: cancellation)
         try checkCancellation(cancellation)
         let asset = AVURLAsset(url: source)
         let video: AVAssetTrack
