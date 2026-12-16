@@ -331,7 +331,8 @@ capsule"). That setting does not cover Restored (#87).
   result's place: over the user file, the run's new file in the output folder, or a new copy
   on the clipboard. The capsule shows "10 MB → **4 MB** −60%", then Undo, which puts the
   original back. When the helper fails, "Skipped: could not remove the audio".
-- **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
+- **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons,
+  but a video's Convert to GIF (#126) and Remove audio (#127), as their entries above say.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
   An animated image (a HEIC, WebP or AVIF) shows "Skipped: animated image", and a TIFF with more
   than one page "Skipped: multi-page image" (#164): Scrunch keeps no single frame or page.

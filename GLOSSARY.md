@@ -148,7 +148,7 @@ _Avoid_: Export, save as, transcode
 What the result capsule's "Remove audio" button does (#127), for a video result that has at
 least one audio track, shrunk or left as it is, dropped, sent or copied. The decoder helper
 writes the result again in its container without its audio tracks, the video track's samples
-copied as they are, with what the Metadata policy keeps. The new file replaces the result where
+copied as they are, with what the **Metadata policy** keeps. The new file replaces the result where
 it went: the **User file**, the new file in the **Output folder**, or the copy on the clipboard.
 A video left as it is gets a **Backup** of its own. Undo puts the original back.
 _Avoid_: Mute, strip audio
