@@ -254,12 +254,14 @@ public enum DecoderHelper {
 
     /// The steps of Fit under's ladder for a PDF (#136) at `quality`, as the engine's `fit_ladder`
     /// runs them when none fits: the preset's own shrink, each lower JPEG quality, then each
-    /// resolution from 300 down to 72 dpi at or below the preset's.
+    /// resolution from 300 down to 72 dpi at or below the preset's. The engine's
+    /// `pdf_fit_steps` counts them too; a test holds the two the same, as the app never links the
+    /// engine.
     public static func pdfFitSteps(for quality: QualityPreset) -> Int {
         switch quality {
         case .lossless: 11
-        case .balanced: 7
-        case .smallest: 5
+        case .balanced: 6
+        case .smallest: 4
         }
     }
 

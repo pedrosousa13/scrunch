@@ -122,7 +122,7 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   a Mac with slower cores than the rig, the margin is smaller. As for the search's hang guard,
   this is a guard against a stuck helper, not a user policy, and it has no setting.
 - Amendment (2026-12-16): a PDF's Fit under (#136) runs Ghostscript once for each step of its
-  ladder, up to 11 at Lossless, 7 at Balanced and 5 at Smallest, so it does not share the PDF
+  ladder, up to 11 at Lossless, 6 at Balanced and 4 at Smallest, so it does not share the PDF
   shrink's guard of one run. Budget: no first tier; the ladder runs in the decoder helper with no
   time limit but its hang guard, and Cancel stops it after the step it is in. The app waits
   `DecoderHelper.pdfFitTimeout(bytes:quality:)`: 0.3 s for each megabyte of the PDF for each
@@ -133,7 +133,8 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   of 17 pages of 200 dpi gray JPEGs, with a limit no step meets so every step runs: one step
   takes 1.6 to 3.9 s, the slowest Lossless's first step that encodes every JPEG again; the
   whole ladder takes 26.3 s at Lossless, 14.1 s at Balanced and 10.0 s at Smallest, the same on
-  two runs. The slowest step is about 0.095 s a megabyte, so the guard's 0.3 s is about 3 times
+  two runs, measured when Balanced and Smallest had one step more, at their own resolution.
+  The slowest step is about 0.095 s a megabyte, so the guard's 0.3 s is about 3 times
   it. For that scan the guard is the 30 minutes; it passes them from
   about 545 MB at Lossless. Apple silicon was not measured: on a Mac with slower cores than the
   rig, the margin is smaller. As for the other hang guards, this is a guard against a stuck

@@ -201,6 +201,13 @@ pub fn fit_pdf(
     )
 }
 
+/// The number of steps of Fit under's ladder at `quality` (#136): Ghostscript runs once for
+/// each when none fits. The app's hang guard for [`fit_pdf`] grows with it.
+#[uniffi::export]
+pub fn pdf_fit_steps(quality: Quality) -> u32 {
+    fit_ladder(quality).len() as u32
+}
+
 /// [`fit_pdf`] down `steps`, calling `after_step` with each step's index once it ran.
 #[allow(clippy::too_many_arguments)]
 fn fit_with(
@@ -900,6 +907,10 @@ const FIT_RESOLUTIONS: [u32; 5] = [300, 200, 150, 100, 72];
 /// below the preset's, at the lowest quality, every image above it downsampled. Only a
 /// resolution below the preset's own is downscaled. Only images change: every step keeps text
 /// and vectors as they are.
+///
+/// With a resolution of its own, the lowest quality is not a quality step: the resolution step
+/// at the preset's resolution runs it, and downsamples every image above that resolution too,
+/// so the quality step would only run Ghostscript again for a PDF a little larger.
 fn fit_ladder(quality: Quality) -> Vec<FitStep> {
     let own = ImageSettings::of(quality);
     let resolution = own.and_then(|own| own.resolution);
@@ -918,7 +929,9 @@ fn fit_ladder(quality: Quality) -> Vec<FitStep> {
         images: own,
         downscaled: false,
     }];
-    let qualities = FIT_Q_FACTORS.into_iter().filter(|&q| q > own_q);
+    let qualities = FIT_Q_FACTORS
+        .into_iter()
+        .filter(|&q| q > own_q && (resolution.is_none() || q < lowest));
     steps.extend(qualities.map(|q| step(resolution, q, false, false)));
     let resolutions = FIT_RESOLUTIONS
         .into_iter()
@@ -1162,7 +1175,6 @@ mod tests {
                 (Some(150), Some(0.76), false, true),
                 (Some(150), Some(1.3), false, true),
                 (Some(150), Some(2.4), false, true),
-                (Some(150), Some(2.4), false, true),
                 (Some(100), Some(2.4), true, true),
                 (Some(72), Some(2.4), true, true),
             ]
@@ -1173,10 +1185,32 @@ mod tests {
                 (Some(100), Some(0.76), false, false),
                 (Some(100), Some(1.3), false, true),
                 (Some(100), Some(2.4), false, true),
-                (Some(100), Some(2.4), false, true),
                 (Some(72), Some(2.4), true, true),
             ]
         );
+        // No two steps run Ghostscript with the same arguments.
+        for quality in PRESETS {
+            let args: Vec<_> = fit_ladder(quality)
+                .iter()
+                .map(|step| step_args(step.images, MetadataPolicy::default()))
+                .collect();
+            for (index, step) in args.iter().enumerate() {
+                assert!(!args[..index].contains(step), "{quality:?}: {step:?}");
+            }
+        }
+    }
+
+    /// The app's hang guard counts the ladder's steps (`pdf_fit_steps`): 11 at Lossless, 6 at
+    /// Balanced, 4 at Smallest.
+    #[test]
+    fn pdf_fit_steps_counts_the_ladder() {
+        for (quality, count) in [
+            (Quality::Lossless, 11),
+            (Quality::Balanced, 6),
+            (Quality::Smallest, 4),
+        ] {
+            assert_eq!(pdf_fit_steps(quality), count, "{quality:?}");
+        }
     }
 
     /// The first step is the preset's own shrink, as a drop runs it; every step keeps text and

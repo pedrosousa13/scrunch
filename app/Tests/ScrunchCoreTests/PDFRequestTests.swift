@@ -1,5 +1,7 @@
 import Foundation
 import ScrunchDecoderProtocol
+import ScrunchDecoderService
+import func ScrunchEngine.pdfFitSteps
 import Testing
 
 /// What a PDF request to the helper carries (#134): the input and output as file handles, the
@@ -80,20 +82,28 @@ import Testing
     /// request: from its input's size, with the helper's watchdog a second past it.
     @Test func theFitGuardGrowsWithTheSizeAndTheLadderSteps() throws {
         #expect(DecoderHelper.pdfFitSteps(for: .lossless) == 11)
-        #expect(DecoderHelper.pdfFitSteps(for: .balanced) == 7)
-        #expect(DecoderHelper.pdfFitSteps(for: .smallest) == 5)
+        #expect(DecoderHelper.pdfFitSteps(for: .balanced) == 6)
+        #expect(DecoderHelper.pdfFitSteps(for: .smallest) == 4)
         // The measured 40 MB scan: one shrink's guard.
         #expect(DecoderHelper.pdfFitTimeout(bytes: 40_000_000, quality: .lossless) == DecoderHelper.pdfTimeout)
         #expect(DecoderHelper.pdfFitTimeout(bytes: 1_000_000_000, quality: .smallest) == DecoderHelper.pdfTimeout)
         // 1 GB at Lossless: 1,000 MB, 11 steps, 0.3 s.
         #expect(DecoderHelper.pdfFitTimeout(bytes: 1_000_000_000, quality: .lossless) == .seconds(3_300))
         #expect(DecoderHelper.pdfFitTimeout(bytes: 2_000_000_000, quality: .lossless) == .seconds(6_600))
-        #expect(DecoderHelper.pdfFitTimeout(bytes: 2_000_000_000, quality: .balanced) == .seconds(4_200))
-        #expect(DecoderHelper.pdfFitTimeout(bytes: 2_000_000_000, quality: .smallest) == .seconds(3_000))
+        #expect(DecoderHelper.pdfFitTimeout(bytes: 2_000_000_000, quality: .balanced) == .seconds(3_600))
+        #expect(DecoderHelper.pdfFitTimeout(bytes: 2_000_000_000, quality: .smallest) == .seconds(2_400))
         try withTwoFiles(inputSize: 2_000_000_000) { input, output in
             let request = PDFRequest(input: input, output: output, quality: .balanced, metadata: MetadataPolicy())
-            #expect(request.fitTimeout == .seconds(4_200))
-            #expect(request.fitWatchdog == .seconds(4_201))
+            #expect(request.fitTimeout == .seconds(3_600))
+            #expect(request.fitWatchdog == .seconds(3_601))
+        }
+    }
+
+    /// The app counts Fit under's ladder steps (#136) without the engine, which it never links:
+    /// its count is the engine's, for every preset.
+    @Test func theAppCountsTheEnginesFitLadderSteps() {
+        for preset in QualityPreset.allCases {
+            #expect(DecoderHelper.pdfFitSteps(for: preset) == Int(pdfFitSteps(quality: preset.engineQuality)), "\(preset)")
         }
     }
 
