@@ -98,6 +98,51 @@ public final class GIFRequest: NSObject, NSSecureCoding, Sendable {
     }
 }
 
+/// What the app asks the helper to do for Remove audio (#127): the video to read and the empty
+/// file to write it into again without its audio tracks, as file handles, never their bytes, as
+/// for `VideoRequest`. The new file keeps the metadata `metadata` keeps.
+@objc(SCAudioRemovalRequest)
+public final class AudioRemovalRequest: NSObject, NSSecureCoding, Sendable {
+    /// The video, open for reading.
+    public let input: FileHandle
+    /// An empty file, open for writing: the helper writes the video here, or nothing.
+    public let output: FileHandle
+    /// The container, `.mp4` or `.mov`, which the new file keeps.
+    public let type: ImageType
+    public let metadata: MetadataPolicy
+
+    public init(input: FileHandle, output: FileHandle, type: ImageType, metadata: MetadataPolicy) {
+        self.input = input
+        self.output = output
+        self.type = type
+        self.metadata = metadata
+    }
+
+    public static var supportsSecureCoding: Bool { true }
+
+    public func encode(with coder: NSCoder) {
+        coder.encode(input, forKey: "input")
+        coder.encode(output, forKey: "output")
+        coder.encode(type.rawValue, forKey: "type")
+        coder.encode(metadata.removeLocation, forKey: "removeLocation")
+        coder.encode(metadata.keepOther, forKey: "keepOther")
+    }
+
+    public init?(coder: NSCoder) {
+        guard let input = coder.decodeObject(of: FileHandle.self, forKey: "input"),
+              let output = coder.decodeObject(of: FileHandle.self, forKey: "output"),
+              let type = (coder.decodeObject(of: NSString.self, forKey: "type") as String?).flatMap(ImageType.init),
+              type.isVideo
+        else { return nil }
+        self.input = input
+        self.output = output
+        self.type = type
+        metadata = MetadataPolicy(
+            removeLocation: coder.decodeBool(forKey: "removeLocation"), keepOther: coder.decodeBool(forKey: "keepOther")
+        )
+    }
+}
+
 /// A shrunk video (#125), as the helper wrote it: what later video work (#126, #127, #129, #130,
 /// #132, #133) builds on.
 public struct VideoResult: Equatable, Sendable {
@@ -136,14 +181,17 @@ public struct VideoResult: Equatable, Sendable {
 }
 
 /// What the helper read of a video it shrank or left as it is, for Convert to GIF's offer
-/// (#126): how long it plays, in seconds, and whether it is HDR.
+/// (#126): how long it plays, in seconds, and whether it is HDR; and for Remove audio's (#127),
+/// whether it has an audio track.
 public struct VideoFacts: Equatable, Sendable {
     public var duration: Double
     public var isHDR: Bool
+    public var hasAudio: Bool
 
-    public init(duration: Double, isHDR: Bool) {
+    public init(duration: Double, isHDR: Bool, hasAudio: Bool = false) {
         self.duration = duration
         self.isHDR = isHDR
+        self.hasAudio = hasAudio
     }
 }
 
@@ -157,7 +205,7 @@ public enum VideoOutcome: Equatable, Sendable {
     /// The facts of the video the user now has: the shrunk one, or the original left as it is.
     public var facts: VideoFacts {
         switch self {
-        case let .shrunk(result): VideoFacts(duration: result.duration, isHDR: result.isHDR)
+        case let .shrunk(result): VideoFacts(duration: result.duration, isHDR: result.isHDR, hasAudio: result.hasAudio)
         case let .unchanged(_, facts): facts
         }
     }
@@ -180,6 +228,7 @@ public final class VideoReply: NSObject, NSSecureCoding, Sendable {
             coder.encode(reason.rawValue, forKey: "unchanged")
             coder.encode(facts.duration, forKey: "duration")
             coder.encode(facts.isHDR, forKey: "isHDR")
+            coder.encode(facts.hasAudio, forKey: "hasAudio")
         case let .shrunk(result):
             coder.encode(result.size, forKey: "size")
             coder.encode(result.codec, forKey: "codec")
@@ -196,7 +245,10 @@ public final class VideoReply: NSObject, NSSecureCoding, Sendable {
         if let reason = coder.decodeObject(of: NSString.self, forKey: "unchanged") {
             guard let reason = UnchangedReason(rawValue: reason as String) else { return nil }
             outcome = .unchanged(
-                reason, VideoFacts(duration: coder.decodeDouble(forKey: "duration"), isHDR: coder.decodeBool(forKey: "isHDR"))
+                reason, VideoFacts(
+                    duration: coder.decodeDouble(forKey: "duration"), isHDR: coder.decodeBool(forKey: "isHDR"),
+                    hasAudio: coder.decodeBool(forKey: "hasAudio")
+                )
             )
             return
         }

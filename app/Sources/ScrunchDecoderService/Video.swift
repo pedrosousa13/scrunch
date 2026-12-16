@@ -51,7 +51,9 @@ public enum Video {
         let originalSize = try size(of: source)
         let asset = AVURLAsset(url: source)
         let tracks = try await Tracks(asset)
-        let facts = VideoFacts(duration: try await asset.load(.duration).seconds, isHDR: tracks.isHDR)
+        let facts = VideoFacts(
+            duration: try await asset.load(.duration).seconds, isHDR: tracks.isHDR, hasAudio: !tracks.audio.isEmpty
+        )
 
         var candidates: [(codec: VideoQuality.Codec?, quality: Double?)] = [(nil, nil)]
         if quality != .lossless {
@@ -78,6 +80,31 @@ public enum Video {
             return .shrunk(try await describe(shrunk, size: resultSize, scores: scores))
         }
         return .unchanged(.alreadyOptimal, facts)
+    }
+
+    /// Writes the video `input` holds into `output`, which must be empty, again without its audio
+    /// tracks (#127): the video track's samples are copied as they are, with its preferred
+    /// transform, in the same container, and the movie keeps the metadata `metadata` keeps.
+    /// Returns the new file's size. `work` is where the temporary copies go.
+    public static func removeAudio(
+        input: FileHandle, output: FileHandle, type: ImageType, metadata: MetadataPolicy,
+        work: URL = FileManager.default.temporaryDirectory
+    ) async throws -> Int {
+        guard type.isVideo else { throw Failure.unreadable("\(type.rawValue) is not a video type") }
+        let folder = work.appending(path: "silent-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let fileExtension = type == .mov ? "mov" : "mp4"
+        let source = folder.appending(path: "original.\(fileExtension)")
+        try copy(from: input, to: source)
+        let asset = AVURLAsset(url: source)
+        let result = folder.appending(path: "result.\(fileExtension)")
+        try await write(
+            try await Tracks(asset), of: asset, to: result, as: type == .mov ? .mov : .mp4, encoding: nil,
+            metadata: metadata, keepsAudio: false
+        )
+        try copy(from: result, to: output)
+        return try size(of: result)
     }
 
     /// Encodes the video track of the file at `source` again with `codec` at `quality` into a
@@ -126,10 +153,10 @@ public enum Video {
 
     /// Writes `tracks` of `asset` into a new file at `url`: the video encoded again with
     /// `encoding`'s codec and quality, or its samples copied when `encoding` is nil, the audio
-    /// copied, and the metadata `metadata` keeps.
+    /// copied unless `keepsAudio` is false (#127), and the metadata `metadata` keeps.
     private static func write(
         _ tracks: Tracks, of asset: AVAsset, to url: URL, as fileType: AVFileType,
-        encoding: (codec: VideoQuality.Codec, quality: Double)?, metadata policy: MetadataPolicy
+        encoding: (codec: VideoQuality.Codec, quality: Double)?, metadata policy: MetadataPolicy, keepsAudio: Bool = true
     ) async throws {
         let reader: AVAssetReader
         let writer: AVAssetWriter
@@ -158,7 +185,7 @@ public enum Video {
         }
         videoInput.transform = tracks.transform
         pairs.append((videoOutput, videoInput))
-        for (track, format) in zip(tracks.audio, tracks.audioFormats) {
+        for (track, format) in zip(tracks.audio, tracks.audioFormats) where keepsAudio {
             pairs.append((
                 AVAssetReaderTrackOutput(track: track, outputSettings: nil),
                 AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: format)

@@ -104,6 +104,12 @@ import Foundation
     /// it ends a search: the reply goes at once, with `DecoderHelper.gifCancelled` as its error,
     /// and the helper stops decoding at the next frame and writes nothing.
     func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void)
+    /// Writes an MP4 or MOV again without its audio tracks (#127), from `request`'s input file
+    /// handle into its output file handle: the video track's samples are copied as they are, and
+    /// the movie keeps the metadata its policy keeps. No video bytes cross XPC. Replies with the
+    /// new file's size, or with an error alone. It has no time limit but
+    /// `DecoderHelper.videoWatchdogTimeout`.
+    func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void)
     /// Shrinks a PDF (#134) from `request`'s input file handle into its output file handle, with
     /// Ghostscript, at its preset and with what its metadata policy keeps. No PDF bytes cross XPC:
     /// the helper reads and writes through the handles. Replies with the outcome, or with an error
