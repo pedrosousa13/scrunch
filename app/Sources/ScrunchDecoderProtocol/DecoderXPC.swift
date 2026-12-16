@@ -127,6 +127,14 @@ import Foundation
     /// the helper reads and writes through the handles. Replies with the outcome, or with an error
     /// alone. It has no time limit but `DecoderHelper.pdfWatchdogTimeout`.
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void)
+    /// Fit under for a PDF (#136): shrinks `request`'s input into its output, as `shrinkPDF` does,
+    /// down a ladder from its preset, lower image quality first and then lower image resolution,
+    /// until the result is at most `maxBytes` bytes; text and vectors are never rasterized.
+    /// Replies with the outcome, or with an error alone. It has no time limit but the request's
+    /// `fitWatchdog`, which grows with the PDF and its ladder's steps. `cancelOptimize` with the
+    /// request's `id` ends it: the reply goes at once, with `DecoderHelper.cancelled` as its
+    /// error, and the helper stops after the step it is in and writes nothing.
+    func fitPDF(_ request: PDFRequest, maxBytes: Int, reply: @escaping @Sendable (PDFFitReply?, String?) -> Void)
     #if DEBUG
     // Test hooks, never compiled into release builds.
     /// Makes the helper crash, to test that the app recovers.
@@ -239,6 +247,35 @@ public enum DecoderHelper {
     public static let pdfTimeout: Duration = .seconds(30 * 60)
     /// The helper's watchdog for a PDF shrink: as `watchdogTimeout`, past `pdfTimeout`.
     public static let pdfWatchdogTimeout: Duration = pdfTimeout + .seconds(1)
+    /// The time `pdfFitTimeout(bytes:quality:)` allows each step of Fit under's ladder for each
+    /// megabyte of the PDF, in milliseconds: about 3 times the slowest step measured, 3.9 s on a
+    /// 40.9 MB scan (ADR-0002, amendment of 2026-12-16 for #136).
+    static let pdfFitMillisecondsPerMegabyteStep: Double = 300
+
+    /// The steps of Fit under's ladder for a PDF (#136) at `quality`, as the engine's `fit_ladder`
+    /// runs them when none fits: the preset's own shrink, each lower JPEG quality, then each
+    /// resolution from 300 down to 72 dpi at or below the preset's. The engine's
+    /// `pdf_fit_steps` counts them too; a test holds the two the same, as the app never links the
+    /// engine.
+    public static func pdfFitSteps(for quality: QualityPreset) -> Int {
+        switch quality {
+        case .lossless: 11
+        case .balanced: 6
+        case .smallest: 4
+        }
+    }
+
+    /// How long the app waits for the reply to a PDF's Fit under (#136) of `bytes` at `quality`
+    /// before it fails the request; the helper's watchdog is a second past it
+    /// (`PDFRequest.fitWatchdog`). Not a time limit: a hang guard that grows with the work, as the
+    /// ladder runs Ghostscript once for each of its steps (`pdfFitSteps(for:)`). It allows each
+    /// step `pdfFitMillisecondsPerMegabyteStep` for each megabyte, and is never shorter than one
+    /// shrink's `pdfTimeout` (ADR-0002, amendment of 2026-12-16 for #136).
+    public static func pdfFitTimeout(bytes: Int, quality: QualityPreset) -> Duration {
+        let megabytes = Double(max(bytes, 0)) / 1_000_000
+        let milliseconds = megabytes * Double(pdfFitSteps(for: quality)) * pdfFitMillisecondsPerMegabyteStep
+        return max(pdfTimeout, .milliseconds(milliseconds.rounded(.up)))
+    }
     /// How long the app sends no request before it asks the helper to exit, to free the memory
     /// the helper keeps after a run (#75). The first copy after that pays the helper's launch:
     /// see ADR-0002's amendment of 2026-12-04.

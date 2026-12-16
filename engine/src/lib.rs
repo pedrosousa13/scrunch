@@ -55,7 +55,7 @@ pub use gif_encode::{GIF_MAX_FRAME_RATE, GIF_MAX_SIDE, GifEncoder, GifPlan, gif_
 use jpeg_encode::JpegEncoder;
 #[doc(hidden)]
 pub use pdf::fuzz_pdf_signature;
-pub use pdf::{PdfOutcome, shrink_pdf};
+pub use pdf::{PdfFit, PdfOutcome, fit_pdf, shrink_pdf};
 #[doc(hidden)]
 pub use png_search::{compressions_running, palette_trial};
 #[doc(hidden)]

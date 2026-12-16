@@ -96,6 +96,9 @@ final class RecordsEncoderSwitches: NSObject, DecoderXPC, @unchecked Sendable {
     func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
 
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) { reply(nil, "unused") }
+    func fitPDF(_ request: PDFRequest, maxBytes: Int, reply: @escaping @Sendable (PDFFitReply?, String?) -> Void) {
+        reply(nil, "unused")
+    }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) { reply(nil, 0, 0, "unused") }
 

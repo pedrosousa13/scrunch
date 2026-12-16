@@ -1,5 +1,7 @@
 import Foundation
 import ScrunchDecoderProtocol
+import ScrunchDecoderService
+import func ScrunchEngine.pdfFitSteps
 import Testing
 
 /// What a PDF request to the helper carries (#134): the input and output as file handles, the
@@ -15,7 +17,7 @@ import Testing
 
             #expect(coder.objects.filter { $0 is FileHandle }.count == 2)
             #expect(!coder.objects.contains { $0 is Data || $0 is NSData })
-            #expect(coder.objects.allSatisfy { $0 is FileHandle || $0 is String || $0 is NSString })
+            #expect(coder.objects.allSatisfy { $0 is FileHandle || $0 is String || $0 is NSString || $0 is NSUUID })
         }
     }
 
@@ -59,13 +61,66 @@ import Testing
         }
     }
 
-    private func withTwoFiles(_ body: (FileHandle, FileHandle) throws -> Void) throws {
+    /// A Fit under's outcome (#136) comes back from the helper as itself, and each request has
+    /// an ID of its own, for a cancel to name it.
+    @Test func aFitOutcomeCrossesXPCAndEachRequestHasItsOwnID() throws {
+        for outcome in [PDFFitOutcome.fitted(size: 12, downscaled: true), .fitted(size: 0, downscaled: false), .underLimit, .doesNotFit] {
+            let data = try NSKeyedArchiver.archivedData(withRootObject: PDFFitReply(outcome), requiringSecureCoding: true)
+            let reply = try #require(try NSKeyedUnarchiver.unarchivedObject(ofClass: PDFFitReply.self, from: data))
+            #expect(reply.outcome == outcome)
+        }
+        try withTwoFiles { input, output in
+            let first = PDFRequest(input: input, output: output, quality: .balanced, metadata: MetadataPolicy())
+            let second = PDFRequest(input: input, output: output, quality: .balanced, metadata: MetadataPolicy())
+            #expect(first.id != second.id)
+        }
+    }
+
+    /// Fit under's hang guard (#136) grows with the PDF's size and its preset's ladder steps:
+    /// 0.3 s a megabyte for each step, about 3 times the slowest step measured (ADR-0002), and
+    /// never less than one shrink's `pdfTimeout`. The app and the helper read it from the same
+    /// request: from its input's size, with the helper's watchdog a second past it.
+    @Test func theFitGuardGrowsWithTheSizeAndTheLadderSteps() throws {
+        #expect(DecoderHelper.pdfFitSteps(for: .lossless) == 11)
+        #expect(DecoderHelper.pdfFitSteps(for: .balanced) == 6)
+        #expect(DecoderHelper.pdfFitSteps(for: .smallest) == 4)
+        // The measured 40 MB scan: one shrink's guard.
+        #expect(DecoderHelper.pdfFitTimeout(bytes: 40_000_000, quality: .lossless) == DecoderHelper.pdfTimeout)
+        #expect(DecoderHelper.pdfFitTimeout(bytes: 1_000_000_000, quality: .smallest) == DecoderHelper.pdfTimeout)
+        // 1 GB at Lossless: 1,000 MB, 11 steps, 0.3 s.
+        #expect(DecoderHelper.pdfFitTimeout(bytes: 1_000_000_000, quality: .lossless) == .seconds(3_300))
+        #expect(DecoderHelper.pdfFitTimeout(bytes: 2_000_000_000, quality: .lossless) == .seconds(6_600))
+        #expect(DecoderHelper.pdfFitTimeout(bytes: 2_000_000_000, quality: .balanced) == .seconds(3_600))
+        #expect(DecoderHelper.pdfFitTimeout(bytes: 2_000_000_000, quality: .smallest) == .seconds(2_400))
+        try withTwoFiles(inputSize: 2_000_000_000) { input, output in
+            let request = PDFRequest(input: input, output: output, quality: .balanced, metadata: MetadataPolicy())
+            #expect(request.fitTimeout == .seconds(3_600))
+            #expect(request.fitWatchdog == .seconds(3_601))
+        }
+    }
+
+    /// The app counts Fit under's ladder steps (#136) without the engine, which it never links:
+    /// its count is the engine's, for every preset.
+    @Test func theAppCountsTheEnginesFitLadderSteps() {
+        for preset in QualityPreset.allCases {
+            #expect(DecoderHelper.pdfFitSteps(for: preset) == Int(pdfFitSteps(quality: preset.engineQuality)), "\(preset)")
+        }
+    }
+
+    /// Runs `body` with handles to two files in a new folder: the first, of `inputSize` bytes
+    /// (sparse), for reading; the second, empty, for reading and writing.
+    private func withTwoFiles(inputSize: UInt64 = 0, _ body: (FileHandle, FileHandle) throws -> Void) throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let (a, b) = (folder.appending(path: "a"), folder.appending(path: "b"))
         try Data().write(to: a)
         try Data().write(to: b)
+        if inputSize > 0 {
+            let sizing = try FileHandle(forWritingTo: a)
+            try sizing.truncate(atOffset: inputSize)
+            try sizing.close()
+        }
         try body(FileHandle(forReadingFrom: a), FileHandle(forUpdating: b))
     }
 }

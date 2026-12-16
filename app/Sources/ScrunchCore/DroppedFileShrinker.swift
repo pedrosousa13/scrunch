@@ -32,6 +32,9 @@ public final class DroppedFileShrinker: Sendable {
         /// is for its signature. Nil otherwise, and for a **Watched folder**, which shows no
         /// capsule for it.
         public var signedPDF: SignedPDF?
+        /// What the capsule's Fit under (#136) fits: the drop's one file, a PDF it shrank or left
+        /// as it is, already optimal. Nil otherwise.
+        public var pdfSource: PDFSource?
         /// Whether the result shows a capsule: not a **Watched folder**'s signed PDF (#135),
         /// which is skipped silently, with the skip in History.
         public var showsCapsule = true
@@ -415,6 +418,7 @@ public final class DroppedFileShrinker: Sendable {
         var runs: [HistoryStore.UserFileRun] = []
         var source: DownscaleSource?
         var videoSource: VideoSource?
+        var pdfSource: PDFSource?
         let outcome = await CopiedFile.shrinkEach(urls, skipShrunkFiles: options.skipShrunkFiles) { index, data, type in
             let (outcome, run, capped) = await shrink(
                 data, type, options: options, into: .userFile(urls[index], folder: folder), run: runID
@@ -460,6 +464,7 @@ public final class DroppedFileShrinker: Sendable {
                 ))
             }
             if let run = handled.userFileRun { runs.append(run) }
+            pdfSource = self.pdfSource(for: urls[index], handled: handled, options: options, into: folder)
             return handled.outcome
         }
         // A cancelled run of files left the files as they were, not the clipboard (#175).
@@ -467,6 +472,7 @@ public final class DroppedFileShrinker: Sendable {
             outcome: outcome == .cancelled ? .filesCancelled : outcome, userFileRuns: runs,
             downscaleSource: runs.count == 1 ? source : nil, videoSource: urls.count == 1 ? videoSource : nil
         )
+        if urls.count == 1 { result.pdfSource = pdfSource }
         // A signed PDF (#135): a watched folder skips it silently; a drop of it offers Shrink
         // anyway.
         if outcome == .skipped(.signedPDF) {
@@ -606,7 +612,36 @@ public final class DroppedFileShrinker: Sendable {
         case let .unchanged(size, _):
             return VideoSource(
                 original: file, type: type, originalSize: size, preset: preset, metadata: metadata, facts: facts,
-                offers: offers, destination: .original(VideoPlacement(shrinker: self, file: file, folder: folder))
+                offers: offers, destination: .original(UnchangedFilePlacement(shrinker: self, file: file, folder: folder))
+            )
+        default:
+            return nil
+        }
+    }
+
+    /// What Fit under (#136) fits for `file`, a PDF the run shrank or left as it is, already
+    /// optimal (`handled`): the original is the backup's copy when the run wrote over the file,
+    /// and the file itself, never changed, when the run wrote into the output folder or left the
+    /// file as it is. Nil for a PDF the run skipped or left for another reason, which no step
+    /// would change.
+    private func pdfSource(
+        for file: URL, handled: HandleRun, options: Options, into folder: OutputTarget?
+    ) -> PDFSource? {
+        let (preset, metadata, shrinkSigned) = (options.quality, options.metadata, options.shrinkSignedPDFs)
+        switch handled.outcome {
+        case let .replaced(before, after, _, _, _):
+            guard let run = handled.userFileRun,
+                  let original = folder == nil ? backups.originalCopyURL(of: run.backup) : file
+            else { return nil }
+            return PDFSource(
+                original: original, originalSize: before, resultSize: after, preset: preset, metadata: metadata,
+                shrinkSigned: shrinkSigned, destination: .result(backup: run.backup, historyEntry: handled.historyEntry)
+            )
+        case let .unchanged(size, .alreadyOptimal):
+            return PDFSource(
+                original: file, originalSize: size, resultSize: size, preset: preset, metadata: metadata,
+                shrinkSigned: shrinkSigned,
+                destination: .original(UnchangedFilePlacement(shrinker: self, file: file, folder: folder))
             )
         default:
             return nil
@@ -615,8 +650,17 @@ public final class DroppedFileShrinker: Sendable {
 
     /// Where Convert to GIF (#126) saves the GIF of a video the run left as it is: as a file in
     /// another format is (#159), beside `file` with the original in a backup, or as a new file in
-    /// the output `folder`. Remove audio (#127) writes its video as a shrunk video is written.
-    struct VideoPlacement: Equatable, Sendable {
+    /// the output `folder`. Remove audio (#127) writes its video as a shrunk video is written, and
+    /// Fit under (#136) its PDF as a shrunk PDF is.
+    struct UnchangedFilePlacement: Equatable, Sendable {
+        /// What `placeFirst` wrote: its user file run, for Undo, and History's entry.
+        struct Placed {
+            let run: HistoryStore.UserFileRun
+            let historyEntry: HistoryEntry.ID?
+            /// The original after the write: `original` as it was in the output folder, where the
+            /// file was never changed; in place, the backup's copy, nil when the backup has none.
+            let original: URL?
+        }
         let shrinker: DroppedFileShrinker
         let file: URL
         let folder: OutputTarget?
@@ -639,6 +683,26 @@ public final class DroppedFileShrinker: Sendable {
             try shrinker.writing.withLock { _ in
                 try shrinker.placeFile(result, for: file, into: folder, keepFileAttributes: keepFileAttributes)
             }
+        }
+
+        /// Writes `result`, `size` bytes in `type`, for the file as `placeFile` does, the first
+        /// write for a file the run left as it is, and History records it as `preset`'s run from
+        /// the original's `originalSize`. Returns what it wrote; after it, the next write goes over
+        /// the written file (`BackupStore.rewrite`), from `Placed.original`. Throws when nothing
+        /// is written.
+        func placeFirst(
+            _ result: URL, size: Int, type: ImageType, originalSize: Int, preset: QualityPreset, original: URL,
+            backups: BackupStore, history: HistoryStore?, keepFileAttributes: Bool
+        ) throws -> Placed {
+            let backup = try placeFile(result, keepFileAttributes: keepFileAttributes)
+            let entry = history?.recordSizesLater(
+                originalSize: originalSize, type: type, optimizedSize: size, preset: preset, backup: backup
+            )
+            return Placed(
+                run: HistoryStore.UserFileRun(backup: backup, originalType: type), historyEntry: entry,
+                // In place, the file now holds the result; its original is in the backup.
+                original: folder == nil ? backups.originalCopyURL(of: backup) : original
+            )
         }
 
         static func == (lhs: Self, rhs: Self) -> Bool {

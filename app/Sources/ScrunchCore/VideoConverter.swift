@@ -61,7 +61,7 @@ public struct VideoSource: Equatable, Sendable {
         case result(backup: BackupStore.ID, historyEntry: HistoryEntry.ID?)
         /// The run left the video as it is: the GIF is saved for it as a file in another format
         /// is (#159), with a backup and a History entry of its own.
-        case original(DroppedFileShrinker.VideoPlacement)
+        case original(DroppedFileShrinker.UnchangedFilePlacement)
         /// A copied video (#125): the new file takes the clipboard's file's place (#127).
         case clipboard(ClipboardCopy)
     }
@@ -474,20 +474,18 @@ public actor VideoConverter {
             }
             if let entry { await history?.replaceOptimizedSize(of: entry, with: size, type: source.type) }
         case let .original(placement):
-            let backup: BackupStore.ID
+            let placed: DroppedFileShrinker.UnchangedFilePlacement.Placed
             do {
-                backup = try placement.placeFile(temporary, keepFileAttributes: keepFileAttributes)
+                placed = try placement.placeFirst(
+                    temporary, size: size, type: source.type, originalSize: source.originalSize, preset: source.preset,
+                    original: original, backups: backups, history: history, keepFileAttributes: keepFileAttributes
+                )
             } catch {
                 return .failed
             }
-            let entry = history?.recordSizesLater(
-                originalSize: source.originalSize, type: source.type, optimizedSize: size, preset: source.preset,
-                backup: backup
-            )
-            userFileRun = HistoryStore.UserFileRun(backup: backup, originalType: source.type)
-            destination = .result(backup: backup, historyEntry: entry)
-            // In place, the file now holds the new video; its original is in the backup.
-            if placement.folder == nil, let copy = backups.originalCopyURL(of: backup) { original = copy }
+            userFileRun = placed.run
+            destination = .result(backup: placed.run.backup, historyEntry: placed.historyEntry)
+            if let copy = placed.original { original = copy }
         case let .clipboard(copy):
             let placed: VideoSource.ClipboardCopy?
             do {

@@ -428,7 +428,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     /// A video shrink (#125), or with a size, the capsule's minus button or Crop (#129), always
     /// written at that size. `cancelOptimize` ends either (#133).
     public func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) {
-        cancellableVideoJob(request.id, watchdog: DecoderHelper.videoWatchdogTimeout, reply: reply) { [work] cancellation in
+        cancellableJob(request.id, watchdog: DecoderHelper.videoWatchdogTimeout, reply: reply) { [work] cancellation in
             if let size = request.size {
                 return VideoReply(.shrunk(try await Video.resize(
                     input: request.input, output: request.output, type: request.type, quality: request.quality,
@@ -443,7 +443,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func convertVideoToGIF(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
-        cancellableVideoJob(request.id, watchdog: Self.watchdog(for: request), reply: Self.sizeReply(reply)) { cancellation in
+        cancellableJob(request.id, watchdog: Self.watchdog(for: request), reply: Self.sizeReply(reply)) { cancellation in
             try await VideoGIF.convert(
                 input: request.input, output: request.output, type: request.type, quality: request.quality,
                 cancellation: cancellation
@@ -452,7 +452,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func convertVideoToWebM(_ request: VideoConvertRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
-        cancellableVideoJob(request.id, watchdog: Self.watchdog(for: request), reply: Self.sizeReply(reply)) { cancellation in
+        cancellableJob(request.id, watchdog: Self.watchdog(for: request), reply: Self.sizeReply(reply)) { cancellation in
             try await VideoWebM.convert(
                 input: request.input, output: request.output, type: request.type, quality: request.quality,
                 cancellation: cancellation
@@ -471,12 +471,10 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         { reply($0 ?? 0, $1) }
     }
 
-    /// Runs `job`, a video shrink or resize (#125, #129), a Convert to GIF (#126) or to WebM
-    /// (#130), or a Remove audio (#127), under `watchdog`, and replies with what it gives.
-    /// `cancelOptimize` with `id` ends it as it ends a search (#133): the reply goes at once, with
-    /// no value and the cancelled error, and the job stops at its next frame, draining as a
-    /// search's step does.
-    private func cancellableVideoJob<Value: Sendable>(
+    /// Runs `job` under `watchdog` and replies with what it gives. `cancelOptimize` with `id`
+    /// ends it as it ends a search (#133): the reply goes at once, with no value and the
+    /// cancelled error, and the job stops at its next check, draining as a search's step does.
+    private func cancellableJob<Value: Sendable>(
         _ id: UUID, watchdog: Duration, reply: @escaping @Sendable (Value?, String?) -> Void,
         _ job: @escaping @Sendable (Cancellation) async throws -> Value
     ) {
@@ -506,7 +504,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
-        cancellableVideoJob(
+        cancellableJob(
             request.id, watchdog: DecoderHelper.videoWatchdogTimeout, reply: Self.sizeReply(reply)
         ) { [work] cancellation in
             try await Video.removeAudio(
@@ -533,6 +531,30 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 }
             } catch {
                 reply(nil, Self.message(error))
+            }
+        }
+    }
+
+    /// Fit under for a PDF (#136): the engine's ladder, under the request's watchdog, which grows
+    /// with the PDF and the ladder's steps. `cancelOptimize` ends it as it ends a video job: the
+    /// reply goes at once, and the engine stops after its step.
+    public func fitPDF(
+        _ request: PDFRequest, maxBytes: Int, reply: @escaping @Sendable (PDFFitReply?, String?) -> Void
+    ) {
+        cancellableJob(request.id, watchdog: request.fitWatchdog, reply: reply) { cancellation in
+            let fit = try ScrunchEngine.fitPdf(
+                input: request.input.fileDescriptor, output: request.output.fileDescriptor,
+                maxBytes: UInt64(max(maxBytes, 0)), quality: request.quality.engineQuality,
+                policy: Self.metadata(removeLocation: request.metadata.removeLocation, keepOther: request.metadata.keepOther),
+                shrinkSigned: request.shrinkSigned, cancellation: cancellation
+            )
+            switch fit.outcome {
+            case let .fitted(downscaled):
+                guard let size = fit.size else { throw EngineError.InvalidPdf(reason: "no size for the fitted PDF") }
+                return PDFFitReply(.fitted(size: Int(size), downscaled: downscaled))
+            case .underLimit: return PDFFitReply(.underLimit)
+            case .doesNotFit: return PDFFitReply(.doesNotFit)
+            case .cancelled: throw EngineError.Cancelled
             }
         }
     }

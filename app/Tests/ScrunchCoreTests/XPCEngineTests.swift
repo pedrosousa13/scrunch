@@ -200,6 +200,9 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
     func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
 
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) { reply(nil, "unused") }
+    func fitPDF(_ request: PDFRequest, maxBytes: Int, reply: @escaping @Sendable (PDFFitReply?, String?) -> Void) {
+        reply(nil, "unused")
+    }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
         answer { self.real.decode(image, reply: reply) }
@@ -561,6 +564,7 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     private var resized: [UUID] = []
     private var shrunk: [UUID] = []
     private var silenced: [UUID] = []
+    private var fitted: [UUID] = []
     private var cancelled: [UUID] = []
     /// False to answer each video shrink and Remove audio at once, as the helper answers one
     /// that a cancel ended (#133), instead of holding it.
@@ -580,6 +584,7 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     var resizes: [UUID] { lock.withLock { resized } }
     var videoShrinks: [UUID] { lock.withLock { shrunk } }
     var audioRemovals: [UUID] { lock.withLock { silenced } }
+    var pdfFits: [UUID] { lock.withLock { fitted } }
     var cancels: [UUID] { lock.withLock { cancelled } }
     /// The connections the requests with this ID arrived on: the request's, then its cancel's.
     func connections(of id: UUID) -> [ObjectIdentifier?] { lock.withLock { arrivedOn[id, default: []] } }
@@ -674,6 +679,14 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     }
 
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) { reply(nil, "unused") }
+    /// Holds each PDF's Fit under (#136) until a `cancelOptimize` names its ID, then answers it
+    /// as the helper answers one that a cancel ended.
+    func fitPDF(_ request: PDFRequest, maxBytes: Int, reply: @escaping @Sendable (PDFFitReply?, String?) -> Void) {
+        lock.withLock {
+            fitted.append(request.id)
+            pending[request.id] = { reply(nil, DecoderHelper.cancelled) }
+        }
+    }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
         reply(nil, 0, 0, "unused")
@@ -806,6 +819,27 @@ extension XPCEngineTests {
             await #expect(throws: EngineFailure.cancelled) { try await removal.value }
             try await Self.eventually { helper.cancels.count == 1 }
             #expect(helper.cancels == helper.audioRemovals)
+        }
+    }
+
+    /// A cancelled Fit under of a PDF (#136) asks the helper to end it by its ID, as a video
+    /// shrink, so the helper stops after the step it is in.
+    @Test func cancellingAPDFFitAsksTheHelperToEndIt() async throws {
+        try await Self.withVideoHandles { input, output in
+            let helper = AnswersWhenCancelled()
+            let engine = InProcessHelper(helper).engine(helperWatchdog: InProcessHelper.hangGuard)
+            let fit = Task {
+                try await engine.fitPDF(
+                    input: input, output: output, under: 1_000_000, quality: .balanced, metadata: MetadataPolicy(),
+                    shrinkSigned: false
+                )
+            }
+            try await Self.eventually { helper.pdfFits.count == 1 }
+
+            fit.cancel()
+            await #expect(throws: EngineFailure.cancelled) { try await fit.value }
+            try await Self.eventually { helper.cancels.count == 1 }
+            #expect(helper.cancels == helper.pdfFits)
         }
     }
 
@@ -994,6 +1028,9 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
     func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
 
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) { reply(nil, "unused") }
+    func fitPDF(_ request: PDFRequest, maxBytes: Int, reply: @escaping @Sendable (PDFFitReply?, String?) -> Void) {
+        reply(nil, "unused")
+    }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
         _ = arrive()
@@ -1121,6 +1158,9 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
     func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
 
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) { reply(nil, "unused") }
+    func fitPDF(_ request: PDFRequest, maxBytes: Int, reply: @escaping @Sendable (PDFFitReply?, String?) -> Void) {
+        reply(nil, "unused")
+    }
 
     func decode(_ image: Data, reply: @escaping @Sendable (Data?, Int, Int, String?) -> Void) {
         let answer: @Sendable () -> Void = { reply(Data(count: 4), 1, 1, nil) }
