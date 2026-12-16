@@ -286,7 +286,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
             helper.shrinkVideo(request) { reply, error in
                 if case let .shrunk(result)? = reply?.outcome {
                     finish(.success(result))
-                } else if error == DecoderHelper.gifCancelled {
+                } else if error == DecoderHelper.cancelled {
                     finish(.failure(.cancelled))
                 } else {
                     finish(.failure(.rejected(error ?? "the decoder sent no video")))
@@ -304,7 +304,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
             helper.convertVideoToGIF(request) { size, error in
                 if error == nil, size > 0 {
                     finish(.success(size))
-                } else if error == DecoderHelper.gifCancelled {
+                } else if error == DecoderHelper.cancelled {
                     finish(.failure(.cancelled))
                 } else {
                     finish(.failure(.rejected(error ?? "the decoder sent no GIF")))

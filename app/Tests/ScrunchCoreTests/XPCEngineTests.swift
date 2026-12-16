@@ -631,13 +631,13 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
         guard request.size != nil else { return reply(nil, "unused") }
         lock.withLock {
             resized.append(request.id)
-            pending[request.id] = { reply(nil, DecoderHelper.gifCancelled) }
+            pending[request.id] = { reply(nil, DecoderHelper.cancelled) }
         }
     }
 
     /// Answers each Convert to GIF at once, as the helper answers one that a cancel ended.
     func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
-        reply(0, DecoderHelper.gifCancelled)
+        reply(0, DecoderHelper.cancelled)
     }
     func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
 

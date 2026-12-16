@@ -222,7 +222,7 @@ import Testing
             let (video, error) = await reply
 
             #expect(video == nil)
-            #expect(error == DecoderHelper.gifCancelled)
+            #expect(error == DecoderHelper.cancelled)
             #expect(try Data(contentsOf: output).isEmpty)
         }
     }
