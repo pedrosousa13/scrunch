@@ -222,7 +222,7 @@ import Testing
             let (_, _, _, result) = try await shrink(in: folder, engine: GIFEngine(duration: 61))
 
             #expect(result.outcome == .replaced(before: Self.movie.count, after: Self.shrunk.count))
-            #expect(result.videoSource == nil)
+            #expect(result.videoSource?.offersConvertToGIF == false)
         }
     }
 
@@ -252,14 +252,24 @@ import Testing
     }
 }
 
-/// Shrinks videos into `VideoToGIFTests.shrunk`'s bytes and converts them to a GIF, through the
-/// file handles, as the helper does.
+/// Shrinks videos into `VideoToGIFTests.shrunk`'s bytes, converts them to a GIF, and writes them
+/// again without audio (#127) as `silent`, through the file handles, as the helper does.
 final class GIFEngine: Engine, @unchecked Sendable {
     struct Request: Sendable {
         let input: Data
         let type: ImageType
         let quality: QualityPreset
     }
+
+    /// A Remove audio request (#127): the video the helper read, and what it was asked.
+    struct AudioRequest: Sendable {
+        let input: Data
+        let type: ImageType
+        let metadata: MetadataPolicy
+    }
+
+    /// The video Remove audio writes.
+    static let silent = Data(repeating: 4, count: 1_500)
 
     private static let shrunk = Data(repeating: 3, count: 2_000)
     private static let gif = Data("GIF89a".utf8) + Data(repeating: 5, count: 900)
@@ -269,21 +279,23 @@ final class GIFEngine: Engine, @unchecked Sendable {
     private let waitsForCancel: Bool
     private let failure: EngineFailure?
     private let received = Mutex<(requests: [Request], outputPath: String?)>(([], nil))
+    private let audioReceived = Mutex<[AudioRequest]>([])
     private let started = AsyncStream<Void>.makeStream()
 
     /// Without `shrinks`, the video stays as it is: Already optimal, or, `isHDR`, HDR left as it
-    /// is. `duration` is how long the video plays.
+    /// is. `duration` is how long the video plays, and `hasAudio` whether it has audio.
     init(
-        shrinks: Bool = true, duration: Double = 3, isHDR: Bool = false, waitsForCancel: Bool = false,
-        failure: EngineFailure? = nil
+        shrinks: Bool = true, duration: Double = 3, isHDR: Bool = false, hasAudio: Bool = true,
+        waitsForCancel: Bool = false, failure: EngineFailure? = nil
     ) {
         self.shrinks = shrinks
-        facts = VideoFacts(duration: duration, isHDR: isHDR)
+        facts = VideoFacts(duration: duration, isHDR: isHDR, hasAudio: hasAudio)
         self.waitsForCancel = waitsForCancel
         self.failure = failure
     }
 
     var gifRequests: [Request] { received.withLock { $0.requests } }
+    var audioRequests: [AudioRequest] { audioReceived.withLock { $0 } }
     /// The path of the file the GIF went into, when the engine could find it.
     var gifOutputPath: String? { received.withLock { $0.outputPath } }
 
@@ -300,8 +312,18 @@ final class GIFEngine: Engine, @unchecked Sendable {
         try? output.write(contentsOf: Self.shrunk)
         return .shrunk(VideoResult(
             size: Self.shrunk.count, codec: "hvc1", scores: [95], duration: facts.duration, width: 1920, height: 1080,
-            hasAudio: true, isHDR: facts.isHDR
+            hasAudio: facts.hasAudio, isHDR: facts.isHDR
         ))
+    }
+
+    func removeAudio(
+        input: FileHandle, output: FileHandle, type: ImageType, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> Int {
+        let data = (try? input.readToEnd()) ?? Data()
+        audioReceived.withLock { $0.append(AudioRequest(input: data, type: type, metadata: metadata)) }
+        if let failure { throw failure }
+        try? output.write(contentsOf: Self.silent)
+        return Self.silent.count
     }
 
     func convertVideoToGIF(

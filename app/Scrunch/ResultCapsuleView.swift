@@ -29,6 +29,8 @@ final class ResultCapsulePresenter {
     private let fitUnder: (Int) -> Void
     /// Convert (#122): converts the result to this format.
     private let convert: (ImageType) -> Void
+    /// Remove audio (#127): writes the video result again without its audio.
+    private let removeAudio: () -> Void
     /// The History entry Compare opens for a run, once its write is on disk; nil when it is not
     /// in History: `ResultCapsule.compare`.
     private let compareEntry: (ClipboardOutcome) async -> HistoryEntry.ID?
@@ -47,7 +49,8 @@ final class ResultCapsulePresenter {
         isEnabled: @escaping () -> Bool, underMenuBarIcon: @escaping () -> Bool, undo: @escaping () -> Void,
         cancel: @escaping () -> Void, downscale: @escaping (DownscaleRequest) async -> ResultDownscaler.Pressed?,
         crop: @escaping (CropRatio) async -> ResultDownscaler.Pressed?, fitUnder: @escaping (Int) -> Void,
-        convert: @escaping (ImageType) -> Void, compareEntry: @escaping (ClipboardOutcome) async -> HistoryEntry.ID?
+        convert: @escaping (ImageType) -> Void, removeAudio: @escaping () -> Void,
+        compareEntry: @escaping (ClipboardOutcome) async -> HistoryEntry.ID?
     ) {
         model = ResultCapsuleModel(isEnabled: isEnabled)
         self.underMenuBarIcon = underMenuBarIcon
@@ -57,6 +60,7 @@ final class ResultCapsulePresenter {
         self.crop = crop
         self.fitUnder = fitUnder
         self.convert = convert
+        self.removeAudio = removeAudio
         self.compareEntry = compareEntry
         model.onChange = { [weak self] in self?.update($0) }
         timeout.onTimeout = { [weak self] in
@@ -80,13 +84,19 @@ final class ResultCapsulePresenter {
     /// The run ended with `outcome`: shows its result, if it has one, with the minus button, Crop
     /// and Convert when the run's downscaler can downscale it, in `format`, and Fit under when
     /// it also `offersFitUnder` (#116, #121, #118, #122). A video, whose own format is
-    /// `videoFormat` (#126), gets Convert alone, to a GIF, whether it was shrunk or left as it is.
-    func show(_ outcome: ClipboardOutcome, downscaling format: ImageType?, offersFitUnder: Bool, videoFormat: ImageType? = nil) {
+    /// `videoFormat` (#126), gets Convert alone, to a GIF, whether it was shrunk or left as it is,
+    /// and Remove audio when it `offersRemoveAudio` (#127).
+    func show(
+        _ outcome: ClipboardOutcome, downscaling format: ImageType?, offersFitUnder: Bool, videoFormat: ImageType? = nil,
+        offersRemoveAudio: Bool = false
+    ) {
         state.minus = nil
         state.offersFitUnder = false
         state.convertFrom = nil
+        state.offersRemoveAudio = false
         model.show(outcome)
         if let shown = model.shown, shown.outcome == outcome {
+            state.offersRemoveAudio = offersRemoveAudio
             if let videoFormat {
                 state.convertFrom = videoFormat
             } else if let format, case .shrunk = shown.content {
@@ -106,6 +116,17 @@ final class ResultCapsulePresenter {
         showCapsuleAction(offersFitUnder: convert.offersFitUnder, show: { model.show(convert) }) {
             if convert.convertedFormat == nil { state.minus = nil }
             state.convertFrom = convert.convertedFormat
+            state.offersRemoveAudio = false
+        }
+    }
+
+    /// A Remove audio run ended (#127): shows what it did, with Undo and no other control. When
+    /// nothing was written, the capsule keeps its controls.
+    func show(_ removal: AudioRemovalResult) {
+        showCapsuleAction(offersFitUnder: removal == .notRemoved ? nil : false, show: { model.show(removal) }) {
+            state.minus = nil
+            state.convertFrom = nil
+            state.offersRemoveAudio = false
         }
     }
 
@@ -116,10 +137,12 @@ final class ResultCapsulePresenter {
         showCapsuleAction(offersFitUnder: fit.offersFitUnderAgain, show: { model.show(fit) }) {
             state.minus = nil
             state.convertFrom = nil
+            state.offersRemoveAudio = false
         }
     }
 
-    /// An action from the capsule ended, Fit under (#121) or Convert (#122), and `show` shows it.
+    /// An action from the capsule ended, Fit under (#121), Convert (#122) or Remove audio (#127),
+    /// and `show` shows it.
     /// Nil `offersFitUnder` when it did nothing: the capsule keeps its controls. Otherwise
     /// `setControls` sets them first, and Fit under shows as `offersFitUnder` says.
     private func showCapsuleAction(offersFitUnder: Bool?, show: () -> Void, setControls: () -> Void) {
@@ -138,6 +161,7 @@ final class ResultCapsulePresenter {
         state.minus = nil
         state.offersFitUnder = false
         state.convertFrom = nil
+        state.offersRemoveAudio = false
         model.show(content)
         updateKeys()
     }
@@ -339,7 +363,7 @@ final class ResultCapsulePresenter {
             rootView: ResultCapsuleView(
                 state: state, undo: undo, cancel: cancel, downscale: { [weak self] in self?.pressMinus() },
                 crop: { [weak self] in self?.pressCrop($0) }, fitUnder: fitUnder, convert: convert,
-                dismiss: { [weak self] in self?.hide() },
+                removeAudio: removeAudio, dismiss: { [weak self] in self?.hide() },
                 hover: { [weak self] in self?.hover($0) }, focus: { [weak self] in self?.focus($0) }
             )
             .scrunchTint()
@@ -419,6 +443,8 @@ private final class CapsuleState {
     var offersFitUnder = false
     /// The result's format, for the Convert menu (#122), which lists the others; nil for no menu.
     var convertFrom: ImageType?
+    /// The capsule has Remove audio (#127), for a video result with audio.
+    var offersRemoveAudio = false
     var isShown = false
 }
 
@@ -433,6 +459,8 @@ private struct ResultCapsuleView: View {
     let fitUnder: (Int) -> Void
     /// Convert (#122).
     let convert: (ImageType) -> Void
+    /// Remove audio (#127).
+    let removeAudio: () -> Void
     /// Hides the capsule.
     let dismiss: () -> Void
     let hover: (Bool) -> Void
@@ -442,7 +470,7 @@ private struct ResultCapsuleView: View {
     @AccessibilityFocusState private var focused: Part?
 
     /// The parts of the capsule VoiceOver can focus.
-    private enum Part { case result, minus, undo, compare, cancel, fitUnder, crop, convert }
+    private enum Part { case result, minus, undo, compare, cancel, fitUnder, crop, convert, removeAudio }
 
     var body: some View {
         VStack {
@@ -493,6 +521,7 @@ private struct ResultCapsuleView: View {
                     if state.offersFitUnder { fitUnderMenu }
                     if let minus = state.minus { cropMenu.disabled(minus == .running) }
                     if let format = state.convertFrom { convertMenu(from: format).disabled(state.minus == .running) }
+                    if state.offersRemoveAudio { removeAudioButton }
                 case let .fitted(before, after, change, _, _):
                     // Fit under (#121): the sizes from the original, the limit, Undo, and Fit
                     // under again for another size. No Compare.
@@ -536,12 +565,16 @@ private struct ResultCapsuleView: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(content.accessibilityLabel)
                     .accessibilityFocused($focused, equals: .result)
-                    // A video left as it is still converts to a GIF (#126).
+                    // A video left as it is still converts to a GIF (#126), and loses its audio
+                    // (#127).
                     if let format = state.convertFrom { convertMenu(from: format) }
+                    if state.offersRemoveAudio { removeAudioButton }
                 case let .skipped(reason):
                     quiet(content, symbol: "nosign", symbolStyle: .secondary, text: "Skipped: \(reason)")
-                    // An HDR video left as it is still converts to a GIF, in SDR (#126).
+                    // An HDR video left as it is still converts to a GIF, in SDR (#126), and loses
+                    // its audio (#127).
                     if let format = state.convertFrom { convertMenu(from: format) }
+                    if state.offersRemoveAudio { removeAudioButton }
                 case .shrinking:
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)
@@ -651,6 +684,12 @@ private struct ResultCapsuleView: View {
         .buttonBorderShape(.capsule)
         .fixedSize()
         .accessibilityFocused($focused, equals: .convert)
+    }
+
+    /// Remove audio (#127): a capsule button, after Convert.
+    private var removeAudioButton: some View {
+        CapsuleButton(title: "Remove audio", action: removeAudio)
+            .accessibilityFocused($focused, equals: .removeAudio)
     }
 
     /// The smaller, quieter capsule's content: a symbol and one line.

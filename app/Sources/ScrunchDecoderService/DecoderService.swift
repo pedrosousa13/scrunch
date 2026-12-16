@@ -469,6 +469,25 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         }
     }
 
+    public func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
+        watched(for: DecoderHelper.videoWatchdogTimeout) {
+            // As for a video shrink: this request's thread waits for AVFoundation's async writes.
+            let done = DispatchSemaphore(value: 0)
+            Task {
+                do {
+                    let size = try await Video.removeAudio(
+                        input: request.input, output: request.output, type: request.type, metadata: request.metadata
+                    )
+                    reply(size, nil)
+                } catch {
+                    reply(0, Self.message(error))
+                }
+                done.signal()
+            }
+            done.wait()
+        }
+    }
+
     public func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) {
         watched(for: DecoderHelper.pdfWatchdogTimeout) {
             do {

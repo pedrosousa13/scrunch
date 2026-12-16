@@ -144,6 +144,15 @@ upscaled, with no sound, at the run's preset. An HDR video's GIF is SDR, and the
 so. It is saved as above; Undo puts the original video back and removes the GIF.
 _Avoid_: Export, save as, transcode
 
+**Remove audio**:
+What the result capsule's "Remove audio" button does (#127), for a video result that has at
+least one audio track, shrunk or left as it is, dropped, sent or copied. The decoder helper
+writes the result again in its container without its audio tracks, the video track's samples
+copied as they are, with what the **Metadata policy** keeps. The new file replaces the result where
+it went: the **User file**, the new file in the **Output folder**, or the copy on the clipboard.
+A video left as it is gets a **Backup** of its own. Undo puts the original back.
+_Avoid_: Mute, strip audio
+
 **Maximum size**:
 The setting in Settings > Advanced that caps the longest side of every image Scrunch shrinks
 (#119): Off (the default), 1280, 1920, 2560 or 3840 pixels. An image whose longest side, as it

@@ -116,7 +116,7 @@ Values come from the mock CSS. 1 CSS px = 1 pt. Use native control sizes; do not
 | Menu separator | 1 pt, inset 10 left and right, 4 above and below |
 | Recent row | thumbnail 34 × 25 (radius 5), gap 10, padding 4; gap 8 before and between buttons |
 | Capsule | height 38, full capsule shape, padding 14 leading / 5 trailing, gap 6 |
-| Capsule button | height 28, padding 11, capsule shape; the minus button (#116), Fit under (#121), Crop (#118) and Convert (#122) too |
+| Capsule button | height 28, padding 11, capsule shape; the minus button (#116), Fit under (#121), Crop (#118), Convert (#122) and Remove audio (#127) too |
 | Capsule panel | 740 × 56, the capsule centered at its top: room for the widest capsule, a downscaled result with "−", Undo, Compare, Fit under, Crop and Convert (about 675) |
 | Skipped capsule | height 28, padding 10 leading / 12 trailing, icon 14 |
 | HDR lost capsule | as Skipped, with Undo: height 38, padding 10 leading / 5 trailing |
@@ -323,7 +323,17 @@ capsule"). That setting does not cover Restored (#87).
   puts the original video back and removes the GIF, as History's Restore does. An HDR video's
   frames are tone-mapped to SDR, and the capsule shows "HDR MOV → SDR GIF". The GIF has no
   Convert. When the helper fails, "Skipped: could not convert".
-- **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons.
+- **Remove audio (#127).** An MP4 or MOV with sound, dropped, sent as a file or copied, shows
+  "Remove audio", a capsule button after Convert: after Undo when it was shrunk, and also on
+  Already optimal and on "Skipped: HDR image" when it was left as it is. A video with no sound
+  has no Remove audio. Pressing it writes the video again without its sound, the picture
+  copied as it is, as a run: Shrinking shows, and Cancel stops it. The new file takes the
+  result's place: over the user file, the run's new file in the output folder, or a new copy
+  on the clipboard. The capsule shows "10 MB → **4 MB** −60%", then Undo, which puts the
+  original back. When the helper fails, or the new file cannot take the result's place,
+  "Skipped: could not remove the audio".
+- **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons,
+  but a video's Convert to GIF (#126) and Remove audio (#127), as their entries above say.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
   An animated image (a HEIC, WebP or AVIF) shows "Skipped: animated image", and a TIFF with more
   than one page "Skipped: multi-page image" (#164): Scrunch keeps no single frame or page.
