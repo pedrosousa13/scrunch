@@ -30,7 +30,7 @@ public struct VideoSource: Equatable, Sendable {
     struct Offers: Equatable, Sendable {
         var convertToGIF: Bool
         var removeAudio: Bool
-        var downscale = false
+        var downscale: Bool
 
         /// What the capsule offers for a run's one video, with `facts`, that ended with
         /// `outcome`; `convertToGIF` only when `offersGIF`.
@@ -38,12 +38,6 @@ public struct VideoSource: Equatable, Sendable {
             convertToGIF = offersGIF && VideoSource.offersConvertToGIF(duration: facts.duration, outcome: outcome)
             removeAudio = VideoSource.offersRemoveAudio(facts: facts, outcome: outcome)
             downscale = VideoSource.offersDownscale(facts: facts, outcome: outcome)
-        }
-
-        init(convertToGIF: Bool, removeAudio: Bool, downscale: Bool = false) {
-            self.convertToGIF = convertToGIF
-            self.removeAudio = removeAudio
-            self.downscale = downscale
         }
 
         /// The capsule offers any of them.

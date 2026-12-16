@@ -359,8 +359,8 @@ public extension ConvertResult {
     }
 }
 
-/// An image's size in pixels, as the result capsule shows it after a press of the minus button
-/// (#116): "1512 × 982".
+/// A size in pixels, as the result capsule shows it after a press of the minus button (#116) or
+/// Crop (#118), of an image or a video (#129): "1512 × 982".
 public extension PixelSize {
     /// "1512 × 982".
     var label: String { "\(width) × \(height)" }
