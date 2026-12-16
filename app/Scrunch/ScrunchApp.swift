@@ -195,16 +195,14 @@ final class AppModel {
     var isOptimizing: Bool { gate.isRunning }
     /// True during any run: the hotkey's, automatic mode's or a drop's. The menu shows Cancel
     /// Shrinking while it is (#172).
-    var isShrinking: Bool { activeRuns > 0 }
+    var isShrinking: Bool { runs.isRunning }
     /// Dimmed while automatic mode is paused; filled from the bottom during any run (#72), and
     /// full while a file drag is over the icon (#104).
     var glyphAppearance: MenuBarGlyph.Appearance {
-        MenuBarGlyph.Appearance(automaticMode: automaticMode, fill: isIconDragHighlighted ? 1 : glyphFillFraction)
+        MenuBarGlyph.Appearance(automaticMode: automaticMode, fill: isIconDragHighlighted ? 1 : runs.fill)
     }
     /// A file drag is over the menu bar icon (#104).
     private var isIconDragHighlighted = false
-    /// How much of the glyph is filled: 0 when no run is in progress.
-    private var glyphFillFraction: CGFloat = 0
     /// The Optimize Clipboard hotkey, from Settings > General.
     let hotkey: HotkeyController
     /// The Settings pane on show. "Choose Another Hotkey…" opens General.
@@ -469,7 +467,7 @@ final class AppModel {
     )
     /// Runs in progress: the gate's, and each drop queued or running. The glyph fills while any
     /// is, and the menu shows Cancel Shrinking.
-    private var activeRuns = 0
+    private let runs = RunsInProgress()
     /// While a shrunk copy is on disk, checks the change count, even with automatic mode paused,
     /// so the copy is deleted soon after the clipboard changes to something that does not refer
     /// to it. Reads only a clipboard that Scrunch wrote (`ShrunkCopyStore.prune(on:)`).
@@ -1267,10 +1265,9 @@ final class AppModel {
     /// A run from the hotkey, automatic mode or a drop started: the glyph fills, and a slow run
     /// shows Shrinking. Already filling during another run.
     private func runStarted() {
-        activeRuns += 1
-        guard activeRuns == 1 else { return }
+        guard runs.start() else { return }
         if icons.showsMenuBarIcon {
-            glyphFill.start { [weak self] in self?.glyphFillFraction = $0 }
+            glyphFill.start { [weak self] in self?.runs.fill($0) }
         }
         capsule.runStarted()
     }
@@ -1278,10 +1275,8 @@ final class AppModel {
     /// The run is over, whatever its end: cancelled, a quiet skip, or after `finish`. The glyph
     /// keeps filling while another run is in progress.
     private func runEnded() {
-        activeRuns -= 1
-        guard activeRuns == 0 else { return }
+        guard runs.end() else { return }
         glyphFill.stop()
-        glyphFillFraction = 0
         capsule.runEnded()
     }
 

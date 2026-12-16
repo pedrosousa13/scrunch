@@ -327,6 +327,51 @@ import Testing
         }
     }
 
+    /// The menu bar glyph's fill is 0 once a cancelled video run ends (#72, #133), as after any
+    /// run, and a fill that comes after the end does not show.
+    @Test func theGlyphFillIsZeroAfterACancelledVideoRun() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Clip.mov", Self.movie)
+            let engine = ExportsUntilCancelled()
+            let shrinker = setup.shrinker(engine)
+            let runs = await RunsInProgress()
+
+            await MainActor.run {
+                runs.start()
+                runs.fill(0.5)
+            }
+            let run = shrinker.enqueue([file], options: options())
+            try await XPCEngineTests.eventually { engine.temporaryFile != nil }
+            #expect(await runs.fill == 0.5)
+            shrinker.cancel()
+            #expect(await run.value.outcome == .filesCancelled)
+            await MainActor.run {
+                runs.end()
+                runs.fill(0.6)
+            }
+
+            #expect(await !runs.isRunning)
+            #expect(await runs.fill == 0)
+            #expect(MenuBarGlyph.Appearance(automaticMode: true, fill: await runs.fill) == .normal)
+        }
+    }
+
+    /// The fill stays while another run is in progress, and is 0 once the last one ends.
+    @MainActor @Test func theGlyphKeepsFillingUntilTheLastRunEnds() {
+        let runs = RunsInProgress()
+
+        #expect(runs.start())
+        #expect(!runs.start())
+        runs.fill(0.25)
+        #expect(!runs.end())
+
+        #expect(runs.isRunning)
+        #expect(runs.fill == 0.25)
+        #expect(runs.end())
+        #expect(runs.fill == 0)
+    }
+
     /// The Mac stays awake until the shrunk video is in place, not only while the helper works
     /// on it (#132).
     @Test func aDroppedVideoHoldsTheActivityUntilItsResultIsPlaced() async throws {
