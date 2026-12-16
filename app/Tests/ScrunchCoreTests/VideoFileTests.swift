@@ -369,7 +369,7 @@ import Testing
 
             await MainActor.run {
                 runs.start()
-                runs.fill(0.5)
+                runs.setFill(0.5)
             }
             let run = shrinker.enqueue([file], options: options())
             try await XPCEngineTests.eventually { engine.temporaryFile != nil }
@@ -378,7 +378,7 @@ import Testing
             #expect(await run.value.outcome == .filesCancelled)
             await MainActor.run {
                 runs.end()
-                runs.fill(0.6)
+                runs.setFill(0.6)
             }
 
             #expect(await !runs.isRunning)
@@ -393,7 +393,7 @@ import Testing
 
         #expect(runs.start())
         #expect(!runs.start())
-        runs.fill(0.25)
+        runs.setFill(0.25)
         #expect(!runs.end())
 
         #expect(runs.isRunning)

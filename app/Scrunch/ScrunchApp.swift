@@ -1267,7 +1267,7 @@ final class AppModel {
     private func runStarted() {
         guard runs.start() else { return }
         if icons.showsMenuBarIcon {
-            glyphFill.start { [weak self] in self?.runs.fill($0) }
+            glyphFill.start { [weak self] in self?.runs.setFill($0) }
         }
         capsule.runStarted()
     }

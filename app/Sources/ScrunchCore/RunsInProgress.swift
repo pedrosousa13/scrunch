@@ -23,7 +23,7 @@ public final class RunsInProgress {
     }
 
     /// The run's fill moved on (`MenuBarGlyph.fill`). Ignored when no run is in progress.
-    public func fill(_ fraction: CGFloat) {
+    public func setFill(_ fraction: CGFloat) {
         if isRunning { fill = fraction }
     }
 
