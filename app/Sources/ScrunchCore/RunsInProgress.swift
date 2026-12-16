@@ -10,8 +10,15 @@ public final class RunsInProgress {
     private var count = 0
     /// How much of the glyph is filled: 0 when no run is in progress.
     public private(set) var fill: CGFloat = 0
+    /// Called when the first run starts, and when the last one ends: the glyph's fill and the
+    /// Shrinking capsule start and stop with them.
+    @ObservationIgnored private let onStart: @MainActor () -> Void
+    @ObservationIgnored private let onEnd: @MainActor () -> Void
 
-    public init() {}
+    public init(onStart: @escaping @MainActor () -> Void = {}, onEnd: @escaping @MainActor () -> Void = {}) {
+        self.onStart = onStart
+        self.onEnd = onEnd
+    }
 
     public var isRunning: Bool { count > 0 }
 
@@ -19,7 +26,9 @@ public final class RunsInProgress {
     @discardableResult
     public func start() -> Bool {
         count += 1
-        return count == 1
+        guard count == 1 else { return false }
+        onStart()
+        return true
     }
 
     /// The run's fill moved on (`MenuBarGlyph.fill`). Ignored when no run is in progress.
@@ -33,6 +42,20 @@ public final class RunsInProgress {
         count -= 1
         guard count == 0 else { return false }
         fill = 0
+        onEnd()
         return true
+    }
+
+    /// The run `run` does: it starts now, and ends once `run` ends and `finish` has its result,
+    /// whatever its end, a Cancel included (#133).
+    @discardableResult
+    public func track<Result: Sendable>(
+        _ run: Task<Result, Never>, finish: @escaping @MainActor (Result) -> Void
+    ) -> Task<Void, Never> {
+        start()
+        return Task {
+            defer { end() }
+            finish(await run.value)
+        }
     }
 }

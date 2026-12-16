@@ -358,7 +358,8 @@ import Testing
     }
 
     /// The menu bar glyph's fill is 0 once a cancelled video run ends (#72, #133), as after any
-    /// run, and a fill that comes after the end does not show.
+    /// run: the run ends when its task ends, whatever its end, and a fill that comes after the end
+    /// does not show.
     @Test func theGlyphFillIsZeroAfterACancelledVideoRun() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)
@@ -367,20 +368,17 @@ import Testing
             let shrinker = setup.shrinker(engine)
             let runs = await RunsInProgress()
 
-            await MainActor.run {
-                runs.start()
-                runs.setFill(0.5)
-            }
             let run = shrinker.enqueue([file], options: options())
+            let tracked = await runs.track(run) { _ in }
+            await runs.setFill(0.5)
             try await XPCEngineTests.eventually { engine.temporaryFile != nil }
+            #expect(await runs.isRunning)
             #expect(await runs.fill == 0.5)
             shrinker.cancel()
-            #expect(await run.value.outcome == .filesCancelled)
-            await MainActor.run {
-                runs.end()
-                runs.setFill(0.6)
-            }
+            await tracked.value
+            await runs.setFill(0.6)
 
+            #expect(await run.value.outcome == .filesCancelled)
             #expect(await !runs.isRunning)
             #expect(await runs.fill == 0)
             #expect(MenuBarGlyph.Appearance(automaticMode: true, fill: await runs.fill) == .normal)
