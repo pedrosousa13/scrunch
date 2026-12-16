@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import ScrunchDecoderProtocol
 import Synchronization
+import VideoToolbox
 
 /// Shrinks an MP4 or MOV in the decoder helper (#125), with AVFoundation and VideoToolbox.
 ///
@@ -51,7 +52,8 @@ public enum Video {
         let asset = AVURLAsset(url: source)
         let tracks = try await Tracks(asset)
         let facts = VideoFacts(
-            duration: try await asset.load(.duration).seconds, isHDR: tracks.isHDR, hasAudio: !tracks.audio.isEmpty
+            duration: try await asset.load(.duration).seconds, isHDR: tracks.isHDR, hasAudio: !tracks.audio.isEmpty,
+            width: tracks.shown.width, height: tracks.shown.height
         )
 
         var candidates: [(codec: VideoQuality.Codec?, quality: Double?)] = [(nil, nil)]
@@ -79,6 +81,47 @@ public enum Video {
             return .shrunk(try await describe(shrunk, size: resultSize, scores: scores))
         }
         return .unchanged(.alreadyOptimal, facts)
+    }
+
+    /// Encodes the video `input` holds again at `size` into `output`, which must be empty, cropped
+    /// to `crop` first when given (#129): the capsule's minus button and Crop. Both are as the
+    /// picture shows, upright; `size` has even sides. The video track is encoded with HEVC at
+    /// `quality`'s value (`VideoQuality`), or at the highest quality at Lossless, which cannot copy
+    /// the samples of a new size, and is always written: the user asked for the size. The
+    /// container, the audio tracks, the preferred transform and the metadata `metadata` keeps
+    /// stay, as for `shrink`. An HDR video is refused: the 8-bit encode would flatten it. `work`
+    /// is where the temporary copies go.
+    public static func resize(
+        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        size: PixelSize, crop: PixelRect?, table: VideoQuality = .calibrated,
+        work: URL = FileManager.default.temporaryDirectory
+    ) async throws -> VideoResult {
+        guard type.isVideo else { throw Failure.unreadable("\(type.rawValue) is not a video type") }
+        guard size.width >= 2, size.height >= 2, size.width.isMultiple(of: 2), size.height.isMultiple(of: 2) else {
+            throw Failure.writeFailed("a video's size has even sides")
+        }
+        let folder = work.appending(path: "resize-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (fileExtension, fileType) = container(of: type)
+        let source = folder.appending(path: "original.\(fileExtension)")
+        try copy(from: input, to: source)
+        let asset = AVURLAsset(url: source)
+        let tracks = try await Tracks(asset)
+        if tracks.isHDR { throw Failure.unreadable("an HDR video is not resized") }
+        let whole = PixelRect(x: 0, y: 0, width: tracks.shown.width, height: tracks.shown.height)
+        let kept = crop ?? whole
+        guard kept.width > 0, kept.height > 0, kept.x >= 0, kept.y >= 0, kept.x + kept.width <= whole.width,
+              kept.y + kept.height <= whole.height
+        else { throw Failure.writeFailed("the crop is not inside the video") }
+        let result = folder.appending(path: "result.\(fileExtension)")
+        try await write(
+            tracks, of: asset, to: result, as: fileType,
+            encoding: (.hevc, table.value(for: quality, codec: .hevc) ?? 1), metadata: metadata,
+            resize: tracks.stored(crop: kept, size: size)
+        )
+        try copy(from: result, to: output)
+        return try await describe(AVURLAsset(url: result), size: try Self.size(of: result), scores: [])
     }
 
     /// Writes the video `input` holds into `output`, which must be empty, again without its audio
@@ -125,6 +168,8 @@ public enum Video {
         let size: CGSize
         let transform: CGAffineTransform
         let isHDR: Bool
+        /// The width and height as the picture shows, after `transform`.
+        let shown: (width: Int, height: Int)
 
         init(_ asset: AVAsset) async throws {
             let videos: [AVAssetTrack]
@@ -142,20 +187,35 @@ public enum Video {
             audioFormats = try await audio.asyncMap { try await $0.load(.formatDescriptions).first }
             size = try await video.load(.naturalSize)
             transform = try await video.load(.preferredTransform)
+            let upright = CGRect(origin: .zero, size: size).applying(transform).size
+            shown = (Int(abs(upright.width).rounded()), Int(abs(upright.height).rounded()))
             let transfer = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_TransferFunction)
             isHDR = transfer.map { transfer in
                 [kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG, kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ]
                     .contains { CFEqual($0, transfer) }
             } ?? false
         }
+
+        /// `crop` and `size`, as the picture shows, in the video track's pixels as stored (#129).
+        func stored(crop: PixelRect, size: PixelSize) -> Resize {
+            let bounds = CGRect(origin: .zero, size: self.size).applying(transform)
+            // From the stored pixels to the shown ones, from the shown picture's top left corner.
+            let toShown = transform.concatenating(CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY))
+            let toStored = toShown.inverted()
+            let rect = CGRect(x: crop.x, y: crop.y, width: crop.width, height: crop.height).applying(toStored).standardized
+            let scaled = CGRect(x: 0, y: 0, width: size.width, height: size.height).applying(toStored).standardized
+            return Resize(crop: rect, width: Int(scaled.width.rounded()), height: Int(scaled.height.rounded()))
+        }
     }
 
     /// Writes `tracks` of `asset` into a new file at `url`: the video encoded again with
     /// `encoding`'s codec and quality, or its samples copied when `encoding` is nil, the audio
-    /// copied unless `keepsAudio` is false (#127), and the metadata `metadata` keeps.
+    /// copied unless `keepsAudio` is false (#127), and the metadata `metadata` keeps. With
+    /// `resize` (#129), and an `encoding`, each frame is cropped and scaled first.
     private static func write(
         _ tracks: Tracks, of asset: AVAsset, to url: URL, as fileType: AVFileType,
-        encoding: (codec: VideoQuality.Codec, quality: Double)?, metadata policy: MetadataPolicy, keepsAudio: Bool = true
+        encoding: (codec: VideoQuality.Codec, quality: Double)?, metadata policy: MetadataPolicy, keepsAudio: Bool = true,
+        resize: Resize? = nil
     ) async throws {
         let reader: AVAssetReader
         let writer: AVAssetWriter
@@ -169,15 +229,17 @@ public enum Video {
         var pairs: [(AVAssetReaderOutput, AVAssetWriterInput)] = []
         let videoInput: AVAssetWriterInput
         let videoOutput: AVAssetReaderTrackOutput
+        var scaler: Scaler?
         if let encoding {
             videoOutput = AVAssetReaderTrackOutput(track: tracks.video, outputSettings: [
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
             ])
+            let (width, height) = resize.map { ($0.width, $0.height) } ?? (Int(tracks.size.width), Int(tracks.size.height))
             videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: [
-                AVVideoCodecKey: encoding.codec.type,
-                AVVideoWidthKey: Int(tracks.size.width), AVVideoHeightKey: Int(tracks.size.height),
+                AVVideoCodecKey: encoding.codec.type, AVVideoWidthKey: width, AVVideoHeightKey: height,
                 AVVideoCompressionPropertiesKey: [AVVideoQualityKey: encoding.quality],
             ])
+            if let resize { scaler = try Scaler(resize, input: videoInput) }
         } else {
             videoOutput = AVAssetReaderTrackOutput(track: tracks.video, outputSettings: nil)
             videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: tracks.videoFormat)
@@ -202,7 +264,7 @@ public enum Video {
         writer.startSession(atSourceTime: .zero)
         let appended = await withTaskGroup(of: Bool.self) { group in
             for (output, input) in pairs {
-                let pair = Pair(output: output, input: input)
+                let pair = Pair(output: output, input: input, scaler: input === videoInput ? scaler : nil)
                 group.addTask { await pair.copy() }
             }
             return await group.reduce(true) { $0 && $1 }
@@ -222,6 +284,8 @@ public enum Video {
     private struct Pair: @unchecked Sendable {
         let output: AVAssetReaderOutput
         let input: AVAssetWriterInput
+        /// Crops and scales each frame first (#129).
+        let scaler: Scaler?
 
         /// Appends every sample, as the writer is ready for them; false when one fails.
         func copy() async -> Bool {
@@ -235,10 +299,77 @@ public enum Video {
                 input.requestMediaDataWhenReady(on: DispatchQueue(label: "Video.copy")) {
                     while input.isReadyForMoreMediaData {
                         guard let sample = output.copyNextSampleBuffer() else { return finish(true) }
-                        guard input.append(sample) else { return finish(false) }
+                        let appended = scaler.map { $0.append(sample) } ?? input.append(sample)
+                        guard appended else { return finish(false) }
                     }
                 }
             }
+        }
+    }
+
+    /// A crop and a size for the video track's frames (#129), in its pixels as stored: before its
+    /// preferred transform.
+    struct Resize: Equatable {
+        /// The part of each frame to keep.
+        let crop: CGRect
+        /// The size it is scaled to.
+        let width: Int
+        let height: Int
+    }
+
+    /// Crops and scales each frame of a video track (`Resize`) with VideoToolbox, and appends it
+    /// to the writer's input at the frame's time.
+    private final class Scaler: @unchecked Sendable {
+        private let resize: Resize
+        private let adaptor: AVAssetWriterInputPixelBufferAdaptor
+        private let session: VTPixelTransferSession
+
+        init(_ resize: Resize, input: AVAssetWriterInput) throws {
+            self.resize = resize
+            adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                kCVPixelBufferWidthKey as String: resize.width, kCVPixelBufferHeightKey as String: resize.height,
+            ])
+            var session: VTPixelTransferSession?
+            guard VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &session) == noErr, let session else {
+                throw Failure.writeFailed("cannot scale the video")
+            }
+            // The source's clean aperture, set to the crop on each frame, scaled to the whole
+            // destination.
+            VTSessionSetProperty(
+                session, key: kVTPixelTransferPropertyKey_ScalingMode, value: kVTScalingMode_CropSourceToCleanAperture
+            )
+            self.session = session
+        }
+
+        deinit {
+            VTPixelTransferSessionInvalidate(session)
+        }
+
+        /// Appends `sample`'s frame, cropped and scaled; false when it cannot.
+        func append(_ sample: CMSampleBuffer) -> Bool {
+            // A sample with no frame, as a marker, has nothing to show.
+            guard let frame = CMSampleBufferGetImageBuffer(sample) else { return true }
+            guard let pool = adaptor.pixelBufferPool else { return false }
+            var scaled: CVPixelBuffer?
+            guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &scaled) == kCVReturnSuccess, let scaled else { return false }
+            // The clean aperture's offsets are from the frame's centre.
+            let (width, height) = (CGFloat(CVPixelBufferGetWidth(frame)), CGFloat(CVPixelBufferGetHeight(frame)))
+            let crop = resize.crop
+            let aperture = [
+                kCVImageBufferCleanApertureWidthKey: crop.width, kCVImageBufferCleanApertureHeightKey: crop.height,
+                kCVImageBufferCleanApertureHorizontalOffsetKey: crop.midX - width / 2,
+                kCVImageBufferCleanApertureVerticalOffsetKey: crop.midY - height / 2,
+            ] as CFDictionary
+            CVBufferSetAttachment(frame, kCVImageBufferCleanApertureKey, aperture, .shouldPropagate)
+            guard VTPixelTransferSessionTransferImage(session, from: frame, to: scaled) == noErr else { return false }
+            CVBufferRemoveAttachment(scaled, kCVImageBufferCleanApertureKey)
+            for key in [kCVImageBufferColorPrimariesKey, kCVImageBufferTransferFunctionKey, kCVImageBufferYCbCrMatrixKey] {
+                if let value = CVBufferCopyAttachment(frame, key, nil) {
+                    CVBufferSetAttachment(scaled, key, value, .shouldPropagate)
+                }
+            }
+            return adaptor.append(scaled, withPresentationTime: CMSampleBufferGetPresentationTimeStamp(sample))
         }
     }
 
@@ -269,8 +400,8 @@ public enum Video {
         let tracks = try await Tracks(asset)
         return VideoResult(
             size: size, codec: fourCharacterCode(CMFormatDescriptionGetMediaSubType(tracks.videoFormat)), scores: scores,
-            duration: try await asset.load(.duration).seconds, width: Int(tracks.size.width),
-            height: Int(tracks.size.height), hasAudio: !tracks.audio.isEmpty, isHDR: tracks.isHDR
+            duration: try await asset.load(.duration).seconds, width: tracks.shown.width, height: tracks.shown.height,
+            hasAudio: !tracks.audio.isEmpty, isHDR: tracks.isHDR
         )
     }
 

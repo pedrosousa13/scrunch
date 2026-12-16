@@ -3,6 +3,8 @@ import Foundation
 /// What the app asks the helper to do with an MP4 or MOV file (#125): the file to read and the
 /// file to write, as file handles, never their bytes. The app opens both, so the helper needs no
 /// file access of its own and no new entitlement; XPC passes the handles as file descriptors.
+/// With a `size`, the capsule's minus button or Crop (#129): the video is encoded again at that
+/// size, cropped to `crop` first when given, and always written.
 @objc(SCVideoRequest)
 public final class VideoRequest: NSObject, NSSecureCoding, Sendable {
     /// The video, open for reading.
@@ -13,13 +15,23 @@ public final class VideoRequest: NSObject, NSSecureCoding, Sendable {
     public let type: ImageType
     public let quality: QualityPreset
     public let metadata: MetadataPolicy
+    /// The size to encode the video at, as it shows, with even sides (#129); nil to shrink it at
+    /// its own size.
+    public let size: PixelSize?
+    /// The part of the video to keep, as it shows (#129); nil for all of it. Only with `size`.
+    public let crop: PixelRect?
 
-    public init(input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy) {
+    public init(
+        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        size: PixelSize? = nil, crop: PixelRect? = nil
+    ) {
         self.input = input
         self.output = output
         self.type = type
         self.quality = quality
         self.metadata = metadata
+        self.size = size
+        self.crop = size == nil ? nil : crop
     }
 
     public static var supportsSecureCoding: Bool { true }
@@ -31,6 +43,17 @@ public final class VideoRequest: NSObject, NSSecureCoding, Sendable {
         coder.encode(quality.rawValue, forKey: "quality")
         coder.encode(metadata.removeLocation, forKey: "removeLocation")
         coder.encode(metadata.keepOther, forKey: "keepOther")
+        if let size {
+            coder.encode(size.width, forKey: "width")
+            coder.encode(size.height, forKey: "height")
+        }
+        if let crop {
+            coder.encode(true, forKey: "crops")
+            coder.encode(crop.x, forKey: "cropX")
+            coder.encode(crop.y, forKey: "cropY")
+            coder.encode(crop.width, forKey: "cropWidth")
+            coder.encode(crop.height, forKey: "cropHeight")
+        }
     }
 
     public init?(coder: NSCoder) {
@@ -47,6 +70,12 @@ public final class VideoRequest: NSObject, NSSecureCoding, Sendable {
         metadata = MetadataPolicy(
             removeLocation: coder.decodeBool(forKey: "removeLocation"), keepOther: coder.decodeBool(forKey: "keepOther")
         )
+        let (width, height) = (coder.decodeInteger(forKey: "width"), coder.decodeInteger(forKey: "height"))
+        size = width > 0 && height > 0 ? PixelSize(width: width, height: height) : nil
+        crop = size != nil && coder.decodeBool(forKey: "crops") ? PixelRect(
+            x: coder.decodeInteger(forKey: "cropX"), y: coder.decodeInteger(forKey: "cropY"),
+            width: coder.decodeInteger(forKey: "cropWidth"), height: coder.decodeInteger(forKey: "cropHeight")
+        ) : nil
     }
 }
 
@@ -156,7 +185,7 @@ public struct VideoResult: Equatable, Sendable {
     public var scores: [Double]
     /// How long the video plays, in seconds.
     public var duration: Double
-    /// The video track's width and height, as stored (before its preferred transform, if any).
+    /// The video track's width and height as the picture shows, after its preferred transform.
     public var width: Int
     public var height: Int
     /// Whether the video has an audio track; it is copied as it is.
@@ -181,17 +210,22 @@ public struct VideoResult: Equatable, Sendable {
 }
 
 /// What the helper read of a video it shrank or left as it is, for Convert to GIF's offer
-/// (#126): how long it plays, in seconds, and whether it is HDR; and for Remove audio's (#127),
-/// whether it has an audio track.
+/// (#126): how long it plays, in seconds, and whether it is HDR; for Remove audio's (#127),
+/// whether it has an audio track; and for the minus button's and Crop's (#129), its width and
+/// height as the picture shows, 0 when not known.
 public struct VideoFacts: Equatable, Sendable {
     public var duration: Double
     public var isHDR: Bool
     public var hasAudio: Bool
+    public var width: Int
+    public var height: Int
 
-    public init(duration: Double, isHDR: Bool, hasAudio: Bool = false) {
+    public init(duration: Double, isHDR: Bool, hasAudio: Bool = false, width: Int = 0, height: Int = 0) {
         self.duration = duration
         self.isHDR = isHDR
         self.hasAudio = hasAudio
+        self.width = width
+        self.height = height
     }
 }
 
@@ -205,7 +239,11 @@ public enum VideoOutcome: Equatable, Sendable {
     /// The facts of the video the user now has: the shrunk one, or the original left as it is.
     public var facts: VideoFacts {
         switch self {
-        case let .shrunk(result): VideoFacts(duration: result.duration, isHDR: result.isHDR, hasAudio: result.hasAudio)
+        case let .shrunk(result):
+            VideoFacts(
+                duration: result.duration, isHDR: result.isHDR, hasAudio: result.hasAudio, width: result.width,
+                height: result.height
+            )
         case let .unchanged(_, facts): facts
         }
     }
@@ -229,6 +267,8 @@ public final class VideoReply: NSObject, NSSecureCoding, Sendable {
             coder.encode(facts.duration, forKey: "duration")
             coder.encode(facts.isHDR, forKey: "isHDR")
             coder.encode(facts.hasAudio, forKey: "hasAudio")
+            coder.encode(facts.width, forKey: "width")
+            coder.encode(facts.height, forKey: "height")
         case let .shrunk(result):
             coder.encode(result.size, forKey: "size")
             coder.encode(result.codec, forKey: "codec")
@@ -247,7 +287,8 @@ public final class VideoReply: NSObject, NSSecureCoding, Sendable {
             outcome = .unchanged(
                 reason, VideoFacts(
                     duration: coder.decodeDouble(forKey: "duration"), isHDR: coder.decodeBool(forKey: "isHDR"),
-                    hasAudio: coder.decodeBool(forKey: "hasAudio")
+                    hasAudio: coder.decodeBool(forKey: "hasAudio"), width: coder.decodeInteger(forKey: "width"),
+                    height: coder.decodeInteger(forKey: "height")
                 )
             )
             return

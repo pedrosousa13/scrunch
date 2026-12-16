@@ -22,6 +22,8 @@ enum VideoFixture {
         var scene = 0
         /// How strong the fixed grain is, from 0 (none) to 1.
         var grain = 0.08
+        /// The video track's preferred transform: a quarter turn for a phone held upright.
+        var transform = CGAffineTransform.identity
     }
 
     static func write(to url: URL, _ options: Options = Options()) async throws {
@@ -33,6 +35,7 @@ enum VideoFixture {
             AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: options.bitRate],
         ])
         video.expectsMediaDataInRealTime = false
+        video.transform = options.transform
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey as String: options.width, kCVPixelBufferHeightKey as String: options.height,

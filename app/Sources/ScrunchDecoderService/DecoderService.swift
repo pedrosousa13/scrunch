@@ -427,10 +427,19 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
             let done = DispatchSemaphore(value: 0)
             Task {
                 do {
-                    let outcome = try await Video.shrink(
-                        input: request.input, output: request.output, type: request.type, quality: request.quality,
-                        metadata: request.metadata
-                    )
+                    let outcome: VideoOutcome
+                    if let size = request.size {
+                        // The capsule's minus button or Crop (#129): always written at the size.
+                        outcome = .shrunk(try await Video.resize(
+                            input: request.input, output: request.output, type: request.type, quality: request.quality,
+                            metadata: request.metadata, size: size, crop: request.crop
+                        ))
+                    } else {
+                        outcome = try await Video.shrink(
+                            input: request.input, output: request.output, type: request.type, quality: request.quality,
+                            metadata: request.metadata
+                        )
+                    }
                     reply(VideoReply(outcome), nil)
                 } catch {
                     reply(nil, Self.message(error))
