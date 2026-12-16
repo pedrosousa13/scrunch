@@ -81,9 +81,9 @@ public final class OriginalKeeper: Sendable {
         kept.withLock { $0?.source }
     }
 
-    /// The last run's one copied video, for the capsule's Remove audio (#127): nil when the last
-    /// run had none. The optimizer sets it at each run; a new copy since makes Remove audio
-    /// write nothing.
+    /// The last run's one copied video, for the capsule's Remove audio (#127), minus button and
+    /// Crop (#129): nil when the last run had none. The optimizer sets it at each run; a new
+    /// copy since makes them write nothing.
     public var videoSource: VideoSource? {
         video.withLock { $0 }
     }

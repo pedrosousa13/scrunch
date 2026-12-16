@@ -274,6 +274,27 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         }
     }
 
+    public func resizeVideo(
+        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        size: PixelSize, crop: PixelRect?
+    ) async throws(EngineFailure) -> VideoResult {
+        let request = VideoRequest(
+            input: input, output: output, type: type, quality: quality, metadata: metadata, size: size, crop: crop
+        )
+        // Cancel stops the helper's encode too, at its next frame, as for Convert to GIF.
+        return try await call(endsSearchWhenCancelled: request.id, limits: videoLimits) { helper, finish in
+            helper.shrinkVideo(request) { reply, error in
+                if case let .shrunk(result)? = reply?.outcome {
+                    finish(.success(result))
+                } else if error == DecoderHelper.cancelled {
+                    finish(.failure(.cancelled))
+                } else {
+                    finish(.failure(.rejected(error ?? "the decoder sent no video")))
+                }
+            }
+        }
+    }
+
     public func convertVideoToGIF(
         input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset
     ) async throws(EngineFailure) -> Int {
@@ -283,7 +304,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
             helper.convertVideoToGIF(request) { size, error in
                 if error == nil, size > 0 {
                     finish(.success(size))
-                } else if error == DecoderHelper.gifCancelled {
+                } else if error == DecoderHelper.cancelled {
                     finish(.failure(.cancelled))
                 } else {
                     finish(.failure(.rejected(error ?? "the decoder sent no GIF")))

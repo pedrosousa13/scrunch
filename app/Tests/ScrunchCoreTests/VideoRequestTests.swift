@@ -17,7 +17,7 @@ import Testing
 
             #expect(coder.objects.filter { $0 is FileHandle }.count == 2)
             #expect(!coder.objects.contains { $0 is Data || $0 is NSData })
-            #expect(coder.objects.allSatisfy { $0 is FileHandle || $0 is String || $0 is NSString })
+            #expect(coder.objects.allSatisfy { $0 is FileHandle || $0 is String || $0 is NSString || $0 is NSUUID })
         }
     }
 

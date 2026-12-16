@@ -444,8 +444,8 @@ final class AppModel {
     @ObservationIgnored private var lastUserFileRuns: [HistoryStore.UserFileRun] = []
     /// The capsule's minus button for the last run's result (#116); nil when it has none.
     @ObservationIgnored private var downscaler: ResultDownscaler?
-    /// The capsule's Convert to GIF (#126) and Remove audio (#127) for the last run's one video;
-    /// nil when it has none.
+    /// The capsule's Convert to GIF (#126), Remove audio (#127), minus button and Crop (#129)
+    /// for the last run's one video; nil when it has none.
     @ObservationIgnored private var videoConverter: VideoConverter?
     /// Shrinks the files the user sent, by a drop on the menu bar icon or the drop zone (#103,
     /// #104) or Shrink with Scrunch (#107), one request after another, in place or into the
@@ -850,23 +850,10 @@ final class AppModel {
     /// or, for a copied video, the original clipboard.
     func removeAudio() {
         guard let videoConverter else { return }
-        gate.start { [weak self] in
-            let result = await videoConverter.removeAudio()
-            let run = await videoConverter.userFileRun
-            guard let self else { return }
-            if case .removed = result, let run { lastUserFileRuns = [run] }
-            capsule.show(result)
-            guard case .removed = result else { return }
-            refreshHistory()
-            refreshRestore()
-            // A copied video's new copy is on the clipboard: Restore holds the original until
-            // the next copy, and the run's copy goes.
-            Task { [weak self] in
-                guard let self, await original.canRestore else { return }
-                originalTimer.startOnMainActor { [weak self] in self?.dropOriginalIfCopied() }
-            }
-            pruneCopies()
-        }
+        startVideoRun(
+            of: videoConverter, { await videoConverter.removeAudio() },
+            wrote: { if case .removed = $0 { true } else { false } }, show: { $0.show($1) }
+        )
     }
 
     private func showConverted(_ result: ConvertResult) {
@@ -1328,8 +1315,7 @@ final class AppModel {
         bytesSaved = statistics.bytesSaved
         capsule.show(
             outcome, downscaling: downscaler?.runResultFormat, offersFitUnder: downscaler?.offersFitUnder ?? false,
-            videoFormat: videoSource?.offersConvertToGIF == true ? videoConverter?.videoType : nil,
-            offersRemoveAudio: videoSource?.offersRemoveAudio ?? false
+            video: videoSource
         )
         refreshRestore()
         switch outcome {
@@ -1359,8 +1345,17 @@ final class AppModel {
     }
 
     /// The capsule's minus button (#116), one step smaller, or a number key (#117), to a share
-    /// of the original; then Recent and History show it.
+    /// of the original; then Recent and History show it. A video's runs as a run (#129).
     private func downscaleResult(_ request: DownscaleRequest) async -> ResultDownscaler.Pressed? {
+        if downscaler == nil, let videoConverter {
+            await runVideoStep(of: videoConverter) {
+                switch request {
+                case .nextStep: await videoConverter.press()
+                case let .share(share): await videoConverter.downscale(toShare: share)
+                }
+            }
+            return nil
+        }
         let pressed: ResultDownscaler.Pressed?
         switch request {
         case .nextStep: pressed = await downscaler?.press()
@@ -1372,10 +1367,55 @@ final class AppModel {
     }
 
     /// The capsule's Crop (#118): the result cropped to `ratio`, then Recent and History show it.
+    /// A video's runs as a run (#129).
     private func cropResult(to ratio: CropRatio) async -> ResultDownscaler.Pressed? {
+        if downscaler == nil, let videoConverter {
+            await runVideoStep(of: videoConverter) { await videoConverter.crop(to: ratio) }
+            return nil
+        }
         guard let cropped = await downscaler?.crop(to: ratio) else { return nil }
         refreshHistory()
         return cropped
+    }
+
+    /// A video's press of the minus button, number key or crop (#129): the helper encodes the
+    /// video again, as a run: Shrinking shows, and Cancel stops it and leaves the last result,
+    /// as for Remove audio. The capsule shows the new size itself (`ResultCapsulePresenter.show`),
+    /// so the presenter is given nothing back. Undo then puts the original back: from the backup,
+    /// or, for a copied video, the original clipboard.
+    private func runVideoStep(
+        of videoConverter: VideoConverter, _ step: @escaping @MainActor () async -> ResultDownscaler.Pressed?
+    ) async {
+        await startVideoRun(of: videoConverter, step, wrote: { $0 != nil }, show: { $0.show($1) })?.value
+    }
+
+    /// Runs a video's Remove audio (#127), press or crop (#129) as a run: `step` does the work,
+    /// and `show` puts its outcome in the capsule. When `wrote` says the step wrote a new result,
+    /// Undo is for that run, and History and Restore are refreshed.
+    @discardableResult
+    private func startVideoRun<Outcome>(
+        of videoConverter: VideoConverter, _ step: @escaping @MainActor () async -> Outcome,
+        wrote: @escaping @MainActor (Outcome) -> Bool,
+        show: @escaping @MainActor (ResultCapsulePresenter, Outcome) -> Void
+    ) -> Task<Void, Never>? {
+        gate.start { [weak self] in
+            let outcome = await step()
+            let run = await videoConverter.userFileRun
+            guard let self else { return }
+            let didWrite = wrote(outcome)
+            if didWrite, let run { lastUserFileRuns = [run] }
+            show(capsule, outcome)
+            guard didWrite else { return }
+            refreshHistory()
+            refreshRestore()
+            // A copied video's new copy is on the clipboard: Restore holds the original until
+            // the next copy, and the run's copy goes.
+            Task { [weak self] in
+                guard let self, await original.canRestore else { return }
+                originalTimer.startOnMainActor { [weak self] in self?.dropOriginalIfCopied() }
+            }
+            pruneCopies()
+        }
     }
 
     /// Deletes the shrunk copies the clipboard no longer refers to, off the main actor. Checks

@@ -312,17 +312,17 @@ capsule"). That setting does not cover Restored (#87).
   has no Convert.
 - **Convert to GIF (#126).** An MP4 or MOV of at most 60 s, dropped or sent as a file, shows
   Convert, a menu with GIF alone: after Undo when it was shrunk, and also on Already optimal and
-  on "Skipped: HDR image" when it was left as it is. No minus button, Crop, Fit under or
-  Compare; no GIF in Settings > Formats. A longer video has no Convert. Picking GIF turns the
-  original video into an animated GIF that loops forever, at the source frame rate up to 15
-  frames a second and at most 800 pixels on its longest side, never upscaled, without its
+  on "Skipped: HDR image" when it was left as it is. No Fit under or Compare (the minus button and
+  Crop are #129's, below); no GIF in Settings > Formats. A longer video has no Convert. Picking
+  GIF turns the original video into an animated GIF that loops forever, at the source frame rate
+  up to 15 frames a second and at most 800 pixels on its longest side, never upscaled, without its
   sound, at the run's preset, as a run: Shrinking shows after 150 ms, and Cancel stops it and
-  leaves no GIF. The GIF is saved as Convert saves a file: in place, beside the original
-  under the .gif extension, with the original in its backup; in the output folder, in place of
-  the run's new file. The capsule shows "10 MB → **4 MB** −60% MOV → GIF", then Undo, which
-  puts the original video back and removes the GIF, as History's Restore does. An HDR video's
-  frames are tone-mapped to SDR, and the capsule shows "HDR MOV → SDR GIF". The GIF has no
-  Convert. When the helper fails, "Skipped: could not convert".
+  leaves no GIF. The GIF is saved as Convert saves a file: in place, beside the original under the
+  .gif extension, with the original in its backup; in the output folder, in place of the run's new
+  file. The capsule shows "10 MB → **4 MB** −60% MOV → GIF", then Undo, which puts the original
+  video back and removes the GIF, as History's Restore does. An HDR video's frames are tone-mapped
+  to SDR, and the capsule shows "HDR MOV → SDR GIF". The GIF has no Convert. When the helper
+  fails, "Skipped: could not convert".
 - **Remove audio (#127).** An MP4 or MOV with sound, dropped, sent as a file or copied, shows
   "Remove audio", a capsule button after Convert: after Undo when it was shrunk, and also on
   Already optimal and on "Skipped: HDR image" when it was left as it is. A video with no sound
@@ -332,8 +332,20 @@ capsule"). That setting does not cover Restored (#87).
   on the clipboard. The capsule shows "10 MB → **4 MB** −60%", then Undo, which puts the
   original back. When the helper fails, or the new file cannot take the result's place,
   "Skipped: could not remove the audio".
+- **Video downscale and crop (#129).** An MP4 or MOV that is not HDR, dropped, sent as a file
+  or copied, shows the minus button and Crop as an image does: after Undo when it was shrunk,
+  and also on Already optimal, after the text, when it was left as it is. Each press, number key
+  or crop encodes the run's original video again, at the run's preset, with the same steps,
+  ratios and centred crop as an image's, the two combined in the same way; each side is rounded
+  down to an even number for the encoder (1920 × 1080 gives 1440 × 810, then 960 × 540; a 1:1
+  crop gives 1080 × 1080). The sound and the length stay. It runs as a run: Shrinking shows,
+  and Cancel stops it and leaves the last result. The new file takes the last one's place, as
+  Remove audio's does. The capsule shows "10 MB → **4 MB** −60% 1440 × 810", then the minus
+  button, Undo and Crop; no Convert or Remove audio, which start from the run's video. Undo puts
+  the original back. When the helper fails, the last result stays.
 - **Already optimal.** Check symbol, "**Already optimal**", "512 KB, no change". No buttons,
-  but a video's Convert to GIF (#126) and Remove audio (#127), as their entries above say.
+  but a video's minus button and Crop (#129), Convert to GIF (#126) and Remove audio (#127), as
+  their entries above say.
 - **Skipped.** Smaller and quieter, with the reason: "Skipped: password manager". Other reasons use the same form: "Skipped: Figma rule", "Skipped: copied file", "Skipped: HDR image".
   An animated image (a HEIC, WebP or AVIF) shows "Skipped: animated image", and a TIFF with more
   than one page "Skipped: multi-page image" (#164): Scrunch keeps no single frame or page.

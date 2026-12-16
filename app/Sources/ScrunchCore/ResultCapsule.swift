@@ -359,21 +359,13 @@ public extension ConvertResult {
     }
 }
 
-/// An image's size in pixels, as the result capsule shows it after a press of the minus button
-/// (#116): "1512 × 982".
-public struct PixelSize: Equatable, Sendable {
-    public let width: Int
-    public let height: Int
-
-    public init(width: Int, height: Int) {
-        self.width = width
-        self.height = height
-    }
-
+/// A size in pixels, as the result capsule shows it after a press of the minus button (#116) or
+/// Crop (#118), of an image or a video (#129): "1512 × 982".
+public extension PixelSize {
     /// "1512 × 982".
-    public var label: String { "\(width) × \(height)" }
+    var label: String { "\(width) × \(height)" }
     /// "1512 by 982 pixels", for VoiceOver.
-    public var spokenLabel: String { "\(width) by \(height) pixels" }
+    var spokenLabel: String { "\(width) by \(height) pixels" }
 }
 
 /// Which capsule shows, from a run's start to its result (docs/design/README.md, "Result
@@ -448,6 +440,13 @@ public final class ResultCapsuleModel {
     /// capsule drops, as for Convert. Nothing written takes Shrinking away.
     public func show(_ removal: AudioRemovalResult) {
         showCapsuleAction(ResultCapsule(removal))
+    }
+
+    /// A video's press of the minus button or crop ran as a run (#129): its new size takes the
+    /// Shrinking capsule's place, or a new capsule drops, as for Remove audio. Nil, nothing
+    /// written, takes Shrinking away.
+    public func show(_ pressed: ResultDownscaler.Pressed?) {
+        showCapsuleAction(pressed.map(ResultCapsule.init))
     }
 
     /// A Fit under run ended (#121): its result takes the Shrinking capsule's place, or a new

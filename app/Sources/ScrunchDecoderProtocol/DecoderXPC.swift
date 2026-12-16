@@ -95,13 +95,17 @@ import Foundation
     /// Shrinks an MP4 or MOV (#125) from `request`'s input file handle into its output file
     /// handle, at its preset and with what its metadata policy keeps. No video bytes cross XPC:
     /// the helper reads and writes through the handles. Replies with the outcome, or with an
-    /// error alone. It has no time limit but `DecoderHelper.videoWatchdogTimeout`.
+    /// error alone. It has no time limit but `DecoderHelper.videoWatchdogTimeout`. With a size,
+    /// the capsule's minus button or Crop (#129), the outcome is always `.shrunk`, at that size,
+    /// and `cancelOptimize` with the request's `id` ends it as it ends a Convert to GIF: the
+    /// reply goes at once, with `DecoderHelper.cancelled` as its error, and the helper stops
+    /// encoding at the next frame and writes nothing.
     func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void)
     /// Converts an MP4 or MOV to an animated GIF (#126), from `request`'s input file handle into
     /// its output file handle, at its preset. No video or GIF bytes cross XPC. Replies with the
     /// GIF's size, or with an error alone. It has no time limit but
     /// `DecoderHelper.videoWatchdogTimeout`. `cancelOptimize` with the request's `id` ends it as
-    /// it ends a search: the reply goes at once, with `DecoderHelper.gifCancelled` as its error,
+    /// it ends a search: the reply goes at once, with `DecoderHelper.cancelled` as its error,
     /// and the helper stops decoding at the next frame and writes nothing.
     func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void)
     /// Writes an MP4 or MOV again without its audio tracks (#127), from `request`'s input file
@@ -188,9 +192,9 @@ public enum DecoderHelper {
     /// only up to this, and the helper refuses a longer one. A constant, not a setting
     /// (ADR-0002): at 15 fps a GIF of a longer video holds too many frames in memory.
     public static let gifMaximumDuration: Double = 60
-    /// The error a Convert to GIF (#126) replies with when `cancelOptimize` ended it: the app
-    /// reports it as a cancel, not as a failure.
-    public static let gifCancelled = "cancelled"
+    /// The error a Convert to GIF (#126) or a video resize (#129) replies with when
+    /// `cancelOptimize` ended it: the app reports it as a cancel, not as a failure.
+    public static let cancelled = "cancelled"
     /// The helper's watchdog for a video shrink: as `watchdogTimeout`, past `videoTimeout`.
     public static let videoWatchdogTimeout: Duration = videoTimeout + .seconds(1)
     /// How long the app waits for the reply to a PDF shrink (#134) before it fails the request.
@@ -435,4 +439,31 @@ public enum QualityPreset: String, CaseIterable, Codable, Sendable {
     case lossless
     case balanced
     case smallest
+}
+
+/// A size in pixels: an image's as it shows (#116), or a video's (#129).
+public struct PixelSize: Equatable, Sendable {
+    public let width: Int
+    public let height: Int
+
+    public init(width: Int, height: Int) {
+        self.width = width
+        self.height = height
+    }
+}
+
+/// A rectangle of an image or a video in pixels, from its top left corner, as the picture shows
+/// (upright): a crop (#118, #129).
+public struct PixelRect: Equatable, Sendable {
+    public let x: Int
+    public let y: Int
+    public let width: Int
+    public let height: Int
+
+    public init(x: Int, y: Int, width: Int, height: Int) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
 }

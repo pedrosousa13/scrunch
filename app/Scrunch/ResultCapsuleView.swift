@@ -43,6 +43,11 @@ final class ResultCapsulePresenter {
     private let timeout = CapsuleTimeout()
     /// The capsule on screen, as `model` last reported it.
     private var shownID: Int?
+    /// The minus button and Crop are a video's (#129). A press runs as a run, which shows its own
+    /// result. A press that ends before the run's Shrinking capsule replaces the result, and
+    /// writes nothing, leaves the button as it was. After a longer re-encode is cancelled or
+    /// fails, the capsule closes, as it does for Remove audio.
+    private var isVideoMinus = false
 
     /// - Parameter isEnabled: the "Show result capsule" setting.
     init(
@@ -83,27 +88,28 @@ final class ResultCapsulePresenter {
 
     /// The run ended with `outcome`: shows its result, if it has one, with the minus button, Crop
     /// and Convert when the run's downscaler can downscale it, in `format`, and Fit under when
-    /// it also `offersFitUnder` (#116, #121, #118, #122). A video, whose own format is
-    /// `videoFormat` (#126), gets Convert alone, to a GIF, whether it was shrunk or left as it is,
-    /// and Remove audio when it `offersRemoveAudio` (#127).
+    /// it also `offersFitUnder` (#116, #121, #118, #122). The run's one `video`, whether it was
+    /// shrunk or left as it is, gets what it offers: Convert, to a GIF (#126), Remove audio
+    /// (#127), and the minus button and Crop (#129).
     func show(
-        _ outcome: ClipboardOutcome, downscaling format: ImageType?, offersFitUnder: Bool, videoFormat: ImageType? = nil,
-        offersRemoveAudio: Bool = false
+        _ outcome: ClipboardOutcome, downscaling format: ImageType?, offersFitUnder: Bool, video: VideoSource? = nil
     ) {
         state.minus = nil
         state.offersFitUnder = false
         state.convertFrom = nil
         state.offersRemoveAudio = false
+        isVideoMinus = video?.offersDownscale == true
         model.show(outcome)
         if let shown = model.shown, shown.outcome == outcome {
-            state.offersRemoveAudio = offersRemoveAudio
-            if let videoFormat {
-                state.convertFrom = videoFormat
+            state.offersRemoveAudio = video?.offersRemoveAudio == true
+            if let video, video.offersConvertToGIF {
+                state.convertFrom = video.type
             } else if let format, case .shrunk = shown.content {
                 state.minus = .ready
                 state.offersFitUnder = offersFitUnder
                 state.convertFrom = format
             }
+            if isVideoMinus { state.minus = .ready }
         }
         updateKeys()
     }
@@ -130,6 +136,18 @@ final class ResultCapsulePresenter {
         }
     }
 
+    /// A video's press of the minus button or crop ran as a run (#129): its new size shows with
+    /// the minus button and Crop, as after an image's press, and no Convert or Remove audio,
+    /// which start from the run's video. When nothing was written, the capsule keeps its
+    /// controls.
+    func show(_ pressed: ResultDownscaler.Pressed?) {
+        showCapsuleAction(offersFitUnder: pressed == nil ? nil : false, show: { model.show(pressed) }) {
+            state.minus = pressed?.canDownscale == true ? .ready : .done
+            state.convertFrom = nil
+            state.offersRemoveAudio = false
+        }
+    }
+
     /// A Fit under run ended (#121): shows what it did, if it did anything. A fitted result
     /// offers Fit under again, for another size. When nothing was fitted, the capsule keeps its
     /// minus button and Fit under.
@@ -141,8 +159,8 @@ final class ResultCapsulePresenter {
         }
     }
 
-    /// An action from the capsule ended, Fit under (#121), Convert (#122) or Remove audio (#127),
-    /// and `show` shows it.
+    /// An action from the capsule ended, Fit under (#121), Convert (#122), Remove audio (#127) or
+    /// a video's press or crop (#129), and `show` shows it.
     /// Nil `offersFitUnder` when it did nothing: the capsule keeps its controls. Otherwise
     /// `setControls` sets them first, and Fit under shows as `offersFitUnder` says.
     private func showCapsuleAction(offersFitUnder: Bool?, show: () -> Void, setControls: () -> Void) {
@@ -178,7 +196,8 @@ final class ResultCapsulePresenter {
     /// Downscales the result one step, or to a share of the original (#117), as the minus button
     /// does.
     private func runDownscale(_ request: DownscaleRequest) {
-        guard let id = shownID else { return }
+        guard let id = shownID, let minus = state.minus else { return }
+        let keepsOnNothing = isVideoMinus
         state.minus = .running
         timeout.hold(.downscale, true)
         Task { [weak self, downscale] in
@@ -187,7 +206,7 @@ final class ResultCapsulePresenter {
             timeout.hold(.downscale, false)
             if shownID == id {
                 if let pressed { model.replace(ResultCapsule(pressed)) }
-                state.minus = pressed?.canDownscale == true ? .ready : .done
+                state.minus = MinusButtonState.after(pressed, from: minus, keepsOnNothing: keepsOnNothing)
             }
             // The time of whatever capsule shows now starts again: the step held it.
             if shownID != nil { holdOrHideLater() }
@@ -208,7 +227,7 @@ final class ResultCapsulePresenter {
             timeout.hold(.downscale, false)
             if shownID == id {
                 if let cropped { model.replace(ResultCapsule(cropped)) }
-                state.minus = cropped.map { $0.canDownscale ? Minus.ready : Minus.done } ?? minus
+                state.minus = MinusButtonState.after(cropped, from: minus, keepsOnNothing: true)
             }
             if shownID != nil { holdOrHideLater() }
         }
@@ -295,7 +314,7 @@ final class ResultCapsulePresenter {
     /// The minus button (#116) of a Shrunk result on screen, for keys 1 to 9 (#117); nil for any
     /// other capsule, as Shrinking, even while `state.minus` stays for the result after it. While
     /// it is set, the panel takes keys over the capsule; only while it is ready, a key downscales.
-    private var keyMinus: Minus? {
+    private var keyMinus: MinusButtonState? {
         guard shownID != nil, DownscaleKey.offers(state.content) else { return nil }
         return state.minus
     }
@@ -418,16 +437,6 @@ private final class CapsulePanel: NSPanel {
     }
 }
 
-/// The minus button's state (#116).
-private enum Minus {
-    /// A press downscales one step.
-    case ready
-    /// A step is running: off.
-    case running
-    /// The last step is done, or a step did not write: off.
-    case done
-}
-
 @MainActor
 @Observable
 private final class CapsuleState {
@@ -438,7 +447,7 @@ private final class CapsuleState {
     var compareEntryID: HistoryEntry.ID?
     /// The minus button (#116), for a result it can downscale; nil for no button. Crop (#118)
     /// shows with it, and is off while it is.
-    var minus: Minus?
+    var minus: MinusButtonState?
     /// The capsule has the Fit under control (#121).
     var offersFitUnder = false
     /// The result's format, for the Convert menu (#122), which lists the others; nil for no menu.
@@ -565,9 +574,15 @@ private struct ResultCapsuleView: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(content.accessibilityLabel)
                     .accessibilityFocused($focused, equals: .result)
-                    // A video left as it is still converts to a GIF (#126), and loses its audio
-                    // (#127).
-                    if let format = state.convertFrom { convertMenu(from: format) }
+                    // A video left as it is is still made smaller and cropped (#129), converts
+                    // to a GIF (#126), and loses its audio (#127).
+                    if let minus = state.minus {
+                        MinusButton(action: downscale)
+                            .disabled(minus != .ready)
+                            .accessibilityFocused($focused, equals: .minus)
+                        cropMenu.disabled(minus == .running)
+                    }
+                    if let format = state.convertFrom { convertMenu(from: format).disabled(state.minus == .running) }
                     if state.offersRemoveAudio { removeAudioButton }
                 case let .skipped(reason):
                     quiet(content, symbol: "nosign", symbolStyle: .secondary, text: "Skipped: \(reason)")

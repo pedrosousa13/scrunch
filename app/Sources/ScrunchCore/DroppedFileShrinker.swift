@@ -24,9 +24,9 @@ public final class DroppedFileShrinker: Sendable {
         /// What the capsule's minus button downscales (#116): the drop's one file, when it wrote
         /// exactly one, in its own format and not HDR. Nil otherwise.
         public var downscaleSource: DownscaleSource?
-        /// What the capsule's Convert to GIF (#126) converts and Remove audio (#127) writes
-        /// again: the drop's one file, when it is a video it shrank or left as it is that offers
-        /// either. Nil otherwise.
+        /// What the capsule's Convert to GIF (#126) converts, and Remove audio (#127), the minus
+        /// button and Crop (#129) write again: the drop's one file, when it is a video it shrank
+        /// or left as it is that offers any of them. Nil otherwise.
         public var videoSource: VideoSource?
     }
 
@@ -526,19 +526,17 @@ public final class DroppedFileShrinker: Sendable {
         guard written == data.count else { throw CocoaError(.fileWriteUnknown) }
     }
 
-    /// What Convert to GIF (#126) converts and Remove audio (#127) writes again for `file`, a
-    /// video the run shrank or left as it is (`handled`), when the capsule offers either
-    /// (`VideoSource.offersConvertToGIF`, `.offersRemoveAudio`); nil otherwise. The original is
+    /// What Convert to GIF (#126) converts, and Remove audio (#127), the minus button and Crop
+    /// (#129) write again, for `file`, a video the run shrank or left as it is (`handled`), when
+    /// the capsule offers any of them (`VideoSource.Offers`); nil otherwise. The original is
     /// the backup's copy when the run wrote over the file, and the file itself, never changed,
     /// when the run wrote into the output folder or left the file as it is.
     private func videoSource(
         for file: URL, _ type: ImageType, facts: VideoFacts, handled: HandleRun, options: Options,
         into folder: OutputTarget?
     ) -> VideoSource? {
-        let offersGIF = VideoSource.offersConvertToGIF(duration: facts.duration, outcome: handled.outcome)
-        let offersRemoveAudio = VideoSource.offersRemoveAudio(facts: facts, outcome: handled.outcome)
-        guard offersGIF || offersRemoveAudio else { return nil }
-        let offers = VideoSource.Offers(convertToGIF: offersGIF, removeAudio: offersRemoveAudio)
+        let offers = VideoSource.Offers(facts: facts, outcome: handled.outcome)
+        guard offers.any else { return nil }
         let (preset, metadata) = (options.quality, options.metadata)
         switch handled.outcome {
         case let .replaced(before, _, _, _, _):

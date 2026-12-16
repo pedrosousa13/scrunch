@@ -38,12 +38,42 @@ public struct DownscaleSteps: Equatable, Sendable {
     }
 }
 
+public extension PixelSize {
+    /// The size a video of this size, as it shows, comes out at after the minus button and Crop
+    /// (#129): `crop`'s size, or the whole picture's, at `percent` of its width and height, each
+    /// side rounded down to an even number, as the encoder needs, and at least 2.
+    func videoSize(croppedTo crop: PixelRect?, percent: Int) -> PixelSize {
+        func side(_ length: Int) -> Int { max(2, length * percent / 100 / 2 * 2) }
+        return PixelSize(width: side(crop?.width ?? width), height: side(crop?.height ?? height))
+    }
+}
+
 /// What the result capsule asks to downscale: the minus button's next step (#116), or the share
 /// of the original a number key picked (#117).
 public enum DownscaleRequest: Equatable, Sendable {
     case nextStep
     /// A share of the original's width and height, in percent, 10 to 90.
     case share(Int)
+}
+
+/// The result capsule's minus button (#116). Crop (#118) shows with it, and is off while it is.
+public enum MinusButtonState: Equatable, Sendable {
+    /// A press downscales one step.
+    case ready
+    /// A step is running: off.
+    case running
+    /// The last step is done, or a step did not write: off.
+    case done
+
+    /// The button after a press, a number key or a crop that started from `before` ended, on
+    /// the capsule that is still shown: ready when `pressed` can be made smaller still, done
+    /// after the last step. A press that wrote nothing turns it off, unless `keepsOnNothing`: a
+    /// crop (#118), or a video's press, which runs as a run that can fail or be cancelled
+    /// (#129), leaves it as it was.
+    public static func after(_ pressed: ResultDownscaler.Pressed?, from before: Self, keepsOnNothing: Bool) -> Self {
+        guard let pressed else { return keepsOnNothing ? before : .done }
+        return pressed.canDownscale ? .ready : .done
+    }
 }
 
 /// Keys 1 to 9 on the result capsule (#117): each downscales the result to a share of its
@@ -73,10 +103,14 @@ public enum DownscaleKey {
         minusReady ? share(forKeyCode: keyCode) : nil
     }
 
-    /// Whether keys 1 to 9 can downscale what the capsule shows: only a Shrunk result. Not
-    /// Shrinking, which shows while the next run goes, and not any other capsule.
+    /// Whether keys 1 to 9 can downscale what the capsule shows: a Shrunk result, or Already
+    /// optimal, for a video left as it is (#129), while it has the minus button. Not Shrinking,
+    /// which shows while the next run goes, and not any other capsule.
     public static func offers(_ content: ResultCapsule?) -> Bool {
-        if case .shrunk = content { true } else { false }
+        switch content {
+        case .shrunk, .alreadyOptimal: true
+        default: false
+        }
     }
 
     /// Whether the capsule's panel takes the keyboard: the pointer is over the capsule and the

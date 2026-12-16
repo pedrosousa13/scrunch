@@ -13,6 +13,10 @@ public typealias VideoOutcome = ScrunchDecoderProtocol.VideoOutcome
 public typealias VideoResult = ScrunchDecoderProtocol.VideoResult
 /// What the helper read of a video (#126); see `ScrunchDecoderProtocol.VideoFacts`.
 public typealias VideoFacts = ScrunchDecoderProtocol.VideoFacts
+/// A size in pixels; see `ScrunchDecoderProtocol.PixelSize`.
+public typealias PixelSize = ScrunchDecoderProtocol.PixelSize
+/// A rectangle in pixels (#118); see `ScrunchDecoderProtocol.PixelRect`.
+public typealias PixelRect = ScrunchDecoderProtocol.PixelRect
 /// What shrinking a PDF gave (#134); see `ScrunchDecoderProtocol.PDFOutcome`.
 public typealias PDFOutcome = ScrunchDecoderProtocol.PDFOutcome
 
@@ -168,6 +172,15 @@ public protocol Engine: Sendable {
     func shrinkVideo(
         input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy
     ) async throws(EngineFailure) -> VideoOutcome
+    /// Encodes the MP4 or MOV (`type`) that `input` reads again at `size` into `output`, an empty
+    /// file open for reading and writing, cropped to `crop` first when given (#129): the capsule's
+    /// minus button and Crop. Both are as the picture shows; `size` has even sides. At `quality`,
+    /// with the metadata `metadata` keeps, the audio and the duration kept; always written. No
+    /// video bytes cross XPC. No time limit but a hang guard.
+    func resizeVideo(
+        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        size: PixelSize, crop: PixelRect?
+    ) async throws(EngineFailure) -> VideoResult
     /// Shrinks the PDF that `input` reads into `output`, an empty file open for reading and
     /// writing, at `quality` and with the metadata `metadata` keeps (#134). The helper reads and
     /// writes through the handles: no PDF bytes cross XPC. `output` holds the result only when
@@ -205,6 +218,14 @@ public extension Engine {
         input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy
     ) async throws(EngineFailure) -> VideoOutcome {
         throw .rejected("this engine does not shrink videos")
+    }
+
+    /// By default, no new size: for engines that only shrink images.
+    func resizeVideo(
+        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        size: PixelSize, crop: PixelRect?
+    ) async throws(EngineFailure) -> VideoResult {
+        throw .rejected("this engine does not resize videos")
     }
 
     /// By default, no GIF: for engines that only shrink images.

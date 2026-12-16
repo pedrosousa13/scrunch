@@ -69,8 +69,9 @@ import Testing
             let drop = try await drop(in: folder, engine: engine)
             let gif = folder.appending(path: "Clip.gif")
             #expect(try Data(contentsOf: drop.file) == Self.shrunk)
-            #expect(drop.converter.videoType == .mov)
-            #expect(ResultCapsule.convertFormats(from: drop.converter.videoType) == [.gif])
+            let source = try #require(drop.result.videoSource)
+            #expect(source.type == .mov)
+            #expect(ResultCapsule.convertFormats(from: source.type) == [.gif])
 
             let result = await drop.converter.convert(to: .gif)
 
@@ -252,8 +253,9 @@ import Testing
     }
 }
 
-/// Shrinks videos into `VideoToGIFTests.shrunk`'s bytes, converts them to a GIF, and writes them
-/// again without audio (#127) as `silent`, through the file handles, as the helper does.
+/// Shrinks videos into `VideoToGIFTests.shrunk`'s bytes, converts them to a GIF, writes them
+/// again without audio (#127) as `silent`, and at a new size (#129) as `resized(_:)`, through the
+/// file handles, as the helper does.
 final class GIFEngine: Engine, @unchecked Sendable {
     struct Request: Sendable {
         let input: Data
@@ -268,8 +270,21 @@ final class GIFEngine: Engine, @unchecked Sendable {
         let metadata: MetadataPolicy
     }
 
+    /// A resize request (#129): the video the helper read, and what it was asked.
+    struct ResizeRequest: Sendable {
+        let input: Data
+        let type: ImageType
+        let quality: QualityPreset
+        let metadata: MetadataPolicy
+        let size: PixelSize
+        let crop: PixelRect?
+    }
+
     /// The video Remove audio writes.
     static let silent = Data(repeating: 4, count: 1_500)
+
+    /// The video a resize to `size` writes: one byte for each pixel of its width.
+    static func resized(_ size: PixelSize) -> Data { Data(repeating: 6, count: size.width) }
 
     private static let shrunk = Data(repeating: 3, count: 2_000)
     private static let gif = Data("GIF89a".utf8) + Data(repeating: 5, count: 900)
@@ -280,6 +295,7 @@ final class GIFEngine: Engine, @unchecked Sendable {
     private let failure: EngineFailure?
     private let received = Mutex<(requests: [Request], outputPath: String?)>(([], nil))
     private let audioReceived = Mutex<[AudioRequest]>([])
+    private let resizeReceived = Mutex<[ResizeRequest]>([])
     private let started = AsyncStream<Void>.makeStream()
 
     /// Without `shrinks`, the video stays as it is: Already optimal, or, `isHDR`, HDR left as it
@@ -289,13 +305,14 @@ final class GIFEngine: Engine, @unchecked Sendable {
         waitsForCancel: Bool = false, failure: EngineFailure? = nil
     ) {
         self.shrinks = shrinks
-        facts = VideoFacts(duration: duration, isHDR: isHDR, hasAudio: hasAudio)
+        facts = VideoFacts(duration: duration, isHDR: isHDR, hasAudio: hasAudio, width: 1920, height: 1080)
         self.waitsForCancel = waitsForCancel
         self.failure = failure
     }
 
     var gifRequests: [Request] { received.withLock { $0.requests } }
     var audioRequests: [AudioRequest] { audioReceived.withLock { $0 } }
+    var resizeRequests: [ResizeRequest] { resizeReceived.withLock { $0 } }
     /// The path of the file the GIF went into, when the engine could find it.
     var gifOutputPath: String? { received.withLock { $0.outputPath } }
 
@@ -324,6 +341,30 @@ final class GIFEngine: Engine, @unchecked Sendable {
         if let failure { throw failure }
         try? output.write(contentsOf: Self.silent)
         return Self.silent.count
+    }
+
+    func resizeVideo(
+        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        size: PixelSize, crop: PixelRect?
+    ) async throws(EngineFailure) -> VideoResult {
+        let data = (try? input.readToEnd()) ?? Data()
+        resizeReceived.withLock {
+            $0.append(ResizeRequest(input: data, type: type, quality: quality, metadata: metadata, size: size, crop: crop))
+        }
+        if let failure { throw failure }
+        if waitsForCancel {
+            // Part of the video is written, as when the helper is part way through.
+            try? output.write(contentsOf: Self.resized(size).prefix(10))
+            started.continuation.yield()
+            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+            throw .cancelled
+        }
+        let video = Self.resized(size)
+        try? output.write(contentsOf: video)
+        return VideoResult(
+            size: video.count, codec: "hvc1", scores: [], duration: facts.duration, width: size.width, height: size.height,
+            hasAudio: facts.hasAudio
+        )
     }
 
     func convertVideoToGIF(

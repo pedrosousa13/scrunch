@@ -211,8 +211,9 @@ public struct ClipboardOptimizer: Sendable {
 
     /// A copied MP4 or MOV (#125): the helper shrinks it through file handles into a new copy,
     /// which goes on the clipboard in the file's place, as its file URL only, when it is smaller.
-    /// The copied file is only read. A new copy cancels the shrink. A run's one copied video
-    /// with audio, shrunk or left as it is, is offered Remove audio (#127).
+    /// The copied file is only read. A new copy cancels the shrink. A run's one copied video,
+    /// shrunk or left as it is, is offered Remove audio (#127) when it has audio, and the minus
+    /// button and Crop (#129).
     private func shrinkVideo(at index: Int, of run: FileRun, type: ImageType, quality: QualityPreset) async -> ClipboardOutcome {
         let file = run.files[index]
         let copy: URL
@@ -304,14 +305,16 @@ public struct ClipboardOptimizer: Sendable {
         return written
     }
 
-    /// Offers the capsule's Remove audio (#127) for `file`, a run's one copied video, shrunk or
-    /// left as it is (`outcome`), when it has audio: the clipboard holds `current`, the run's copy
-    /// with History's `entry`, or the file itself.
+    /// Offers the capsule's Remove audio (#127), when it has audio, and the minus button and Crop
+    /// (#129) for `file`, a run's one copied video, shrunk or left as it is (`outcome`): the
+    /// clipboard holds `current`, the run's copy with History's `entry`, or the file itself.
     private func offerVideo(
         _ file: URL, _ type: ImageType, facts: VideoFacts, outcome: ClipboardOutcome, of run: FileRun, current: URL,
         entry: HistoryEntry.ID?, quality: QualityPreset
     ) {
-        guard run.files.count == 1, let original, VideoSource.offersRemoveAudio(facts: facts, outcome: outcome) else { return }
+        // A copied video is not offered Convert to GIF.
+        let offers = VideoSource.Offers(facts: facts, outcome: outcome, offersGIF: false)
+        guard run.files.count == 1, let original, offers.any else { return }
         let originalSize: Int
         switch outcome {
         case let .replaced(before, _, _, _, _): originalSize = before
@@ -324,8 +327,7 @@ public struct ClipboardOptimizer: Sendable {
         )
         original.offerVideo(VideoSource(
             original: file, type: type, originalSize: originalSize, preset: quality, metadata: metadata, facts: facts,
-            // A copied video is not offered Convert to GIF.
-            offers: VideoSource.Offers(convertToGIF: false, removeAudio: true), destination: .clipboard(copy)
+            offers: offers, destination: .clipboard(copy)
         ))
     }
 

@@ -421,6 +421,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) {
+        if let size = request.size { return resizeVideo(request, to: size, reply: reply) }
         watched(for: DecoderHelper.videoWatchdogTimeout) {
             // AVFoundation's reads and writes are async; this request's thread waits for them,
             // so the watchdog and the count of requests in flight cover the whole shrink.
@@ -441,12 +442,45 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         }
     }
 
+    /// The capsule's minus button or Crop (#129): always written at `size`. `cancelOptimize` ends
+    /// it as it ends a Convert to GIF: the reply goes at once, with an error, and the encode
+    /// stops at its next frame, draining as a search's step does.
+    private func resizeVideo(
+        _ request: VideoRequest, to size: PixelSize, reply: @escaping @Sendable (VideoReply?, String?) -> Void
+    ) {
+        // The reply that goes once carries no video: the resized one waits here for it.
+        let resized = Mutex<VideoReply?>(nil)
+        let once = OptimizeReply { _, _, _, reason, error in
+            reply(resized.withLock { $0 }, error ?? reason.map { _ in DecoderHelper.cancelled })
+        }
+        guard let (cancellation, _) = searches.start(request.id, once) else { return once.outOfTime() }
+        defer { searches.end(request.id) }
+        watched(for: DecoderHelper.videoWatchdogTimeout) {
+            // As for a video shrink: this request's thread waits for AVFoundation's async writes.
+            let done = DispatchSemaphore(value: 0)
+            Task {
+                do {
+                    let result = try await Video.resize(
+                        input: request.input, output: request.output, type: request.type, quality: request.quality,
+                        metadata: request.metadata, size: size, crop: request.crop, cancellation: cancellation
+                    )
+                    resized.withLock { $0 = VideoReply(.shrunk(result)) }
+                    once.send(nil, false, nil, nil, nil)
+                } catch {
+                    once.send(nil, false, nil, nil, Self.message(error))
+                }
+                done.signal()
+            }
+            done.wait()
+        }
+    }
+
     public func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
         // `cancelOptimize` ends it as it ends a search: the reply goes at once, with an error,
         // and the frame loop stops at its next frame, draining as a search's step does. The size
         // goes in the score's place.
         let once = OptimizeReply { _, _, size, reason, error in
-            reply(size?.intValue ?? 0, error ?? reason.map { _ in DecoderHelper.gifCancelled })
+            reply(size?.intValue ?? 0, error ?? reason.map { _ in DecoderHelper.cancelled })
         }
         guard let (cancellation, _) = searches.start(request.id, once) else { return once.outOfTime() }
         defer { searches.end(request.id) }

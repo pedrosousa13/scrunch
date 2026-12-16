@@ -228,6 +228,42 @@ import Testing
         #expect(content.accessibilityLabel == "Fit under 1 MB: shrunk from 2.4 megabytes to 950 kilobytes, 60 percent smaller")
     }
 
+    /// A video's press of the minus button runs as a run (#129): its new size and pixel size take
+    /// Shrinking's place; nothing written takes Shrinking away.
+    @Test func aVideoStepTakesShrinkingsPlace() async throws {
+        let (model, _) = makeModel()
+        await showShrinking(model)
+        let shrinking = try #require(model.shown)
+
+        model.show(ResultDownscaler.Pressed(originalSize: 10_000_000, size: 4_000_000, width: 1440, height: 810, canDownscale: true))
+        model.runEnded()
+
+        #expect(model.shown?.content == .shrunk(
+            before: "10 MB", after: "4 MB", change: "−60%", formats: nil, dimensions: PixelSize(width: 1440, height: 810)
+        ))
+        #expect(model.shown?.id == shrinking.id)
+
+        await showShrinking(model)
+        model.show(ResultDownscaler.Pressed?.none)
+        model.runEnded()
+
+        #expect(model.shown == nil)
+    }
+
+    /// A video's press of the minus button or a number key that wrote nothing (#129), as one that
+    /// failed or was cancelled before Shrinking showed, leaves the minus button as it was, as a
+    /// crop does (#118). An image's press that wrote nothing had no step left: the button is off.
+    @Test func aPressThatWroteNothingLeavesAVideosMinusButtonAsItWas() {
+        let more = ResultDownscaler.Pressed(originalSize: 10_000, size: 4_000, width: 1440, height: 810, canDownscale: true)
+        let last = ResultDownscaler.Pressed(originalSize: 10_000, size: 400, width: 192, height: 108, canDownscale: false)
+
+        #expect(MinusButtonState.after(nil, from: .ready, keepsOnNothing: true) == .ready)
+        #expect(MinusButtonState.after(nil, from: .ready, keepsOnNothing: false) == .done)
+        #expect(MinusButtonState.after(more, from: .ready, keepsOnNothing: true) == .ready)
+        #expect(MinusButtonState.after(last, from: .ready, keepsOnNothing: true) == .done)
+        #expect(MinusButtonState.after(last, from: .ready, keepsOnNothing: false) == .done)
+    }
+
     @Test func aDownscaledResultSaysSo() {
         let content = ResultCapsule(FitResult.fitted(before: 30_000_000, after: 900_000, limit: 1_000_000, downscaled: true))
 
