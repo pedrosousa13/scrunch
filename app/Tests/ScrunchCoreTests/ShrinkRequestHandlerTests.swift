@@ -190,7 +190,8 @@ import Testing
             let output = try setup.file("Out.png", Data())
 
             let response = await setup.handler.handle(
-                ShrinkRequest(preset: nil, files: [.init(input: 0, output: 1)]), handles: [try reading(input), try updating(output)]
+                ShrinkRequest(preset: nil, files: [.init(input: 0, output: 1)], acceptsFormatChange: true),
+                handles: [try reading(input), try updating(output)]
             )
 
             #expect(response.files.map(\.status) == [.shrunk])
@@ -200,10 +201,14 @@ import Testing
         }
     }
 
-    /// A file that keeps its format has none in the answer.
-    @Test func aFileThatKeepsItsFormatHasNoFormatInTheAnswer() async throws {
+    /// A caller that does not name files from their format, as one written before #256, gets
+    /// each file in its own format, whatever the preset's output format; and a file that keeps
+    /// its format has none in the answer.
+    @Test func aCallerThatDoesNotAcceptAFormatChangeGetsTheFilesOwnFormat() async throws {
         try await withTemporaryFolder { folder in
-            let setup = Setup(folder)
+            var options = Setup.options
+            options.outputFormat = .webp
+            let setup = Setup(folder, options: options)
             let input = try setup.file("Photo.png", Fixture.compressible)
             let output = try setup.file("Out.png", Data())
 
@@ -211,7 +216,9 @@ import Testing
                 ShrinkRequest(preset: nil, files: [.init(input: 0, output: 1)]), handles: [try reading(input), try updating(output)]
             )
 
+            #expect(response.files.map(\.status) == [.shrunk])
             #expect(response.files.first?.format == nil)
+            #expect(try Data(contentsOf: output).starts(with: [0x89, 0x50, 0x4E, 0x47]))
         }
     }
 

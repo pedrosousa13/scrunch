@@ -79,15 +79,22 @@ public struct ShrinkRequest: Codable, Equatable, Sendable {
     public var format: Format?
     /// Resize each image to this size, in place of a shrink, even when not smaller.
     public var resize: Resize?
+    /// True when the caller names each new file from its result's format (#256), as the scrunch
+    /// command does: the preset's output format then applies, as for a drop, and each result says
+    /// its format (`ShrinkFileResult.format`). Nil or false: each file keeps its format, as for
+    /// a caller written before this key. Not for the MCP server.
+    public var acceptsFormatChange: Bool?
 
     public init(
-        preset: QualityPreset?, files: [File], client: Client? = nil, format: Format? = nil, resize: Resize? = nil
+        preset: QualityPreset?, files: [File], client: Client? = nil, format: Format? = nil, resize: Resize? = nil,
+        acceptsFormatChange: Bool? = nil
     ) {
         self.preset = preset
         self.files = files
         self.client = client
         self.format = format
         self.resize = resize
+        self.acceptsFormatChange = acceptsFormatChange
     }
 
     /// The request as it travels to the app.

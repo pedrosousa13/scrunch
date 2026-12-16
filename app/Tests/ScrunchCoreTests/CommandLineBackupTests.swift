@@ -105,6 +105,7 @@ import Testing
             #expect(try Data(contentsOf: setup.backups.originalURL(of: id)) == Data("original".utf8))
             let path = input.path(percentEncoded: false)
             #expect(app.received.withLock { $0?.files } == [.init(input: 0, output: 1, backup: id, path: path)])
+            #expect(app.received.withLock { $0?.acceptsFormatChange } == true)
             #expect(setup.backups.record(of: id)?.path == path)
             #expect(setup.backups.isAsLeft(id))
         }

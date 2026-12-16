@@ -41,6 +41,9 @@ Scrunch never collects user information ([ADR-0002](../adr/0002-performance-and-
   never shown, and is read only to restore. A file saved in place in another format (#159) also
   keeps its original's file name with the backup, so Restore can put the original back under it;
   the name is never shown either (ADR-0002).
+- A file entry of the **scrunch command** (#256) keeps the id of the command's own backup and the
+  file's path, the one path History stores on disk: its Restore shows the command
+  `scrunch restore '<path>'`, which needs it. The path is shown only there, at the user's Restore.
 - Watched folders (#108) keep only the bookmark of each folder the user chose, shown as the
   folder's name in Settings, with its preset and output format (#144). These are the only paths
   stored for the feature. The names of the files in a watched folder are never stored.
@@ -573,6 +576,10 @@ A window that lists past results, newest first. Open it from the menu ("Historyâ
   The file's backup and bookmark go when the entry goes: Keep history and Maximum stored prune
   them with it, and the backup counts toward Maximum stored. With Keep history Off, the backup
   lasts until the next shrink or until Scrunch quits, so the capsule's Undo still works.
+- Restore of an entry from the **scrunch command** (#256) changes nothing: its backup is the
+  command's, which the app cannot reach. An alert, "Restore with the scrunch command", shows the
+  command to run, `scrunch restore '<path>'`, with Copy Command, which puts it on the clipboard as
+  text, and Close. Recent's Restore and Restore Original do the same.
 - "Clear Historyâ€¦" removes all entries. Ask for confirmation first.
 - Empty state: one line, for example "Images you shrink show here."
 - With Keep history set to Off, the window says that history is off and links to Settings > Advanced.

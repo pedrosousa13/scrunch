@@ -180,8 +180,10 @@ public enum CommandLineTool {
             }
         }
         if !opened.isEmpty {
+            // The command names a file in another format only with a backup of the original (#256).
             let request = ShrinkRequest(
-                preset: shrink.preset, files: opened.map(\.1.file), client: client, format: shrink.format, resize: shrink.resize
+                preset: shrink.preset, files: opened.map(\.1.file), client: client, format: shrink.format, resize: shrink.resize,
+                acceptsFormatChange: backups != nil ? true : nil
             )
             let response: ShrinkResponse
             do {

@@ -16,9 +16,10 @@ public protocol ShrinkRequestHandling: Sendable {
 }
 
 /// Shrinks the files of a request with the drop's shrink (`DroppedFileShrinker`), queued behind
-/// any drop, at Settings' options but for the request's preset. A request from the scrunch command
-/// takes the preset's output format, as a drop does (#256), and the answer says each result's
-/// format, for the command to name the file; a request from an AI agent keeps each file's format.
+/// any drop, at Settings' options but for the request's preset. A request that accepts a format
+/// change, the scrunch command's, takes the preset's output format, as a drop does (#256), and the
+/// answer says each result's format, for the command to name the file; any other keeps each
+/// file's format.
 /// Settings' output folder does not apply: the caller chose where each file goes when it opened
 /// the handles. A request from an AI agent (#146), and a request for the settings, is answered
 /// only while "Allow AI agents (MCP)" is on (`AgentsSetting`); a convert or resize only when it
@@ -79,8 +80,10 @@ public struct ShrinkRequestHandler: ShrinkRequestHandling {
             options.quality = preset
             if let outputFormat { options.outputFormat = outputFormat(preset) }
         }
-        // Only the scrunch command names the new file from its format (#256).
-        if request.client != nil { options.outputFormat = .sameAsOriginal }
+        // Only a caller that names the new file from its format, the scrunch command, gets
+        // another format (#256).
+        let takesNewFormat = request.client == nil && request.acceptsFormatChange == true
+        if !takesNewFormat { options.outputFormat = .sameAsOriginal }
         // A handle takes no dates or tags from the app (`DroppedFileShrinker.write`): the command
         // copies them itself, when the setting is on.
         let keepsFileDatesAndTags = options.keepFileAttributes
@@ -99,7 +102,7 @@ public struct ShrinkRequestHandler: ShrinkRequestHandling {
             }
             return (
                 index, DroppedFileShrinker.OpenFile(
-                    input: handles[file.input], output: handles[file.output], takesNewFormat: request.client == nil,
+                    input: handles[file.input], output: handles[file.output], takesNewFormat: takesNewFormat,
                     commandLine: commandLine
                 )
             )
