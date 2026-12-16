@@ -211,9 +211,6 @@ public actor VideoConverter {
     /// converted, the GIF's. Nil until then.
     public private(set) var userFileRun: HistoryStore.UserFileRun?
 
-    /// The video's format: what the capsule's Convert menu converts from.
-    public nonisolated let videoType: ImageType
-
     public init(
         source: VideoSource, backups: BackupStore, engine: any Engine, keepFileAttributes: Bool, history: HistoryStore? = nil
     ) {
@@ -222,7 +219,6 @@ public actor VideoConverter {
         self.engine = engine
         self.keepFileAttributes = keepFileAttributes
         self.history = history
-        videoType = source.type
         destination = source.destination
         original = source.original
         if case let .result(backup, _) = source.destination {

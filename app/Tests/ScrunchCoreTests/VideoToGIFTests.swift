@@ -69,8 +69,9 @@ import Testing
             let drop = try await drop(in: folder, engine: engine)
             let gif = folder.appending(path: "Clip.gif")
             #expect(try Data(contentsOf: drop.file) == Self.shrunk)
-            #expect(drop.converter.videoType == .mov)
-            #expect(ResultCapsule.convertFormats(from: drop.converter.videoType) == [.gif])
+            let source = try #require(drop.result.videoSource)
+            #expect(source.type == .mov)
+            #expect(ResultCapsule.convertFormats(from: source.type) == [.gif])
 
             let result = await drop.converter.convert(to: .gif)
 
