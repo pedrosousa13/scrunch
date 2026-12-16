@@ -544,6 +544,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         case let EngineError.CannotMakeGif(reason): return "cannot make the GIF: \(reason)"
         case let failure as ImageIOInput.Failure: return failure.message
         case let failure as Video.Failure: return failure.message
+        case let failure as VideoGIF.Failure: return failure.message
         case let EngineError.InvalidAudio(reason): return "not a valid sound file: \(reason)"
         case let failure as AudioInput.Failure: return failure.description
         default: return "engine error: \(error.localizedDescription)"

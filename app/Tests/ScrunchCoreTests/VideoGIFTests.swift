@@ -143,6 +143,22 @@ import Testing
             #expect(try Data(contentsOf: folder.appending(path: "out.gif")).isEmpty)
         }
     }
+
+    /// A video past the 60 s limit is refused as too long, not as unreadable, and a plan the
+    /// engine refuses is a GIF that could not be made. Each message says so.
+    @Test func aTooLongVideoAndARefusedPlanHaveTheirOwnFailures() throws {
+        #expect(throws: VideoGIF.Failure.tooLong(61)) {
+            try VideoGIF.plan(width: 640, height: 360, duration: 61, frameRate: 30)
+        }
+        #expect(VideoGIF.Failure.tooLong(60.2).message == "the video is 61 s long; a GIF is made of at most 60 s of video")
+
+        #expect(throws: VideoGIF.Failure.cannotMakeGIF("the video has no size or no duration")) {
+            try VideoGIF.plan(width: 0, height: 360, duration: 3, frameRate: 30)
+        }
+        #expect(VideoGIF.Failure.cannotMakeGIF("why").message == "cannot make the GIF: why")
+
+        #expect(try VideoGIF.plan(width: 640, height: 360, duration: 60, frameRate: 30).width == 640)
+    }
 }
 
 /// Records what the helper hands it, and gives `gif` back.
