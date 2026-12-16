@@ -16,12 +16,15 @@ public enum VideoFrameScore {
     /// The scores of `samples` frames of `shrunk` against the same frames of `original`, in time
     /// order. Each is within `precision` below the real score, and exact at `target`: a score
     /// reported at or above `target` is one that meets it. Scores below 0 are reported as 0.
+    /// Once `cancellation` is cancelled (#133), it throws `CancellationError` at the next sample.
     public static func scores(
-        of shrunk: AVAsset, against original: AVAsset, target: Double, count: Int = samples
+        of shrunk: AVAsset, against original: AVAsset, target: Double, count: Int = samples,
+        cancellation: Cancellation = Cancellation()
     ) async throws -> [Double] {
         let duration = try await original.load(.duration)
         var scores: [Double] = []
         for index in 1...count {
+            if cancellation.isCancelled() { throw CancellationError() }
             let time = CMTimeMultiplyByRatio(duration, multiplier: Int32(index), divisor: Int32(count + 1))
             let reference = try await frame(of: original, at: time)
             let distorted = try await frame(of: shrunk, at: time)

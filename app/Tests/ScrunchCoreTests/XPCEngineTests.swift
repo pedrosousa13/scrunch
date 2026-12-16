@@ -559,7 +559,16 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     private var searched: [UUID] = []
     private var converted: [UUID] = []
     private var resized: [UUID] = []
+    private var shrunk: [UUID] = []
+    private var silenced: [UUID] = []
     private var cancelled: [UUID] = []
+    /// False to answer each video shrink and Remove audio at once, as the helper answers one
+    /// that a cancel ended (#133), instead of holding it.
+    private let holdsVideos: Bool
+
+    init(holdsVideos: Bool = true) {
+        self.holdsVideos = holdsVideos
+    }
     private var webmDecoded: [VideoConvertRequest] = []
     /// Each Convert to WebM (#130) request, as the helper decoded it.
     var webmRequests: [VideoConvertRequest] { lock.withLock { webmDecoded } }
@@ -569,6 +578,8 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
     var searches: [UUID] { lock.withLock { searched } }
     var conversions: [UUID] { lock.withLock { converted } }
     var resizes: [UUID] { lock.withLock { resized } }
+    var videoShrinks: [UUID] { lock.withLock { shrunk } }
+    var audioRemovals: [UUID] { lock.withLock { silenced } }
     var cancels: [UUID] { lock.withLock { cancelled } }
     /// The connections the requests with this ID arrived on: the request's, then its cancel's.
     func connections(of id: UUID) -> [ObjectIdentifier?] { lock.withLock { arrivedOn[id, default: []] } }
@@ -635,12 +646,12 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
 
     func shownSize(_ image: Data, reply: @escaping @Sendable (Int, Int, String?) -> Void) { reply(0, 0, "unused") }
 
-    /// Holds each resize (#129) until a `cancelOptimize` names its ID, then answers it as the
-    /// helper answers one that a cancel ended.
+    /// Holds each video shrink (#133) and resize (#129) until a `cancelOptimize` names its ID,
+    /// then answers it as the helper answers one that a cancel ended.
     func shrinkVideo(_ request: VideoRequest, reply: @escaping @Sendable (VideoReply?, String?) -> Void) {
-        guard request.size != nil else { return reply(nil, "unused") }
+        guard holdsVideos else { return reply(nil, DecoderHelper.cancelled) }
         lock.withLock {
-            resized.append(request.id)
+            if request.size == nil { shrunk.append(request.id) } else { resized.append(request.id) }
             pending[request.id] = { reply(nil, DecoderHelper.cancelled) }
         }
     }
@@ -653,7 +664,14 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
         lock.withLock { webmDecoded.append(request) }
         reply(0, DecoderHelper.cancelled)
     }
-    func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) { reply(0, "unused") }
+    /// Holds each Remove audio (#133) as a video shrink.
+    func removeAudio(_ request: AudioRemovalRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
+        guard holdsVideos else { return reply(0, DecoderHelper.cancelled) }
+        lock.withLock {
+            silenced.append(request.id)
+            pending[request.id] = { reply(0, DecoderHelper.cancelled) }
+        }
+    }
 
     func shrinkPDF(_ request: PDFRequest, reply: @escaping @Sendable (PDFReply?, String?) -> Void) { reply(nil, "unused") }
 
@@ -752,6 +770,79 @@ extension XPCEngineTests {
         await #expect(throws: EngineFailure.cancelled) { try await resize.value }
         try await Self.eventually { helper.cancels.count == 1 }
         #expect(helper.cancels == helper.resizes)
+    }
+
+    /// A cancelled video shrink (#133) asks the helper to end it by its ID, as a resize, so the
+    /// helper stops encoding and the next request does not wait behind it.
+    @Test func cancellingAVideoShrinkAsksTheHelperToEndIt() async throws {
+        try await Self.withVideoHandles { input, output in
+            let helper = AnswersWhenCancelled()
+            let engine = InProcessHelper(helper).engine(helperWatchdog: InProcessHelper.hangGuard)
+            let shrink = Task {
+                try await engine.shrinkVideo(
+                    input: input, output: output, type: .mov, quality: .balanced, metadata: MetadataPolicy()
+                )
+            }
+            try await Self.eventually { helper.videoShrinks.count == 1 }
+
+            shrink.cancel()
+            await #expect(throws: EngineFailure.cancelled) { try await shrink.value }
+            try await Self.eventually { helper.cancels.count == 1 }
+            #expect(helper.cancels == helper.videoShrinks)
+        }
+    }
+
+    /// A cancelled Remove audio (#133) asks the helper to end it by its ID, as a video shrink.
+    @Test func cancellingARemoveAudioAsksTheHelperToEndIt() async throws {
+        try await Self.withVideoHandles { input, output in
+            let helper = AnswersWhenCancelled()
+            let engine = InProcessHelper(helper).engine(helperWatchdog: InProcessHelper.hangGuard)
+            let removal = Task {
+                try await engine.removeAudio(input: input, output: output, type: .mov, metadata: MetadataPolicy())
+            }
+            try await Self.eventually { helper.audioRemovals.count == 1 }
+
+            removal.cancel()
+            await #expect(throws: EngineFailure.cancelled) { try await removal.value }
+            try await Self.eventually { helper.cancels.count == 1 }
+            #expect(helper.cancels == helper.audioRemovals)
+        }
+    }
+
+    /// A video shrink or a Remove audio (#133) that the helper reports as cancelled fails as
+    /// cancelled, not as rejected, even when the calling task was not cancelled.
+    @Test func aVideoShrinkOrRemoveAudioTheHelperReportsCancelledFailsAsCancelled() async throws {
+        try await Self.withVideoHandles { input, output in
+            let engine = InProcessHelper(AnswersWhenCancelled(holdsVideos: false)).engine(
+                helperWatchdog: InProcessHelper.hangGuard
+            )
+
+            await #expect(throws: EngineFailure.cancelled) {
+                try await engine.shrinkVideo(
+                    input: input, output: output, type: .mov, quality: .balanced, metadata: MetadataPolicy()
+                )
+            }
+            await #expect(throws: EngineFailure.cancelled) {
+                try await engine.removeAudio(input: input, output: output, type: .mov, metadata: MetadataPolicy())
+            }
+        }
+    }
+
+    /// Handles to an empty MOV to read and an empty one to write, in a folder deleted after.
+    static func withVideoHandles(_ body: (FileHandle, FileHandle) async throws -> Void) async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "video-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (inputURL, outputURL) = (folder.appending(path: "in.mov"), folder.appending(path: "out.mov"))
+        try Data().write(to: inputURL)
+        try Data().write(to: outputURL)
+        let input = try FileHandle(forReadingFrom: inputURL)
+        let output = try FileHandle(forUpdating: outputURL)
+        defer {
+            try? input.close()
+            try? output.close()
+        }
+        try await body(input, output)
     }
 
     /// A Convert to GIF (#126) that the helper reports as cancelled fails as cancelled, not as

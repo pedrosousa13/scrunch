@@ -294,6 +294,112 @@ import Testing
         }
     }
 
+    /// Cancel during a copied video's shrink (#133): the clipboard is not written, the copied
+    /// file keeps its bytes, and no shrunk copy or temporary file is left.
+    @Test func cancelDuringACopiedVideosShrinkLeavesTheClipboardAndTheFileAsTheyWere() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Clip.mov", Self.movie)
+            let pasteboard = FakePasteboard(files: [file])
+            let copies = folder.appending(path: "Copies", directoryHint: .isDirectory)
+            let engine = EncodesUntilCancelled()
+            let optimizer = ClipboardOptimizer(
+                pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy(), history: setup.history,
+                copies: ShrunkCopyStore(directory: copies), encoders: EncoderSwitches()
+            )
+
+            let run = Task {
+                await optimizer.runAutomatic(sourceApp: "com.apple.finder", rules: ClipboardRules(), quality: .balanced)
+            }
+            try await XPCEngineTests.eventually { engine.temporaryFile != nil }
+            run.cancel()
+            let outcome = await run.value
+
+            #expect(outcome == .cancelled)
+            #expect(await pasteboard.writeCount == 0)
+            #expect(try Data(contentsOf: file) == Self.movie)
+            let temporary = try #require(engine.temporaryFile)
+            #expect(!FileManager.default.fileExists(atPath: temporary.path))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: copies.path).isEmpty)
+        }
+    }
+
+    /// Cancel during a video's shrink (#133): the original keeps its bytes and its modification
+    /// date, the output folder and the run's temporary file are gone or empty, and the run ends
+    /// as cancelled, with the files left as they were.
+    @Test func cancelDuringAVideoShrinkLeavesTheOriginalAndNoPartialFile() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Clip.mov", Self.movie)
+            let modified = Date(timeIntervalSince1970: 1_700_000_000)
+            try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: file.path)
+            let output = folder.appending(path: "Out", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+            let destination = ShrunkFileDestination.folder(bookmark: try SecurityScopedFileAccess().bookmark(for: output))
+            let engine = EncodesUntilCancelled()
+            let shrinker = setup.shrinker(engine)
+
+            let run = shrinker.enqueue([file], options: options(destination))
+            try await XPCEngineTests.eventually { engine.temporaryFile != nil }
+            shrinker.cancel()
+            let result = await run.value
+
+            #expect(try Data(contentsOf: file) == Self.movie)
+            let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+            #expect(attributes[.modificationDate] as? Date == modified)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: output.path).isEmpty)
+            let temporary = try #require(engine.temporaryFile)
+            #expect(!FileManager.default.fileExists(atPath: temporary.path))
+            #expect(result.outcome == .filesCancelled)
+            #expect(result.outcome.summary == "Cancelled; files left as they were")
+            #expect(result.userFileRuns.isEmpty)
+            #expect(folders(in: setup.backups.directory).isEmpty)
+        }
+    }
+
+    /// The menu bar glyph's fill is 0 once a cancelled video run ends (#72, #133), as after any
+    /// run: the run ends when its task ends, whatever its end, and a fill that comes after the end
+    /// does not show.
+    @Test func theGlyphFillIsZeroAfterACancelledVideoRun() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Clip.mov", Self.movie)
+            let engine = EncodesUntilCancelled()
+            let shrinker = setup.shrinker(engine)
+            let runs = await RunsInProgress()
+
+            let run = shrinker.enqueue([file], options: options())
+            let tracked = await runs.track(run) { _ in }
+            await runs.setFill(0.5)
+            try await XPCEngineTests.eventually { engine.temporaryFile != nil }
+            #expect(await runs.isRunning)
+            #expect(await runs.fill == 0.5)
+            shrinker.cancel()
+            await tracked.value
+            await runs.setFill(0.6)
+
+            #expect(await run.value.outcome == .filesCancelled)
+            #expect(await !runs.isRunning)
+            #expect(await runs.fill == 0)
+            #expect(MenuBarGlyph.Appearance(automaticMode: true, fill: await runs.fill) == .normal)
+        }
+    }
+
+    /// The fill stays while another run is in progress, and is 0 once the last one ends.
+    @MainActor @Test func theGlyphKeepsFillingUntilTheLastRunEnds() {
+        let runs = RunsInProgress()
+
+        #expect(runs.start())
+        #expect(!runs.start())
+        runs.setFill(0.25)
+        #expect(!runs.end())
+
+        #expect(runs.isRunning)
+        #expect(runs.fill == 0.25)
+        #expect(runs.end())
+        #expect(runs.fill == 0)
+    }
+
     /// The Mac stays awake until the shrunk video is in place, not only while the helper works
     /// on it (#132).
     @Test func aDroppedVideoHoldsTheActivityUntilItsResultIsPlaced() async throws {
@@ -377,6 +483,53 @@ final class VideoEngine: Engine, @unchecked Sendable {
         return .shrunk(VideoResult(
             size: writes.count, codec: "hvc1", scores: [95], duration: 1, width: 1920, height: 1080, hasAudio: true
         ))
+    }
+
+    func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> OptimizeOutcome {
+        throw .rejected("images are not this engine's")
+    }
+
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome {
+        throw .rejected("images are not this engine's")
+    }
+
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> Data {
+        throw .rejected("images are not this engine's")
+    }
+
+    func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
+        throw .rejected("images are not this engine's")
+    }
+
+    func fit(
+        _ image: Data, under maxBytes: Int, as format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> FitOutcome {
+        throw .rejected("images are not this engine's")
+    }
+}
+
+/// Encodes a video as the helper does, until the task is cancelled (#133): writes part of a
+/// result to the output, then waits, and fails as cancelled, as `XPCEngine` does on Cancel.
+final class EncodesUntilCancelled: Engine, @unchecked Sendable {
+    private let output = Mutex<URL?>(nil)
+
+    /// The file the encode writes into, once it has started writing.
+    var temporaryFile: URL? { output.withLock { $0 } }
+
+    func shrinkVideo(
+        input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy
+    ) async throws(EngineFailure) -> VideoOutcome {
+        try? output.write(contentsOf: Data(repeating: 3, count: 500))
+        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        let url = fcntl(output.fileDescriptor, F_GETPATH, &path) == 0 ? URL(filePath: String(cString: path)) : nil
+        self.output.withLock { $0 = url }
+        try? await Task.sleep(for: InProcessHelper.hangGuard)
+        throw .cancelled
     }
 
     func optimize(

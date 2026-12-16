@@ -195,16 +195,14 @@ final class AppModel {
     var isOptimizing: Bool { gate.isRunning }
     /// True during any run: the hotkey's, automatic mode's or a drop's. The menu shows Cancel
     /// Shrinking while it is (#172).
-    var isShrinking: Bool { activeRuns > 0 }
+    var isShrinking: Bool { runs.isRunning }
     /// Dimmed while automatic mode is paused; filled from the bottom during any run (#72), and
     /// full while a file drag is over the icon (#104).
     var glyphAppearance: MenuBarGlyph.Appearance {
-        MenuBarGlyph.Appearance(automaticMode: automaticMode, fill: isIconDragHighlighted ? 1 : glyphFillFraction)
+        MenuBarGlyph.Appearance(automaticMode: automaticMode, fill: isIconDragHighlighted ? 1 : runs.fill)
     }
     /// A file drag is over the menu bar icon (#104).
     private var isIconDragHighlighted = false
-    /// How much of the glyph is filled: 0 when no run is in progress.
-    private var glyphFillFraction: CGFloat = 0
     /// The Optimize Clipboard hotkey, from Settings > General.
     let hotkey: HotkeyController
     /// The Settings pane on show. "Choose Another Hotkey…" opens General.
@@ -414,7 +412,7 @@ final class AppModel {
     @ObservationIgnored private let statistics = Statistics()
     /// Its start and end drive the glyph fill and the Shrinking capsule (#64, #72).
     @ObservationIgnored private lazy var gate = RunGate(
-        onStart: { [weak self] in self?.runStarted() }, onEnd: { [weak self] in self?.runEnded() }
+        onStart: { [weak self] in self?.runs.start() }, onEnd: { [weak self] in self?.runs.end() }
     )
     /// The menu bar glyph's working state. With the menu bar icon hidden, it has nothing to fill.
     @ObservationIgnored private let glyphFill = GlyphFill()
@@ -469,7 +467,9 @@ final class AppModel {
     )
     /// Runs in progress: the gate's, and each drop queued or running. The glyph fills while any
     /// is, and the menu shows Cancel Shrinking.
-    private var activeRuns = 0
+    @ObservationIgnored private lazy var runs = RunsInProgress(
+        onStart: { [weak self] in self?.runStarted() }, onEnd: { [weak self] in self?.runEnded() }
+    )
     /// While a shrunk copy is on disk, checks the change count, even with automatic mode paused,
     /// so the copy is deleted soon after the clipboard changes to something that does not refer
     /// to it. Reads only a clipboard that Scrunch wrote (`ShrunkCopyStore.prune(on:)`).
@@ -1171,7 +1171,6 @@ final class AppModel {
     /// does not stop them: it is the user's own action. Returns at once; the engine and the file
     /// writes run off the main actor.
     func shrinkFiles(_ urls: [URL]) {
-        runStarted()
         finishWhenDone(sentFileShrinker.enqueue(urls, settings: settings))
     }
 
@@ -1181,7 +1180,6 @@ final class AppModel {
     /// Settings, so its name and warning are current.
     func shrinkDroppedFiles(_ urls: [URL], commandHeld: Bool) {
         if commandHeld { refreshOutputFolder() }
-        runStarted()
         finishWhenDone(
             sentFileShrinker.enqueue(urls, settings: settings, commandHeld: commandHeld, outputFolder: settings.outputFolder)
         )
@@ -1199,17 +1197,15 @@ final class AppModel {
         DropZone.caption(setting: destination, commandHeld: commandHeld, outputFolder: foundOutputFolder)
     }
 
-    /// Shows `run`'s result once it ends; the caller called `runStarted()`.
+    /// Shows `run`'s result once it ends; the run is in progress until then, whatever its end.
     private func finishWhenDone(_ run: Task<DroppedFileShrinker.Result, Never>) {
-        Task { [weak self] in
-            let result = await run.value
+        runs.track(run) { [weak self] result in
             guard let self else { return }
             finish(
                 result.outcome, userFileRuns: result.userFileRuns, downscaleSource: result.downscaleSource,
                 videoSource: result.videoSource
             )
             if result.outcome == .skipped(.outputFolderNotFound) { refreshOutputFolder() }
-            runEnded()
         }
     }
 
@@ -1217,7 +1213,6 @@ final class AppModel {
     /// (#144), in place. A file whose folder is no longer in the list follows Settings.
     func shrinkWatchedFiles(_ urls: [URL]) {
         for (folder, files) in WatchedFolder.group(urls, in: watchedFolderLocations) {
-            runStarted()
             finishWhenDone(
                 folder.map { sentFileShrinker.enqueue(files, settings: settings, watchedFolder: $0) }
                     ?? sentFileShrinker.enqueue(files, settings: settings, alwaysInPlace: true)
@@ -1264,24 +1259,18 @@ final class AppModel {
         }
     }
 
-    /// A run from the hotkey, automatic mode or a drop started: the glyph fills, and a slow run
-    /// shows Shrinking. Already filling during another run.
+    /// The first run from the hotkey, automatic mode or a drop started: the glyph fills, and a
+    /// slow run shows Shrinking.
     private func runStarted() {
-        activeRuns += 1
-        guard activeRuns == 1 else { return }
         if icons.showsMenuBarIcon {
-            glyphFill.start { [weak self] in self?.glyphFillFraction = $0 }
+            glyphFill.start { [weak self] in self?.runs.setFill($0) }
         }
         capsule.runStarted()
     }
 
-    /// The run is over, whatever its end: cancelled, a quiet skip, or after `finish`. The glyph
-    /// keeps filling while another run is in progress.
+    /// The last run is over, whatever its end: cancelled, a quiet skip, or after `finish`.
     private func runEnded() {
-        activeRuns -= 1
-        guard activeRuns == 0 else { return }
         glyphFill.stop()
-        glyphFillFraction = 0
         capsule.runEnded()
     }
 

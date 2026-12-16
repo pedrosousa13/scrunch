@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import ScrunchDecoderProtocol
 @testable import ScrunchDecoderService
+import class ScrunchEngine.Cancellation
 import Testing
 
 /// Remove audio (#127) in the decoder helper: the helper reports whether a video has audio, for
@@ -118,6 +119,73 @@ import Testing
             #expect(try await frameCount(output) == frameCount(input))
             #expect(try await videoDuration(output) == videoDuration(input))
         }
+    }
+
+    /// The helper ends a Remove audio that `cancelOptimize` names (#133), as it ends a video
+    /// shrink: the reply goes with the cancelled error, and nothing is written.
+    @Test func cancelOptimizeEndsARemoveAudioInTheHelper() async throws {
+        try await withFolder { folder in
+            let input = folder.appending(path: "clip.mov")
+            try await VideoFixture.write(to: input, VideoFixture.Options(frames: 30))
+            let (reading, writing, output) = try handles(input, output: "silent.mov")
+            defer {
+                try? reading.close()
+                try? writing.close()
+            }
+            let service = DecoderService()
+            let request = AudioRemovalRequest(input: reading, output: writing, type: .mov, metadata: MetadataPolicy())
+
+            async let reply: (Int, String?) = withCheckedContinuation { done in
+                DispatchQueue.global().async {
+                    service.removeAudio(request) { done.resume(returning: ($0, $1)) }
+                }
+            }
+            await withCheckedContinuation { done in service.cancelOptimize(id: request.id) { done.resume() } }
+            let (size, error) = await reply
+
+            #expect(size == 0)
+            #expect(error == DecoderHelper.cancelled)
+            #expect(try Data(contentsOf: output).isEmpty)
+        }
+    }
+
+    /// A Cancel before the first copy of the input stops a Remove audio there (#133), as it stops
+    /// a shrink: the input is never read as a video, and nothing is written. The input here is not
+    /// a video, so a Remove audio that went on would fail as unreadable, not as cancelled.
+    @Test func aCancelBeforeTheFirstCopyStopsARemoveAudioAndWritesNothing() async throws {
+        try await withFolder { folder in
+            let input = folder.appending(path: "clip.mov")
+            try Data(repeating: 7, count: 10_000_000).write(to: input)
+            let (reading, writing, output) = try handles(input, output: "silent.mov")
+            defer {
+                try? reading.close()
+                try? writing.close()
+            }
+            let cancellation = Cancellation()
+            cancellation.cancel()
+
+            await #expect(throws: CancellationError.self) {
+                try await Video.removeAudio(
+                    input: reading, output: writing, type: .mov, metadata: MetadataPolicy(), cancellation: cancellation
+                )
+            }
+            #expect(try Data(contentsOf: output).isEmpty)
+        }
+    }
+
+    /// The request carries its id over XPC, for `cancelOptimize` (#133).
+    @Test func theRequestCarriesItsID() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "VideoAudioRemovalTests-\(UUID().uuidString)")
+        try Data().write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        let request = AudioRemovalRequest(input: handle, output: handle, type: .mov, metadata: MetadataPolicy())
+
+        let coder = KeepingCoder()
+        request.encode(with: coder)
+
+        #expect(AudioRemovalRequest(coder: coder)?.id == request.id)
     }
 
     /// The new file keeps the metadata the policy keeps: with Remove location on, the location

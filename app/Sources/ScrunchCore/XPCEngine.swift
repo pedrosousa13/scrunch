@@ -268,10 +268,13 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy
     ) async throws(EngineFailure) -> VideoOutcome {
         let request = VideoRequest(input: input, output: output, type: type, quality: quality, metadata: metadata)
-        return try await videoCall(limits: videoLimits) { helper, finish in
+        // Cancel stops the helper's encode too, at its next frame, as for a resize (#133).
+        return try await videoCall(endsSearchWhenCancelled: request.id, limits: videoLimits) { helper, finish in
             helper.shrinkVideo(request) { reply, error in
                 if let reply {
                     finish(.success(reply.outcome))
+                } else if error == DecoderHelper.cancelled {
+                    finish(.failure(.cancelled))
                 } else {
                     finish(.failure(.rejected(error ?? "the decoder sent no video")))
                 }
@@ -346,10 +349,13 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         input: FileHandle, output: FileHandle, type: ImageType, metadata: MetadataPolicy
     ) async throws(EngineFailure) -> Int {
         let request = AudioRemovalRequest(input: input, output: output, type: type, metadata: metadata)
-        return try await videoCall(limits: videoLimits) { helper, finish in
+        // Cancel stops the helper's copy too, at its next sample, as for a video shrink (#133).
+        return try await videoCall(endsSearchWhenCancelled: request.id, limits: videoLimits) { helper, finish in
             helper.removeAudio(request) { size, error in
                 if error == nil, size > 0 {
                     finish(.success(size))
+                } else if error == DecoderHelper.cancelled {
+                    finish(.failure(.cancelled))
                 } else {
                     finish(.failure(.rejected(error ?? "the decoder sent no video")))
                 }

@@ -20,8 +20,8 @@ public final class VideoRequest: NSObject, NSSecureCoding, Sendable {
     public let size: PixelSize?
     /// The part of the video to keep, as it shows (#129); nil for all of it. Only with `size`.
     public let crop: PixelRect?
-    /// Names the request for `cancelOptimize`, which ends a resize (#129); a new one for each
-    /// request.
+    /// Names the request for `cancelOptimize`, which ends a shrink or a resize (#129, #133); a
+    /// new one for each request.
     public let id: UUID
 
     public init(
@@ -161,12 +161,15 @@ public final class AudioRemovalRequest: NSObject, NSSecureCoding, Sendable {
     /// The container, `.mp4` or `.mov`, which the new file keeps.
     public let type: ImageType
     public let metadata: MetadataPolicy
+    /// Names the request for `cancelOptimize`, which ends it (#133); a new one for each request.
+    public let id: UUID
 
-    public init(input: FileHandle, output: FileHandle, type: ImageType, metadata: MetadataPolicy) {
+    public init(input: FileHandle, output: FileHandle, type: ImageType, metadata: MetadataPolicy, id: UUID = UUID()) {
         self.input = input
         self.output = output
         self.type = type
         self.metadata = metadata
+        self.id = id
     }
 
     public static var supportsSecureCoding: Bool { true }
@@ -177,17 +180,20 @@ public final class AudioRemovalRequest: NSObject, NSSecureCoding, Sendable {
         coder.encode(type.rawValue, forKey: "type")
         coder.encode(metadata.removeLocation, forKey: "removeLocation")
         coder.encode(metadata.keepOther, forKey: "keepOther")
+        coder.encode(id as NSUUID, forKey: "id")
     }
 
     public init?(coder: NSCoder) {
         guard let input = coder.decodeObject(of: FileHandle.self, forKey: "input"),
               let output = coder.decodeObject(of: FileHandle.self, forKey: "output"),
               let type = (coder.decodeObject(of: NSString.self, forKey: "type") as String?).flatMap(ImageType.init),
-              type.isVideo
+              type.isVideo,
+              let id = coder.decodeObject(of: NSUUID.self, forKey: "id")
         else { return nil }
         self.input = input
         self.output = output
         self.type = type
+        self.id = id as UUID
         metadata = MetadataPolicy(
             removeLocation: coder.decodeBool(forKey: "removeLocation"), keepOther: coder.decodeBool(forKey: "keepOther")
         )
