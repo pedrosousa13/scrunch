@@ -3,12 +3,12 @@ import ScrunchDecoderProtocol
 @testable import ScrunchDecoderService
 import Testing
 
-/// Cancel stops a video export promptly (#133): the helper's encode ends at its next frame, not
+/// Cancel stops a video shrink promptly (#133): the helper's encode ends at its next frame, not
 /// when the video is done. Asserts on elapsed time, so it runs in the Timing step only.
 @Suite struct VideoCancelTimingTests {
     /// After `cancelOptimize`, the helper's shrink of a two-minute video returns within 1 s, so no
-    /// export keeps running after the run ends, and nothing is written.
-    @Test func afterCancelTheExportOfALongVideoStopsWithinASecond() async throws {
+    /// encode keeps running after the run ends, and nothing is written.
+    @Test func afterCancelTheShrinkOfALongVideoStopsWithinASecond() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "VideoCancelTimingTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -35,13 +35,13 @@ import Testing
                 done.resume(returning: ContinuousClock.now)
             }
         }
-        // The export is under way.
+        // The encode is under way.
         try await Task.sleep(for: .seconds(1))
         let cancelled = ContinuousClock.now
         await withCheckedContinuation { done in service.cancelOptimize(id: request.id) { done.resume() } }
         let end = await ended
 
-        #expect(end > cancelled, "the export ended before Cancel: the video is too short")
+        #expect(end > cancelled, "the shrink ended before Cancel: the video is too short")
         #expect(end - cancelled < .seconds(1))
         #expect(try Data(contentsOf: output).isEmpty)
     }

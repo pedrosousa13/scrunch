@@ -302,7 +302,7 @@ import Testing
             let file = try setup.file("Clip.mov", Self.movie)
             let pasteboard = FakePasteboard(files: [file])
             let copies = folder.appending(path: "Copies", directoryHint: .isDirectory)
-            let engine = ExportsUntilCancelled()
+            let engine = EncodesUntilCancelled()
             let optimizer = ClipboardOptimizer(
                 pasteboard: pasteboard, engine: engine, metadata: MetadataPolicy(), history: setup.history,
                 copies: ShrunkCopyStore(directory: copies), encoders: EncoderSwitches()
@@ -324,10 +324,10 @@ import Testing
         }
     }
 
-    /// Cancel during a video's export (#133): the original keeps its bytes and its modification
+    /// Cancel during a video's shrink (#133): the original keeps its bytes and its modification
     /// date, the output folder and the run's temporary file are gone or empty, and the run ends
     /// as cancelled, with the files left as they were.
-    @Test func cancelDuringAVideoExportLeavesTheOriginalAndNoPartialFile() async throws {
+    @Test func cancelDuringAVideoShrinkLeavesTheOriginalAndNoPartialFile() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)
             let file = try setup.file("Clip.mov", Self.movie)
@@ -336,7 +336,7 @@ import Testing
             let output = folder.appending(path: "Out", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
             let destination = ShrunkFileDestination.folder(bookmark: try SecurityScopedFileAccess().bookmark(for: output))
-            let engine = ExportsUntilCancelled()
+            let engine = EncodesUntilCancelled()
             let shrinker = setup.shrinker(engine)
 
             let run = shrinker.enqueue([file], options: options(destination))
@@ -364,7 +364,7 @@ import Testing
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)
             let file = try setup.file("Clip.mov", Self.movie)
-            let engine = ExportsUntilCancelled()
+            let engine = EncodesUntilCancelled()
             let shrinker = setup.shrinker(engine)
             let runs = await RunsInProgress()
 
@@ -513,12 +513,12 @@ final class VideoEngine: Engine, @unchecked Sendable {
     }
 }
 
-/// Exports a video as the helper does, until the task is cancelled (#133): writes part of a
+/// Encodes a video as the helper does, until the task is cancelled (#133): writes part of a
 /// result to the output, then waits, and fails as cancelled, as `XPCEngine` does on Cancel.
-final class ExportsUntilCancelled: Engine, @unchecked Sendable {
+final class EncodesUntilCancelled: Engine, @unchecked Sendable {
     private let output = Mutex<URL?>(nil)
 
-    /// The file the export writes into, once it has started writing.
+    /// The file the encode writes into, once it has started writing.
     var temporaryFile: URL? { output.withLock { $0 } }
 
     func shrinkVideo(
