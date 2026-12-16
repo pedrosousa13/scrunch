@@ -43,9 +43,11 @@ final class ResultCapsulePresenter {
     private let timeout = CapsuleTimeout()
     /// The capsule on screen, as `model` last reported it.
     private var shownID: Int?
-    /// The minus button and Crop are a video's (#129): a press runs as a run, which shows its
-    /// own result, so one that wrote nothing, failed or cancelled, leaves the button as it was.
-    private var minusIsVideos = false
+    /// The minus button and Crop are a video's (#129). A press runs as a run, which shows its own
+    /// result. A press that ends before the run's Shrinking capsule replaces the result, and
+    /// writes nothing, leaves the button as it was. After a longer re-encode is cancelled or
+    /// fails, the capsule closes, as it does for Remove audio.
+    private var isVideoMinus = false
 
     /// - Parameter isEnabled: the "Show result capsule" setting.
     init(
@@ -96,7 +98,7 @@ final class ResultCapsulePresenter {
         state.offersFitUnder = false
         state.convertFrom = nil
         state.offersRemoveAudio = false
-        minusIsVideos = video?.offersDownscale == true
+        isVideoMinus = video?.offersDownscale == true
         model.show(outcome)
         if let shown = model.shown, shown.outcome == outcome {
             state.offersRemoveAudio = video?.offersRemoveAudio == true
@@ -107,7 +109,7 @@ final class ResultCapsulePresenter {
                 state.offersFitUnder = offersFitUnder
                 state.convertFrom = format
             }
-            if minusIsVideos { state.minus = .ready }
+            if isVideoMinus { state.minus = .ready }
         }
         updateKeys()
     }
@@ -195,7 +197,7 @@ final class ResultCapsulePresenter {
     /// does.
     private func runDownscale(_ request: DownscaleRequest) {
         guard let id = shownID, let minus = state.minus else { return }
-        let keepsOnNothing = minusIsVideos
+        let keepsOnNothing = isVideoMinus
         state.minus = .running
         timeout.hold(.downscale, true)
         Task { [weak self, downscale] in
