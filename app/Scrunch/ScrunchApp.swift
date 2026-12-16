@@ -850,23 +850,10 @@ final class AppModel {
     /// or, for a copied video, the original clipboard.
     func removeAudio() {
         guard let videoConverter else { return }
-        gate.start { [weak self] in
-            let result = await videoConverter.removeAudio()
-            let run = await videoConverter.userFileRun
-            guard let self else { return }
-            if case .removed = result, let run { lastUserFileRuns = [run] }
-            capsule.show(result)
-            guard case .removed = result else { return }
-            refreshHistory()
-            refreshRestore()
-            // A copied video's new copy is on the clipboard: Restore holds the original until
-            // the next copy, and the run's copy goes.
-            Task { [weak self] in
-                guard let self, await original.canRestore else { return }
-                originalTimer.startOnMainActor { [weak self] in self?.dropOriginalIfCopied() }
-            }
-            pruneCopies()
-        }
+        startVideoRun(
+            of: videoConverter, { await videoConverter.removeAudio() },
+            wrote: { if case .removed = $0 { true } else { false } }, show: { $0.show($1) }
+        )
     }
 
     private func showConverted(_ result: ConvertResult) {
@@ -1399,24 +1386,36 @@ final class AppModel {
     private func runVideoStep(
         of videoConverter: VideoConverter, _ step: @escaping @MainActor () async -> ResultDownscaler.Pressed?
     ) async {
-        let run = gate.start { [weak self] in
-            let pressed = await step()
+        await startVideoRun(of: videoConverter, step, wrote: { $0 != nil }, show: { $0.show($1) })?.value
+    }
+
+    /// Runs a video's Remove audio (#127), press or crop (#129) as a run: `step` does the work,
+    /// and `show` puts its outcome in the capsule. When `wrote` says the step wrote a new result,
+    /// Undo is for that run, and History and Restore are refreshed.
+    @discardableResult
+    private func startVideoRun<Outcome>(
+        of videoConverter: VideoConverter, _ step: @escaping @MainActor () async -> Outcome,
+        wrote: @escaping @MainActor (Outcome) -> Bool,
+        show: @escaping @MainActor (ResultCapsulePresenter, Outcome) -> Void
+    ) -> Task<Void, Never>? {
+        gate.start { [weak self] in
+            let outcome = await step()
             let run = await videoConverter.userFileRun
             guard let self else { return }
-            if pressed != nil, let run { lastUserFileRuns = [run] }
-            capsule.show(pressed)
-            guard pressed != nil else { return }
+            let didWrite = wrote(outcome)
+            if didWrite, let run { lastUserFileRuns = [run] }
+            show(capsule, outcome)
+            guard didWrite else { return }
             refreshHistory()
             refreshRestore()
             // A copied video's new copy is on the clipboard: Restore holds the original until
-            // the next copy, and the last copy goes.
+            // the next copy, and the run's copy goes.
             Task { [weak self] in
                 guard let self, await original.canRestore else { return }
                 originalTimer.startOnMainActor { [weak self] in self?.dropOriginalIfCopied() }
             }
             pruneCopies()
         }
-        await run?.value
     }
 
     /// Deletes the shrunk copies the clipboard no longer refers to, off the main actor. Checks
