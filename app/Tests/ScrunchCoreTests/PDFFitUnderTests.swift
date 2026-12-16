@@ -2,6 +2,7 @@ import Foundation
 @testable import ScrunchCore
 import ScrunchDecoderProtocol
 import ScrunchDecoderService
+import Synchronization
 import Testing
 
 /// Fit under for a PDF result (#136): the capsule offers it for a drop's one PDF the run
@@ -248,6 +249,128 @@ import Testing
         }
     }
 
+    /// A small PDF the faked helper (`PDFEngine`) leaves as it is.
+    private static let unchanged = Data("%PDF-1.7\n".utf8) + Data(repeating: 7, count: 5_000)
+
+    /// With an output folder (#109), a PDF the run left as it is gets its first fit as a new file
+    /// there; a second fit, from the original again, writes over that file, and Undo deletes it.
+    /// The original is never changed.
+    @Test func anUnchangedPDFIsFittedIntoTheOutputFolderAgainFromTheOriginalAndUndoDeletesIt() async throws {
+        let pdf = Self.unchanged
+        let first = Data("%PDF-1.7\n".utf8) + Data(repeating: 1, count: 3_000)
+        let second = Data("%PDF-1.7\n".utf8) + Data(repeating: 2, count: 2_000)
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Scan.pdf", pdf)
+            let output = folder.appending(path: "Out", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+            let destination = ShrunkFileDestination.folder(bookmark: try SecurityScopedFileAccess().bookmark(for: output))
+            let shrinker = DroppedFileShrinker(engine: PDFEngine(writes: pdf, answer: .unchanged), backups: setup.backups)
+            let run = await shrinker.enqueue([file], options: options(destination)).value
+            #expect(run.outcome == .unchanged(size: pdf.count, reason: .alreadyOptimal))
+            #expect(folders(in: output).isEmpty)
+            let engine = FitPDFEngine(fits: [first, second])
+            let fitter = PDFFitter(
+                source: try #require(run.pdfSource), backups: setup.backups, engine: engine, keepFileAttributes: true,
+                history: setup.history
+            )
+            let written = output.appending(path: "Scan.pdf")
+
+            let once = await fitter.fit(under: pdf.count - 1)
+
+            #expect(once == .fitted(before: pdf.count, after: first.count, limit: pdf.count - 1, downscaled: false))
+            #expect(folders(in: output) == ["Scan.pdf"])
+            #expect(try Data(contentsOf: written) == first)
+            #expect(try Data(contentsOf: file) == pdf)
+            let fitRun = try #require(await fitter.userFileRun)
+
+            let again = await fitter.fit(under: first.count - 1)
+
+            #expect(again == .fitted(before: pdf.count, after: second.count, limit: first.count - 1, downscaled: false))
+            #expect(folders(in: output) == ["Scan.pdf"])
+            #expect(try Data(contentsOf: written) == second)
+            #expect(try Data(contentsOf: file) == pdf)
+            #expect(engine.inputs == [pdf, pdf])
+            #expect(await fitter.userFileRun == fitRun)
+
+            await setup.history.finishWrites()
+            let undo = await setup.history.undo([fitRun], to: FakePasteboard(files: [])) { false }
+
+            #expect(undo == .restoredInFile)
+            #expect(folders(in: output).isEmpty)
+            #expect(try Data(contentsOf: file) == pdf)
+        }
+    }
+
+    /// Cancel while the helper fits: the fit is not fitted, and nothing is written, both for a
+    /// PDF the run shrank, whose result and backup stay, and for one the run left as it is, which
+    /// stays as it is with no backup and no new file.
+    @Test func cancelLeavesTheShrunkResultAndTheUnchangedFileAsTheyAre() async throws {
+        let pdf = Self.unchanged
+        let shrunk = Data("%PDF-1.7\n".utf8) + Data(repeating: 3, count: 4_000)
+        let fitted = Data("%PDF-1.7\n".utf8) + Data(repeating: 4, count: 1_000)
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            for answer in [PDFEngine.Answer.shrunk, .unchanged] {
+                let file = try setup.file("Scan \(answer).pdf", pdf)
+                let shrinker = DroppedFileShrinker(engine: PDFEngine(writes: shrunk, answer: answer), backups: setup.backups)
+                let run = await shrinker.enqueue([file], options: options()).value
+                let result = try Data(contentsOf: file)
+                #expect(result == (answer == .shrunk ? shrunk : pdf))
+                let engine = FitPDFEngine(fits: [fitted], waitsForCancel: true)
+                let fitter = PDFFitter(
+                    source: try #require(run.pdfSource), backups: setup.backups, engine: engine, keepFileAttributes: true,
+                    history: setup.history
+                )
+                let before = folders(in: folder).sorted()
+
+                let fit = Task { await fitter.fit(under: 2_000) }
+                await engine.fitStarted()
+                fit.cancel()
+
+                #expect(await fit.value == .notFitted, "\(answer)")
+                #expect(try Data(contentsOf: file) == result, "\(answer)")
+                #expect(folders(in: folder).sorted() == before, "\(answer)")
+                #expect(await fitter.userFileRun == run.userFileRuns.first, "\(answer)")
+                if let backup = run.userFileRuns.first?.backup {
+                    #expect(try Data(contentsOf: try #require(setup.backups.originalCopyURL(of: backup))) == pdf)
+                }
+            }
+        }
+    }
+
+    /// When the backup of a PDF the run left as it is has no copy of the original after the first
+    /// fit wrote over the file in place, the fit fails: the file now holds the fitted PDF, so a
+    /// second fit never starts from it.
+    @Test func anUnchangedPDFWhoseBackupHasNoCopyIsNeverFittedFromTheFittedFile() async throws {
+        let pdf = Self.unchanged
+        let fitted = Data("%PDF-1.7\n".utf8) + Data(repeating: 1, count: 3_000)
+        try await withTemporaryFolder { folder in
+            let directory = folder.appending(path: "Store/Backups")
+            let backups = BackupStore(directory: directory, access: CopylessBackupAccess(directory: directory))
+            let file = folder.appending(path: "Scan.pdf")
+            try pdf.write(to: file)
+            let shrinker = DroppedFileShrinker(engine: PDFEngine(writes: pdf, answer: .unchanged), backups: backups)
+            let run = await shrinker.enqueue([file], options: options()).value
+            let engine = FitPDFEngine(fits: [fitted])
+            let fitter = PDFFitter(
+                source: try #require(run.pdfSource), backups: backups, engine: engine, keepFileAttributes: true
+            )
+
+            let once = await fitter.fit(under: pdf.count - 1)
+
+            #expect(once == .doesNotFit(limit: pdf.count - 1))
+            #expect(try Data(contentsOf: file) == fitted)
+            #expect(await fitter.userFileRun != nil)
+
+            let again = await fitter.fit(under: fitted.count - 1)
+
+            #expect(again == .doesNotFit(limit: fitted.count - 1))
+            #expect(engine.inputs == [pdf])
+            #expect(try Data(contentsOf: file) == fitted)
+        }
+    }
+
     private static let signature = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached "
         + "/ByteRange [0 840 1866 310] /Contents <30820a1b> /M (D:20261216120000Z) >>"
 
@@ -278,5 +401,94 @@ import Testing
             #expect(reply.1 == DecoderHelper.cancelled)
             #expect(try Data(contentsOf: outputURL).isEmpty)
         }
+    }
+}
+
+/// A backup store's file access that leaves no copy of the original in a backup (`directory`):
+/// after each access, every backup's `original` is deleted.
+private struct CopylessBackupAccess: BackupFileAccess {
+    let directory: URL
+    private let access = SecurityScopedFileAccess()
+
+    func bookmark(for file: URL) throws -> Data { try access.bookmark(for: file) }
+
+    func resolve(_ bookmark: Data) -> URL? { access.resolve(bookmark) }
+
+    func withAccess<T>(to file: URL, _ body: () throws -> T) rethrows -> T {
+        defer {
+            for name in folders(in: directory) {
+                try? FileManager.default.removeItem(at: directory.appending(path: "\(name)/original"))
+            }
+        }
+        return try access.withAccess(to: file, body)
+    }
+}
+
+/// Fit under's helper for a PDF (#136), faked: each fit writes the next of `fits` (the last for
+/// any after it) and reports it fitted. With `waitsForCancel`, it then waits for Cancel and
+/// reports it fitted anyway, as a helper whose step ran to its end does.
+final class FitPDFEngine: Engine, @unchecked Sendable {
+    private let fits: [Data]
+    private let waitsForCancel: Bool
+    private let received = Mutex<[Data]>([])
+    private let started = AsyncStream<Void>.makeStream()
+
+    init(fits: [Data], waitsForCancel: Bool = false) {
+        self.fits = fits
+        self.waitsForCancel = waitsForCancel
+    }
+
+    /// The bytes each fit read, in turn.
+    var inputs: [Data] { received.withLock { $0 } }
+
+    /// Returns once a fit has started.
+    func fitStarted() async {
+        var iterator = started.stream.makeAsyncIterator()
+        _ = await iterator.next()
+    }
+
+    func fitPDF(
+        input: FileHandle, output: FileHandle, under maxBytes: Int, quality: QualityPreset, metadata: MetadataPolicy,
+        shrinkSigned: Bool
+    ) async throws(EngineFailure) -> PDFFitOutcome {
+        let data = (try? input.readToEnd()) ?? Data()
+        let index = received.withLock { received in
+            received.append(data)
+            return received.count - 1
+        }
+        let fit = fits[min(index, fits.count - 1)]
+        try? output.write(contentsOf: fit)
+        if waitsForCancel {
+            started.continuation.yield()
+            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+        }
+        return .fitted(size: fit.count, downscaled: false)
+    }
+
+    func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> OptimizeOutcome {
+        throw .rejected("images are not this engine's")
+    }
+
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome {
+        throw .rejected("images are not this engine's")
+    }
+
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> Data {
+        throw .rejected("images are not this engine's")
+    }
+
+    func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
+        throw .rejected("images are not this engine's")
+    }
+
+    func fit(
+        _ image: Data, under maxBytes: Int, as format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> FitOutcome {
+        throw .rejected("images are not this engine's")
     }
 }

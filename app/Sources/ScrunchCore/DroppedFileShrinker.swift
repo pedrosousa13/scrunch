@@ -612,7 +612,7 @@ public final class DroppedFileShrinker: Sendable {
         case let .unchanged(size, _):
             return VideoSource(
                 original: file, type: type, originalSize: size, preset: preset, metadata: metadata, facts: facts,
-                offers: offers, destination: .original(VideoPlacement(shrinker: self, file: file, folder: folder))
+                offers: offers, destination: .original(UnchangedFilePlacement(shrinker: self, file: file, folder: folder))
             )
         default:
             return nil
@@ -641,7 +641,7 @@ public final class DroppedFileShrinker: Sendable {
             return PDFSource(
                 original: file, originalSize: size, resultSize: size, preset: preset, metadata: metadata,
                 shrinkSigned: shrinkSigned,
-                destination: .original(VideoPlacement(shrinker: self, file: file, folder: folder))
+                destination: .original(UnchangedFilePlacement(shrinker: self, file: file, folder: folder))
             )
         default:
             return nil
@@ -652,7 +652,15 @@ public final class DroppedFileShrinker: Sendable {
     /// another format is (#159), beside `file` with the original in a backup, or as a new file in
     /// the output `folder`. Remove audio (#127) writes its video as a shrunk video is written, and
     /// Fit under (#136) its PDF as a shrunk PDF is.
-    struct VideoPlacement: Equatable, Sendable {
+    struct UnchangedFilePlacement: Equatable, Sendable {
+        /// What `placeFirst` wrote: its user file run, for Undo, and History's entry.
+        struct Placed {
+            let run: HistoryStore.UserFileRun
+            let historyEntry: HistoryEntry.ID?
+            /// The original after the write: `original` as it was in the output folder, where the
+            /// file was never changed; in place, the backup's copy, nil when the backup has none.
+            let original: URL?
+        }
         let shrinker: DroppedFileShrinker
         let file: URL
         let folder: OutputTarget?
@@ -675,6 +683,26 @@ public final class DroppedFileShrinker: Sendable {
             try shrinker.writing.withLock { _ in
                 try shrinker.placeFile(result, for: file, into: folder, keepFileAttributes: keepFileAttributes)
             }
+        }
+
+        /// Writes `result`, `size` bytes in `type`, for the file as `placeFile` does, the first
+        /// write for a file the run left as it is, and History records it as `preset`'s run from
+        /// the original's `originalSize`. Returns what it wrote; after it, the next write goes over
+        /// the written file (`BackupStore.rewrite`), from `Placed.original`. Throws when nothing
+        /// is written.
+        func placeFirst(
+            _ result: URL, size: Int, type: ImageType, originalSize: Int, preset: QualityPreset, original: URL,
+            backups: BackupStore, history: HistoryStore?, keepFileAttributes: Bool
+        ) throws -> Placed {
+            let backup = try placeFile(result, keepFileAttributes: keepFileAttributes)
+            let entry = history?.recordSizesLater(
+                originalSize: originalSize, type: type, optimizedSize: size, preset: preset, backup: backup
+            )
+            return Placed(
+                run: HistoryStore.UserFileRun(backup: backup, originalType: type), historyEntry: entry,
+                // In place, the file now holds the result; its original is in the backup.
+                original: folder == nil ? backups.originalCopyURL(of: backup) : original
+            )
         }
 
         static func == (lhs: Self, rhs: Self) -> Bool {
