@@ -442,17 +442,26 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
     }
 
     public func convertVideoToGIF(_ request: GIFRequest, reply: @escaping @Sendable (Int, String?) -> Void) {
+        // `cancelOptimize` ends it as it ends a search: the reply goes at once, with an error,
+        // and the frame loop stops at its next frame, draining as a search's step does. The size
+        // goes in the score's place.
+        let once = OptimizeReply { _, _, size, reason, error in
+            reply(size?.intValue ?? 0, error ?? reason.map { _ in "cancelled" })
+        }
+        guard let (cancellation, _) = searches.start(request.id, once) else { return once.outOfTime() }
+        defer { searches.end(request.id) }
         watched(for: DecoderHelper.videoWatchdogTimeout) {
             // As for a video shrink: this request's thread waits for AVFoundation's async reads.
             let done = DispatchSemaphore(value: 0)
             Task {
                 do {
                     let size = try await VideoGIF.convert(
-                        input: request.input, output: request.output, type: request.type, quality: request.quality
+                        input: request.input, output: request.output, type: request.type, quality: request.quality,
+                        cancellation: cancellation
                     )
-                    reply(size, nil)
+                    once.send(nil, false, NSNumber(value: size), nil, nil)
                 } catch {
-                    reply(0, Self.message(error))
+                    once.send(nil, false, nil, nil, Self.message(error))
                 }
                 done.signal()
             }

@@ -536,10 +536,10 @@ public final class BackupStore: Sendable {
         return access.withAccess(to: folder, delete)
     }
 
-    /// The file that holds the backup's original bytes, to read only: for Convert to GIF (#126),
+    /// The URL of the backup's copy of the original, to read only: for Convert to GIF (#126),
     /// which converts the original video. Nil for a new file in the output folder (#109), whose
     /// original was never changed, and when there is no such backup.
-    public func originalBytes(of id: ID) -> URL? {
+    public func originalCopyURL(of id: ID) -> URL? {
         let file = originalFile(id)
         return FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) ? file : nil
     }

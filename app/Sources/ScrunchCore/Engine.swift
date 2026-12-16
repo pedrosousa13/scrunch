@@ -11,6 +11,8 @@ public typealias MetadataPolicy = ScrunchDecoderProtocol.MetadataPolicy
 public typealias VideoOutcome = ScrunchDecoderProtocol.VideoOutcome
 /// A shrunk video (#125); see `ScrunchDecoderProtocol.VideoResult`.
 public typealias VideoResult = ScrunchDecoderProtocol.VideoResult
+/// What the helper read of a video (#126); see `ScrunchDecoderProtocol.VideoFacts`.
+public typealias VideoFacts = ScrunchDecoderProtocol.VideoFacts
 /// What shrinking a PDF gave (#134); see `ScrunchDecoderProtocol.PDFOutcome`.
 public typealias PDFOutcome = ScrunchDecoderProtocol.PDFOutcome
 

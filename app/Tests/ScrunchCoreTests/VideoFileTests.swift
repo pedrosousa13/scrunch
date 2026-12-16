@@ -329,7 +329,7 @@ final class VideoEngine: Engine, @unchecked Sendable {
     ) async throws(EngineFailure) -> VideoOutcome {
         let data = (try? input.readToEnd()) ?? Data()
         received.withLock { $0.append(Request(input: data, type: type, quality: quality, metadata: metadata)) }
-        if answer == .unchanged { return .unchanged(.alreadyOptimal) }
+        if answer == .unchanged { return .unchanged(.alreadyOptimal, VideoFacts(duration: 1, isHDR: false)) }
         try? output.write(contentsOf: writes)
         return .shrunk(VideoResult(
             size: writes.count, codec: "hvc1", scores: [95], duration: 1, width: 1920, height: 1080, hasAudio: true

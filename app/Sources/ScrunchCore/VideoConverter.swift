@@ -1,38 +1,61 @@
 import Foundation
+import ScrunchDecoderProtocol
 
-/// What Convert to GIF (#126) converts: the original of a run's one shrunk MP4 or MOV, where
-/// its bytes are now, and what the run did with it.
+/// What Convert to GIF (#126) converts: the original of a run's one MP4 or MOV, shrunk or left
+/// as it is, where its bytes are now, and where the GIF goes.
 public struct VideoSource: Equatable, Sendable {
     /// The original video: its backup's copy when the run wrote over the file, or the file itself
-    /// when the run wrote a new file in the output folder (#109).
+    /// when the run wrote a new file in the output folder (#109) or left the file as it is.
     public let original: URL
     public let type: ImageType
     public let originalSize: Int
     public let preset: QualityPreset
-    /// The backup of the file the run wrote, which the GIF takes the place of.
-    public let backup: BackupStore.ID
-    /// The run's History entry, which shows the GIF once it is written.
-    public let historyEntry: HistoryEntry.ID?
+    /// How long the original plays, and whether it is HDR: a GIF of an HDR video is SDR.
+    public let facts: VideoFacts
+    let destination: Destination
 
-    public init(
-        original: URL, type: ImageType, originalSize: Int, preset: QualityPreset, backup: BackupStore.ID,
-        historyEntry: HistoryEntry.ID?
+    /// Where the GIF goes.
+    enum Destination: Equatable, Sendable {
+        /// The run wrote the video, with `backup` and History's `historyEntry`: the GIF takes the
+        /// written file's place, and the entry shows it.
+        case result(backup: BackupStore.ID, historyEntry: HistoryEntry.ID?)
+        /// The run left the video as it is: the GIF is saved for it as a file in another format
+        /// is (#159), with a backup and a History entry of its own.
+        case original(DroppedFileShrinker.GIFPlacement)
+    }
+
+    init(
+        original: URL, type: ImageType, originalSize: Int, preset: QualityPreset, facts: VideoFacts,
+        destination: Destination
     ) {
         self.original = original
         self.type = type
         self.originalSize = originalSize
         self.preset = preset
-        self.backup = backup
-        self.historyEntry = historyEntry
+        self.facts = facts
+        self.destination = destination
+    }
+
+    /// Whether the capsule offers Convert to GIF for a video that plays `duration` seconds and
+    /// whose run ended with `outcome`: a video shrunk or left as it is (Already optimal, or HDR
+    /// left as it is) of at most `DecoderHelper.gifMaximumDuration`. A longer video's frames
+    /// would not fit in memory.
+    public static func offersConvertToGIF(duration: Double, outcome: ClipboardOutcome) -> Bool {
+        guard duration.isFinite, duration > 0, duration <= DecoderHelper.gifMaximumDuration else { return false }
+        switch outcome {
+        case .replaced, .unchanged: return true
+        default: return false
+        }
     }
 }
 
-/// The result capsule's Convert to GIF (#126) for a run's one shrunk video: the decoder helper
-/// turns the original video into an animated GIF at the run's preset (`Engine.convertVideoToGIF`),
+/// The result capsule's Convert to GIF (#126) for a run's one video: the decoder helper turns
+/// the original video into an animated GIF at the run's preset (`Engine.convertVideoToGIF`),
 /// and the GIF is saved as a conversion is (#159, #122): in place, beside the original under the
-/// .gif extension, the original in its backup; in the output folder, as a new file in place of
-/// the run's. Undo and History's Restore put the original back and remove the GIF. The GIF goes
-/// into a temporary file first, deleted at the end, so Cancel or a failure leaves no GIF.
+/// .gif extension, the original in its backup; in the output folder, as a new file, in place of
+/// the run's if it wrote one. Undo and History's Restore put the original back and remove the
+/// GIF. The GIF goes into a temporary file first, deleted at the end, so Cancel or a failure
+/// leaves no GIF, and the original as it was.
 public actor VideoConverter {
     private let source: VideoSource
     private let backups: BackupStore
@@ -42,9 +65,12 @@ public actor VideoConverter {
     private var isConverting = false
     /// The GIF is written: a video converts once.
     private var isConverted = false
+    /// What Undo puts back: the run's file, or, once a video the run left as it is was
+    /// converted, the GIF's. Nil until then.
+    public private(set) var userFileRun: HistoryStore.UserFileRun?
 
-    /// The run's result's format, the video's: what the capsule's Convert menu converts from.
-    public nonisolated let runResultFormat: ImageType
+    /// The video's format: what the capsule's Convert menu converts from.
+    public nonisolated let videoType: ImageType
 
     public init(
         source: VideoSource, backups: BackupStore, engine: any Engine, keepFileAttributes: Bool, history: HistoryStore? = nil
@@ -54,22 +80,16 @@ public actor VideoConverter {
         self.engine = engine
         self.keepFileAttributes = keepFileAttributes
         self.history = history
-        runResultFormat = source.type
+        videoType = source.type
+        if case let .result(backup, _) = source.destination {
+            userFileRun = HistoryStore.UserFileRun(backup: backup, originalType: source.type)
+        }
     }
 
-    /// The converter for a drop's result: nil unless it wrote one video (`videoSource`).
-    public init?(
-        for result: DroppedFileShrinker.Result, backups: BackupStore, engine: any Engine, keepFileAttributes: Bool,
-        history: HistoryStore? = nil
-    ) {
-        guard let source = result.videoSource else { return nil }
-        self.init(source: source, backups: backups, engine: engine, keepFileAttributes: keepFileAttributes, history: history)
-    }
-
-    /// Converts the original video to `target`, a GIF, and writes it in place of the run's
-    /// result. `.notConverted`, and nothing written, for any other format, while a conversion
-    /// runs, after one, when Cancel stops it, or when the file changed since the run; `.failed`
-    /// when the helper fails.
+    /// Converts the original video to `target`, a GIF, and saves it. `.notConverted`, and
+    /// nothing written, for any other format, while a conversion runs, after one, when Cancel
+    /// stops it, or when the file changed since the run; `.refused` when something already has
+    /// the GIF's name; `.failed` when the helper fails.
     public func convert(to target: ImageType) async -> ConvertResult {
         guard target == .gif, !isConverting, !isConverted else { return .notConverted }
         isConverting = true
@@ -97,11 +117,31 @@ public actor VideoConverter {
         }
         guard !Task.isCancelled else { return .notConverted }
         guard let gif = try? Data(contentsOf: temporary), gif.count == size, size > 0 else { return .failed }
-        guard backups.rewrite(source.backup, with: gif, as: .gif, keepFileAttributes: keepFileAttributes) else {
-            return .notConverted
+        switch source.destination {
+        case let .result(backup, entry):
+            guard backups.rewrite(backup, with: gif, as: .gif, keepFileAttributes: keepFileAttributes) else {
+                return .notConverted
+            }
+            if let entry { await history?.replaceOptimizedSize(of: entry, with: gif.count, type: .gif) }
+        case let .original(placement):
+            let backup: BackupStore.ID
+            do {
+                backup = try placement.place(gif, as: .gif, keepFileAttributes: keepFileAttributes)
+            } catch BackupStore.Failure.convertedFileNotWritten {
+                return .refused(.convertedFileNotWritten)
+            } catch {
+                return .failed
+            }
+            history?.recordSizesLater(
+                originalSize: source.originalSize, type: source.type, optimizedSize: gif.count, optimizedType: .gif,
+                preset: source.preset, backup: backup
+            )
+            userFileRun = HistoryStore.UserFileRun(backup: backup, originalType: source.type)
         }
         isConverted = true
-        if let entry = source.historyEntry { await history?.replaceOptimizedSize(of: entry, with: gif.count, type: .gif) }
-        return .converted(before: source.originalSize, after: gif.count, from: source.type, to: .gif, dimensions: nil)
+        return .converted(
+            before: source.originalSize, after: gif.count, from: source.type, to: .gif, dimensions: nil,
+            toSDR: source.facts.isHDR
+        )
     }
 }

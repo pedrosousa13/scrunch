@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import ScrunchDecoderProtocol
 @testable import ScrunchDecoderService
+import ScrunchEngine
 import Synchronization
 import Testing
 
@@ -103,6 +104,34 @@ import Testing
         }
     }
 
+    /// Cancel (`cancelOptimize` with the request's id) stops the helper's work at the next
+    /// frame: no more frames are decoded, the GIF is never finished, and nothing is written.
+    @Test func cancelStopsAtTheNextFrameAndWritesNothing() async throws {
+        try await withFolder { folder in
+            let input = try await clip(in: folder)
+            let cancellation = Cancellation()
+            let encoder = FakeGIFEncoder(onFrame: { cancellation.cancel() })
+            let output = folder.appending(path: "out.gif")
+            FileManager.default.createFile(atPath: output.path, contents: nil)
+            let reading = try FileHandle(forReadingFrom: input)
+            let writing = try FileHandle(forWritingTo: output)
+            defer {
+                try? reading.close()
+                try? writing.close()
+            }
+
+            await #expect(throws: (any Error).self) {
+                try await VideoGIF.convert(
+                    input: reading, output: writing, type: .mov, quality: .balanced, cancellation: cancellation
+                ) { _, _, _ in encoder }
+            }
+
+            #expect(encoder.made.frames.count == 1)
+            #expect(!encoder.finished)
+            #expect(try Data(contentsOf: output).isEmpty)
+        }
+    }
+
     /// A file that is not a video AVFoundation reads is an error, and nothing is written.
     @Test func aFileThatIsNotAVideoIsAnErrorAndWritesNothing() async throws {
         try await withFolder { folder in
@@ -132,8 +161,17 @@ final class FakeGIFEncoder: VideoGIF.Encoder, @unchecked Sendable {
 
     static let gif = Data("GIF89a".utf8) + Data(repeating: 4, count: 300)
     private let state = Mutex(Made())
+    private let isFinished = Mutex(false)
+    private let onFrame: @Sendable () -> Void
+
+    /// `onFrame` runs after each frame is taken.
+    init(onFrame: @escaping @Sendable () -> Void = {}) {
+        self.onFrame = onFrame
+    }
 
     var made: Made { state.withLock { $0 } }
+    /// `finish` was called.
+    var finished: Bool { isFinished.withLock { $0 } }
 
     func start(width: Int, height: Int, quality: QualityPreset) {
         state.withLock {
@@ -145,7 +183,11 @@ final class FakeGIFEncoder: VideoGIF.Encoder, @unchecked Sendable {
 
     func addFrame(rgba: Data, timestamp: Double) throws {
         state.withLock { $0.frames.append(Frame(rgba: rgba, timestamp: timestamp)) }
+        onFrame()
     }
 
-    func finish() throws -> Data { Self.gif }
+    func finish() throws -> Data {
+        isFinished.withLock { $0 = true }
+        return Self.gif
+    }
 }

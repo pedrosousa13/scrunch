@@ -444,8 +444,7 @@ final class AppModel {
     @ObservationIgnored private var lastUserFileRuns: [HistoryStore.UserFileRun] = []
     /// The capsule's minus button for the last run's result (#116); nil when it has none.
     @ObservationIgnored private var downscaler: ResultDownscaler?
-    /// The capsule's Convert to GIF for the last run's one shrunk video (#126); nil when it has
-    /// none.
+    /// The capsule's Convert to GIF for the last run's one video (#126); nil when it has none.
     @ObservationIgnored private var videoConverter: VideoConverter?
     /// Shrinks the files the user sent, by a drop on the menu bar icon or the drop zone (#103,
     /// #104) or Shrink with Scrunch (#107), one request after another, in place or into the
@@ -823,22 +822,28 @@ final class AppModel {
     /// The capsule's Convert (#122): converts the last run's original to `format`, at the run's
     /// preset, where the run put its result, as a run: Shrinking shows, and Cancel stops it, as
     /// for Fit under. The capsule says what it did; Undo then puts the original back. For a
-    /// shrunk video, Convert to GIF (#126), the same way.
+    /// video, Convert to GIF (#126), the same way; Undo of a video the run left as it is puts
+    /// back the GIF's own backup.
     func convertResult(to format: ImageType) {
-        let convert: @Sendable () async -> ConvertResult
         if let downscaler {
-            convert = { await downscaler.convert(to: format) }
+            gate.start { [weak self] in
+                let result = await downscaler.convert(to: format)
+                self?.showConverted(result)
+            }
         } else if let videoConverter {
-            convert = { await videoConverter.convert(to: format) }
-        } else {
-            return
+            gate.start { [weak self] in
+                let result = await videoConverter.convert(to: format)
+                let run = await videoConverter.userFileRun
+                guard let self else { return }
+                if case .converted = result, let run { lastUserFileRuns = [run] }
+                showConverted(result)
+            }
         }
-        gate.start { [weak self] in
-            let result = await convert()
-            guard let self else { return }
-            capsule.show(result)
-            if case .converted = result { refreshHistory() }
-        }
+    }
+
+    private func showConverted(_ result: ConvertResult) {
+        capsule.show(result)
+        if case .converted = result { refreshHistory() }
     }
 
     /// Settings > General > Save shrunk files (#109): a folder picker with read-write access for
@@ -1276,7 +1281,7 @@ final class AppModel {
     /// A run from the hotkey, automatic mode or a drop ended: show it, count it, and offer
     /// Restore. `userFileRuns` are the user files the run wrote over (#103, #108, #109), and
     /// `downscaleSource` the drop's one file, for the minus button (#116), and `videoSource` its
-    /// one shrunk video, for Convert to GIF (#126).
+    /// one video, for Convert to GIF (#126).
     private func finish(
         _ outcome: ClipboardOutcome, userFileRuns: [HistoryStore.UserFileRun] = [], downscaleSource: DownscaleSource? = nil,
         videoSource: VideoSource? = nil
@@ -1294,8 +1299,8 @@ final class AppModel {
         imagesOptimized = statistics.imagesOptimized
         bytesSaved = statistics.bytesSaved
         capsule.show(
-            outcome, downscaling: downscaler?.runResultFormat ?? videoConverter?.runResultFormat,
-            offersFitUnder: downscaler?.offersFitUnder ?? false
+            outcome, downscaling: downscaler?.runResultFormat, offersFitUnder: downscaler?.offersFitUnder ?? false,
+            videoToGIF: videoConverter?.videoType
         )
         refreshRestore()
         switch outcome {

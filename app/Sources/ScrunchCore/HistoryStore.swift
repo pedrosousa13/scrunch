@@ -174,11 +174,12 @@ public actor HistoryStore {
     /// user file or into the output folder with `backup`, or a copied video's shrunk copy
     /// (`originalFile`). History keeps its sizes, not copies of the files, so it has no Compare
     /// or thumbnail; Restore puts the original back from the backup, or the copied file's URL
-    /// while it is there.
+    /// while it is there. `optimizedType` when the result is in another format: a GIF of a video
+    /// (#126).
     @discardableResult
     public nonisolated func recordSizesLater(
-        originalSize: Int, type: ImageType, optimizedSize: Int, preset: QualityPreset, originalFile: URL? = nil,
-        backup: BackupStore.ID? = nil, run: RunID? = nil
+        originalSize: Int, type: ImageType, optimizedSize: Int, optimizedType: ImageType? = nil, preset: QualityPreset,
+        originalFile: URL? = nil, backup: BackupStore.ID? = nil, run: RunID? = nil
     ) -> HistoryEntry.ID? {
         let off = isOff.withLock { $0 }
         guard !off || backups != nil else { return nil }
@@ -188,8 +189,8 @@ public actor HistoryStore {
             last = Task {
                 await previous?.value
                 await self.record(
-                    sizes: (originalSize, optimizedSize), images: nil, originalType: type, optimizedType: type,
-                    preset: preset, score: nil, hdr: nil, originalFile: originalFile, backup: backup, run: run, id: id
+                    sizes: (originalSize, optimizedSize), images: nil, originalType: type,
+                    optimizedType: optimizedType ?? type, preset: preset, score: nil, hdr: nil, originalFile: originalFile, backup: backup, run: run, id: id
                 )
             }
         }

@@ -8,7 +8,8 @@ import Testing
 /// helper through a file handle, and the GIF comes back through another. The GIF is saved as a
 /// conversion is (#159, #122): in place, beside the original under the .gif extension, with the
 /// original in its backup; in the output folder, as a new file that takes the run's new file's
-/// place. Undo puts the original back and removes the GIF. Cancel leaves no GIF.
+/// place. Undo puts the original back and removes the GIF. Cancel leaves no GIF. A video the run
+/// left as it is converts too, and a GIF of an HDR video says it is SDR.
 @Suite struct VideoToGIFTests {
     /// A movie's first bytes, then filler: the app reads only the signature.
     private static let movie = Data([0, 0, 0, 20]) + Data("ftypqt  ".utf8) + Data([0, 0, 0, 0]) + Data("qt  ".utf8)
@@ -18,6 +19,7 @@ import Testing
 
     private struct Drop {
         let file: URL
+        let backups: BackupStore
         let history: HistoryStore
         let result: DroppedFileShrinker.Result
         let converter: VideoConverter
@@ -26,6 +28,18 @@ import Testing
     private func drop(
         in folder: URL, engine: GIFEngine, intoOutputFolder: Bool = false
     ) async throws -> Drop {
+        let (file, backups, history, result) = try await shrink(in: folder, engine: engine, intoOutputFolder: intoOutputFolder)
+        let converter = VideoConverter(
+            source: try #require(result.videoSource), backups: backups, engine: engine, keepFileAttributes: true,
+            history: history
+        )
+        return Drop(file: file, backups: backups, history: history, result: result, converter: converter)
+    }
+
+    /// Drops `Clip.mov` in `folder` on the shrinker, at Smallest.
+    private func shrink(
+        in folder: URL, engine: GIFEngine, intoOutputFolder: Bool = false
+    ) async throws -> (URL, BackupStore, HistoryStore, DroppedFileShrinker.Result) {
         let backups = BackupStore(directory: folder.appending(path: "Store/Backups"))
         let history = HistoryStore(
             directory: folder.appending(path: "Store/History"),
@@ -44,10 +58,7 @@ import Testing
             quality: .smallest, metadata: MetadataPolicy(), encoders: EncoderSwitches(), keepFileAttributes: true,
             destination: destination
         )).value
-        let converter = try #require(VideoConverter(
-            for: result, backups: backups, engine: engine, keepFileAttributes: true, history: history
-        ))
-        return Drop(file: file, history: history, result: result, converter: converter)
+        return (file, backups, history, result)
     }
 
     /// In place, the shrunk MOV gives way to `Clip.gif`, made from the original video at the
@@ -58,8 +69,8 @@ import Testing
             let drop = try await drop(in: folder, engine: engine)
             let gif = folder.appending(path: "Clip.gif")
             #expect(try Data(contentsOf: drop.file) == Self.shrunk)
-            #expect(drop.converter.runResultFormat == .mov)
-            #expect(ResultCapsule.convertFormats(from: drop.converter.runResultFormat) == [.gif])
+            #expect(drop.converter.videoType == .mov)
+            #expect(ResultCapsule.convertFormats(from: drop.converter.videoType) == [.gif])
 
             let result = await drop.converter.convert(to: .gif)
 
@@ -114,9 +125,10 @@ import Testing
         }
     }
 
-    /// Cancel while the helper makes the GIF: nothing is written, the shrunk MOV stays, and no
-    /// part of the GIF is left anywhere in the folder.
-    @Test func cancelLeavesNoPartialGIF() async throws {
+    /// Cancel while the helper makes the GIF: nothing is written, the shrunk MOV stays, the
+    /// original is untouched in its backup, and no part of the GIF is left anywhere. A second
+    /// Convert after it still works.
+    @Test func cancelLeavesNoPartialGIFAndTheOriginalUntouched() async throws {
         try await withTemporaryFolder { folder in
             let engine = GIFEngine(waitsForCancel: true)
             let drop = try await drop(in: folder, engine: engine)
@@ -130,6 +142,87 @@ import Testing
             #expect(try Data(contentsOf: drop.file) == Self.shrunk)
             #expect(folders(in: folder).filter { $0.hasPrefix("Clip") } == ["Clip.mov"])
             #expect(!FileManager.default.fileExists(atPath: try #require(engine.gifOutputPath)))
+            let backup = try #require(drop.result.userFileRuns.first?.backup)
+            #expect(try Data(contentsOf: try #require(drop.backups.originalCopyURL(of: backup))) == Self.movie)
+        }
+    }
+
+    /// Cancel of a video the run left as it is: the video stays as it was, with no GIF and no
+    /// backup made for it.
+    @Test func cancelOfAVideoLeftAsItIsLeavesItUntouched() async throws {
+        try await withTemporaryFolder { folder in
+            let engine = GIFEngine(shrinks: false, waitsForCancel: true)
+            let drop = try await drop(in: folder, engine: engine)
+
+            let run = Task { await drop.converter.convert(to: .gif) }
+            await engine.gifStarted()
+            run.cancel()
+
+            #expect(await run.value == .notConverted)
+            #expect(try Data(contentsOf: drop.file) == Self.movie)
+            #expect(folders(in: folder).filter { $0.hasPrefix("Clip") } == ["Clip.mov"])
+            #expect(await drop.converter.userFileRun == nil)
+        }
+    }
+
+    /// Already optimal (#126): the video stays as it is, Convert to GIF is still offered, and the
+    /// GIF is saved beside it, the original in a backup of its own; Undo puts it back.
+    @Test func anAlreadyOptimalVideoConvertsToAGIFAndUndoPutsItBack() async throws {
+        try await withTemporaryFolder { folder in
+            let engine = GIFEngine(shrinks: false)
+            let drop = try await drop(in: folder, engine: engine)
+            #expect(drop.result.outcome == .unchanged(size: Self.movie.count, reason: .alreadyOptimal))
+            #expect(drop.result.userFileRuns.isEmpty)
+
+            let result = await drop.converter.convert(to: .gif)
+
+            #expect(result == .converted(before: Self.movie.count, after: Self.gif.count, from: .mov, to: .gif, dimensions: nil))
+            #expect(try Data(contentsOf: folder.appending(path: "Clip.gif")) == Self.gif)
+            #expect(!FileManager.default.fileExists(atPath: drop.file.path))
+            #expect(engine.gifRequests.first?.input == Self.movie)
+            await drop.history.finishWrites()
+            let entry = try #require(await drop.history.pruneAndList().first)
+            #expect(entry.optimizedType == .gif)
+            #expect(entry.optimizedSize == Self.gif.count)
+
+            let run = try #require(await drop.converter.userFileRun)
+            let undo = await drop.history.undo([run], to: FakePasteboard(files: [])) { false }
+
+            #expect(undo == .restoredInFile)
+            #expect(try Data(contentsOf: drop.file) == Self.movie)
+            #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "Clip.gif").path))
+        }
+    }
+
+    /// An HDR video left as it is converts too: its GIF is SDR, and the capsule says so.
+    @Test func anHDRVideoConvertsAndTheCapsuleSaysTheGIFIsSDR() async throws {
+        try await withTemporaryFolder { folder in
+            let engine = GIFEngine(shrinks: false, isHDR: true)
+            let drop = try await drop(in: folder, engine: engine)
+            #expect(drop.result.outcome == .unchanged(size: Self.movie.count, reason: .hdr))
+
+            let result = await drop.converter.convert(to: .gif)
+
+            #expect(result == .converted(
+                before: Self.movie.count, after: Self.gif.count, from: .mov, to: .gif, dimensions: nil, toSDR: true
+            ))
+            let capsule = try #require(ResultCapsule(result))
+            guard case let .shrunk(_, _, _, formats, _) = capsule else {
+                Issue.record("not a Shrunk capsule: \(capsule)")
+                return
+            }
+            #expect(formats?.label == "HDR MOV → SDR GIF")
+            #expect(formats?.spokenLabel == "HDR MOV to SDR GIF")
+        }
+    }
+
+    /// A video longer than 60 s gets no Convert to GIF.
+    @Test func aVideoLongerThanSixtySecondsIsNotOffered() async throws {
+        try await withTemporaryFolder { folder in
+            let (_, _, _, result) = try await shrink(in: folder, engine: GIFEngine(duration: 61))
+
+            #expect(result.outcome == .replaced(before: Self.movie.count, after: Self.shrunk.count))
+            #expect(result.videoSource == nil)
         }
     }
 
@@ -171,12 +264,21 @@ final class GIFEngine: Engine, @unchecked Sendable {
     private static let shrunk = Data(repeating: 3, count: 2_000)
     private static let gif = Data("GIF89a".utf8) + Data(repeating: 5, count: 900)
 
+    private let shrinks: Bool
+    private let facts: VideoFacts
     private let waitsForCancel: Bool
     private let failure: EngineFailure?
     private let received = Mutex<(requests: [Request], outputPath: String?)>(([], nil))
     private let started = AsyncStream<Void>.makeStream()
 
-    init(waitsForCancel: Bool = false, failure: EngineFailure? = nil) {
+    /// Without `shrinks`, the video stays as it is: Already optimal, or, `isHDR`, HDR left as it
+    /// is. `duration` is how long the video plays.
+    init(
+        shrinks: Bool = true, duration: Double = 3, isHDR: Bool = false, waitsForCancel: Bool = false,
+        failure: EngineFailure? = nil
+    ) {
+        self.shrinks = shrinks
+        facts = VideoFacts(duration: duration, isHDR: isHDR)
         self.waitsForCancel = waitsForCancel
         self.failure = failure
     }
@@ -194,9 +296,11 @@ final class GIFEngine: Engine, @unchecked Sendable {
     func shrinkVideo(
         input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy
     ) async throws(EngineFailure) -> VideoOutcome {
+        guard shrinks else { return .unchanged(facts.isHDR ? .hdr : .alreadyOptimal, facts) }
         try? output.write(contentsOf: Self.shrunk)
         return .shrunk(VideoResult(
-            size: Self.shrunk.count, codec: "hvc1", scores: [95], duration: 3, width: 1920, height: 1080, hasAudio: true
+            size: Self.shrunk.count, codec: "hvc1", scores: [95], duration: facts.duration, width: 1920, height: 1080,
+            hasAudio: true, isHDR: facts.isHDR
         ))
     }
 
@@ -253,5 +357,27 @@ final class GIFEngine: Engine, @unchecked Sendable {
         encoders: EncoderSwitches
     ) async throws(EngineFailure) -> FitOutcome {
         throw .rejected("images are not this engine's")
+    }
+}
+
+/// Which video results offer Convert to GIF (#126): any video shrunk or left as it is, of at
+/// most 60 s.
+@Suite struct ConvertToGIFOfferTests {
+    @Test func aVideoOfUpToSixtySecondsIsOfferedAndALongerOneIsNot() {
+        let shrunk = ClipboardOutcome.replaced(before: 5_000, after: 2_000)
+        #expect(VideoSource.offersConvertToGIF(duration: 0.5, outcome: shrunk))
+        #expect(VideoSource.offersConvertToGIF(duration: 60, outcome: shrunk))
+        #expect(!VideoSource.offersConvertToGIF(duration: 60.5, outcome: shrunk))
+        #expect(!VideoSource.offersConvertToGIF(duration: 3_600, outcome: shrunk))
+        #expect(!VideoSource.offersConvertToGIF(duration: 0, outcome: shrunk))
+        #expect(!VideoSource.offersConvertToGIF(duration: .nan, outcome: shrunk))
+    }
+
+    @Test func aVideoLeftAsItIsIsOfferedAndOneWithNoResultIsNot() {
+        #expect(VideoSource.offersConvertToGIF(duration: 10, outcome: .unchanged(size: 5_000, reason: .alreadyOptimal)))
+        #expect(VideoSource.offersConvertToGIF(duration: 10, outcome: .unchanged(size: 5_000, reason: .hdr)))
+        #expect(!VideoSource.offersConvertToGIF(duration: 10, outcome: .failed(reason: "the helper crashed")))
+        #expect(!VideoSource.offersConvertToGIF(duration: 10, outcome: .cancelled))
+        #expect(!VideoSource.offersConvertToGIF(duration: 10, outcome: .skipped(.fileNotAvailable)))
     }
 }

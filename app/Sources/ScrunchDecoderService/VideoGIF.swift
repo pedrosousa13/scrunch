@@ -12,7 +12,9 @@ import ScrunchEngine
 /// The engine's plan (`gifPlan`) says which frames to take and at what size: the video's frame
 /// rate capped at 15 fps, its longest side at most 800 px, upright, never upscaled. AVFoundation
 /// decodes those frames, and the engine's gifski encoder (`GifEncoder`) makes the GIF, which
-/// loops forever. Audio is dropped. Nothing is written to the output until the GIF is whole.
+/// loops forever. Audio is dropped. An HDR video's frames are tone-mapped to SDR, as a GIF has
+/// no HDR. A video longer than `DecoderHelper.gifMaximumDuration` is refused. Nothing is written
+/// to the output until the GIF is whole, and Cancel stops the work at the next frame.
 public enum VideoGIF {
     /// What the helper hands the decoded frames to: the engine's `GifEncoder` in the app.
     public protocol Encoder: Sendable {
@@ -31,10 +33,12 @@ public enum VideoGIF {
     }
 
     /// Converts the video `input` holds to a GIF, written into `output`, and returns its size.
-    /// `work` is where the temporary copy goes.
+    /// `work` is where the temporary copy goes. Once `cancellation` is cancelled, it throws at
+    /// the next step, before the next frame is decoded, and writes nothing.
     public static func convert(
         input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset,
-        work: URL = FileManager.default.temporaryDirectory, encoder makeEncoder: MakeEncoder = engineEncoder
+        cancellation: Cancellation = Cancellation(), work: URL = FileManager.default.temporaryDirectory,
+        encoder makeEncoder: MakeEncoder = engineEncoder
     ) async throws -> Int {
         guard type.isVideo else { throw Video.Failure.unreadable("\(type.rawValue) is not a video type") }
         let folder = work.appending(path: "gif-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -42,6 +46,7 @@ public enum VideoGIF {
         defer { try? FileManager.default.removeItem(at: folder) }
         let source = folder.appending(path: "original.\(type == .mov ? "mov" : "mp4")")
         try Video.copy(from: input, to: source)
+        try checkCancellation(cancellation)
         let asset = AVURLAsset(url: source)
         let plan = try await plan(of: asset)
         let encoder = try makeEncoder(Int(plan.width), Int(plan.height), quality)
@@ -50,10 +55,13 @@ public enum VideoGIF {
         generator.maximumSize = CGSize(width: Int(plan.width), height: Int(plan.height))
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
+        // A GIF has no HDR: an HDR video's frames are tone-mapped to SDR (#126).
+        generator.dynamicRangePolicy = .forceSDR
         let times = plan.timestamps.map { CMTime(seconds: $0, preferredTimescale: 600) }
         var index = 0
         for await result in generator.images(for: times) {
             try Task.checkCancellation()
+            try checkCancellation(cancellation)
             let image: CGImage
             do {
                 image = try result.image
@@ -67,6 +75,7 @@ public enum VideoGIF {
             index += 1
         }
         guard index == plan.timestamps.count else { throw Video.Failure.unreadable("frames are missing") }
+        try checkCancellation(cancellation)
         let gif = try encoder.finish()
         do {
             try output.truncate(atOffset: 0)
@@ -75,6 +84,11 @@ public enum VideoGIF {
             throw Video.Failure.writeFailed(error.localizedDescription)
         }
         return gif.count
+    }
+
+    /// Throws once `cancellation` is cancelled.
+    private static func checkCancellation(_ cancellation: Cancellation) throws {
+        if cancellation.isCancelled() { throw CancellationError() }
     }
 
     /// The engine's plan for `asset`'s one video track, from its size as it shows, upright, its
@@ -97,6 +111,10 @@ public enum VideoGIF {
             throw failure
         } catch {
             throw Video.Failure.unreadable(error.localizedDescription)
+        }
+        // A longer video is never offered Convert to GIF; its frames would not fit in memory.
+        guard duration.seconds <= DecoderHelper.gifMaximumDuration else {
+            throw Video.Failure.unreadable("a GIF is made of at most \(Int(DecoderHelper.gifMaximumDuration)) s of video")
         }
         let upright = CGRect(origin: .zero, size: size).applying(transform).size
         do {
