@@ -44,6 +44,8 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     /// For a PDF shrink (#134): a hang guard.
     private let pdfLimits = Limits(timeout: DecoderHelper.pdfTimeout, watchdog: DecoderHelper.pdfWatchdogTimeout)
     private let makeConnection: @Sendable () -> NSXPCConnection
+    /// Held by every video job, so the Mac does not idle-sleep while one runs (#132).
+    private let keepAwake: KeepAwake
     private let lock = NSLock()
     private var current: NSXPCConnection?
     /// The connection to a helper whose request timed out or was cancelled, until that helper
@@ -81,6 +83,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     ///     with no budget (#172): hang guards, far past the longest valid search.
     ///   - idleTimeout: how long the engine sends no request before it asks the helper to exit.
     ///   - idleClock: times `idleTimeout`. Tests pass a clock they move themselves.
+    ///   - keepAwake: held while each video job runs (#132). Tests pass one with a fake activity.
     ///   - makeConnection: opens a new, not yet resumed, connection to a helper.
     public init(
         timeout: Duration = defaultTimeout,
@@ -89,6 +92,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         searchWatchdog: Duration = DecoderHelper.searchWatchdogTimeout,
         idleTimeout: Duration = DecoderHelper.idleTimeout,
         idleClock: any Clock<Duration> = ContinuousClock(),
+        keepAwake: KeepAwake = .forVideos,
         makeConnection: @escaping @Sendable () -> NSXPCConnection
     ) {
         limits = Limits(timeout: timeout, watchdog: helperWatchdog)
@@ -96,6 +100,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         self.idleTimeout = idleTimeout
         self.idleClock = idleClock
         self.makeConnection = makeConnection
+        self.keepAwake = keepAwake
     }
 
     deinit {
@@ -263,7 +268,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         input: FileHandle, output: FileHandle, type: ImageType, quality: QualityPreset, metadata: MetadataPolicy
     ) async throws(EngineFailure) -> VideoOutcome {
         let request = VideoRequest(input: input, output: output, type: type, quality: quality, metadata: metadata)
-        return try await call(limits: videoLimits) { helper, finish in
+        return try await videoCall(limits: videoLimits) { helper, finish in
             helper.shrinkVideo(request) { reply, error in
                 if let reply {
                     finish(.success(reply.outcome))
@@ -282,7 +287,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
             input: input, output: output, type: type, quality: quality, metadata: metadata, size: size, crop: crop
         )
         // Cancel stops the helper's encode too, at its next frame, as for Convert to GIF.
-        return try await call(endsSearchWhenCancelled: request.id, limits: videoLimits) { helper, finish in
+        return try await videoCall(endsSearchWhenCancelled: request.id, limits: videoLimits) { helper, finish in
             helper.shrinkVideo(request) { reply, error in
                 if case let .shrunk(result)? = reply?.outcome {
                     finish(.success(result))
@@ -302,7 +307,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         // The video hang guard, which the request carries for the helper's watchdog. Cancel stops
         // the helper's work too, at its next frame, not only the wait for it.
         let limits = Limits(timeout: request.timeout, watchdog: request.watchdog)
-        return try await call(endsSearchWhenCancelled: request.id, limits: limits) { helper, finish in
+        return try await videoCall(endsSearchWhenCancelled: request.id, limits: limits) { helper, finish in
             helper.convertVideoToGIF(request) { size, error in
                 if error == nil, size > 0 {
                     finish(.success(size))
@@ -324,7 +329,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         // A hang guard that grows with the video, which the helper's watchdog follows. Cancel
         // stops the helper's work too, at its next frame, as for Convert to GIF.
         let limits = Limits(timeout: request.timeout, watchdog: request.watchdog)
-        return try await call(endsSearchWhenCancelled: request.id, limits: limits) { helper, finish in
+        return try await videoCall(endsSearchWhenCancelled: request.id, limits: limits) { helper, finish in
             helper.convertVideoToWebM(request) { size, error in
                 if error == nil, size > 0 {
                     finish(.success(size))
@@ -341,7 +346,7 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         input: FileHandle, output: FileHandle, type: ImageType, metadata: MetadataPolicy
     ) async throws(EngineFailure) -> Int {
         let request = AudioRemovalRequest(input: input, output: output, type: type, metadata: metadata)
-        return try await call(limits: videoLimits) { helper, finish in
+        return try await videoCall(limits: videoLimits) { helper, finish in
             helper.removeAudio(request) { size, error in
                 if error == nil, size > 0 {
                     finish(.success(size))
@@ -413,6 +418,16 @@ public final class XPCEngine: Engine, @unchecked Sendable {
     #endif
 
     private typealias Finish<T> = @Sendable (Result<T, EngineFailure>) -> Void
+
+    /// `call` for a video job: the Mac does not idle-sleep until it ends (#132), however it ends.
+    private func videoCall<T: Sendable>(
+        endsSearchWhenCancelled search: UUID? = nil, limits: Limits,
+        _ send: (DecoderXPC, @escaping Finish<T>) -> Void
+    ) async throws(EngineFailure) -> T {
+        try await keepAwake.run { () async throws(EngineFailure) -> T in
+            try await call(endsSearchWhenCancelled: search, limits: limits, send)
+        }
+    }
 
     /// Sends one request and waits for its reply, a connection error, the timeout or the
     /// cancellation of the calling task, whichever comes first.

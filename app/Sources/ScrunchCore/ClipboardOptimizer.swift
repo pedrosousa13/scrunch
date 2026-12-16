@@ -79,6 +79,9 @@ public struct ClipboardOptimizer: Sendable {
     private let copies: ShrunkCopyStore?
     private let skipShrunkFiles: Bool
     private let maximumSize: MaximumSize?
+    /// Held while a copied video is shrunk and its result placed, so the Mac does not idle-sleep
+    /// (#132).
+    private let keepAwake: KeepAwake
 
     /// How often the final search checks for a new copy, which cancels it.
     public static let copyCheckInterval: Duration = .milliseconds(100)
@@ -106,11 +109,14 @@ public struct ClipboardOptimizer: Sendable {
     ///   - maximumSize: Maximum size (#119): a copied image or file over it is capped in the
     ///     final tier, and gets no first tier (`MaximumSizeLimit`). Nil, Off: every request is
     ///     as before.
+    ///   - keepAwake: held while a copied video is shrunk and its result placed (#132). Tests pass
+    ///     one with a fake activity.
     public init(
         pasteboard: any Pasteboard, engine: any Engine, pasteContext: PasteContext? = nil,
         clock: some Clock<Duration> = ContinuousClock(), original: OriginalKeeper? = nil,
         metadata: MetadataPolicy, history: HistoryStore? = nil, copies: ShrunkCopyStore? = nil,
-        encoders: EncoderSwitches, skipShrunkFiles: Bool = true, maximumSize: MaximumSize? = nil
+        encoders: EncoderSwitches, skipShrunkFiles: Bool = true, maximumSize: MaximumSize? = nil,
+        keepAwake: KeepAwake = .forVideos
     ) {
         self.pasteboard = pasteboard
         self.engine = engine
@@ -123,6 +129,7 @@ public struct ClipboardOptimizer: Sendable {
         self.encoders = encoders
         self.skipShrunkFiles = skipShrunkFiles
         self.maximumSize = maximumSize
+        self.keepAwake = keepAwake
     }
 
     /// Automatic mode: optimizes only when `ClipboardPolicy` allows it, with the source app's
@@ -215,73 +222,76 @@ public struct ClipboardOptimizer: Sendable {
     /// shrunk or left as it is, is offered Remove audio (#127) when it has audio, and the minus
     /// button and Crop (#129).
     private func shrinkVideo(at index: Int, of run: FileRun, type: ImageType, quality: QualityPreset) async -> ClipboardOutcome {
-        let file = run.files[index]
-        let copy: URL
-        let input: FileHandle
-        let output: FileHandle
-        do {
-            copy = try run.store.save(Data(), named: file.lastPathComponent)
-            input = try FileHandle(forReadingFrom: file)
-            output = try FileHandle(forWritingTo: copy)
-        } catch {
-            return .failed(reason: "could not save the shrunk copy")
-        }
-        var info = stat()
-        let originalSize = fstat(input.fileDescriptor, &info) == 0 ? Int(info.st_size) : 0
-        let changeCount = run.changeCount
-        let shrunk = await cancellingOnNewCopy(since: changeCount, cancelled: Result<VideoOutcome, EngineFailure>.failure(.cancelled)) {
-            do throws(EngineFailure) {
-                return .success(try await engine.shrinkVideo(
-                    input: input, output: output, type: type, quality: quality, metadata: metadata
-                ))
+        // Held until the result is placed, not only while the helper works (#132).
+        await keepAwake.run {
+            let file = run.files[index]
+            let copy: URL
+            let input: FileHandle
+            let output: FileHandle
+            do {
+                copy = try run.store.save(Data(), named: file.lastPathComponent)
+                input = try FileHandle(forReadingFrom: file)
+                output = try FileHandle(forWritingTo: copy)
             } catch {
-                return .failure(error)
+                return .failed(reason: "could not save the shrunk copy")
             }
-        }
-        try? input.close()
-        try? output.close()
-        let size = (try? copy.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? nil
-        let outcome: ClipboardOutcome
-        switch shrunk {
-        case nil: outcome = .clipboardChanged
-        case .failure(.cancelled)?: outcome = .cancelled
-        case let .failure(error)?: outcome = .failed(reason: error.reason)
-        case let .success(.unchanged(reason, facts))?:
-            outcome = .unchanged(size: originalSize, reason: reason)
-            offerVideo(file, type, facts: facts, outcome: outcome, of: run, current: file, entry: nil, quality: quality)
-        // Never a larger file, whatever the helper says: the size on disk decides.
-        case let .success(.shrunk(result))?:
-            guard let size, size == result.size, size < originalSize else {
-                outcome = .unchanged(size: originalSize, reason: .alreadyOptimal)
+            var info = stat()
+            let originalSize = fstat(input.fileDescriptor, &info) == 0 ? Int(info.st_size) : 0
+            let changeCount = run.changeCount
+            let shrunk = await cancellingOnNewCopy(since: changeCount, cancelled: Result<VideoOutcome, EngineFailure>.failure(.cancelled)) {
+                do throws(EngineFailure) {
+                    return .success(try await engine.shrinkVideo(
+                        input: input, output: output, type: type, quality: quality, metadata: metadata
+                    ))
+                } catch {
+                    return .failure(error)
+                }
+            }
+            try? input.close()
+            try? output.close()
+            let size = (try? copy.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? nil
+            let outcome: ClipboardOutcome
+            switch shrunk {
+            case nil: outcome = .clipboardChanged
+            case .failure(.cancelled)?: outcome = .cancelled
+            case let .failure(error)?: outcome = .failed(reason: error.reason)
+            case let .success(.unchanged(reason, facts))?:
+                outcome = .unchanged(size: originalSize, reason: reason)
+                offerVideo(file, type, facts: facts, outcome: outcome, of: run, current: file, entry: nil, quality: quality)
+            // Never a larger file, whatever the helper says: the size on disk decides.
+            case let .success(.shrunk(result))?:
+                guard let size, size == result.size, size < originalSize else {
+                    outcome = .unchanged(size: originalSize, reason: .alreadyOptimal)
+                    offerVideo(
+                        file, type, facts: VideoOutcome.shrunk(result).facts, outcome: outcome, of: run, current: file, entry: nil,
+                        quality: quality
+                    )
+                    break
+                }
+                var onClipboard = run.copies
+                onClipboard[index] = ShrunkFile(url: copy, image: Data(), type: type)
+                let fileItems = run.files.map { [PasteboardEntry(type: UTType.fileURL.identifier, data: Data($0.absoluteString.utf8))] }
+                guard let written = await Self.putCopy(
+                    copy, in: onClipboard, store: run.store, pasteboard: pasteboard, keeper: original, fallback: fileItems,
+                    changeCount: changeCount
+                ) else {
+                    return .clipboardChanged
+                }
+                run.copies = onClipboard
+                run.changeCount = written
+                let entry = history?.recordSizesLater(
+                    originalSize: originalSize, type: type, optimizedSize: size, preset: quality, originalFile: file
+                )
+                let replaced = ClipboardOutcome.replaced(before: originalSize, after: size)
                 offerVideo(
-                    file, type, facts: VideoOutcome.shrunk(result).facts, outcome: outcome, of: run, current: file, entry: nil,
+                    file, type, facts: VideoOutcome.shrunk(result).facts, outcome: replaced, of: run, current: copy, entry: entry,
                     quality: quality
                 )
-                break
+                return replaced
             }
-            var onClipboard = run.copies
-            onClipboard[index] = ShrunkFile(url: copy, image: Data(), type: type)
-            let fileItems = run.files.map { [PasteboardEntry(type: UTType.fileURL.identifier, data: Data($0.absoluteString.utf8))] }
-            guard let written = await Self.putCopy(
-                copy, in: onClipboard, store: run.store, pasteboard: pasteboard, keeper: original, fallback: fileItems,
-                changeCount: changeCount
-            ) else {
-                return .clipboardChanged
-            }
-            run.copies = onClipboard
-            run.changeCount = written
-            let entry = history?.recordSizesLater(
-                originalSize: originalSize, type: type, optimizedSize: size, preset: quality, originalFile: file
-            )
-            let replaced = ClipboardOutcome.replaced(before: originalSize, after: size)
-            offerVideo(
-                file, type, facts: VideoOutcome.shrunk(result).facts, outcome: replaced, of: run, current: copy, entry: entry,
-                quality: quality
-            )
-            return replaced
+            run.store.discard(copy)
+            return outcome
         }
-        run.store.discard(copy)
-        return outcome
     }
 
     /// Puts `files`, which hold `copy`, a new copy in `store`, on the clipboard in place of the

@@ -213,6 +213,9 @@ public actor VideoConverter {
     private let engine: any Engine
     private let keepFileAttributes: Bool
     private let history: HistoryStore?
+    /// Held while each action runs, until its result is placed, so the Mac does not idle-sleep
+    /// (#132).
+    private let keepAwake: KeepAwake
     /// Convert (to GIF or WebM) or Remove audio runs: one action at a time.
     private var isWorking = false
     /// Convert (to GIF or WebM) or Remove audio wrote its result: a video gets one of them, once.
@@ -234,8 +237,10 @@ public actor VideoConverter {
     public private(set) var userFileRun: HistoryStore.UserFileRun?
 
     public init(
-        source: VideoSource, backups: BackupStore, engine: any Engine, keepFileAttributes: Bool, history: HistoryStore? = nil
+        source: VideoSource, backups: BackupStore, engine: any Engine, keepFileAttributes: Bool, history: HistoryStore? = nil,
+        keepAwake: KeepAwake = .forVideos
     ) {
+        self.keepAwake = keepAwake
         self.source = source
         self.backups = backups
         self.engine = engine
@@ -253,6 +258,11 @@ public actor VideoConverter {
     /// conversion runs, after one, when Cancel stops it, or when the file changed since the run;
     /// `.refused` when something already has the new file's name; `.failed` when the helper fails.
     public func convert(to target: ImageType) async -> ConvertResult {
+        await keepAwake.run { await convertBody(to: target) }
+    }
+
+    /// The body of `convert(to:)`, run with the keep-awake held (#132).
+    private func convertBody(to target: ImageType) async -> ConvertResult {
         guard source.convertFormats.contains(target), !isWorking, !hasActed, !isResized else { return .notConverted }
         isWorking = true
         defer { isWorking = false }
@@ -323,6 +333,11 @@ public actor VideoConverter {
     /// since the run; `.failed` when the helper fails, or its video cannot be put in the result's
     /// place.
     public func removeAudio() async -> AudioRemovalResult {
+        await keepAwake.run { await removeAudioBody() }
+    }
+
+    /// The body of `removeAudio()`, run with the keep-awake held (#132).
+    private func removeAudioBody() async -> AudioRemovalResult {
         guard source.offersRemoveAudio, !isWorking, !hasActed, !isResized else { return .notRemoved }
         isWorking = true
         defer { isWorking = false }
@@ -401,35 +416,37 @@ public actor VideoConverter {
     /// with even sides (`PixelSize.videoSize`), and puts it where the result is. Returns its size
     /// in bytes and in pixels; nil, and nothing written, as `press` says.
     private func resize(crop: PixelRect?, percent: Int) async -> (size: Int, dimensions: PixelSize)? {
-        guard source.offersDownscale, !isWorking, !hasActed else { return nil }
-        isWorking = true
-        defer { isWorking = false }
-        let dimensions = source.shownSize.videoSize(croppedTo: crop, percent: percent)
-        let temporary = FileManager.default.temporaryDirectory
-            .appending(path: "scrunch-\(UUID().uuidString).\(source.type.fileExtension)", directoryHint: .notDirectory)
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        guard let opened = CopiedFile.openRegularFile(original),
-              FileManager.default.createFile(atPath: temporary.path(percentEncoded: false), contents: nil),
-              let output = try? FileHandle(forUpdating: temporary)
-        else { return nil }
-        let result: VideoResult
-        do throws(EngineFailure) {
-            defer {
-                try? opened.handle.close()
-                try? output.close()
+        await keepAwake.run {
+            guard source.offersDownscale, !isWorking, !hasActed else { return nil }
+            isWorking = true
+            defer { isWorking = false }
+            let dimensions = source.shownSize.videoSize(croppedTo: crop, percent: percent)
+            let temporary = FileManager.default.temporaryDirectory
+                .appending(path: "scrunch-\(UUID().uuidString).\(source.type.fileExtension)", directoryHint: .notDirectory)
+            defer { try? FileManager.default.removeItem(at: temporary) }
+            guard let opened = CopiedFile.openRegularFile(original),
+                  FileManager.default.createFile(atPath: temporary.path(percentEncoded: false), contents: nil),
+                  let output = try? FileHandle(forUpdating: temporary)
+            else { return nil }
+            let result: VideoResult
+            do throws(EngineFailure) {
+                defer {
+                    try? opened.handle.close()
+                    try? output.close()
+                }
+                result = try await engine.resizeVideo(
+                    input: opened.handle, output: output, type: source.type, quality: source.preset, metadata: source.metadata,
+                    size: dimensions, crop: crop
+                )
+            } catch {
+                return nil
             }
-            result = try await engine.resizeVideo(
-                input: opened.handle, output: output, type: source.type, quality: source.preset, metadata: source.metadata,
-                size: dimensions, crop: crop
-            )
-        } catch {
-            return nil
+            guard !Task.isCancelled, result.size > 0, Self.size(of: temporary) == result.size,
+                  await place(temporary, size: result.size) == .placed
+            else { return nil }
+            isResized = true
+            return (result.size, dimensions)
         }
-        guard !Task.isCancelled, result.size > 0, Self.size(of: temporary) == result.size,
-              await place(temporary, size: result.size) == .placed
-        else { return nil }
-        isResized = true
-        return (result.size, dimensions)
     }
 
     /// What `place` did.

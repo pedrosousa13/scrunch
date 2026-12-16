@@ -293,6 +293,49 @@ import Testing
             #expect(await setup.history.pruneAndList().first?.originalType == .mov)
         }
     }
+
+    /// The Mac stays awake until the shrunk video is in place, not only while the helper works
+    /// on it (#132).
+    @Test func aDroppedVideoHoldsTheActivityUntilItsResultIsPlaced() async throws {
+        try await withTemporaryFolder { folder in
+            let activity = FakeSystemActivity()
+            let access = ActivityAtAccess(activity)
+            let backups = BackupStore(directory: folder.appending(path: "Store/Backups"), access: access)
+            let shrinker = DroppedFileShrinker(
+                engine: VideoEngine(writes: Self.shrunk), backups: backups, keepAwake: KeepAwake(activity: activity)
+            )
+            let file = folder.appending(path: "Clip.mov")
+            try Self.movie.write(to: file)
+
+            let result = await shrinker.enqueue([file], options: options()).value
+
+            #expect(result.outcome == .replaced(before: Self.movie.count, after: Self.shrunk.count))
+            #expect(access.eventsAtAccess == [videoActivityBegan])
+            #expect(activity.events == [videoActivityBegan, "end"])
+        }
+    }
+
+    /// A copied video keeps the Mac awake until its shrunk copy is on the clipboard, not only
+    /// while the helper works on it (#132).
+    @Test func aCopiedVideoHoldsTheActivityUntilItsCopyIsOnTheClipboard() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let file = try setup.file("Clip.mov", Self.movie)
+            let activity = FakeSystemActivity()
+            let pasteboard = ActivityAtWrite(FakePasteboard(files: [file]), activity)
+            let optimizer = ClipboardOptimizer(
+                pasteboard: pasteboard, engine: VideoEngine(writes: Self.shrunk), metadata: MetadataPolicy(),
+                history: setup.history, copies: ShrunkCopyStore(directory: folder.appending(path: "Copies")),
+                encoders: EncoderSwitches(), keepAwake: KeepAwake(activity: activity)
+            )
+
+            let outcome = await optimizer.runAutomatic(sourceApp: "com.apple.finder", rules: ClipboardRules(), quality: .balanced)
+
+            #expect(outcome == .replaced(before: Self.movie.count, after: Self.shrunk.count))
+            #expect(pasteboard.eventsAtWrite == [videoActivityBegan])
+            #expect(activity.events == [videoActivityBegan, "end"])
+        }
+    }
 }
 
 /// Shrinks videos only: writes `writes` to the output and answers as `answer` says.
@@ -361,5 +404,58 @@ final class VideoEngine: Engine, @unchecked Sendable {
         encoders: EncoderSwitches
     ) async throws(EngineFailure) -> FitOutcome {
         throw .rejected("images are not this engine's")
+    }
+}
+
+/// Real bookmarks; records the system activity's events when the backup first asks for access
+/// to a file, as the result is placed.
+final class ActivityAtAccess: BackupFileAccess, Sendable {
+    private let real = SecurityScopedFileAccess()
+    private let activity: FakeSystemActivity
+    private let seen = Mutex<[String]?>(nil)
+
+    init(_ activity: FakeSystemActivity) { self.activity = activity }
+
+    var eventsAtAccess: [String]? { seen.withLock { $0 } }
+
+    func bookmark(for file: URL) throws -> Data { try real.bookmark(for: file) }
+    func resolve(_ bookmark: Data) -> URL? { real.resolve(bookmark) }
+    func resolveAllowingStale(_ bookmark: Data) -> (url: URL, isStale: Bool)? { real.resolveAllowingStale(bookmark) }
+    func withAccess<T>(to file: URL, _ body: () throws -> T) rethrows -> T {
+        let events = activity.events
+        seen.withLock { if $0 == nil { $0 = events } }
+        return try body()
+    }
+}
+
+/// A pasteboard that records the system activity's events when files are written to it, as a
+/// copied video's result is placed.
+final class ActivityAtWrite: Pasteboard, Sendable {
+    private let real: FakePasteboard
+    private let activity: FakeSystemActivity
+    private let seen = Mutex<[String]?>(nil)
+
+    init(_ real: FakePasteboard, _ activity: FakeSystemActivity) {
+        self.real = real
+        self.activity = activity
+    }
+
+    var eventsAtWrite: [String]? { seen.withLock { $0 } }
+
+    var changeCount: Int { get async { await real.changeCount } }
+    func itemTypes() async -> (types: [[String]], changeCount: Int) { await real.itemTypes() }
+    func readImage() async -> ClipboardImage? { await real.readImage() }
+    func replaceImage(_ data: Data, type: ImageType, promising: PromisedFormats?, ifChangeCountIs changeCount: Int) async -> Int? {
+        await real.replaceImage(data, type: type, promising: promising, ifChangeCountIs: changeCount)
+    }
+    func readContents() async -> PasteboardContents? { await real.readContents() }
+    func writeContents(_ items: [[PasteboardEntry]], ifChangeCountIs changeCount: Int) async -> Int? {
+        await real.writeContents(items, ifChangeCountIs: changeCount)
+    }
+    func fileURLs() async -> (urls: [URL], changeCount: Int) { await real.fileURLs() }
+    func writeFiles(_ copies: [Int: ShrunkFile], ifChangeCountIs changeCount: Int) async -> Int? {
+        let events = activity.events
+        seen.withLock { if $0 == nil { $0 = events } }
+        return await real.writeFiles(copies, ifChangeCountIs: changeCount)
     }
 }

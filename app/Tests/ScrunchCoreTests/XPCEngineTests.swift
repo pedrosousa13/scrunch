@@ -23,10 +23,14 @@ final class InProcessHelper: NSObject, NSXPCListenerDelegate, @unchecked Sendabl
     }
 
     /// An in-process helper never exits, so by default do not wait for it after a timeout. The
-    /// request timeout is a hang guard unless the test gives one.
-    func engine(timeout: Duration = hangGuard, helperWatchdog: Duration = .zero) -> XPCEngine {
+    /// request timeout is a hang guard unless the test gives one. Video jobs hold a fake system
+    /// activity unless the test gives one (#132), so tests keep no real one.
+    func engine(
+        timeout: Duration = hangGuard, helperWatchdog: Duration = .zero,
+        keepAwake: KeepAwake = KeepAwake(activity: FakeSystemActivity())
+    ) -> XPCEngine {
         // The engine keeps the helper alive: the listener holds its delegate weakly.
-        XPCEngine(timeout: timeout, helperWatchdog: helperWatchdog, searchWatchdog: helperWatchdog) {
+        XPCEngine(timeout: timeout, helperWatchdog: helperWatchdog, searchWatchdog: helperWatchdog, keepAwake: keepAwake) {
             NSXPCConnection(listenerEndpoint: self.listener.endpoint)
         }
     }
