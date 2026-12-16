@@ -213,6 +213,9 @@ public actor VideoConverter {
     private let engine: any Engine
     private let keepFileAttributes: Bool
     private let history: HistoryStore?
+    /// Held while each action runs, until its result is placed, so the Mac does not idle-sleep
+    /// (#132).
+    private let keepAwake: KeepAwake
     /// Convert (to GIF or WebM) or Remove audio runs: one action at a time.
     private var isWorking = false
     /// Convert (to GIF or WebM) or Remove audio wrote its result: a video gets one of them, once.
@@ -234,8 +237,10 @@ public actor VideoConverter {
     public private(set) var userFileRun: HistoryStore.UserFileRun?
 
     public init(
-        source: VideoSource, backups: BackupStore, engine: any Engine, keepFileAttributes: Bool, history: HistoryStore? = nil
+        source: VideoSource, backups: BackupStore, engine: any Engine, keepFileAttributes: Bool, history: HistoryStore? = nil,
+        keepAwake: KeepAwake = .forVideos
     ) {
+        self.keepAwake = keepAwake
         self.source = source
         self.backups = backups
         self.engine = engine
@@ -253,6 +258,10 @@ public actor VideoConverter {
     /// conversion runs, after one, when Cancel stops it, or when the file changed since the run;
     /// `.refused` when something already has the new file's name; `.failed` when the helper fails.
     public func convert(to target: ImageType) async -> ConvertResult {
+        await keepAwake.run { await runConvert(to: target) }
+    }
+
+    private func runConvert(to target: ImageType) async -> ConvertResult {
         guard source.convertFormats.contains(target), !isWorking, !hasActed, !isResized else { return .notConverted }
         isWorking = true
         defer { isWorking = false }
@@ -323,6 +332,10 @@ public actor VideoConverter {
     /// since the run; `.failed` when the helper fails, or its video cannot be put in the result's
     /// place.
     public func removeAudio() async -> AudioRemovalResult {
+        await keepAwake.run { await runRemoveAudio() }
+    }
+
+    private func runRemoveAudio() async -> AudioRemovalResult {
         guard source.offersRemoveAudio, !isWorking, !hasActed, !isResized else { return .notRemoved }
         isWorking = true
         defer { isWorking = false }
@@ -401,6 +414,10 @@ public actor VideoConverter {
     /// with even sides (`PixelSize.videoSize`), and puts it where the result is. Returns its size
     /// in bytes and in pixels; nil, and nothing written, as `press` says.
     private func resize(crop: PixelRect?, percent: Int) async -> (size: Int, dimensions: PixelSize)? {
+        await keepAwake.run { await runResize(crop: crop, percent: percent) }
+    }
+
+    private func runResize(crop: PixelRect?, percent: Int) async -> (size: Int, dimensions: PixelSize)? {
         guard source.offersDownscale, !isWorking, !hasActed else { return nil }
         isWorking = true
         defer { isWorking = false }

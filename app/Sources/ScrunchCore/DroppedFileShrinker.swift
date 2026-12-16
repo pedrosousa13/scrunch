@@ -160,6 +160,9 @@ public final class DroppedFileShrinker: Sendable {
     private let access: any BackupFileAccess
     private let history: HistoryStore?
     private let write: @Sendable (Data, URL) throws -> Void
+    /// Held while each video is shrunk and its result placed, so the Mac does not idle-sleep
+    /// (#132).
+    private let keepAwake: KeepAwake
     /// Runs when `cancel()` finds a write in progress and is about to wait for it; a test's seam
     /// to end that write only once Cancel waits (#192).
     private let cancelWaitsForAWrite: @Sendable () -> Void
@@ -176,24 +179,30 @@ public final class DroppedFileShrinker: Sendable {
     ///   - history: when set, records each file that shrank, with its backup.
     ///   - write: writes the shrunk bytes over the file, in place; `writeInPlace` in the app.
     ///   - access: resolves the bookmark of the output folder (#109) and holds access to it.
+    ///   - keepAwake: held while each video is shrunk and its result placed (#132). Tests pass one
+    ///     with a fake activity.
     public convenience init(
         engine: any Engine, backups: BackupStore, history: HistoryStore? = nil,
         write: @escaping @Sendable (Data, URL) throws -> Void = DroppedFileShrinker.writeInPlace,
-        access: any BackupFileAccess = SecurityScopedFileAccess()
+        access: any BackupFileAccess = SecurityScopedFileAccess(), keepAwake: KeepAwake = .forVideos
     ) {
-        self.init(engine: engine, backups: backups, history: history, write: write, access: access, cancelWaitsForAWrite: {})
+        self.init(
+            engine: engine, backups: backups, history: history, write: write, access: access, keepAwake: keepAwake,
+            cancelWaitsForAWrite: {}
+        )
     }
 
     init(
         engine: any Engine, backups: BackupStore, history: HistoryStore?,
         write: @escaping @Sendable (Data, URL) throws -> Void, access: any BackupFileAccess,
-        cancelWaitsForAWrite: @escaping @Sendable () -> Void
+        keepAwake: KeepAwake = .forVideos, cancelWaitsForAWrite: @escaping @Sendable () -> Void
     ) {
         self.engine = engine
         self.backups = backups
         self.access = access
         self.history = history
         self.write = write
+        self.keepAwake = keepAwake
         self.cancelWaitsForAWrite = cancelWaitsForAWrite
     }
 
@@ -389,14 +398,17 @@ public final class DroppedFileShrinker: Sendable {
             return outcome
         } video: { index, type in
             var facts: VideoFacts?
-            let handled = await self.shrinkThroughHandles(
-                urls[index], type, options: options, into: folder, run: runID
-            ) { input, output throws(EngineFailure) in
-                let outcome = try await self.engine.shrinkVideo(
-                    input: input, output: output, type: type, quality: options.quality, metadata: options.metadata
-                )
-                facts = outcome.facts
-                return HandleOutcome(outcome)
+            // Held until the result is placed, not only while the helper works (#132).
+            let handled = await self.keepAwake.run {
+                await self.shrinkThroughHandles(
+                    urls[index], type, options: options, into: folder, run: runID
+                ) { input, output throws(EngineFailure) in
+                    let outcome = try await self.engine.shrinkVideo(
+                        input: input, output: output, type: type, quality: options.quality, metadata: options.metadata
+                    )
+                    facts = outcome.facts
+                    return HandleOutcome(outcome)
+                }
             }
             if let run = handled.userFileRun { runs.append(run) }
             if let facts {

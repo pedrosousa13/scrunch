@@ -3,6 +3,9 @@ import ScrunchCore
 import ScrunchDecoderProtocol
 import Testing
 
+/// What `FakeSystemActivity` records when a video job begins the activity.
+let videoActivityBegan = "begin: Working on a video"
+
 /// Records each begin and end of the system activity, in order.
 final class FakeSystemActivity: SystemActivity, @unchecked Sendable {
     private let lock = NSLock()
@@ -23,8 +26,8 @@ final class FakeSystemActivity: SystemActivity, @unchecked Sendable {
 
         let seen = await keepAwake.run { activity.events }
 
-        #expect(seen == ["begin: Shrinking a video"])
-        #expect(activity.events == ["begin: Shrinking a video", "end"])
+        #expect(seen == [videoActivityBegan])
+        #expect(activity.events == [videoActivityBegan, "end"])
     }
 
     @Test func twoJobsAtOnceHoldOneActivityUntilTheLastEnds() async throws {
@@ -49,15 +52,15 @@ final class FakeSystemActivity: SystemActivity, @unchecked Sendable {
             }
         }
         for await _ in secondStarted { break }
-        #expect(activity.events == ["begin: Shrinking a video"])
+        #expect(activity.events == [videoActivityBegan])
 
         releaseFirst.yield()
         await first.value
-        #expect(activity.events == ["begin: Shrinking a video"])
+        #expect(activity.events == [videoActivityBegan])
 
         releaseSecond.yield()
         await second.value
-        #expect(activity.events == ["begin: Shrinking a video", "end"])
+        #expect(activity.events == [videoActivityBegan, "end"])
     }
 
     @Test func aJobThatFailsEndsTheActivity() async {
@@ -68,7 +71,7 @@ final class FakeSystemActivity: SystemActivity, @unchecked Sendable {
             try await keepAwake.run { throw Failure() }
         }
 
-        #expect(activity.events == ["begin: Shrinking a video", "end"])
+        #expect(activity.events == [videoActivityBegan, "end"])
     }
 
     @Test func aCancelledJobEndsTheActivity() async {
@@ -86,7 +89,7 @@ final class FakeSystemActivity: SystemActivity, @unchecked Sendable {
         job.cancel()
 
         await #expect(throws: CancellationError.self) { try await job.value }
-        #expect(activity.events == ["begin: Shrinking a video", "end"])
+        #expect(activity.events == [videoActivityBegan, "end"])
     }
 
     @Test func aJobAfterTheLastEndedBeginsTheActivityAgain() async {
@@ -96,7 +99,7 @@ final class FakeSystemActivity: SystemActivity, @unchecked Sendable {
         await keepAwake.run {}
         await keepAwake.run {}
 
-        #expect(activity.events == ["begin: Shrinking a video", "end", "begin: Shrinking a video", "end"])
+        #expect(activity.events == [videoActivityBegan, "end", videoActivityBegan, "end"])
     }
 }
 
@@ -194,8 +197,8 @@ final class RecordsTheActivity: NSObject, DecoderXPC, @unchecked Sendable {
 
 /// Every video job the engine sends the helper holds the activity (#132); no other job does.
 @Suite struct XPCEngineKeepAwakeTests {
-    private static let held = ["begin: Shrinking a video"]
-    private static let heldThenEnded = ["begin: Shrinking a video", "end"]
+    private static let held = [videoActivityBegan]
+    private static let heldThenEnded = [videoActivityBegan, "end"]
 
     private static func engine(_ helper: RecordsTheActivity, _ activity: FakeSystemActivity) -> XPCEngine {
         InProcessHelper(helper).engine(keepAwake: KeepAwake(activity: activity))

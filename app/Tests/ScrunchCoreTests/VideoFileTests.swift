@@ -293,6 +293,27 @@ import Testing
             #expect(await setup.history.pruneAndList().first?.originalType == .mov)
         }
     }
+
+    /// The Mac stays awake until the shrunk video is in place, not only while the helper works
+    /// on it (#132).
+    @Test func aDroppedVideoHoldsTheActivityUntilItsResultIsPlaced() async throws {
+        try await withTemporaryFolder { folder in
+            let activity = FakeSystemActivity()
+            let access = ActivityAtAccess(activity)
+            let backups = BackupStore(directory: folder.appending(path: "Store/Backups"), access: access)
+            let shrinker = DroppedFileShrinker(
+                engine: VideoEngine(writes: Self.shrunk), backups: backups, keepAwake: KeepAwake(activity: activity)
+            )
+            let file = folder.appending(path: "Clip.mov")
+            try Self.movie.write(to: file)
+
+            let result = await shrinker.enqueue([file], options: options()).value
+
+            #expect(result.outcome == .replaced(before: Self.movie.count, after: Self.shrunk.count))
+            #expect(access.eventsAtAccess == [videoActivityBegan])
+            #expect(activity.events == [videoActivityBegan, "end"])
+        }
+    }
 }
 
 /// Shrinks videos only: writes `writes` to the output and answers as `answer` says.
@@ -361,5 +382,26 @@ final class VideoEngine: Engine, @unchecked Sendable {
         encoders: EncoderSwitches
     ) async throws(EngineFailure) -> FitOutcome {
         throw .rejected("images are not this engine's")
+    }
+}
+
+/// Real bookmarks; records the system activity's events when the backup first asks for access
+/// to a file, as the result is placed.
+final class ActivityAtAccess: BackupFileAccess, Sendable {
+    private let real = SecurityScopedFileAccess()
+    private let activity: FakeSystemActivity
+    private let seen = Mutex<[String]?>(nil)
+
+    init(_ activity: FakeSystemActivity) { self.activity = activity }
+
+    var eventsAtAccess: [String]? { seen.withLock { $0 } }
+
+    func bookmark(for file: URL) throws -> Data { try real.bookmark(for: file) }
+    func resolve(_ bookmark: Data) -> URL? { real.resolve(bookmark) }
+    func resolveAllowingStale(_ bookmark: Data) -> (url: URL, isStale: Bool)? { real.resolveAllowingStale(bookmark) }
+    func withAccess<T>(to file: URL, _ body: () throws -> T) rethrows -> T {
+        let events = activity.events
+        seen.withLock { if $0 == nil { $0 = events } }
+        return try body()
     }
 }

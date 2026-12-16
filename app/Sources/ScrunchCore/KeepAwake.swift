@@ -12,21 +12,23 @@ public protocol SystemActivity: Sendable {
 /// the first job starts and ended when the last one returns, throws or is cancelled. The display
 /// may still sleep.
 public final class KeepAwake: @unchecked Sendable {
-    /// One for the whole app, so every engine's video jobs share one activity.
+    /// The app's one keep-awake for video jobs, shared by the engine and the steps that place a
+    /// job's result, so a job holds one activity from its start until its result is placed.
     public static let forVideos = KeepAwake(activity: ProcessActivity())
 
     private let activity: any SystemActivity
-    private let reason: String
+    private let reason = "Working on a video"
     private let lock = NSLock()
     private var jobs = 0
 
-    public init(activity: any SystemActivity, reason: String = "Shrinking a video") {
+    public init(activity: any SystemActivity) {
         self.activity = activity
-        self.reason = reason
     }
 
-    /// Runs `work` with the activity held.
-    public func run<T, E: Error>(_ work: () async throws(E) -> T) async throws(E) -> T {
+    /// Runs `work` with the activity held, on the caller's actor.
+    public func run<T, E: Error>(
+        isolation: isolated (any Actor)? = #isolation, _ work: () async throws(E) -> T
+    ) async throws(E) -> T {
         // Begun and ended under the lock, so a job that starts as the last one ends never sees
         // the activity ended after its own begin.
         lock.withLock {
