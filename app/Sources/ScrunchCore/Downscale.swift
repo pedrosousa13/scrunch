@@ -83,10 +83,14 @@ public enum DownscaleKey {
         minusReady ? share(forKeyCode: keyCode) : nil
     }
 
-    /// Whether keys 1 to 9 can downscale what the capsule shows: only a Shrunk result. Not
-    /// Shrinking, which shows while the next run goes, and not any other capsule.
+    /// Whether keys 1 to 9 can downscale what the capsule shows: a Shrunk result, or Already
+    /// optimal, for a video left as it is (#129), while it has the minus button. Not Shrinking,
+    /// which shows while the next run goes, and not any other capsule.
     public static func offers(_ content: ResultCapsule?) -> Bool {
-        if case .shrunk = content { true } else { false }
+        switch content {
+        case .shrunk, .alreadyOptimal: true
+        default: false
+        }
     }
 
     /// Whether the capsule's panel takes the keyboard: the pointer is over the capsule and the

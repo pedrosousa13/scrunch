@@ -2,9 +2,9 @@ import Foundation
 import ScrunchDecoderProtocol
 import ScrunchServiceProtocol
 
-/// What Convert to GIF (#126) converts and Remove audio (#127) writes again: the original of a
-/// run's one MP4 or MOV, shrunk or left as it is, where its bytes are now, and where the result
-/// goes.
+/// What Convert to GIF (#126) converts, Remove audio (#127) writes again, and the minus button
+/// and Crop (#129) encode again: the original of a run's one MP4 or MOV, shrunk or left as it
+/// is, where its bytes are now, and where the result goes.
 public struct VideoSource: Equatable, Sendable {
     /// The original video: its backup's copy when the run wrote over the file, or the file itself
     /// when the run wrote a new file in the output folder (#109) or left the file as it is.
@@ -24,10 +24,30 @@ public struct VideoSource: Equatable, Sendable {
     public var offersConvertToGIF: Bool { offers.convertToGIF }
     /// Whether the capsule offers Remove audio (`offersRemoveAudio(facts:outcome:)`).
     public var offersRemoveAudio: Bool { offers.removeAudio }
+    /// Whether the capsule offers the minus button and Crop (`offersDownscale(facts:outcome:)`).
+    public var offersDownscale: Bool { offers.downscale }
 
     struct Offers: Equatable, Sendable {
         var convertToGIF: Bool
         var removeAudio: Bool
+        var downscale = false
+
+        /// What the capsule offers for a run's one video, with `facts`, that ended with
+        /// `outcome`; `convertToGIF` only when `offersGIF`.
+        init(facts: VideoFacts, outcome: ClipboardOutcome, offersGIF: Bool = true) {
+            convertToGIF = offersGIF && VideoSource.offersConvertToGIF(duration: facts.duration, outcome: outcome)
+            removeAudio = VideoSource.offersRemoveAudio(facts: facts, outcome: outcome)
+            downscale = VideoSource.offersDownscale(facts: facts, outcome: outcome)
+        }
+
+        init(convertToGIF: Bool, removeAudio: Bool, downscale: Bool = false) {
+            self.convertToGIF = convertToGIF
+            self.removeAudio = removeAudio
+            self.downscale = downscale
+        }
+
+        /// The capsule offers any of them.
+        var any: Bool { convertToGIF || removeAudio || downscale }
     }
 
     /// Where the result goes.
@@ -62,9 +82,12 @@ public struct VideoSource: Equatable, Sendable {
         }
 
         /// Puts a new copy of the file at `result`, a video in `type` named as `name`, on the
-        /// clipboard in place of `current`, and keeps the original clipboard for Undo. False, and
-        /// nothing written, after a new copy; throws when the new copy cannot be saved.
-        func replace(with result: URL, named name: String, type: ImageType) async throws -> Bool {
+        /// clipboard in place of `current`, and keeps the original clipboard for Undo. Returns
+        /// the copy on the clipboard now, with History's `entry`; nil, and nothing written, after
+        /// a new copy; throws when the new copy cannot be saved.
+        func replace(
+            with result: URL, named name: String, type: ImageType, entry: HistoryEntry.ID?
+        ) async throws -> ClipboardCopy? {
             let copy = try store.save(Data(), named: name)
             do {
                 let handle = try FileHandle(forWritingTo: copy)
@@ -74,10 +97,14 @@ public struct VideoSource: Equatable, Sendable {
                 store.discard(copy)
                 throw error
             }
-            return await ClipboardOptimizer.putCopy(
+            guard let written = await ClipboardOptimizer.putCopy(
                 copy, in: [0: ShrunkFile(url: copy, image: Data(), type: type)], store: store, pasteboard: pasteboard,
                 keeper: keeper, changeCount: changeCount
-            ) != nil
+            ) else { return nil }
+            return ClipboardCopy(
+                pasteboard: pasteboard, store: store, keeper: keeper, current: copy, changeCount: written,
+                historyEntry: entry
+            )
         }
     }
 
@@ -106,6 +133,21 @@ public struct VideoSource: Equatable, Sendable {
         default: return false
         }
     }
+
+    /// Whether the capsule offers the minus button and Crop (#129) for a result whose run ended
+    /// with `outcome`: a video shrunk or left as it is whose `facts` give its size, and not HDR,
+    /// which the 8-bit encode would flatten. An image has no facts, and is offered them by
+    /// `ResultDownscaler`.
+    public static func offersDownscale(facts: VideoFacts?, outcome: ClipboardOutcome) -> Bool {
+        guard let facts, !facts.isHDR, facts.width > 0, facts.height > 0 else { return false }
+        switch outcome {
+        case .replaced, .unchanged: return true
+        default: return false
+        }
+    }
+
+    /// The size the video shows at, as the helper read it.
+    var shownSize: PixelSize { PixelSize(width: facts.width, height: facts.height) }
 
     /// Whether the capsule offers Remove audio (#127) for a result whose run ended with
     /// `outcome`: a video shrunk or left as it is whose `facts` say it has audio. An image has no
@@ -144,6 +186,11 @@ public enum AudioRemovalResult: Equatable, Sendable {
 /// the new file takes the result's place where it went: the user file, written over or in the
 /// output folder, or the copy on the clipboard. Undo puts the original back. A video the run
 /// left as it is gets a backup and a History entry of its own, as for a GIF.
+///
+/// Its minus button and Crop (#129) have the helper encode the run's original video again at
+/// the next `DownscaleSteps` share, or cropped to a `CropRatio`, at the run's preset; the two
+/// combine as for an image (`ResultDownscaler`). Each new file takes the last one's place, as
+/// Remove audio's does, and Undo puts the original back. Cancel leaves the last result.
 public actor VideoConverter {
     private let source: VideoSource
     private let backups: BackupStore
@@ -154,6 +201,18 @@ public actor VideoConverter {
     private var isWorking = false
     /// Convert to GIF or Remove audio wrote its result: a video gets one of them, once.
     private var hasActed = false
+    /// Where the result is now: the run's, until the first press or crop (#129) of a video the
+    /// run left as it is, or of a copied video, puts a new one somewhere else.
+    private var destination: VideoSource.Destination
+    /// The original each press and crop starts from: `source.original`, until the first press
+    /// of a video the run left as it is moves it into a backup of its own.
+    private var original: URL
+    private var steps = DownscaleSteps()
+    /// The part of the original each press keeps (#118), as it shows; nil for all of it.
+    private var crop: PixelRect?
+    /// A press or a crop wrote its result: Convert to GIF and Remove audio, which start from the
+    /// run's video, are no longer offered.
+    private var isResized = false
     /// What Undo puts back: the run's file, or, once a video the run left as it is was
     /// converted, the GIF's. Nil until then.
     public private(set) var userFileRun: HistoryStore.UserFileRun?
@@ -170,6 +229,8 @@ public actor VideoConverter {
         self.keepFileAttributes = keepFileAttributes
         self.history = history
         videoType = source.type
+        destination = source.destination
+        original = source.original
         if case let .result(backup, _) = source.destination {
             userFileRun = HistoryStore.UserFileRun(backup: backup, originalType: source.type)
         }
@@ -180,7 +241,7 @@ public actor VideoConverter {
     /// stops it, or when the file changed since the run; `.refused` when something already has
     /// the GIF's name; `.failed` when the helper fails.
     public func convert(to target: ImageType) async -> ConvertResult {
-        guard target == .gif, source.offersConvertToGIF, !isWorking, !hasActed else { return .notConverted }
+        guard target == .gif, source.offersConvertToGIF, !isWorking, !hasActed, !isResized else { return .notConverted }
         isWorking = true
         defer { isWorking = false }
         let temporary = FileManager.default.temporaryDirectory
@@ -243,11 +304,11 @@ public actor VideoConverter {
     /// since the run; `.failed` when the helper fails, or its video cannot be put in the result's
     /// place.
     public func removeAudio() async -> AudioRemovalResult {
-        guard source.offersRemoveAudio, !isWorking, !hasActed else { return .notRemoved }
+        guard source.offersRemoveAudio, !isWorking, !hasActed, !isResized else { return .notRemoved }
         isWorking = true
         defer { isWorking = false }
         // The result as the user has it now: the run's file, or the video it left as it is.
-        let input: FileHandle? = switch source.destination {
+        let input: FileHandle? = switch destination {
         case let .result(backup, _): backups.openWrittenFile(backup)
         case .original: CopiedFile.openRegularFile(source.original)?.handle
         case let .clipboard(copy): CopiedFile.openRegularFile(copy.current)?.handle
@@ -273,13 +334,104 @@ public actor VideoConverter {
             return error == .cancelled || Task.isCancelled ? .notRemoved : .failed
         }
         guard !Task.isCancelled else { return .notRemoved }
-        let written = (try? temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? nil
-        guard size > 0, written == size else { return .failed }
-        switch source.destination {
+        guard size > 0, Self.size(of: temporary) == size else { return .failed }
+        switch await place(temporary, size: size) {
+        case .placed: break
+        case .changed: return .notRemoved
+        case .failed: return .failed
+        }
+        hasActed = true
+        return .removed(before: source.originalSize, after: size)
+    }
+
+    /// The minus button (#129): encodes the original again at the next share of its size, with
+    /// the last crop, and puts it where the result is. Nil, and the step stays, at the last step,
+    /// while an action runs, after Convert to GIF or Remove audio, when Cancel stops it, when the
+    /// helper fails, or when the file or the clipboard changed since the run.
+    public func press() async -> ResultDownscaler.Pressed? {
+        guard let share = steps.next else { return nil }
+        return await downscale(toShare: share)
+    }
+
+    /// A number key (#117): as `press`, to `share` (10 to 90) percent of the original's width
+    /// and height. The next press goes on from `share`.
+    public func downscale(toShare share: Int) async -> ResultDownscaler.Pressed? {
+        guard let written = await resize(crop: crop, percent: share) else { return nil }
+        steps.jump(to: share)
+        return pressed(written)
+    }
+
+    /// Crop (#129): encodes the original again cropped to the largest centred part with `ratio`,
+    /// at the share the minus button reached, as `press` does. Nil, and nothing written, when the
+    /// result has that ratio already, and as for `press`.
+    public func crop(to ratio: CropRatio) async -> ResultDownscaler.Pressed? {
+        let rect = ratio.rect(in: source.shownSize)
+        guard rect != crop, let written = await resize(crop: rect, percent: steps.percent) else { return nil }
+        crop = rect
+        return pressed(written)
+    }
+
+    private func pressed(_ written: (size: Int, dimensions: PixelSize)) -> ResultDownscaler.Pressed {
+        ResultDownscaler.Pressed(
+            originalSize: source.originalSize, size: written.size, width: written.dimensions.width,
+            height: written.dimensions.height, canDownscale: steps.canPress
+        )
+    }
+
+    /// Has the helper encode the original again cropped to `crop` and at `percent` of its size,
+    /// with even sides (`PixelSize.videoSize`), and puts it where the result is. Returns its size
+    /// in bytes and in pixels; nil, and nothing written, as `press` says.
+    private func resize(crop: PixelRect?, percent: Int) async -> (size: Int, dimensions: PixelSize)? {
+        guard source.offersDownscale, !isWorking, !hasActed else { return nil }
+        isWorking = true
+        defer { isWorking = false }
+        let dimensions = source.shownSize.videoSize(croppedTo: crop, percent: percent)
+        let temporary = FileManager.default.temporaryDirectory
+            .appending(path: "scrunch-\(UUID().uuidString).\(source.type.fileExtension)", directoryHint: .notDirectory)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        guard let opened = CopiedFile.openRegularFile(original),
+              FileManager.default.createFile(atPath: temporary.path(percentEncoded: false), contents: nil),
+              let output = try? FileHandle(forUpdating: temporary)
+        else { return nil }
+        let result: VideoResult
+        do throws(EngineFailure) {
+            defer {
+                try? opened.handle.close()
+                try? output.close()
+            }
+            result = try await engine.resizeVideo(
+                input: opened.handle, output: output, type: source.type, quality: source.preset, metadata: source.metadata,
+                size: dimensions, crop: crop
+            )
+        } catch {
+            return nil
+        }
+        guard !Task.isCancelled, result.size > 0, Self.size(of: temporary) == result.size,
+              await place(temporary, size: result.size) == .placed
+        else { return nil }
+        isResized = true
+        return (result.size, dimensions)
+    }
+
+    /// What `place` did.
+    private enum Placement {
+        case placed
+        /// Nothing written: the file or the clipboard changed since the run.
+        case changed
+        /// The video could not be put in the result's place.
+        case failed
+    }
+
+    /// Puts the video at `temporary`, of `size` bytes, where the result is now, and History's
+    /// entry shows it: over the file Scrunch wrote, keeping its backup; over a video the run left
+    /// as it is after a backup of its own, or as a new file in the output folder; or as a new copy
+    /// on the clipboard. The result is then there, for the next press.
+    private func place(_ temporary: URL, size: Int) async -> Placement {
+        switch destination {
         case let .result(backup, entry):
             do {
                 guard try backups.rewrite(backup, withContentsOf: temporary, keepFileAttributes: keepFileAttributes) else {
-                    return .notRemoved
+                    return .changed
                 }
             } catch {
                 return .failed
@@ -292,29 +444,42 @@ public actor VideoConverter {
             } catch {
                 return .failed
             }
-            history?.recordSizesLater(
+            let entry = history?.recordSizesLater(
                 originalSize: source.originalSize, type: source.type, optimizedSize: size, preset: source.preset,
                 backup: backup
             )
             userFileRun = HistoryStore.UserFileRun(backup: backup, originalType: source.type)
+            destination = .result(backup: backup, historyEntry: entry)
+            // In place, the file now holds the new video; its original is in the backup.
+            if placement.folder == nil, let copy = backups.originalCopyURL(of: backup) { original = copy }
         case let .clipboard(copy):
+            let placed: VideoSource.ClipboardCopy?
             do {
-                guard try await copy.replace(with: temporary, named: source.original.lastPathComponent, type: source.type) else {
-                    return .notRemoved
-                }
+                placed = try await copy.replace(
+                    with: temporary, named: source.original.lastPathComponent, type: source.type, entry: copy.historyEntry
+                )
             } catch {
                 return .failed
             }
+            guard var placed else { return .changed }
             if let entry = copy.historyEntry {
                 await history?.replaceOptimizedSize(of: entry, with: size, type: source.type)
             } else {
-                history?.recordSizesLater(
+                let entry = history?.recordSizesLater(
                     originalSize: source.originalSize, type: source.type, optimizedSize: size, preset: source.preset,
                     originalFile: source.original
                 )
+                placed = VideoSource.ClipboardCopy(
+                    pasteboard: placed.pasteboard, store: placed.store, keeper: placed.keeper, current: placed.current,
+                    changeCount: placed.changeCount, historyEntry: entry
+                )
             }
+            destination = .clipboard(placed)
         }
-        hasActed = true
-        return .removed(before: source.originalSize, after: size)
+        return .placed
+    }
+
+    private static func size(of file: URL) -> Int? {
+        (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? nil
     }
 }
