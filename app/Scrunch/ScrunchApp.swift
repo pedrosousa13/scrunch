@@ -1300,7 +1300,7 @@ final class AppModel {
         bytesSaved = statistics.bytesSaved
         capsule.show(
             outcome, downscaling: downscaler?.runResultFormat, offersFitUnder: downscaler?.offersFitUnder ?? false,
-            videoToGIF: videoConverter?.videoType
+            videoFormat: videoConverter?.videoType
         )
         refreshRestore()
         switch outcome {
