@@ -333,6 +333,18 @@ public actor HistoryStore {
         applyRetention()
     }
 
+    /// Convert to GIF (#126) wrote a GIF of `size` bytes in place of a video entry's result,
+    /// which keeps no image data: the entry gets the new size and `type`. Nothing when the entry
+    /// is not in History.
+    public func replaceOptimizedSize(of id: HistoryEntry.ID, with size: Int, type: ImageType) {
+        var entries = load()
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[index] = entries[index].withOptimizedSize(size, type: type)
+        loaded = entries
+        try? save()
+        applyRetention()
+    }
+
     /// Settings > Advanced changed: applies the new limits at once, deleting what they drop.
     /// Returns the entries kept.
     @discardableResult
