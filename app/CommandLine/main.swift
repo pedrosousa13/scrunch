@@ -15,13 +15,14 @@ else {
     exit(1)
 }
 let name = LocalInterface.callerServiceName(appGroup: group)
-// Ctrl-C or kill while the app works: the new files go, and the exit status is the usual one,
-// 128 plus the signal. Dispatch runs the handler on a queue, outside the signal.
+// Ctrl-C or kill while the app works: the new files go, with the backups of the files not yet
+// done, and the exit status is the usual one, 128 plus the signal. Dispatch runs the handler on
+// a queue, outside the signal.
 let signals = [SIGINT, SIGTERM].map { number in
     signal(number, SIG_IGN)
     let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
     source.setEventHandler {
-        NewFiles.shared.removeAll()
+        RunCleanup.shared.removeAll()
         exit(128 + number)
     }
     source.resume()
@@ -39,7 +40,11 @@ if case .success(.mcp) = CommandLineArguments.parse(arguments) {
     withExtendedLifetime(signals) {}
     exit(0)
 }
-let output = await CommandLineTool.run(arguments, currentDirectory: currentDirectory, connection: connection)
+// The command's own backups (#256), outside the app's sandbox and the group container.
+let backups = CommandBackupStore(directory: CommandBackupStore.directory(appGroup: group))
+let output = await CommandLineTool.run(
+    arguments, currentDirectory: currentDirectory, connection: connection, backups: backups
+)
 FileHandle.standardOutput.write(Data(output.standardOutput.utf8))
 withExtendedLifetime(signals) {}
 exit(output.status)

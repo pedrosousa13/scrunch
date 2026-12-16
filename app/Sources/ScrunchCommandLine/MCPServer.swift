@@ -15,16 +15,16 @@ public struct MCPServer: Sendable {
 
     private let connection: any ShrinkServiceConnection
     private let currentDirectory: URL
-    private let newFiles: NewFiles
+    private let cleanup: RunCleanup
 
     /// - Parameters:
     ///   - currentDirectory: what a relative path is relative to.
-    ///   - newFiles: where a run keeps its new files until they are results, for the signal
-    ///     handler.
-    public init(connection: any ShrinkServiceConnection, currentDirectory: URL, newFiles: NewFiles = .shared) {
+    ///   - cleanup: where a run keeps its new files and backups until they are results, for
+    ///     the signal handler.
+    public init(connection: any ShrinkServiceConnection, currentDirectory: URL, cleanup: RunCleanup = .shared) {
         self.connection = connection
         self.currentDirectory = currentDirectory
-        self.newFiles = newFiles
+        self.cleanup = cleanup
     }
 
     /// Answers each line of `input` on `output`, one at a time, until `input` ends: `scrunch mcp`
@@ -114,7 +114,7 @@ public struct MCPServer: Sendable {
         case let .failure(error): return Self.toolResult(error.message, isError: true)
         }
         let response = await CommandLineTool.shrink(
-            shrink, client: .agent, currentDirectory: currentDirectory, connection: connection, newFiles: newFiles
+            shrink, client: .agent, currentDirectory: currentDirectory, connection: connection, cleanup: cleanup
         )
         if let error = response.error { return Self.toolResult(error, isError: true) }
         return Self.toolResult(Self.json(response))

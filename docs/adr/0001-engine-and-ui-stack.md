@@ -324,8 +324,10 @@ This note changes the decision above. The text above stays as it was written.
 - **Application group (#141).** The app and the broker get one new entitlement,
   `com.apple.security.application-groups`, with the one group `89925R72N3.<bundle id>`: the
   broker's Mach services are named under it, the only names the sandboxed broker may publish and
-  the sandboxed app may look up. No group container is used. The broker has the App Sandbox and
-  this group and nothing else; the scrunch command has no entitlement.
+  the sandboxed app may look up. No group container is used: the scrunch command keeps its
+  backups in a folder of its own (2026-12-16, "Command-line backups (#256)"), as macOS protects a
+  team-ID group container from a process without the group entitlement. The broker has the App
+  Sandbox and this group and nothing else; the scrunch command has no entitlement.
   `scripts/check-entitlements.sh` allows exactly this group on the app and the broker.
 - **Who may call (#141).** Any process of the same user may call the local interface. This is
   the trust of a Finder Service, and it is accepted: such a process can already read and write
@@ -336,15 +338,17 @@ This note changes the decision above. The text above stays as it was written.
   (which has no sandbox) makes the new file hidden beside the original, and renames it over the
   original with `rename(2)` only when the app answers with a smaller result; otherwise it
   deletes it. So a run that fails partway leaves the original as it was. The renamed file gets
-  the original's permissions and extended attributes, Finder Tags among them, but not its dates.
-  The app gets no access to any path, and no new file access. The sandbox does not let the app
-  read or set an extended attribute or a date through a handle, so the caller checks and writes
-  the **Shrunk mark**, and "Keep file dates and tags" does not apply. Nor can the app restore
-  the file: its History entry has no backup. The files are shrunk by the drop's code
-  (`DroppedFileShrinker`), queued behind drops, in their own format: Settings' output format
-  needs a new name, and a handle has none. Known gap: the app records the History entry when it
-  writes the new file, so when the command's final rename then fails, History shows a file as
-  shrunk that the command reports as failed.
+  the original's permissions and extended attributes, Finder Tags among them. The app gets no
+  access to any path, and no new file access. The sandbox does not let the app read or set an
+  extended attribute or a date through a handle, so the caller checks and writes the **Shrunk
+  mark**, and copies the dates itself. The app cannot restore the file either. The files are
+  shrunk by the drop's code (`DroppedFileShrinker`), queued behind drops. Since #256, the scrunch
+  command keeps a backup, saves a file in the preset's output format under its new extension and
+  keeps the dates when "Keep file dates and tags" is on: see the 2026-12-16 amendment,
+  "Command-line backups (#256)". The MCP server (#146) still keeps each file's format and no
+  backup. Known gap: the app records the History entry when it writes the new file, so when the
+  command's final rename then fails, History shows a file as shrunk that the command reports as
+  failed; the command deletes that file's backup, so the entry's `scrunch restore` finds none.
 - **Distribution (#141).** The scrunch command ships in `Scrunch.app/Contents/Helpers`, not in
   `Contents/MacOS`, where "scrunch" and "Scrunch" would clash on a case-insensitive volume. The
   Homebrew cask links it with a `binary` stanza; Settings > Advanced shows its path.
@@ -423,3 +427,47 @@ This note changes the decision above. The text above stays as it was written.
   them to the engine's `WebmEncoder`. The request is a `VideoConvertRequest`; no video or WebM
   bytes cross XPC, and no entitlement is added. The app declares WebM (`org.webmproject.webm`) a
   related item, as for a GIF, so the WebM can be written beside its video.
+- **Command-line backups (#256).** A run of the scrunch command now works like a drop, with
+  these differences. This updates the limits in the 2026-12-11 "Files as handles (#141)" note.
+  - **Backup location.** Before it sends the request, the command copies each file it shrinks in
+    place (a clone on APFS) into a folder of its own:
+    `~/Library/Application Support/Scrunch/CommandBackups/<application group>`, one folder per
+    backup, mode 0700, named by its id. Each holds the original bytes and a record: the original's
+    path, the new file's name after a format change, and the size, modification date and SHA-256
+    hash of the file as the command left it. No entitlement is added and no prompt shows. The
+    app-group container is not used: on macOS 15 and later, a process without the group
+    entitlement cannot write a team-ID group container without a privacy prompt, and a run with
+    no one to answer it would fail. A folder per application group keeps the Debug command from
+    pruning the Release app's backups. A file shrunk into `--output` gets no backup: its
+    original is not changed.
+  - **History.** The request names the backup's id and the file's path (`ShrinkRequest.File`).
+    The app records them in the History entry (`HistoryEntry.commandLine`), which marks a
+    command-line entry; the path gives the app no file access. This is the one path History
+    stores on disk, for the command its Restore shows (docs/design/README.md, "Privacy rule").
+    The app has no access to the backup, so Restore of such an entry does not change the file:
+    it shows `scrunch restore '<path>'`, with Copy Command.
+  - **Prune.** The app cannot delete these backups. At the end of each run, the command asks the
+    app over the local interface which backup ids History still uses (`backupsInUse`), and
+    deletes its other backups. It keeps those of a run in progress: a run holds a shared `flock`
+    on each backup it made until it exits, and a backup is made under a hidden name and renamed
+    to its id once whole. When the app does not answer, nothing is pruned. A file that does not
+    shrink, or whose result cannot be put in place, leaves no backup.
+  - **Output format.** The app applies the preset's output format, as for a drop (#159), and
+    returns the result's extension when the format changed (`ShrinkFileResult.format`). The
+    command renames the new file beside the original under that extension, never over a file
+    (`renamex_np` with `RENAME_EXCL`), then removes the original, which is in the backup. A
+    taken name fails the file. With `--output`, the new file in the folder gets the new
+    extension.
+  - **Dates and Tags.** The response says whether "Keep file dates and tags" is on
+    (`ShrinkResponse.keepsFileDatesAndTags`). When it is, the command gives the written file the
+    original's creation and modification dates and its Date Added (`setattrlist`); the extended
+    attributes, Finder Tags among them, are copied with `copyfile` either way. The **Shrunk mark**
+    is written last, since it records the modification date.
+  - **Restore.** `scrunch restore <file>...` puts back each file's newest backup without the
+    app. The original goes back in place only while the file is as the command left it (size,
+    modification date and hash); after a format change, under its own name, and the new file
+    goes. Otherwise the original is written beside the file as a new file, never over a file.
+    In place, the original is written to a new hidden file beside the file, then renamed over
+    it, so a restore that fails leaves the file as it was; a link at the path is never followed,
+    and counts as a changed file. The backup is then deleted. History does not learn of the
+    restore.

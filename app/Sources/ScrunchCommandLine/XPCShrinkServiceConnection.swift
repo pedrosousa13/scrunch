@@ -54,6 +54,16 @@ public struct XPCShrinkServiceConnection: ShrinkServiceConnection {
         }
     }
 
+    public func backupsInUse() async throws -> Set<UUID> {
+        let answer = try await callApp(carryingFiles: false) { proxy, done in
+            proxy.backupsInUse { done(.success($0)) }
+        }
+        guard let ids = LocalInterface.backupIDs(wire: answer) else {
+            throw ShrinkServiceFailure(message: "Scrunch's answer could not be read")
+        }
+        return ids
+    }
+
     /// Gets the running app's endpoint from the broker, then calls `body` on the app and waits
     /// for its one reply. When `body` carries files, a call that carries none comes back first.
     private func callApp(

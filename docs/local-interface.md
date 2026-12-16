@@ -46,12 +46,17 @@ the same selectors:
 - (void)shrink:(NSData *)request handles:(NSArray<NSFileHandle *> *)handles
          reply:(void (^)(NSData *))reply;
 - (void)settingsWithReply:(void (^)(NSData *))reply;
+- (void)backupsInUseWithReply:(void (^)(NSData *))reply;
 @end
 ```
 
 `settings(reply:)` (Objective-C: `settingsWithReply:`) is for the MCP server, and is a safe first
 call. Scrunch answers it with the settings only while "Allow AI agents (MCP)" is on; otherwise the
 reply has only `error`.
+
+`backupsInUse(reply:)` (Objective-C: `backupsInUseWithReply:`) is for the `scrunch` command: the
+reply is a JSON array of the backup ids, as UUID strings, that Scrunch's History still uses
+(#256). The command deletes its other backups.
 
 The `handles` argument holds `NSFileHandle` objects: allow that class on the interface, as
 `LocalInterface.shrinkServiceInterface()` does.
@@ -95,15 +100,17 @@ shrink in place, as the `scrunch` command does, make the output a hidden file be
 When Scrunch answers `shrunk`, rename the output over the original with `rename(2)`. Otherwise,
 delete the output. If a run fails partway, the original stays as it was.
 
-Each file keeps its format. Scrunch uses the settings the user chose: the **Metadata policy**,
-Maximum size and "Shrink HDR images". Settings' output format and output folder do not apply.
-Scrunch makes no **Backup** of the file. An MP4 or MOV sent as a handle is skipped as an
+Each file keeps its format, unless the request sets `acceptsFormatChange` (see "The request").
+Scrunch uses the settings the user chose: the **Metadata policy**, Maximum size and "Shrink HDR
+images". Settings' output folder does not apply. Scrunch makes no **Backup** of the file: the
+`scrunch` command keeps its own (#256). An MP4 or MOV sent as a handle is skipped as an
 unsupported format: Scrunch shrinks a video only through its file's URL.
 
 Scrunch cannot read or write extended attributes or file dates through a handle. If you want the
 **Shrunk mark**, the extended attribute `me.pedrosousa.scrunch.shrunk`, read and write it yourself
-(see `ShrunkMark` in `ScrunchServiceProtocol`). Scrunch shrinks every file it gets, even one with
-the mark.
+(see `ShrunkMark` in `ScrunchServiceProtocol`), after you set the file's dates: the mark records
+the modification date. Scrunch shrinks every file it gets, even one with the mark. The response
+says whether "Keep file dates and tags" is on, if you want to copy the dates yourself.
 
 ## The request
 
@@ -121,6 +128,13 @@ the index of its input handle and its output handle in `handles`:
 ```
 
 - `preset`: `lossless`, `balanced` or `smallest`. Leave it out to use the preset in Settings.
+- `acceptsFormatChange`: `true` when you name each new file from its result's format, as the
+  `scrunch` command does (#256). The preset's output format in Settings then applies, as for a
+  drop, and a result in another format says so in `format`; give it that extension. Leave it out
+  and each file keeps its format.
+- `backup` and `path`, in a file: the `scrunch` command's backup of the original, in its own
+  folder, and the file's path (#256). Scrunch records them in History, whose Restore then shows
+  `scrunch restore '<path>'`. The path gives Scrunch no access to the file. Leave them out.
 - `client`, `format` and `resize` are only for the MCP server (`scrunch mcp`). Scrunch refuses a
   request with `format` or `resize` unless it says `"client": "agent"`. The caller sets `client`, so
   "Allow AI agents (MCP)" keeps `scrunch mcp` out, not code that runs as the user (ADR-0001,
@@ -146,10 +160,15 @@ result for each file, in request order:
   converted or resized file). Treat a status you do not know as `failed`: do not use the output.
 - `reason`: why a file was not shrunk.
 - `inputSize`, `outputSize`: in bytes.
+- `format`: the extension of the result's format, such as `webp`, when it is not the original's;
+  only with `acceptsFormatChange` (#256).
+- `keepsFileDatesAndTags`: whether "Keep file dates and tags" is on in Settings (#256).
 - `error`: present when Scrunch did nothing with the request, with the reason.
 
-`input` and `output` are not set: the `scrunch` command fills them in with the paths it knows. A
-caller should ignore keys it does not know: later versions of Scrunch can add keys.
+`input` and `output` are not set: the `scrunch` command fills them in with the paths it knows. The
+command prints `format` as it gets it, with `output` the new file under that extension; it accepts
+only the extension of a format Scrunch writes, and fails a file with any other. A caller should
+ignore keys it does not know: later versions of Scrunch can add keys.
 
 ## The Debug build
 

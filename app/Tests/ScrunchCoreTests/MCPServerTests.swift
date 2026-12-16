@@ -32,6 +32,10 @@ import Testing
         func settings() async throws -> SettingsResponse {
             agents ? SettingsResponse(settings: Self.settings) : SettingsResponse(error: LocalInterface.agentsOff)
         }
+
+        func backupsInUse() async throws -> Set<UUID> {
+            throw ShrinkServiceFailure(message: "the MCP server keeps no backups")
+        }
     }
 
     /// The app as it answers: each file shrinks to `shrunk`, written into its output, while AI
@@ -72,7 +76,7 @@ import Testing
     }
 
     private func server(_ connection: FakeConnection = app(agents: true), in folder: URL = URL(filePath: "/")) -> MCPServer {
-        MCPServer(connection: connection, currentDirectory: folder, newFiles: NewFiles())
+        MCPServer(connection: connection, currentDirectory: folder, cleanup: RunCleanup())
     }
 
     /// The response to `line`, as JSON.

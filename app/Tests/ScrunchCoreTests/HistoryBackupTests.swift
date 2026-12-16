@@ -56,6 +56,55 @@ import Testing
         )
     }
 
+    /// A command-line entry (#256): the backup is the scrunch command's, which the app cannot
+    /// reach. Restore shows the command to run, with the path quoted for the shell, and changes
+    /// neither the file nor the clipboard.
+    @Test func restoreOfACommandLineEntryShowsTheCommandAndChangesNothing() async throws {
+        try await withTemporaryFolder { folder in
+            let stores = Stores(folder)
+            let history = history(stores)
+            let file = folder.appending(path: "Pedro's Photo.png")
+            try shrunk.write(to: file)
+            let path = file.path(percentEncoded: false)
+            let id = try #require(history.recordLater(
+                original: original, originalType: .png, optimized: shrunk, optimizedType: .png, preset: .balanced,
+                commandLine: HistoryEntry.CommandLineBackup(id: UUID(), path: path)
+            ))
+            let entry = try #require(await history.entry(id))
+            let pasteboard = FakePasteboard(png: Fixture.minimal)
+
+            let result = await history.copyOriginal(of: entry, to: pasteboard)
+
+            let quoted = path.replacingOccurrences(of: "'", with: "'\\''")
+            #expect(result == .restoreWithCommand("scrunch restore '\(quoted)'"))
+            #expect(entry.restoreCommand == "scrunch restore '\(quoted)'")
+            #expect(entry.restoresFile)
+            #expect(await pasteboard.writeCount == 0)
+            #expect(try Data(contentsOf: file) == shrunk)
+        }
+    }
+
+    /// The scrunch command prunes its own backups (#256): History says which ones its kept
+    /// entries use, and a deleted entry's backup is no longer among them.
+    @Test func historySaysWhichCommandLineBackupsItUses() async throws {
+        try await withTemporaryFolder { folder in
+            let history = history(Stores(folder))
+            let (kept, deleted) = (UUID(), UUID())
+            for backup in [kept, deleted] {
+                history.recordLater(
+                    original: original, originalType: .png, optimized: shrunk, optimizedType: .png, preset: .balanced,
+                    commandLine: HistoryEntry.CommandLineBackup(id: backup, path: "/tmp/\(backup).png")
+                )
+            }
+            #expect(await history.commandLineBackups() == [kept, deleted])
+
+            let entry = try #require(await history.pruneAndList().first { $0.commandLine?.id == deleted })
+            _ = await history.delete(entry)
+
+            #expect(await history.commandLineBackups() == [kept])
+        }
+    }
+
     @Test func afterARelaunchRestorePutsTheOriginalBackInTheSameFile() async throws {
         try await withTemporaryFolder { folder in
             let stores = Stores(folder)

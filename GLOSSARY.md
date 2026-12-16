@@ -76,9 +76,10 @@ _Avoid_: Wide-range image
 **User file**:
 A file of the user's that Scrunch writes a shrunk image or video over, in place: from a drop,
 Shrink with Scrunch (the Finder Service) or a watched folder, with "Save shrunk files" in place, or
-from the **scrunch command** with no `--output`. A shrunk video keeps its container: a .mov stays a
-.mov, an .mp4 an .mp4 (#125). A file copied to the clipboard is not a user file: Scrunch never
-writes over it.
+from the **scrunch command** with no `--output`. A file saved in another format (#159) is a new
+file beside it, from the scrunch command too (#256). A shrunk video keeps its container: a .mov
+stays a .mov, an .mp4 an .mp4 (#125). A file copied to the clipboard is not a user file: Scrunch
+never writes over it.
 _Avoid_: Source file, input file
 
 **Shrink with Scrunch**:
@@ -97,8 +98,11 @@ unchanged; otherwise it puts the original on the clipboard as a new file. A back
 History entry. A file saved in place in another format (#159) is a new file beside its original,
 under the same name with the new extension; the original goes to the backup and is removed. Its
 backup keeps the original's name, and Restore puts the original back under it and removes the
-new file. A file the **scrunch command** shrinks gets no backup: the app has only a handle to it,
-so Restore cannot put its original back.
+new file. A file the **scrunch command** shrinks in place has a backup of the command's own (#256),
+in `~/Library/Application Support/Scrunch/CommandBackups/<application group>`, one folder per
+build's application group, which the app cannot reach: History keeps only its id and the file's
+path, its Restore shows `scrunch restore '<path>'`, and the command prunes the backups History no
+longer uses.
 _Avoid_: Undo copy, snapshot
 
 **Downscale**:
@@ -225,16 +229,19 @@ _Avoid_: Tag, flag, optimized marker
 The one way another process of the user's shrinks files with the running app (#141): an XPC
 interface reached through the broker, a launch agent in the app's bundle, registered only while the
 user has "Allow the scrunch command" on in Settings > Advanced. The caller opens each
-file and passes its handle, so the app gets no access to a path. The **scrunch command** and the
-**MCP server** use it, and so can another app (`docs/local-interface.md`). **URL actions** do not.
+file and passes its handle, so the app gets no access to a path. A caller may also send a path for
+History only (#256), which gives no access. The **scrunch command** and the **MCP server** use
+it, and so can another app (`docs/local-interface.md`). **URL actions** do not.
 _Avoid_: API, server, daemon
 
 **scrunch command**:
 The command-line tool in `Scrunch.app/Contents/Helpers` (#141): `scrunch [--preset <name>]
 [--output <folder>] [--force] <file>...`. It shrinks each file through the **Local interface**, in
 place or as a new file in the folder, and prints one JSON object. It skips a file with a matching
-**Shrunk mark** unless `--force`. Homebrew links it onto the PATH; Settings > Advanced shows where
-it is.
+**Shrunk mark** unless `--force`. In place, it keeps a **Backup** of its own first, saves a file in
+the preset's output format under the new extension, and keeps the file's dates when "Keep file
+dates and tags" is on (#256). `scrunch restore <file>...` puts back the newest backup of each
+file, without the app. Homebrew links it onto the PATH; Settings > Advanced shows where it is.
 _Avoid_: CLI (in text for users), terminal tool
 
 **MCP server**:

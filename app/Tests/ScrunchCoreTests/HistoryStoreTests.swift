@@ -385,11 +385,14 @@ private let optimized = Data(repeating: 3, count: 200)
             // Sizes, formats, the preset, the time, which HDR outcome it was (#13), the result's
             // quality score (#153), the id that names its data files, the id of the backup that
             // holds a user file's bookmark (#105), whether it came from a copied file, a flag
-            // only (#88), and why a run left a file as it is, a reason only (#135). Nothing else.
+            // only (#88), and why a run left a file as it is, a reason only (#135). The one path: a
+            // run of the scrunch command keeps its backup's id and the file's path, nil here, for
+            // the command its Restore shows (#256). Nothing else.
             #expect(fields == [
                 "id", "date", "preset", "originalType", "originalSize", "optimizedType", "optimizedSize", "score", "hdr",
-                "backup", "copiedFile", "skipped",
+                "backup", "copiedFile", "skipped", "commandLine",
             ])
+            #expect(entry.commandLine == nil)
         }
     }
 

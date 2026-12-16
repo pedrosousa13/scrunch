@@ -301,6 +301,11 @@ import Testing
             record("settings")
             reply(Data())
         }
+
+        func backupsInUse(reply: @escaping @Sendable (Data) -> Void) {
+            record("backupsInUse")
+            reply(Data())
+        }
     }
 
     /// A requirement no code in a test run meets.
@@ -389,7 +394,7 @@ import Testing
         host.start()
         defer { withExtendedLifetime(host) {} }
         try await broker.waitForApp()
-        let server = MCPServer(connection: broker.callerConnection, currentDirectory: folder, newFiles: NewFiles())
+        let server = MCPServer(connection: broker.callerConnection, currentDirectory: folder, cleanup: RunCleanup())
         let message: [String: Any] = [
             "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": ["name": tool, "arguments": arguments],
         ]

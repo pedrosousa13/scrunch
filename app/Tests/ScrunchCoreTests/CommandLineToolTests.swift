@@ -25,6 +25,10 @@ import Testing
         func settings() async throws -> SettingsResponse {
             SettingsResponse(error: "the scrunch command reads no settings")
         }
+
+        func backupsInUse() async throws -> Set<UUID> {
+            throw ShrinkServiceFailure(message: "these runs keep no backups")
+        }
     }
 
     /// The app as it answers a file that shrinks: `shrunk` written into the output.
@@ -45,10 +49,10 @@ import Testing
     }
 
     /// The new files of this test's runs, as the command's signal handler sees them.
-    private let newFiles = NewFiles()
+    private let cleanup = RunCleanup()
 
     private func run(_ arguments: [String], in folder: URL, _ connection: FakeConnection) async -> CommandLineTool.Output {
-        await CommandLineTool.run(arguments, currentDirectory: folder, connection: connection, newFiles: newFiles)
+        await CommandLineTool.run(arguments, currentDirectory: folder, connection: connection, cleanup: cleanup)
     }
 
     private func json(_ output: CommandLineTool.Output) throws -> ShrinkResponse {
@@ -233,10 +237,10 @@ import Testing
             let input = try file("a.png", in: folder)
             let out = folder.appending(path: "out")
             try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-            let newFiles = newFiles
+            let cleanup = cleanup
             let seen = Mutex<[Set<String>]>([])
             let connection = FakeConnection { _, _ in
-                newFiles.removeAll()
+                cleanup.removeAll()
                 let names = try [folder, out].map { Set(try FileManager.default.contentsOfDirectory(atPath: $0.path(percentEncoded: false))) }
                 seen.withLock { $0 += names }
                 throw ShrinkServiceFailure(message: "interrupted")
@@ -260,7 +264,7 @@ import Testing
 
             _ = await run(["a.png", "--output", "out"], in: folder, connection)
             _ = await run(["a.png"], in: folder, connection)
-            newFiles.removeAll()
+            cleanup.removeAll()
 
             #expect(try Data(contentsOf: input) == Data("ti".utf8))
             #expect(try names(in: out) == ["a.png"])

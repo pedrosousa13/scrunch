@@ -56,7 +56,9 @@ import Testing
             )
 
             let written = try Data(contentsOf: output)
-            #expect(response == ShrinkResponse(files: [.shrunk(inputSize: Fixture.compressible.count, outputSize: written.count)]))
+            #expect(response == ShrinkResponse(
+                files: [.shrunk(inputSize: Fixture.compressible.count, outputSize: written.count)], keepsFileDatesAndTags: false
+            ))
             #expect(written.count < Fixture.compressible.count)
             #expect(written.starts(with: [0x89, 0x50, 0x4E, 0x47]))
             #expect(try Data(contentsOf: input) == Fixture.compressible)
@@ -79,7 +81,7 @@ import Testing
                 ShrinkRequest(preset: nil, files: [.init(input: 0, output: 0)]), handles: [try updating(file)]
             )
 
-            #expect(response == ShrinkResponse(files: [.failed("the output is the input; give a new file for the result")]))
+            #expect(response.files == [.failed("the output is the input; give a new file for the result")])
             #expect(try Data(contentsOf: file) == Fixture.compressible)
             #expect(await setup.entries().isEmpty)
         }
@@ -96,7 +98,7 @@ import Testing
                 handles: [try reading(input), try updating(output)]
             )
 
-            #expect(response == ShrinkResponse(files: [.unchanged("already optimal", inputSize: Fixture.minimal.count)]))
+            #expect(response.files == [.unchanged("already optimal", inputSize: Fixture.minimal.count)])
             #expect(try Data(contentsOf: output).isEmpty)
             #expect(await setup.entries().isEmpty)
         }
@@ -134,7 +136,7 @@ import Testing
                 handles: [try reading(file), try updating(output)]
             )
 
-            #expect(response == ShrinkResponse(files: [.skipped("unsupported format", inputSize: 5)]))
+            #expect(response.files == [.skipped("unsupported format", inputSize: 5)])
             #expect(try Data(contentsOf: output).isEmpty)
         }
     }
@@ -152,6 +154,89 @@ import Testing
             #expect(throws: (any Error).self) {
                 try DroppedFileShrinker.write(Data("abcd".utf8), into: .init(input: input, output: output), pwrite: stopsShort)
             }
+        }
+    }
+
+    /// A command-line run (#256): the scrunch command made a backup of its own and sends its id
+    /// and the file's path. History records them, and marks the entry as a command-line one:
+    /// the app has no access to the file, so its Restore is the command's.
+    @Test func aFileWithTheCommandsBackupShowsInHistoryAsACommandLineEntry() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let input = try setup.file("Photo.png", Fixture.compressible)
+            let output = try setup.file("Out.png", Data())
+            let backup = UUID()
+
+            _ = await setup.handler.handle(
+                ShrinkRequest(preset: nil, files: [.init(input: 0, output: 1, backup: backup, path: "/Users/me/Photo.png")]),
+                handles: [try reading(input), try updating(output)]
+            )
+
+            let entry = try #require(await setup.entries().first)
+            #expect(entry.commandLine == HistoryEntry.CommandLineBackup(id: backup, path: "/Users/me/Photo.png"))
+            #expect(entry.backup == nil)
+            #expect(entry.restoresFile)
+        }
+    }
+
+    /// The preset's output format applies, as for a drop (#159): the result comes in that format,
+    /// and the answer says which, for the command to name the file.
+    @Test func aCommandLineRunTakesThePresetsOutputFormatAndSaysIt() async throws {
+        try await withTemporaryFolder { folder in
+            var options = Setup.options
+            options.outputFormat = .webp
+            let setup = Setup(folder, options: options)
+            let input = try setup.file("Photo.png", Fixture.compressible)
+            let output = try setup.file("Out.png", Data())
+
+            let response = await setup.handler.handle(
+                ShrinkRequest(preset: nil, files: [.init(input: 0, output: 1)], acceptsFormatChange: true),
+                handles: [try reading(input), try updating(output)]
+            )
+
+            #expect(response.files.map(\.status) == [.shrunk])
+            #expect(response.files.first?.format == "webp")
+            #expect(try Data(contentsOf: output).starts(with: Array("RIFF".utf8)))
+            #expect(await setup.entries().first?.optimizedType == .webp)
+        }
+    }
+
+    /// A caller that does not name files from their format, as one written before #256, gets
+    /// each file in its own format, whatever the preset's output format; and a file that keeps
+    /// its format has none in the answer.
+    @Test func aCallerThatDoesNotAcceptAFormatChangeGetsTheFilesOwnFormat() async throws {
+        try await withTemporaryFolder { folder in
+            var options = Setup.options
+            options.outputFormat = .webp
+            let setup = Setup(folder, options: options)
+            let input = try setup.file("Photo.png", Fixture.compressible)
+            let output = try setup.file("Out.png", Data())
+
+            let response = await setup.handler.handle(
+                ShrinkRequest(preset: nil, files: [.init(input: 0, output: 1)]), handles: [try reading(input), try updating(output)]
+            )
+
+            #expect(response.files.map(\.status) == [.shrunk])
+            #expect(response.files.first?.format == nil)
+            #expect(try Data(contentsOf: output).starts(with: [0x89, 0x50, 0x4E, 0x47]))
+        }
+    }
+
+    /// The command copies the dates and tags itself: the answer says whether "Keep file dates
+    /// and tags" is on.
+    @Test func theAnswerSaysWhetherKeepFileDatesAndTagsIsOn() async throws {
+        try await withTemporaryFolder { folder in
+            var options = Setup.options
+            options.keepFileAttributes = true
+            let setup = Setup(folder, options: options)
+            let input = try setup.file("Tiny.png", Fixture.minimal)
+            let output = try setup.file("Out.png", Data())
+
+            let response = await setup.handler.handle(
+                ShrinkRequest(preset: nil, files: [.init(input: 0, output: 1)]), handles: [try reading(input), try updating(output)]
+            )
+
+            #expect(response.keepsFileDatesAndTags == true)
         }
     }
 
