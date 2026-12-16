@@ -532,6 +532,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
         case let EngineError.ImageTooLarge(width, height): return "image is \(width)×\(height), too large"
         case let EngineError.CannotConvert(reason): return "cannot convert: \(reason)"
         case let EngineError.CannotResize(reason): return "cannot downscale: \(reason)"
+        case let EngineError.CannotMakeGif(reason): return "cannot make the GIF: \(reason)"
         case let failure as ImageIOInput.Failure: return failure.message
         case let failure as Video.Failure: return failure.message
         case let EngineError.InvalidAudio(reason): return "not a valid sound file: \(reason)"

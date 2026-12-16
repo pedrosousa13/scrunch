@@ -23,6 +23,21 @@ const LOSSLESS_QUALITY: u8 = 100;
 const BALANCED_QUALITY: u8 = 90;
 const SMALLEST_QUALITY: u8 = 70;
 
+/// gifski's quality for `quality`. A Target score gets the quality of the preset whose score
+/// it reaches, as a PDF's image settings do: 100 or more (or NaN) is Lossless, at least
+/// [`BALANCED_SCORE`](crate::BALANCED_SCORE) is Balanced, and anything lower is Smallest.
+/// gifski's quality is not a SSIMULACRA2 score, so the score is never used as it is.
+fn gifski_quality(quality: Quality) -> u8 {
+    match quality {
+        Quality::Lossless => LOSSLESS_QUALITY,
+        Quality::Balanced => BALANCED_QUALITY,
+        Quality::Smallest => SMALLEST_QUALITY,
+        Quality::Target { score } if score.is_nan() || score >= 100.0 => LOSSLESS_QUALITY,
+        Quality::Target { score } if score >= crate::BALANCED_SCORE => BALANCED_QUALITY,
+        Quality::Target { .. } => SMALLEST_QUALITY,
+    }
+}
+
 /// What the decoder helper decodes for a GIF: frames of `width` x `height`, upright, at each
 /// of `timestamps`, in seconds from the start.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -44,7 +59,7 @@ pub fn gif_plan(
     frame_rate: f64,
 ) -> Result<GifPlan, EngineError> {
     if width == 0 || height == 0 || !duration.is_finite() || duration <= 0.0 {
-        return Err(invalid("the video has no size or no duration"));
+        return Err(gif_error("the video has no size or no duration"));
     }
     let rate = if frame_rate.is_finite() && frame_rate > 0.0 {
         frame_rate.min(GIF_MAX_FRAME_RATE)
@@ -114,23 +129,16 @@ impl GifEncoder {
     pub fn new(width: u32, height: u32, quality: Quality) -> Result<Self, EngineError> {
         if width == 0 || height == 0 || width > u32::from(u16::MAX) || height > u32::from(u16::MAX)
         {
-            return Err(invalid("a GIF is 1 to 65535 pixels on each side"));
+            return Err(gif_error("a GIF is 1 to 65535 pixels on each side"));
         }
-        let quality = match quality {
-            Quality::Lossless => LOSSLESS_QUALITY,
-            Quality::Balanced => BALANCED_QUALITY,
-            Quality::Smallest => SMALLEST_QUALITY,
-            Quality::Target { score } if score.is_nan() || score >= 100.0 => LOSSLESS_QUALITY,
-            Quality::Target { score } => score.clamp(1.0, 100.0) as u8,
-        };
         let (collector, writer) = gifski::new(gifski::Settings {
             width: Some(width),
             height: Some(height),
-            quality,
+            quality: gifski_quality(quality),
             fast: false,
             repeat: gifski::Repeat::Infinite,
         })
-        .map_err(|error| invalid(format!("gifski could not start: {error}")))?;
+        .map_err(gifski_error)?;
         let abort = Arc::new(AtomicBool::new(false));
         let mut reporter = Abort(Arc::clone(&abort));
         let writer = std::thread::Builder::new()
@@ -139,7 +147,7 @@ impl GifEncoder {
                 let mut gif = Vec::new();
                 writer.write(&mut gif, &mut reporter).map(|()| gif)
             })
-            .map_err(|_| invalid("gifski's writer could not start"))?;
+            .map_err(|_| gif_error("gifski's writer could not start"))?;
         Ok(Self {
             state: Mutex::new(Some(Encode {
                 collector: Some(collector),
@@ -159,13 +167,13 @@ impl GifEncoder {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let encode = state
             .as_mut()
-            .ok_or_else(|| invalid("the GIF is finished"))?;
+            .ok_or_else(|| gif_error("the GIF is finished"))?;
         let (w, h) = (encode.width as usize, encode.height as usize);
         if rgba.len() != w * h * 4 {
-            return Err(invalid("the frame is not the GIF's size"));
+            return Err(gif_error("the frame is not the GIF's size"));
         }
         if !timestamp.is_finite() || timestamp < 0.0 {
-            return Err(invalid("the frame has no time"));
+            return Err(gif_error("the frame has no time"));
         }
         let pixels: Vec<RGBA8> = rgba
             .as_chunks::<4>()
@@ -176,10 +184,10 @@ impl GifEncoder {
         let collector = encode
             .collector
             .as_ref()
-            .ok_or_else(|| invalid("the GIF is finished"))?;
+            .ok_or_else(|| gif_error("the GIF is finished"))?;
         collector
             .add_frame_rgba(encode.frames, ImgVec::new(pixels, w, h), timestamp)
-            .map_err(|error| invalid(format!("gifski did not take the frame: {error}")))?;
+            .map_err(gifski_error)?;
         encode.frames += 1;
         Ok(())
     }
@@ -187,27 +195,80 @@ impl GifEncoder {
     /// Ends the encode and returns the GIF. An error when no frame came.
     pub fn finish(&self) -> Result<Vec<u8>, EngineError> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let mut encode = state.take().ok_or_else(|| invalid("the GIF is finished"))?;
+        let mut encode = state
+            .take()
+            .ok_or_else(|| gif_error("the GIF is finished"))?;
         // Without its collector, the writer writes what it has and ends.
         encode.collector = None;
         let writer = encode
             .writer
             .take()
-            .ok_or_else(|| invalid("the GIF is finished"))?;
+            .ok_or_else(|| gif_error("the GIF is finished"))?;
         if encode.frames == 0 {
-            return Err(invalid("a GIF needs a frame"));
+            return Err(gif_error("a GIF needs a frame"));
         }
         writer
             .join()
-            .map_err(|_| invalid("gifski's writer failed"))?
-            .map_err(|error| EngineError::CannotConvert {
-                reason: format!("gifski could not write the GIF: {error}"),
-            })
+            .map_err(|_| gif_error("gifski's writer failed"))?
+            .map_err(gifski_error)
     }
 }
 
-fn invalid(reason: impl Into<String>) -> EngineError {
-    EngineError::InvalidImage {
+/// A gifski failure, as the engine reports it.
+fn gifski_error(error: gifski::Error) -> EngineError {
+    gif_error(format!("gifski failed: {error}"))
+}
+
+fn gif_error(reason: impl Into<String>) -> EngineError {
+    EngineError::CannotMakeGif {
         reason: reason.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each preset's gifski quality, and a Target score's: that of the preset whose score it
+    /// reaches, as a PDF's image settings are chosen.
+    #[test]
+    fn each_quality_maps_to_its_gifski_quality() {
+        let cases = [
+            (Quality::Lossless, 100),
+            (Quality::Balanced, 90),
+            (Quality::Smallest, 70),
+            (Quality::Target { score: 100.0 }, 100),
+            (Quality::Target { score: f64::NAN }, 100),
+            (Quality::Target { score: 95.0 }, 90),
+            (Quality::Target { score: 80.0 }, 90),
+            (Quality::Target { score: 79.9 }, 70),
+            (Quality::Target { score: 10.0 }, 70),
+        ];
+        for (quality, expected) in cases {
+            assert_eq!(gifski_quality(quality), expected, "{quality:?}");
+        }
+    }
+
+    /// A gifski failure is a GIF error of its own, not an invalid image.
+    #[test]
+    fn a_gifski_failure_is_a_gif_error() {
+        let error = gifski_error(gifski::Error::NoFrames);
+        assert!(
+            matches!(&error, EngineError::CannotMakeGif { reason } if reason.contains("no usable frames")),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_gif_with_no_frame_or_no_size_is_a_gif_error() {
+        let encoder = GifEncoder::new(8, 8, Quality::Balanced).expect("the encoder starts");
+        assert!(matches!(
+            encoder.finish(),
+            Err(EngineError::CannotMakeGif { .. })
+        ));
+        assert!(matches!(
+            GifEncoder::new(0, 8, Quality::Balanced),
+            Err(EngineError::CannotMakeGif { .. })
+        ));
     }
 }

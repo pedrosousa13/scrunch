@@ -306,6 +306,10 @@ pub enum EngineError {
     /// Pixels handed to [`search_foreign`] do not match their size.
     #[error("the image is not valid: {reason}")]
     InvalidImage { reason: String },
+    /// A video's frames could not become a GIF (#126): gifski failed, or the frames or the
+    /// plan were not what [`GifEncoder`] takes.
+    #[error("cannot make the GIF: {reason}")]
+    CannotMakeGif { reason: String },
 }
 
 /// Decoded pixels: 8-bit RGBA, unpremultiplied, rows top to bottom with no padding.
