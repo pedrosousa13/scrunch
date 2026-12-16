@@ -76,7 +76,7 @@ import Testing
     }
 
     private func server(_ connection: FakeConnection = app(agents: true), in folder: URL = URL(filePath: "/")) -> MCPServer {
-        MCPServer(connection: connection, currentDirectory: folder, newFiles: NewFiles())
+        MCPServer(connection: connection, currentDirectory: folder, cleanup: RunCleanup())
     }
 
     /// The response to `line`, as JSON.

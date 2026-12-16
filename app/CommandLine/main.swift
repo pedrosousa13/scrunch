@@ -22,7 +22,7 @@ let signals = [SIGINT, SIGTERM].map { number in
     signal(number, SIG_IGN)
     let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
     source.setEventHandler {
-        NewFiles.shared.removeAll()
+        RunCleanup.shared.removeAll()
         exit(128 + number)
     }
     source.resume()

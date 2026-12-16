@@ -56,6 +56,9 @@ public enum FreeFileName {
     }
 }
 
+/// What a file is at one moment (#256), to tell later whether it changed since: History and the
+/// scrunch command's backups record it for the file Scrunch left, and put the original back in
+/// place only while the file still matches it.
 public enum FileFingerprint {
     /// The file's size, its modification date to the nanosecond, and a SHA-256 hash of its bytes;
     /// nil when it cannot be read. The hash finds an edit that keeps the size and the modification

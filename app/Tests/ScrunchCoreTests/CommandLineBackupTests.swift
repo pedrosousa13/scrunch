@@ -47,7 +47,7 @@ import Testing
         /// The test's folder, with no link in its path, as the backups record paths.
         let folder: URL
         let backups: CommandBackupStore
-        let newFiles = NewFiles()
+        let cleanup = RunCleanup()
 
         init(_ folder: URL) {
             let real = realpath(folder.path(percentEncoded: false), nil)!
@@ -63,7 +63,7 @@ import Testing
         }
 
         func run(_ arguments: [String], _ app: any ShrinkServiceConnection = CommandLineBackupTests.app()) async -> CommandLineTool.Output {
-            await CommandLineTool.run(arguments, currentDirectory: folder, connection: app, newFiles: newFiles, backups: backups)
+            await CommandLineTool.run(arguments, currentDirectory: folder, connection: app, cleanup: cleanup, backups: backups)
         }
 
         /// The files in the folder, hidden ones and the backups' folder left out.
@@ -420,8 +420,52 @@ import Testing
         }
     }
 
-    /// The new file of a format change cannot be removed: the original is back, and the result
-    /// says why the new file is still there.
+    /// The file's attributes cannot be copied: the original still goes back with the file's
+    /// permissions, never those of a new hidden file.
+    @Test func restoreInPlaceKeepsThePermissionsWhenTheAttributesCannotBeCopied() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let input = try setup.file("photo.png", Data("tiny".utf8)).path(percentEncoded: false)
+            let original = try setup.file("backup", Data("original".utf8))
+            #expect(chmod(input, 0o644) == 0)
+
+            let failure = CommandLineTool.putBack(original.path(percentEncoded: false), over: input, copyAttributes: { _, _ in
+                errno = EIO
+                return -1
+            })
+
+            #expect(failure == nil)
+            var info = stat()
+            #expect(stat(input, &info) == 0)
+            #expect(info.st_mode & 0o7777 == 0o644)
+            #expect(try Data(contentsOf: URL(filePath: input)) == Data("original".utf8))
+        }
+    }
+
+    /// The original put back over a link takes the link's dates, not those of the file the link
+    /// leads to.
+    @Test func restoreInPlaceDoesNotTakeTheDatesOfTheFileALinkLeadsTo() async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            let other = try setup.file("other.png", Data("tiny".utf8))
+            let old = Date(timeIntervalSinceReferenceDate: 0)
+            try FileManager.default.setAttributes(
+                [.creationDate: old, .modificationDate: old], ofItemAtPath: other.path(percentEncoded: false)
+            )
+            let link = setup.folder.appending(path: "photo.png").path(percentEncoded: false)
+            try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: other.path(percentEncoded: false))
+            let original = try setup.file("backup", Data("original".utf8))
+
+            #expect(CommandLineTool.putBack(original.path(percentEncoded: false), over: link) == nil)
+
+            let created = try #require(FileManager.default.attributesOfItem(atPath: link)[.creationDate] as? Date)
+            #expect(created != old)
+            #expect(try Data(contentsOf: URL(filePath: link)) == Data("original".utf8))
+        }
+    }
+
+    /// The new file of a format change cannot be removed: the original is back, the result says
+    /// why the new file is still there, as a warning, and the command exits 0.
     @Test func restoreThatCannotRemoveTheNewFileSaysSo() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)
@@ -437,7 +481,7 @@ import Testing
             #expect(restored.status == .restored)
             #expect(restored.output == input.path(percentEncoded: false))
             #expect(restored.reason?.hasPrefix("could not remove photo.webp") == true)
-            #expect(output.status == 1)
+            #expect(output.status == 0)
             #expect(try Data(contentsOf: input) == Data("original".utf8))
         }
     }
@@ -506,6 +550,7 @@ import Testing
         #expect(CommandLineArguments.help.contains("restoredAsNewFile"))
         #expect(CommandLineArguments.help.contains("<application group>"))
         #expect(CommandLineArguments.help.contains("\"format\""))
+        #expect(CommandLineArguments.help.contains("Exits 1 when a file failed, 2 when the arguments are wrong"))
         #expect(CommandLineArguments.parse(["restore", "a.png", "--", "-b.png"]) == .success(.restore(["a.png", "-b.png"])))
         guard case let .failure(error) = CommandLineArguments.parse(["restore", "-f", "a.png"]) else {
             Issue.record("an option given to restore is not an error")
@@ -523,16 +568,35 @@ import Testing
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)
             let source = try setup.file("photo.png").path(percentEncoded: false)
-            let newFiles = NewFiles()
+            let cleanup = RunCleanup()
             let pending = try setup.backups.backUp(source)
             let done = try setup.backups.backUp(source)
-            newFiles.addBackup(pending, in: setup.backups)
-            newFiles.addBackup(done, in: setup.backups)
-            newFiles.removeBackup(done)
+            cleanup.addBackup(pending, in: setup.backups)
+            cleanup.addBackup(done, in: setup.backups)
+            cleanup.removeBackup(done)
 
-            newFiles.removeAll()
+            cleanup.removeAll()
 
             #expect(setup.backups.ids() == [done])
+        }
+    }
+
+    /// Ctrl-C or kill just before the original is replaced or removed: the backup stays, as the
+    /// original may already be gone. At worst it is left over, and a later run prunes it.
+    @Test(arguments: [nil, "webp"])
+    func aSignalAsTheOriginalGoesKeepsTheBackup(_ format: String?) async throws {
+        try await withTemporaryFolder { folder in
+            let setup = Setup(folder)
+            _ = try setup.file("photo.png")
+            let cleanup = RunCleanup(willRemoveOriginal: { $0.removeAll() })
+
+            _ = await CommandLineTool.run(
+                ["photo.png"], currentDirectory: setup.folder, connection: Self.app(format: format), cleanup: cleanup,
+                backups: setup.backups
+            )
+
+            let id = try #require(setup.backups.ids().first)
+            #expect(try Data(contentsOf: setup.backups.originalURL(of: id)) == Data("original".utf8))
         }
     }
 

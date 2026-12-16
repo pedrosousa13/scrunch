@@ -12,10 +12,10 @@ public struct RestoreResponse: Codable, Equatable, Sendable {
         self.error = error
     }
 
-    /// A file failed, a file restored left something undone (its `reason`), or nothing could be
-    /// done. A file restored as a new file is no failure.
+    /// A file failed, or nothing could be done. A file restored as a new file is no failure, nor
+    /// is a file restored with a `reason`, which is a warning.
     public var failed: Bool {
-        error != nil || files.contains { $0.status == .failed || $0.reason != nil }
+        error != nil || files.contains { $0.status == .failed }
     }
 
     /// The JSON the command prints: keys sorted, indented, slashes as they are.
@@ -94,12 +94,15 @@ extension CommandLineTool {
         let folder = (record.path as NSString).deletingLastPathComponent
         // A format change: the original under its own name, then the new file goes. When the name
         // is taken, the new file stays and the original is a new file beside it.
-        let written = newFile(copying: original, named: record.name, in: folder)
+        let written = copyUnderFreeName(original, named: record.name, in: folder)
         guard case let .success(path) = written else { return written.map { ($0, false, nil) } }
         if asLeft, path == record.path {
-            guard unlink(record.currentPath) == 0 || errno == ENOENT else {
-                let name = (record.currentPath as NSString).lastPathComponent
-                return .success((path, true, "could not remove \(name): \(String(cString: strerror(errno)))"))
+            if unlink(record.currentPath) != 0 {
+                let error = errno
+                if error != ENOENT {
+                    let name = (record.currentPath as NSString).lastPathComponent
+                    return .success((path, true, "could not remove \(name): \(String(cString: strerror(error)))"))
+                }
             }
             return .success((path, true, nil))
         }
@@ -109,11 +112,17 @@ extension CommandLineTool {
     /// Puts the original at `original` back over the file at `path` at once: writes it into a new
     /// hidden file beside it, which takes the file's permissions, extended attributes but the
     /// **Shrunk mark**, which no longer matches, creation date and Date Added, then renames it
-    /// over the file. A rename never follows a link. `copy` writes the bytes of one descriptor
-    /// into another. The reason when it cannot; the file is then as it was.
+    /// over the file. A rename never follows a link, nor does reading what the file has.
+    /// When the attributes cannot be copied, the new file still takes the file's permissions.
+    /// `copy` writes the bytes of one descriptor into another; `copyAttributes` copies the
+    /// permissions and extended attributes of one path to another. The reason when it cannot;
+    /// the file is then as it was.
     static func putBack(
         _ original: String, over path: String,
-        copy: (Int32, Int32) -> Int32 = { fcopyfile($0, $1, nil, copyfile_flags_t(COPYFILE_DATA)) }
+        copy: (Int32, Int32) -> Int32 = { fcopyfile($0, $1, nil, copyfile_flags_t(COPYFILE_DATA)) },
+        copyAttributes: (String, String) -> Int32 = {
+            copyfile($0, $1, nil, copyfile_flags_t(COPYFILE_SECURITY | COPYFILE_XATTR | COPYFILE_NOFOLLOW_SRC))
+        }
     ) -> Failure? {
         func failure() -> Failure { Failure("could not write the original: \(String(cString: strerror(errno)))") }
         let source = open(original, O_RDONLY | O_CLOEXEC)
@@ -129,9 +138,13 @@ extension CommandLineTool {
             unlink(temporary)
             return copied
         }
-        _ = copyfile(path, temporary, nil, copyfile_flags_t(COPYFILE_SECURITY | COPYFILE_XATTR | COPYFILE_NOFOLLOW_SRC))
+        var info = stat()
+        if copyAttributes(path, temporary) != 0, lstat(path, &info) == 0 {
+            // At least the permissions: never those of the new hidden file.
+            chmod(temporary, info.st_mode & 0o7777)
+        }
         ShrunkMark.unmark(URL(filePath: temporary))
-        if var dates = FileDates(of: path), let own = FileDates(of: temporary) {
+        if var dates = FileDates(of: path, followingLink: false), let own = FileDates(of: temporary) {
             dates.modified = own.modified
             dates.apply(to: temporary, dateAdded: true)
         }
@@ -151,7 +164,7 @@ extension CommandLineTool {
 
     /// Copies the file at `source` to a new file `name` in `folder`, with its attributes, or, when
     /// that is taken, under the next free name (`FreeFileName`). Never over a file.
-    private static func newFile(copying source: String, named name: String, in folder: String) -> Result<String, Failure> {
+    private static func copyUnderFreeName(_ source: String, named name: String, in folder: String) -> Result<String, Failure> {
         // A clone where the disk can; fails when anything is at the path.
         let written = FreeFileName.first(for: name, in: folder) { path in
             copyfile(source, path, nil, copyfile_flags_t(COPYFILE_CLONE)) == 0 ? path : nil

@@ -86,9 +86,10 @@ public enum CommandLineArguments {
         and the file stays as it is. The backup is then deleted. Prints one JSON object: "files"
         lists each file given with its "status" (restored, restoredAsNewFile or failed), its
         "input" path, and the "output" path of the original, or a "reason". A file restored after
-        a format change whose new file could not be removed also has a "reason". Exits 1 when a
-        file failed or has a "reason", 2 when the arguments are wrong, and 0 otherwise. Backups that Scrunch's History
-        no longer uses are deleted at each run. To shrink a file named restore, give it after --.
+        a format change whose new file could not be removed also has a "reason", as a warning.
+        Exits 1 when a file failed, 2 when the arguments are wrong, and 0 otherwise. Backups that
+        Scrunch's History no longer uses are deleted at each run. To shrink a file named restore,
+        give it after --.
 
         scrunch mcp runs an MCP server for AI agents over standard input and output, with no
         network. Its tools shrink, convert and resize files and read Scrunch's settings, only

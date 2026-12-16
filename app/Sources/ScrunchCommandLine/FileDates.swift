@@ -9,10 +9,11 @@ struct FileDates {
     var modified: timespec
     var added: timespec?
 
-    /// The dates of the file at `path`; nil when it cannot be read.
-    init?(of path: String) {
+    /// The dates of the file at `path`; nil when it cannot be read. Without `followingLink`, the
+    /// dates of a link at `path` itself, not of the file it leads to.
+    init?(of path: String, followingLink: Bool = true) {
         var info = stat()
-        guard stat(path, &info) == 0 else { return nil }
+        guard (followingLink ? stat(path, &info) : lstat(path, &info)) == 0 else { return nil }
         created = info.st_birthtimespec
         modified = info.st_mtimespec
         added = Self.read(ATTR_CMN_ADDEDTIME, of: path)

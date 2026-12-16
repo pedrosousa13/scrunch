@@ -34,14 +34,23 @@ public struct ShrinkServiceFailure: Error, Equatable, Sendable {
 /// originals, and the files in the output folder; and the backups made for files whose result is
 /// not yet in place (#256). The command's SIGINT and SIGTERM handler removes them, so Ctrl-C or
 /// kill leaves no `.name.scrunch-XXXXXX` and no backup of a file left as it was. Thread safe.
-public final class NewFiles: @unchecked Sendable {
+public final class RunCleanup: @unchecked Sendable {
     /// The command's own.
-    public static let shared = NewFiles()
+    public static let shared = RunCleanup()
     private let lock = NSLock()
     private var paths: Set<String> = []
     private var backups: [CommandBackupStore.ID: CommandBackupStore] = [:]
+    /// Called just before a run replaces or removes an original, for a test to stand in for a
+    /// signal at that point.
+    let willRemoveOriginal: @Sendable (RunCleanup) -> Void
 
-    public init() {}
+    public init() {
+        willRemoveOriginal = { _ in }
+    }
+
+    init(willRemoveOriginal: @escaping @Sendable (RunCleanup) -> Void) {
+        self.willRemoveOriginal = willRemoveOriginal
+    }
 
     func add(_ path: String) {
         lock.withLock { _ = paths.insert(path) }
@@ -114,13 +123,13 @@ public enum CommandLineTool {
     }
 
     /// - Parameters:
-    ///   - newFiles: where the run keeps its new files until they are results, for the signal
-    ///     handler.
+    ///   - cleanup: where the run keeps its new files and backups until they are results, for the
+    ///     signal handler.
     ///   - backups: where the command backs up each file it shrinks in place (#256), and where
     ///     `scrunch restore` finds them; nil keeps no backup, and refuses a format change in place.
     public static func run(
         _ arguments: [String], currentDirectory: URL, connection: any ShrinkServiceConnection,
-        newFiles: NewFiles = .shared, backups: CommandBackupStore? = nil
+        cleanup: RunCleanup = .shared, backups: CommandBackupStore? = nil
     ) async -> Output {
         let shrink: CommandLineArguments.Shrink
         switch CommandLineArguments.parse(arguments) {
@@ -139,7 +148,7 @@ public enum CommandLineTool {
             shrink = arguments
         }
         let response = await self.shrink(
-            shrink, currentDirectory: currentDirectory, connection: connection, newFiles: newFiles, backups: backups
+            shrink, currentDirectory: currentDirectory, connection: connection, cleanup: cleanup, backups: backups
         )
         return output(response, status: response.failed ? 1 : 0)
     }
@@ -151,7 +160,7 @@ public enum CommandLineTool {
     /// `client`, keeps no backups.
     static func shrink(
         _ shrink: CommandLineArguments.Shrink, client: ShrinkRequest.Client? = nil, currentDirectory: URL,
-        connection: any ShrinkServiceConnection, newFiles: NewFiles, backups: CommandBackupStore? = nil
+        connection: any ShrinkServiceConnection, cleanup: RunCleanup, backups: CommandBackupStore? = nil
     ) async -> ShrinkResponse {
         let backups = client == nil ? backups : nil
         var folder: URL?
@@ -177,19 +186,19 @@ public enum CommandLineTool {
                 results[results.count - 1] = ShrinkFileResult(status: .skipped, input: path, inputSize: size, reason: "already shrunk")
                 continue
             }
-            switch open(path, into: folder, as: shrink.format, handles: &handles, newFiles: newFiles) {
+            switch open(path, into: folder, as: shrink.format, handles: &handles, cleanup: cleanup) {
             case var .success(file):
                 // The original as it is now, before the app answers: in place only, as the file
                 // in the output folder is a new one and the original is never changed.
                 if let backups, let inPlace = file.inPlace {
                     do {
                         let id = try backups.backUp(inPlace.target)
-                        newFiles.addBackup(id, in: backups)
+                        cleanup.addBackup(id, in: backups)
                         file.backup = id
                         file.file.backup = id
                         file.file.path = backups.record(of: id)?.path
                     } catch {
-                        removeNewFiles([file], newFiles)
+                        removeNewFiles([file], cleanup)
                         results[results.count - 1].reason = (error as? CommandBackupStore.Failure)?.reason ?? "could not back up the file"
                         continue
                     }
@@ -208,20 +217,20 @@ public enum CommandLineTool {
             do {
                 response = try await connection.shrink(request, handles: handles)
             } catch {
-                removeNewFiles(opened.map(\.1), newFiles, backups)
+                removeNewFiles(opened.map(\.1), cleanup, backups)
                 return ShrinkResponse(error: ShrinkServiceFailure.message(of: error))
             }
             guard response.error == nil, response.files.count == opened.count else {
-                removeNewFiles(opened.map(\.1), newFiles, backups)
+                removeNewFiles(opened.map(\.1), cleanup, backups)
                 return ShrinkResponse(error: response.error ?? "Scrunch answered for the wrong files")
             }
             let keepsDates = response.keepsFileDatesAndTags ?? false
             for ((index, file), var result) in zip(opened, response.files) {
                 result.input = file.path
                 if [.shrunk, .converted, .resized].contains(result.status) {
-                    result = finish(file, result, keepsDates: keepsDates, backups, newFiles)
+                    result = finish(file, result, keepsDates: keepsDates, backups, cleanup)
                 } else {
-                    removeNewFiles([file], newFiles, backups)
+                    removeNewFiles([file], cleanup, backups)
                 }
                 results[index] = result
             }
@@ -250,11 +259,11 @@ public enum CommandLineTool {
     /// Then the backup records the file as the command left it. A file that does not end up in
     /// place leaves no backup.
     private static func finish(
-        _ file: Opened, _ shrunk: ShrinkFileResult, keepsDates: Bool, _ backups: CommandBackupStore?, _ newFiles: NewFiles
+        _ file: Opened, _ shrunk: ShrinkFileResult, keepsDates: Bool, _ backups: CommandBackupStore?, _ cleanup: RunCleanup
     ) -> ShrinkFileResult {
         var result = shrunk
         func failed(_ status: ShrinkFileResult.Status, _ reason: String) -> ShrinkFileResult {
-            removeNewFiles([file], newFiles, backups)
+            removeNewFiles([file], cleanup, backups)
             return ShrinkFileResult(status: status, input: file.path, inputSize: shrunk.inputSize, reason: reason)
         }
         // The format names the file: only a known format's extension, never a path.
@@ -287,7 +296,9 @@ public enum CommandLineTool {
                 case let .failure(failure): return failed(.failed, failure.reason)
                 case let .success(path): written = path
                 }
-                newFiles.remove(temporary)
+                cleanup.remove(temporary)
+                keepBackupOnSignal(file, cleanup)
+                cleanup.willRemoveOriginal(cleanup)
                 guard unlink(target) == 0 else {
                     let reason = "could not remove the original: \(String(cString: strerror(errno)))"
                     unlink(written)
@@ -295,11 +306,11 @@ public enum CommandLineTool {
                 }
                 newName = name
             } else {
+                keepBackupOnSignal(file, cleanup)
+                cleanup.willRemoveOriginal(cleanup)
                 if let failure = replace(target, with: temporary) { return failed(.failed, failure.reason) }
                 written = target
             }
-            // The result is in place: a signal now keeps its backup.
-            if let backup = file.backup { newFiles.removeBackup(backup) }
             dates?.apply(to: written, dateAdded: true)
         } else if let format = shrunk.format {
             let name = "\(((file.path as NSString).lastPathComponent as NSString).deletingPathExtension).\(format)"
@@ -307,14 +318,14 @@ public enum CommandLineTool {
             case let .failure(failure): return failed(.failed, failure.reason)
             case let .success(path): written = path
             }
-            newFiles.remove(file.output)
+            cleanup.remove(file.output)
             // A new file in the folder keeps its own Date Added, as a drop's (#110).
             if keepsDates { FileDates(of: file.path)?.apply(to: written, dateAdded: false) }
         } else {
             written = file.output
             if keepsDates { FileDates(of: file.path)?.apply(to: written, dateAdded: false) }
         }
-        newFiles.remove(file.written)
+        cleanup.remove(file.written)
         // The path given, when the file kept its name.
         result.output = file.inPlace != nil && newName == nil ? file.output : written
         ShrunkMark.mark(URL(filePath: written))
@@ -322,9 +333,16 @@ public enum CommandLineTool {
         return result
     }
 
+    /// The original of `file` is about to be replaced or removed: from now on, a signal keeps its
+    /// backup, which may be all that is left of it. A failure after this deletes the backup itself
+    /// (`removeNewFiles`); a signal at worst leaves it over, and a later run prunes it.
+    private static func keepBackupOnSignal(_ file: Opened, _ cleanup: RunCleanup) {
+        if let backup = file.backup { cleanup.removeBackup(backup) }
+    }
+
     /// Renames `source` to `name` in `folder`, never over a file; `numbered`: when the name is
-    /// taken, with " 2", " 3" and so on before the extension, as `newFile` names a file. The new
-    /// path.
+    /// taken, with " 2", " 3" and so on before the extension, as `makeEmptyFile` names a
+    /// file. The new path.
     private static func rename(_ source: String, toNew name: String, in folder: String, numbered: Bool) -> Result<String, Failure> {
         let renamed = FreeFileName.first(for: name, in: folder, tries: numbered ? 10_000 : 1) { path in
             renamex_np(source, path, UInt32(RENAME_EXCL)) == 0 ? path : nil
@@ -360,10 +378,10 @@ public enum CommandLineTool {
     /// place, a hidden one beside the original (`InPlace.temporary`). Converted to a `format`
     /// (#146), the new file takes the format's extension, and goes beside the original when there
     /// is no `folder`: it is never renamed over it. Each handle goes in `handles`, and the new
-    /// file in `newFiles`; the reason when the file cannot be opened.
+    /// file in `cleanup`; the reason when the file cannot be opened.
     private static func open(
         _ path: String, into folder: URL?, as format: ShrinkRequest.Format?, handles: inout [FileHandle],
-        newFiles: NewFiles
+        cleanup: RunCleanup
     ) -> Result<Opened, Failure> {
         let input = Darwin.open(path, O_RDONLY | O_CLOEXEC)
         guard input >= 0 else { return .failure(Failure("could not open the file: \(String(cString: strerror(errno)))")) }
@@ -372,7 +390,7 @@ public enum CommandLineTool {
         let name = (path as NSString).lastPathComponent
         let folder = format == nil ? folder : folder ?? URL(filePath: (path as NSString).deletingLastPathComponent)
         let made: Result<(output: String, descriptor: Int32, inPlace: Opened.InPlace?), Failure> = if let folder {
-            newFile(named: format.map { "\((name as NSString).deletingPathExtension).\($0.fileExtension)" } ?? name, in: folder)
+            makeEmptyFile(named: format.map { "\((name as NSString).deletingPathExtension).\($0.fileExtension)" } ?? name, in: folder)
                 .map { ($0.0, $0.1, nil) }
         } else {
             temporaryFile(beside: path)
@@ -380,7 +398,7 @@ public enum CommandLineTool {
         }
         switch made {
         case let .success((output, descriptor, inPlace)):
-            newFiles.add(output)
+            cleanup.add(output)
             handles.append(FileHandle(fileDescriptor: descriptor, closeOnDealloc: true))
             let file = ShrinkRequest.File(input: inputIndex, output: handles.count - 1)
             return .success(folder == nil
@@ -412,7 +430,7 @@ public enum CommandLineTool {
 
     /// Makes a new, empty file in `folder` under `name`, or, when that is taken, with " 2", " 3"
     /// and so on before the extension, as the app's output folder does. Never replaces a file.
-    private static func newFile(named name: String, in folder: URL) -> Result<(String, Int32), Failure> {
+    private static func makeEmptyFile(named name: String, in folder: URL) -> Result<(String, Int32), Failure> {
         let made = FreeFileName.first(for: name, in: folder.path(percentEncoded: false)) { path -> (String, Int32)? in
             let descriptor = Darwin.open(path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o666)
             return descriptor >= 0 ? (path, descriptor) : nil
@@ -426,12 +444,12 @@ public enum CommandLineTool {
     /// Deletes the new files made for `files`, which got no result: in the output folder, or
     /// beside the original; and their backups, in `backups` (#256): the originals stay as they
     /// were.
-    private static func removeNewFiles(_ files: [Opened], _ newFiles: NewFiles, _ backups: CommandBackupStore? = nil) {
+    private static func removeNewFiles(_ files: [Opened], _ cleanup: RunCleanup, _ backups: CommandBackupStore? = nil) {
         for file in files {
             unlink(file.written)
-            newFiles.remove(file.written)
+            cleanup.remove(file.written)
             if let backup = file.backup {
-                newFiles.removeBackup(backup)
+                cleanup.removeBackup(backup)
                 backups?.delete(backup)
             }
         }
