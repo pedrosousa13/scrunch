@@ -1275,7 +1275,11 @@ final class AppModel {
     /// The command line setting starts and stops it.
     private func makeLocalInterface() -> LocalInterfaceHost? {
         guard let group = LocalInterface.appGroup() else { return nil }
-        let handler = ShrinkRequestHandler(shrinker: sentFileShrinker, allowsAgents: { [agents] in agents.isOn }) { [settings] in
+        let handler = ShrinkRequestHandler(
+            shrinker: sentFileShrinker, allowsAgents: { [agents] in agents.isOn },
+            outputFormat: { [settings] in settings.outputFormat(for: $0) },
+            commandLineBackups: { [history] in await history.commandLineBackups() }
+        ) { [settings] in
             .init(settings: settings, alwaysInPlace: true)
         }
         return LocalInterfaceHost(handler: RefreshingHistory(handler: handler) { [weak self] in
@@ -1790,5 +1794,9 @@ private struct RefreshingHistory: ShrinkRequestHandling {
 
     func settings() async -> SettingsResponse {
         await handler.settings()
+    }
+
+    func backupsInUse() async -> Set<UUID> {
+        await handler.backupsInUse()
     }
 }

@@ -10,10 +10,15 @@ public protocol ShrinkRequestHandling: Sendable {
     func handle(_ request: ShrinkRequest, handles: [FileHandle]) async -> ShrinkResponse
     /// The settings, for the MCP server (#146), or why they are not given.
     func settings() async -> SettingsResponse
+    /// The ids of the scrunch command's backups that History still uses (#256), for the command
+    /// to prune the others.
+    func backupsInUse() async -> Set<UUID>
 }
 
 /// Shrinks the files of a request with the drop's shrink (`DroppedFileShrinker`), queued behind
-/// any drop, at Settings' options but for the request's preset. Each file keeps its format, and
+/// any drop, at Settings' options but for the request's preset. A request from the scrunch command
+/// takes the preset's output format, as a drop does (#256), and the answer says each result's
+/// format, for the command to name the file; a request from an AI agent keeps each file's format.
 /// Settings' output folder does not apply: the caller chose where each file goes when it opened
 /// the handles. A request from an AI agent (#146), and a request for the settings, is answered
 /// only while "Allow AI agents (MCP)" is on (`AgentsSetting`); a convert or resize only when it
@@ -22,19 +27,34 @@ public struct ShrinkRequestHandler: ShrinkRequestHandling {
     private let shrinker: DroppedFileShrinker
     private let allowsAgents: @Sendable () -> Bool
     private let options: @Sendable () -> DroppedFileShrinker.Options
+    private let outputFormat: (@Sendable (QualityPreset) -> OutputFormat)?
+    private let commandLineBackups: @Sendable () async -> Set<UUID>
 
     /// - Parameters:
     ///   - allowsAgents: whether "Allow AI agents (MCP)" is on, read for each request;
     ///     `AgentsSetting.isOn` in the app.
+    ///   - outputFormat: the output format of a preset (#159), for a request with a preset of its
+    ///     own; `Settings.outputFormat(for:)` in the app. Nil: the options' format, for any
+    ///     preset.
+    ///   - commandLineBackups: the scrunch command's backups that History still uses (#256);
+    ///     `HistoryStore.commandLineBackups()` in the app.
     ///   - options: the options of a drop, read for each request;
     ///     `DroppedFileShrinker.Options(settings:alwaysInPlace:)` in the app.
     public init(
         shrinker: DroppedFileShrinker, allowsAgents: @escaping @Sendable () -> Bool,
+        outputFormat: (@Sendable (QualityPreset) -> OutputFormat)? = nil,
+        commandLineBackups: @escaping @Sendable () async -> Set<UUID> = { [] },
         options: @escaping @Sendable () -> DroppedFileShrinker.Options
     ) {
         self.shrinker = shrinker
         self.allowsAgents = allowsAgents
+        self.outputFormat = outputFormat
+        self.commandLineBackups = commandLineBackups
         self.options = options
+    }
+
+    public func backupsInUse() async -> Set<UUID> {
+        await commandLineBackups()
     }
 
     /// The options' preset, metadata policy, Maximum size and "Shrink HDR images": what applies
@@ -55,9 +75,15 @@ public struct ShrinkRequestHandler: ShrinkRequestHandling {
         if convertsOrResizes, request.client != .agent { return ShrinkResponse(error: LocalInterface.agentsOnly) }
         if request.client == .agent, !allowsAgents() { return ShrinkResponse(error: LocalInterface.agentsOff) }
         var options = options()
-        if let preset = request.preset { options.quality = preset }
-        options.outputFormat = .sameAsOriginal
-        // A handle takes no dates or tags from the app (`DroppedFileShrinker.write`).
+        if let preset = request.preset {
+            options.quality = preset
+            if let outputFormat { options.outputFormat = outputFormat(preset) }
+        }
+        // Only the scrunch command names the new file from its format (#256).
+        if request.client != nil { options.outputFormat = .sameAsOriginal }
+        // A handle takes no dates or tags from the app (`DroppedFileShrinker.write`): the command
+        // copies them itself, when the setting is on.
+        let keepsFileDatesAndTags = options.keepFileAttributes
         options.keepFileAttributes = false
         var results = [ShrinkFileResult](repeating: .failed("no file handle for this file"), count: request.files.count)
         let open = request.files.enumerated().compactMap { index, file -> (Int, DroppedFileShrinker.OpenFile)? in
@@ -67,19 +93,28 @@ public struct ShrinkRequestHandler: ShrinkRequestHandling {
                 results[index] = .failed("the output is the input; give a new file for the result")
                 return nil
             }
-            return (index, DroppedFileShrinker.OpenFile(input: handles[file.input], output: handles[file.output]))
+            var commandLine: HistoryEntry.CommandLineBackup?
+            if request.client == nil, let backup = file.backup, let path = file.path {
+                commandLine = HistoryEntry.CommandLineBackup(id: backup, path: path)
+            }
+            return (
+                index, DroppedFileShrinker.OpenFile(
+                    input: handles[file.input], output: handles[file.output], takesNewFormat: request.client == nil,
+                    commandLine: commandLine
+                )
+            )
         }
         if request.format != nil || request.resize != nil {
             for (index, result) in await convertOrResize(open.map(\.1), request, options) {
                 results[open[index].0] = result
             }
-            return ShrinkResponse(files: results)
+            return ShrinkResponse(files: results, keepsFileDatesAndTags: keepsFileDatesAndTags)
         }
         let outcomes = await shrinker.enqueue(open.map(\.1), options: options).value
         for ((index, file), outcome) in zip(open, outcomes) {
             results[index] = Self.result(of: outcome, input: file.input)
         }
-        return ShrinkResponse(files: results)
+        return ShrinkResponse(files: results, keepsFileDatesAndTags: keepsFileDatesAndTags)
     }
 
     /// Converts or resizes `files` (#146) as Convert Files and Resize Images do (#142): each
@@ -137,8 +172,10 @@ public struct ShrinkRequestHandler: ShrinkRequestHandling {
     /// One file's outcome as the caller reads it.
     static func result(of outcome: ClipboardOutcome, input: FileHandle) -> ShrinkFileResult {
         switch outcome {
-        case let .replaced(before, after, _, _, _):
-            return .shrunk(inputSize: before, outputSize: after)
+        case let .replaced(before, after, _, _, formats):
+            var result = ShrinkFileResult.shrunk(inputSize: before, outputSize: after)
+            result.format = formats?.to.fileExtension
+            return result
         case let .unchanged(size, reason):
             return .unchanged(reason.text, inputSize: size)
         case let .skipped(reason):

@@ -9,6 +9,9 @@ import Foundation
     /// Replies with a `SettingsResponse` in its wire form: the app's settings, for the MCP server
     /// (#146), only while "Allow AI agents (MCP)" is on.
     func settings(reply: @escaping @Sendable (Data) -> Void)
+    /// Replies with the ids of the scrunch command's backups that History still uses (#256), as
+    /// `LocalInterface.backupIDs(wire:)` reads them, so the command can prune the others.
+    func backupsInUse(reply: @escaping @Sendable (Data) -> Void)
 }
 
 /// The broker: a launch agent in the app's bundle that publishes the local interface's Mach
@@ -39,6 +42,18 @@ public enum LocalInterface {
     /// The app's answer to a convert or resize (#146) that does not come from an AI agent: only
     /// the MCP server converts and resizes.
     public static let agentsOnly = "Scrunch converts and resizes files only for AI agents, through scrunch mcp"
+
+    /// Backup ids (#256) as they travel over the local interface: a JSON array of UUID strings.
+    public static func wire(backupIDs: Set<UUID>) -> Data {
+        (try? JSONEncoder().encode(backupIDs.map(\.uuidString).sorted())) ?? Data("[]".utf8)
+    }
+
+    /// The backup ids in `wire`; nil when it cannot be read.
+    public static func backupIDs(wire: Data) -> Set<UUID>? {
+        guard let strings = try? JSONDecoder().decode([String].self, from: wire) else { return nil }
+        let ids = strings.compactMap(UUID.init(uuidString:))
+        return ids.count == strings.count ? Set(ids) : nil
+    }
 
     /// The application group in `bundle`'s Info.plist.
     public static func appGroup(in bundle: Bundle = .main) -> String? {

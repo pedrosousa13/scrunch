@@ -10,6 +10,9 @@ public protocol ShrinkServiceConnection: Sendable {
     /// The app's settings, for the MCP server (#146), or why it does not give them. Throws a
     /// `ShrinkServiceFailure` when the app cannot be reached or the connection breaks.
     func settings() async throws -> SettingsResponse
+    /// The ids of the scrunch command's backups that the app's History still uses (#256). Throws
+    /// a `ShrinkServiceFailure` when the app cannot be reached or the connection breaks.
+    func backupsInUse() async throws -> Set<UUID>
 }
 
 /// Why the app's answer did not come, in words for the JSON's "error".

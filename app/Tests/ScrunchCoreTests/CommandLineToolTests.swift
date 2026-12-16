@@ -25,6 +25,10 @@ import Testing
         func settings() async throws -> SettingsResponse {
             SettingsResponse(error: "the scrunch command reads no settings")
         }
+
+        func backupsInUse() async throws -> Set<UUID> {
+            throw ShrinkServiceFailure(message: "these runs keep no backups")
+        }
     }
 
     /// The app as it answers a file that shrinks: `shrunk` written into the output.

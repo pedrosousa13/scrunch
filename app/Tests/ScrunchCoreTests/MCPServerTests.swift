@@ -32,6 +32,10 @@ import Testing
         func settings() async throws -> SettingsResponse {
             agents ? SettingsResponse(settings: Self.settings) : SettingsResponse(error: LocalInterface.agentsOff)
         }
+
+        func backupsInUse() async throws -> Set<UUID> {
+            throw ShrinkServiceFailure(message: "the MCP server keeps no backups")
+        }
     }
 
     /// The app as it answers: each file shrinks to `shrunk`, written into its output, while AI

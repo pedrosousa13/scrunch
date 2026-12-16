@@ -47,6 +47,25 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     /// written before this field existed.
     public let skipped: Skip?
 
+    /// Set when the scrunch command shrank the file in place (#256): the backup it made in its
+    /// own folder, and the file's path. The app has no access to that backup or file, so Restore
+    /// shows the command to run (`restoreCommand`) and changes nothing. Nil for any other run,
+    /// and in an index written before this field existed.
+    public let commandLine: CommandLineBackup?
+
+    /// The scrunch command's backup of a file it shrank in place (#256).
+    public struct CommandLineBackup: Codable, Equatable, Sendable {
+        /// The backup's id, in the command's own folder.
+        public let id: UUID
+        /// The file's path, as the command gave it.
+        public let path: String
+
+        public init(id: UUID, path: String) {
+            self.id = id
+            self.path = path
+        }
+    }
+
     /// Why a run left a file as it is, for History (#135).
     public enum Skip: String, Codable, Sendable {
         /// A digitally signed PDF: a shrink would make its signature invalid.
@@ -71,7 +90,7 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
     public init(
         id: UUID, date: Date, preset: QualityPreset, originalType: ImageType, originalSize: Int, optimizedType: ImageType,
         optimizedSize: Int, score: Double? = nil, hdr: HDR? = nil, backup: BackupStore.ID? = nil,
-        isFromCopiedFile: Bool = false, skipped: Skip? = nil
+        isFromCopiedFile: Bool = false, skipped: Skip? = nil, commandLine: CommandLineBackup? = nil
     ) {
         self.id = id
         self.date = date
@@ -85,6 +104,7 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
         self.backup = backup
         copiedFile = isFromCopiedFile ? true : nil
         self.skipped = skipped
+        self.commandLine = commandLine
     }
 
     /// This entry with a new optimized size, after a downscale (#116), and a new type, after
@@ -93,7 +113,7 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
         HistoryEntry(
             id: id, date: date, preset: preset, originalType: originalType, originalSize: originalSize,
             optimizedType: type ?? optimizedType, optimizedSize: size, hdr: hdr, backup: backup, isFromCopiedFile: isFromCopiedFile,
-            skipped: skipped
+            skipped: skipped, commandLine: commandLine
         )
     }
 
@@ -103,8 +123,14 @@ public struct HistoryEntry: Codable, Equatable, Identifiable, Sendable {
 
     /// The run wrote a file, a user file in place or a new file in the output folder, and kept a
     /// record so Restore can undo the write on disk. Recent shows its Restore button for these
-    /// entries only (#178).
-    public var restoresFile: Bool { backup != nil }
+    /// entries only (#178). A command-line entry (#256) shows it too, for the command.
+    public var restoresFile: Bool { backup != nil || commandLine != nil }
+
+    /// What Restore of a command-line entry (#256) shows: `scrunch restore` and the file's path,
+    /// quoted for the shell. Nil for any other entry.
+    public var restoreCommand: String? {
+        commandLine.map { "scrunch restore '\($0.path.replacingOccurrences(of: "'", with: "'\\''"))'" }
+    }
 }
 
 /// History (#24): every run that shrank the clipboard, newest first, in `directory` (in the app,
@@ -161,6 +187,14 @@ public actor HistoryStore {
         return loaded ?? []
     }
 
+    /// The scrunch command's backups that kept entries still use (#256), once every write started
+    /// so far is on disk and retention applied: the command prunes the others itself, since the
+    /// app cannot reach its folder.
+    public func commandLineBackups() async -> Set<UUID> {
+        await finishWrites()
+        return Set(pruneAndList().compactMap(\.commandLine?.id))
+    }
+
     /// Stores a run that shrank the clipboard, or an HDR run (`hdr`), without making the caller wait for the disk, so a
     /// run's result shows at once (ADR-0002). Writes happen in order; `finishWrites` waits for them.
     /// Returns the id the entry will have, for `entry(_:)`; nil with retention Off. `originalFile`
@@ -170,7 +204,7 @@ public actor HistoryStore {
     public nonisolated func recordLater(
         original: Data, originalType: ImageType, optimized: Data, optimizedType: ImageType, preset: QualityPreset,
         score: Double? = nil, hdr: HistoryEntry.HDR? = nil, originalFile: URL? = nil, backup: BackupStore.ID? = nil,
-        run: RunID? = nil
+        run: RunID? = nil, commandLine: HistoryEntry.CommandLineBackup? = nil
     ) -> HistoryEntry.ID? {
         let off = isOff.withLock { $0 }
         // With retention Off, a run still goes to `record` when there are backups: it keeps this
@@ -183,8 +217,9 @@ public actor HistoryStore {
             last = Task {
                 await previous?.value
                 await self.record(
-                    original: original, originalType: originalType, optimized: optimized, optimizedType: optimizedType, preset: preset,
-                    score: score, hdr: hdr, originalFile: originalFile, backup: backup, run: run, id: id
+                    sizes: (original.count, optimized.count), images: (original, optimized), originalType: originalType,
+                    optimizedType: optimizedType, preset: preset, score: score, hdr: hdr, originalFile: originalFile,
+                    backup: backup, run: run, id: id, commandLine: commandLine
                 )
             }
         }
@@ -309,11 +344,13 @@ public actor HistoryStore {
     private func record(
         sizes: (original: Int, optimized: Int), images: (original: Data, optimized: Data)?, originalType: ImageType,
         optimizedType: ImageType, preset: QualityPreset, score: Double?, hdr: HistoryEntry.HDR?, originalFile: URL?,
-        backup: BackupStore.ID?, run: RunID?, id: HistoryEntry.ID, skipped: HistoryEntry.Skip? = nil
+        backup: BackupStore.ID?, run: RunID?, id: HistoryEntry.ID, skipped: HistoryEntry.Skip? = nil,
+        commandLine: HistoryEntry.CommandLineBackup? = nil
     ) -> HistoryEntry? {
         let entry = insert(
             sizes: sizes, images: images, originalType: originalType, optimizedType: optimizedType, preset: preset,
-            score: score, hdr: hdr, originalFile: originalFile, backup: backup, id: id, skipped: skipped
+            score: score, hdr: hdr, originalFile: originalFile, backup: backup, id: id, skipped: skipped,
+            commandLine: commandLine
         )
         if let backup { backups?.claim(backup) }
         let runID = run ?? RunID()
@@ -326,14 +363,14 @@ public actor HistoryStore {
     private func insert(
         sizes: (original: Int, optimized: Int), images: (original: Data, optimized: Data)?, originalType: ImageType,
         optimizedType: ImageType, preset: QualityPreset, score: Double?, hdr: HistoryEntry.HDR?, originalFile: URL?,
-        backup: BackupStore.ID?, id: HistoryEntry.ID, skipped: HistoryEntry.Skip?
+        backup: BackupStore.ID?, id: HistoryEntry.ID, skipped: HistoryEntry.Skip?, commandLine: HistoryEntry.CommandLineBackup?
     ) -> HistoryEntry? {
         var entries = load()
         guard limits.retention != .off else { return nil }
         let entry = HistoryEntry(
             id: id, date: now(), preset: preset, originalType: originalType, originalSize: sizes.original,
             optimizedType: optimizedType, optimizedSize: sizes.optimized, score: score, hdr: hdr, backup: backup,
-            isFromCopiedFile: originalFile != nil, skipped: skipped
+            isFromCopiedFile: originalFile != nil, skipped: skipped, commandLine: commandLine
         )
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

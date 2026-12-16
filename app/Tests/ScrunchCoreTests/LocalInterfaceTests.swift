@@ -301,6 +301,11 @@ import Testing
             record("settings")
             reply(Data())
         }
+
+        func backupsInUse(reply: @escaping @Sendable (Data) -> Void) {
+            record("backupsInUse")
+            reply(Data())
+        }
     }
 
     /// A requirement no code in a test run meets.

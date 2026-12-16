@@ -141,5 +141,10 @@ public final class LocalInterfaceHost: NSObject, NSXPCListenerDelegate, LocalInt
             let handler = handler
             Task { reply((try? await handler.settings().wire()) ?? Data()) }
         }
+
+        func backupsInUse(reply: @escaping @Sendable (Data) -> Void) {
+            let handler = handler
+            Task { reply(LocalInterface.wire(backupIDs: await handler.backupsInUse())) }
+        }
     }
 }

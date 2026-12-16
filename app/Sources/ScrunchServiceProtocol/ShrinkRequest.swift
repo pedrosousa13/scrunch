@@ -19,10 +19,19 @@ public struct ShrinkRequest: Codable, Equatable, Sendable {
     public struct File: Codable, Equatable, Sendable {
         public var input: Int
         public var output: Int
+        /// The id of the backup the scrunch command made of the original in its own folder
+        /// (#256), before it sent the request; nil when it made none. History records it with
+        /// `path`, so its Restore can show `scrunch restore` for the file.
+        public var backup: UUID?
+        /// The file's path, for History and the backup's record only: it gives the app no access
+        /// to the file. Nil when there is no `backup`.
+        public var path: String?
 
-        public init(input: Int, output: Int) {
+        public init(input: Int, output: Int, backup: UUID? = nil, path: String? = nil) {
             self.input = input
             self.output = output
+            self.backup = backup
+            self.path = path
         }
     }
 
@@ -96,10 +105,15 @@ public struct ShrinkRequest: Codable, Equatable, Sendable {
 public struct ShrinkResponse: Codable, Equatable, Sendable {
     public var files: [ShrinkFileResult]
     public var error: String?
+    /// Whether "Keep file dates and tags" is on (#256): the sandbox does not let the app set dates
+    /// or extended attributes through a handle, so the scrunch command copies them itself. Nil in
+    /// what the command prints.
+    public var keepsFileDatesAndTags: Bool?
 
-    public init(files: [ShrinkFileResult] = [], error: String? = nil) {
+    public init(files: [ShrinkFileResult] = [], error: String? = nil, keepsFileDatesAndTags: Bool? = nil) {
         self.files = files
         self.error = error
+        self.keepsFileDatesAndTags = keepsFileDatesAndTags
     }
 
     /// The run failed: it has an error, or a file failed. A file left as it was or skipped is no
@@ -153,10 +167,14 @@ public struct ShrinkFileResult: Codable, Equatable, Sendable {
     public var inputSize: Int?
     public var outputSize: Int?
     public var reason: String?
+    /// The extension of the result's format, such as "webp", when the preset's output format
+    /// saved it in another format than the original's (#256, #159); nil when it kept its format.
+    /// The caller names the new file with it.
+    public var format: String?
 
     public init(
         status: Status, input: String? = nil, output: String? = nil, inputSize: Int? = nil, outputSize: Int? = nil,
-        reason: String? = nil
+        reason: String? = nil, format: String? = nil
     ) {
         self.status = status
         self.input = input
@@ -164,6 +182,7 @@ public struct ShrinkFileResult: Codable, Equatable, Sendable {
         self.inputSize = inputSize
         self.outputSize = outputSize
         self.reason = reason
+        self.format = format
     }
 
     public static func shrunk(inputSize: Int, outputSize: Int) -> Self {

@@ -127,16 +127,25 @@ public final class DroppedFileShrinker: Sendable {
     }
 
     /// A file the app has only open handles to, from another process over the local interface
-    /// (#141): no path, so no backup, no output folder and no **Shrunk mark**. `input` is open for
-    /// reading. The shrunk file is written into `output`, a new, empty file, only when it is
-    /// smaller.
+    /// (#141): no path, so no backup of the app's, no output folder and no **Shrunk mark**.
+    /// `input` is open for reading. The shrunk file is written into `output`, a new, empty file,
+    /// only when it is smaller. With `takesNewFormat`, in another format when the options' output
+    /// format, or a sound's own (#139), says so, and the caller names it (#256); otherwise such a
+    /// file is skipped. `commandLine`: the backup the scrunch command made of it in its own
+    /// folder (#256), for History.
     public struct OpenFile: Sendable {
         public let input: FileHandle
         public let output: FileHandle
+        public let takesNewFormat: Bool
+        public let commandLine: HistoryEntry.CommandLineBackup?
 
-        public init(input: FileHandle, output: FileHandle) {
+        public init(
+            input: FileHandle, output: FileHandle, takesNewFormat: Bool = false, commandLine: HistoryEntry.CommandLineBackup? = nil
+        ) {
             self.input = input
             self.output = output
+            self.takesNewFormat = takesNewFormat
+            self.commandLine = commandLine
         }
     }
 
@@ -353,11 +362,12 @@ public final class DroppedFileShrinker: Sendable {
     }
 
     /// Adds files that came as open handles (#141) to the end of the queue, behind every drop,
-    /// and returns at once. Each file is shrunk as a dropped file is, in its own format, and
-    /// written into its output; the run's outcomes come back one per file, in order. Settings'
-    /// output format and output folder do not apply: a handle has no name to give a new format,
-    /// and no folder. Cancel Shrinking does not stop it. Every file written shows in History,
-    /// with no backup: the app cannot reach the file to restore it.
+    /// and returns at once. Each file is shrunk as a dropped file is, at the options' output
+    /// format when the file `takesNewFormat` (#256), and written into its output; the run's
+    /// outcomes come back one per file, in order. Settings' output folder does not apply: a
+    /// handle has no folder. Cancel Shrinking does not stop it. Every file written shows in
+    /// History, with no backup of the app's: the app cannot reach the file to restore it. A file
+    /// the scrunch command backed up shows with that backup (`OpenFile.commandLine`).
     public func enqueue(_ files: [OpenFile], options: Options) -> Task<[ClipboardOutcome], Never> {
         enqueueLast { await self.run(files, options: options) }
     }
@@ -1050,8 +1060,9 @@ public final class DroppedFileShrinker: Sendable {
                 name = target.renaming(file.lastPathComponent)
             // A Shortcuts action (#142) names its new file itself.
             case .returned: break
-            // Never: an open file is shrunk in its own format (`enqueue(_:options:)`).
-            case .open: return (.skipped(.convertedFileNotWritten), nil)
+            // The scrunch command names the new file from the result's format (#256); any other
+            // caller keeps the file's own.
+            case let .open(file): if !file.takesNewFormat { return (.skipped(.convertedFileNotWritten), nil) }
             }
         }
         let written = writing.withLock { _ -> Swift.Result<BackupStore.ID?, any Error>? in
@@ -1067,9 +1078,11 @@ public final class DroppedFileShrinker: Sendable {
         case .failure(BackupStore.Failure.convertedFileNotWritten)?: return (.skipped(.convertedFileNotWritten), nil)
         case .failure?: return (.failed(reason: "could not write the file"), nil)
         }
+        var commandLine: HistoryEntry.CommandLineBackup?
+        if case let .open(file) = placement { commandLine = file.commandLine }
         let entry = history?.recordLater(
             original: input, originalType: type, optimized: best, optimizedType: target, preset: options.quality,
-            score: score, hdr: hdr, backup: backup, run: runID
+            score: score, hdr: hdr, backup: backup, run: runID, commandLine: commandLine
         )
         let formats = FormatChange(from: type, to: target)
         return (
