@@ -6,8 +6,9 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::fd::{BorrowedFd, RawFd};
 use std::os::unix::fs::FileExt;
+use std::sync::Arc;
 
-use crate::{EngineError, MetadataPolicy, Preset, Quality, metadata};
+use crate::{Cancellation, EngineError, FitOutcome, MetadataPolicy, Preset, Quality, metadata};
 
 unsafe extern "C" {
     fn scrunch_gs_run(
@@ -62,53 +63,188 @@ pub fn shrink_pdf(
     policy: MetadataPolicy,
     shrink_signed: bool,
 ) -> Result<PdfOutcome, EngineError> {
-    let invalid = |reason: String| EngineError::InvalidPdf { reason };
+    let (input_file, mut output_file) = open_pair(input, output)?;
+    if let Some(stays) = stays_as_it_is(&input_file, policy, shrink_signed)? {
+        return Ok(stays);
+    }
+    let args = ghostscript_args(quality, policy);
+    let size = input_size(&input_file)?;
+    Ok(
+        match write_step(input, output, &mut output_file, size, &args, policy)? {
+            Some(size) => PdfOutcome::Shrunk { size },
+            None => PdfOutcome::Unchanged,
+        },
+    )
+}
+
+/// The error for a PDF that cannot be read or written, for `reason`.
+fn invalid(reason: impl ToString) -> EngineError {
+    EngineError::InvalidPdf {
+        reason: reason.to_string(),
+    }
+}
+
+/// The input and output descriptors, duplicated, as files; the output emptied.
+fn open_pair(input: RawFd, output: RawFd) -> Result<(File, File), EngineError> {
     let open = |fd: RawFd| -> Result<File, EngineError> {
         if fd < 0 {
-            return Err(invalid("no file".into()));
+            return Err(invalid("no file"));
         }
         // SAFETY: the caller keeps the descriptor open for the call; this duplicates it.
         let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
         let owned = borrowed.try_clone_to_owned();
-        owned.map(File::from).map_err(|e| invalid(e.to_string()))
+        owned.map(File::from).map_err(invalid)
     };
-    let (input_file, mut output_file) = (open(input)?, open(output)?);
-    let input_size = input_file
-        .metadata()
-        .map_err(|e| invalid(e.to_string()))?
-        .len();
-    output_file.set_len(0).map_err(|e| invalid(e.to_string()))?;
-    if !shrink_signed && is_signed(&input_file).map_err(|e| invalid(e.to_string()))? {
-        return Ok(PdfOutcome::Signed);
+    let (input_file, output_file) = (open(input)?, open(output)?);
+    output_file.set_len(0).map_err(invalid)?;
+    Ok((input_file, output_file))
+}
+
+/// The size of the input, in bytes.
+fn input_size(input: &File) -> Result<u64, EngineError> {
+    Ok(input.metadata().map_err(invalid)?.len())
+}
+
+/// Why the PDF in `input` is left as it is, when it is: it is signed and `shrink_signed` is
+/// off (#135), or Remove location is on and it has an attachment. The signature comes first.
+fn stays_as_it_is(
+    input: &File,
+    policy: MetadataPolicy,
+    shrink_signed: bool,
+) -> Result<Option<PdfOutcome>, EngineError> {
+    if !shrink_signed && is_signed(input).map_err(invalid)? {
+        return Ok(Some(PdfOutcome::Signed));
     }
-    if policy.remove_location && has_attachment(&input_file).map_err(|e| invalid(e.to_string()))? {
-        return Ok(PdfOutcome::HasAttachment);
+    if policy.remove_location && has_attachment(input).map_err(invalid)? {
+        return Ok(Some(PdfOutcome::HasAttachment));
     }
-    run_ghostscript(input, output, &ghostscript_args(quality, policy)).map_err(invalid)?;
-    let mut pdf = Vec::new();
-    output_file
-        .seek(SeekFrom::Start(0))
-        .and_then(|_| output_file.read_to_end(&mut pdf))
-        .map_err(|e| invalid(format!("cannot read the result: {e}")))?;
-    let unchanged = |file: &File| {
-        file.set_len(0).map_err(|e| invalid(e.to_string()))?;
-        Ok(PdfOutcome::Unchanged)
-    };
-    if !pdf.starts_with(b"%PDF-") || pdf.len() as u64 >= input_size {
-        return unchanged(&output_file);
-    }
-    if !(policy.keep_other && !policy.remove_location) {
-        if let Err(reason) = blank_image_metadata(&mut pdf, policy) {
-            output_file.set_len(0).map_err(|e| invalid(e.to_string()))?;
-            return Err(invalid(reason));
-        }
+    Ok(None)
+}
+
+/// Runs Ghostscript with `args` from `input` into `output`, whose file is `output_file`, and
+/// keeps what it wrote only when it is a PDF smaller than `input_size` bytes, with the metadata
+/// `policy` removes blanked: its size. Otherwise, and on an error, the output is left empty.
+fn write_step(
+    input: RawFd,
+    output: RawFd,
+    output_file: &mut File,
+    input_size: u64,
+    args: &[String],
+    policy: MetadataPolicy,
+) -> Result<Option<u64>, EngineError> {
+    let empty = |file: &File| file.set_len(0).map_err(invalid);
+    empty(output_file)?;
+    let written = (|| {
+        run_ghostscript(input, output, args).map_err(invalid)?;
+        let mut pdf = Vec::new();
         output_file
-            .write_all_at(&pdf, 0)
-            .map_err(|e| invalid(e.to_string()))?;
+            .seek(SeekFrom::Start(0))
+            .and_then(|_| output_file.read_to_end(&mut pdf))
+            .map_err(|e| invalid(format!("cannot read the result: {e}")))?;
+        if !pdf.starts_with(b"%PDF-") || pdf.len() as u64 >= input_size {
+            return Ok(None);
+        }
+        if !(policy.keep_other && !policy.remove_location) {
+            blank_image_metadata(&mut pdf, policy).map_err(invalid)?;
+            output_file.write_all_at(&pdf, 0).map_err(invalid)?;
+        }
+        Ok(Some(pdf.len() as u64))
+    })();
+    if !matches!(written, Ok(Some(_))) {
+        empty(output_file)?;
     }
-    Ok(PdfOutcome::Shrunk {
-        size: pdf.len() as u64,
-    })
+    written
+}
+
+/// What Fit under gave for a PDF (#136): how it ended, and the size of the PDF it wrote, 0 when
+/// it wrote none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct PdfFit {
+    pub outcome: FitOutcome,
+    pub size: u64,
+}
+
+/// Fit under (#136): shrinks the PDF that `input` reads into `output`, a file open for reading
+/// and writing, to at most `max_bytes` bytes, down a ladder of steps: first the shrink
+/// [`shrink_pdf`] makes at `quality`, then lower image quality, then lower image resolution, 300
+/// down to 72 dpi. The first step whose PDF is smaller than the input and at most `max_bytes` is
+/// written, with the metadata `policy` keeps: [`FitOutcome::Fitted`], `downscaled` when it took
+/// a lower resolution than the preset's. Text and vectors are never rasterized: only images
+/// change.
+///
+/// When no step fits, nothing is written: [`FitOutcome::UnderLimit`] when the input is already
+/// at or under `max_bytes`, [`FitOutcome::DoesNotFit`] otherwise. A PDF that [`shrink_pdf`]
+/// leaves as it is, signed (unless `shrink_signed`) or with an attachment under Remove
+/// location, does not fit either. `cancellation` stops it between steps, as
+/// [`FitOutcome::Cancelled`] with nothing written: a step that runs goes on to its end.
+/// Neither descriptor is closed.
+#[uniffi::export]
+pub fn fit_pdf(
+    input: i32,
+    output: i32,
+    max_bytes: u64,
+    quality: Quality,
+    policy: MetadataPolicy,
+    shrink_signed: bool,
+    cancellation: Arc<Cancellation>,
+) -> Result<PdfFit, EngineError> {
+    let steps = fit_ladder(quality);
+    fit_with(
+        input,
+        output,
+        max_bytes,
+        &steps,
+        policy,
+        shrink_signed,
+        &cancellation,
+        |_| {},
+    )
+}
+
+/// [`fit_pdf`] down `steps`, calling `after_step` with each step's index once it ran.
+#[allow(clippy::too_many_arguments)]
+fn fit_with(
+    input: RawFd,
+    output: RawFd,
+    max_bytes: u64,
+    steps: &[FitStep],
+    policy: MetadataPolicy,
+    shrink_signed: bool,
+    cancellation: &Cancellation,
+    mut after_step: impl FnMut(usize),
+) -> Result<PdfFit, EngineError> {
+    let ended = |outcome| PdfFit { outcome, size: 0 };
+    let (input_file, mut output_file) = open_pair(input, output)?;
+    if stays_as_it_is(&input_file, policy, shrink_signed)?.is_some() {
+        return Ok(ended(FitOutcome::DoesNotFit));
+    }
+    let input_size = input_size(&input_file)?;
+    for (index, step) in steps.iter().enumerate() {
+        if cancellation.is_cancelled() {
+            break;
+        }
+        let args = step_args(step.images, policy);
+        let size = write_step(input, output, &mut output_file, input_size, &args, policy)?;
+        after_step(index);
+        if cancellation.is_cancelled() {
+            break;
+        }
+        if let Some(size) = size.filter(|&size| size <= max_bytes) {
+            let downscaled = step.downscaled;
+            return Ok(PdfFit {
+                outcome: FitOutcome::Fitted { downscaled },
+                size,
+            });
+        }
+    }
+    output_file.set_len(0).map_err(invalid)?;
+    Ok(ended(if cancellation.is_cancelled() {
+        FitOutcome::Cancelled
+    } else if input_size <= max_bytes {
+        FitOutcome::UnderLimit
+    } else {
+        FitOutcome::DoesNotFit
+    }))
 }
 
 /// Whether the PDF in `file` has an attachment, which Ghostscript keeps as it is: the name
@@ -701,35 +837,90 @@ const INPUT_NAME: &str = "scrunch-input.pdf";
 /// The name the shim gives the output file descriptor.
 const OUTPUT_NAME: &str = "scrunch-output.pdf";
 
-/// How a preset changes a PDF's images: the resolution, in dots per inch, color and gray images
-/// are downsampled to and monochrome ones, and the JPEG settings of the images Ghostscript
-/// encodes (QFactor: 0.15 is near lossless, 0.76 is Ghostscript's screen setting; the samples
-/// are the chroma subsampling, 1 for none). None at Lossless, which changes no image.
+/// How a preset, or a step of Fit under's ladder (#136), changes a PDF's images: the resolution,
+/// in dots per inch, color and gray images are downsampled to (None: none is), monochrome ones
+/// to twice that, and the JPEG QFactor of the images Ghostscript encodes (0.15 is near lossless,
+/// 0.76 is Ghostscript's screen setting, 2.4 its lowest). Chroma is subsampled from 0.76 on.
+/// None at Lossless, which changes no image.
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct ImageSettings {
-    resolution: u32,
-    mono_resolution: u32,
+    resolution: Option<u32>,
     q_factor: f64,
-    samples: &'static str,
+    /// Every JPEG and JPEG 2000 image is encoded again, at `q_factor`, rather than copied as it
+    /// is: Fit under's steps after the preset's own.
+    recompress: bool,
+    /// Every image above `resolution` is downsampled to it, not only those above 1.5 times it:
+    /// Fit under's resolution steps.
+    tight: bool,
 }
 
 impl ImageSettings {
     fn of(quality: Quality) -> Option<Self> {
-        Some(match quality.preset() {
+        let (resolution, q_factor) = match quality.preset() {
             Preset::Lossless => return None,
-            Preset::Balanced => Self {
-                resolution: 150,
-                mono_resolution: 300,
-                q_factor: 0.4,
-                samples: "[1 1 1 1]",
-            },
-            Preset::Smallest => Self {
-                resolution: 100,
-                mono_resolution: 200,
-                q_factor: 0.76,
-                samples: "[2 1 1 2]",
-            },
+            Preset::Balanced => (150, 0.4),
+            Preset::Smallest => (100, 0.76),
+        };
+        Some(Self {
+            resolution: Some(resolution),
+            q_factor,
+            recompress: false,
+            tight: false,
         })
     }
+
+    /// The chroma subsampling of the JPEGs Ghostscript encodes: none below 0.76.
+    fn samples(&self) -> &'static str {
+        if self.q_factor < 0.76 {
+            "[1 1 1 1]"
+        } else {
+            "[2 1 1 2]"
+        }
+    }
+}
+
+/// One step of Fit under's ladder (#136): how it changes the images, and whether it lowers
+/// their resolution below the preset's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct FitStep {
+    images: Option<ImageSettings>,
+    downscaled: bool,
+}
+
+/// The JPEG QFactors of Fit under's quality steps, from the highest quality down.
+const FIT_Q_FACTORS: [f64; 5] = [0.15, 0.4, 0.76, 1.3, 2.4];
+/// The resolutions of Fit under's resolution steps, in dots per inch.
+const FIT_RESOLUTIONS: [u32; 5] = [300, 200, 150, 100, 72];
+
+/// Fit under's ladder for `quality` (#136): the preset's own shrink first, then each lower image
+/// quality at the preset's resolution, every JPEG encoded again; then each resolution at or
+/// below the preset's, at the lowest quality, every image above it downsampled. Only images
+/// change: every step keeps text and vectors as they are.
+fn fit_ladder(quality: Quality) -> Vec<FitStep> {
+    let own = ImageSettings::of(quality);
+    let resolution = own.and_then(|own| own.resolution);
+    let own_q = own.map_or(0.0, |own| own.q_factor);
+    let lowest = FIT_Q_FACTORS[FIT_Q_FACTORS.len() - 1];
+    let step = |resolution, q_factor, downscaled| FitStep {
+        images: Some(ImageSettings {
+            resolution,
+            q_factor,
+            recompress: true,
+            tight: downscaled,
+        }),
+        downscaled,
+    };
+    let mut steps = vec![FitStep {
+        images: own,
+        downscaled: false,
+    }];
+    let qualities = FIT_Q_FACTORS.into_iter().filter(|&q| q > own_q);
+    steps.extend(qualities.map(|q| step(resolution, q, false)));
+    let resolutions = FIT_RESOLUTIONS
+        .into_iter()
+        .filter(|&r| resolution.is_none_or(|own| r <= own));
+    steps.extend(resolutions.map(|r| step(Some(r), lowest, true)));
+    steps
 }
 
 /// The command line Ghostscript runs with for `quality` and `policy` (its first item is the
@@ -753,6 +944,12 @@ impl ImageSettings {
 /// Ghostscript, and the dates are those of the run. Ghostscript still writes the
 /// `%%Invocation:` comment with these arguments: it has no option to leave it out.
 pub(crate) fn ghostscript_args(quality: Quality, policy: MetadataPolicy) -> Vec<String> {
+    step_args(ImageSettings::of(quality), policy)
+}
+
+/// [`ghostscript_args`] for images changed as `settings` say: a preset's, or a step of Fit
+/// under's ladder ([`fit_ladder`]).
+fn step_args(settings: Option<ImageSettings>, policy: MetadataPolicy) -> Vec<String> {
     let mut args: Vec<String> = [
         "gs",
         "-dSAFER",
@@ -765,21 +962,21 @@ pub(crate) fn ghostscript_args(quality: Quality, policy: MetadataPolicy) -> Vec<
         "-dDetectDuplicateImages=true",
         "-dCompressFonts=true",
         "-dSubsetFonts=true",
-        "-dPassThroughJPEGImages=true",
     ]
     .map(String::from)
     .into();
+    let recompress = settings.is_some_and(|s| s.recompress);
+    args.push(format!("-dPassThroughJPEGImages={}", !recompress));
     args.push(format!(
         "-dPassThroughJPXImages={}",
-        !policy.remove_location
+        !policy.remove_location && !recompress
     ));
     if !policy.keep_other {
         args.push("-dOmitXMP=true".into());
     }
-    let settings = ImageSettings::of(quality);
-    let downsample = settings.is_some();
+    let resolution = settings.and_then(|s| s.resolution);
     for kind in ["Color", "Gray", "Mono"] {
-        args.push(format!("-dDownsample{kind}Images={downsample}"));
+        args.push(format!("-dDownsample{kind}Images={}", resolution.is_some()));
     }
     let mut code = None;
     match settings {
@@ -790,18 +987,24 @@ pub(crate) fn ghostscript_args(quality: Quality, policy: MetadataPolicy) -> Vec<
             }
         }
         Some(settings) => {
-            for kind in ["Color", "Gray"] {
-                args.push(format!("-d{kind}ImageDownsampleType=/Bicubic"));
-                args.push(format!("-d{kind}ImageResolution={}", settings.resolution));
+            if let Some(resolution) = resolution {
+                for kind in ["Color", "Gray"] {
+                    args.push(format!("-d{kind}ImageDownsampleType=/Bicubic"));
+                    args.push(format!("-d{kind}ImageResolution={resolution}"));
+                }
+                args.push("-dMonoImageDownsampleType=/Subsample".into());
+                args.push(format!("-dMonoImageResolution={}", 2 * resolution));
+                if settings.tight {
+                    for kind in ["Color", "Gray", "Mono"] {
+                        args.push(format!("-d{kind}ImageDownsampleThreshold=1.0"));
+                    }
+                }
             }
-            args.push("-dMonoImageDownsampleType=/Subsample".into());
-            args.push(format!(
-                "-dMonoImageResolution={}",
-                settings.mono_resolution
-            ));
             let dict = format!(
                 "<< /QFactor {} /Blend 1 /HSamples {} /VSamples {} >>",
-                settings.q_factor, settings.samples, settings.samples
+                settings.q_factor,
+                settings.samples(),
+                settings.samples()
             );
             code = Some(format!(
                 "<< /ColorACSImageDict {dict} /GrayACSImageDict {dict} >> setdistillerparams"
@@ -868,25 +1071,129 @@ mod tests {
     fn every_preset_runs_safer_with_pdfwrite_and_nothing_that_rasterizes() {
         for quality in PRESETS {
             for policy in policies() {
-                let args = ghostscript_args(quality, policy);
-                assert!(has(&args, "-dSAFER"), "{quality:?}: {args:?}");
-                assert_eq!(value(&args, "DEVICE"), Some("pdfwrite"), "{args:?}");
-                // Text drawn as paths or as pixels, a resolution for a raster, or SAFER off.
-                for banned in [
-                    "NoOutputFonts",
-                    "NOSAFER",
-                    "DELAYSAFER",
-                    "FILTERTEXT",
-                    "FILTERVECTOR",
-                ] {
-                    assert!(
-                        !args.iter().any(|a| a.contains(banned)),
-                        "{banned} in {args:?}"
-                    );
+                assert_keeps_text_and_vectors(&ghostscript_args(quality, policy));
+            }
+        }
+    }
+
+    /// `args` run SAFER with the pdfwrite device, which writes text, vectors and fonts as they
+    /// are, and with nothing that rasterizes or turns pages.
+    fn assert_keeps_text_and_vectors(args: &[String]) {
+        assert!(has(args, "-dSAFER"), "{args:?}");
+        assert_eq!(value(args, "DEVICE"), Some("pdfwrite"), "{args:?}");
+        // Text drawn as paths or as pixels, a raster device or resolution, or SAFER off.
+        for banned in [
+            "NoOutputFonts",
+            "NOSAFER",
+            "DELAYSAFER",
+            "FILTERTEXT",
+            "FILTERVECTOR",
+            "NOINTERPOLATE",
+            "pdfimage",
+        ] {
+            assert!(
+                !args.iter().any(|a| a.contains(banned)),
+                "{banned} in {args:?}"
+            );
+        }
+        assert!(!args.iter().any(|a| a.starts_with("-r")), "{args:?}");
+        // Never turns pages around: a scan stays as the user saw it.
+        assert_eq!(value(args, "AutoRotatePages"), Some("/None"));
+    }
+
+    /// Each step of Fit under's ladder (#136), as its arguments say: the color image
+    /// resolution (None for no downsampling), the JPEG QFactor (None for none), whether it
+    /// counts as downscaled, and whether JPEGs are encoded again rather than copied.
+    fn ladder_of(quality: Quality) -> Vec<(Option<u32>, Option<f64>, bool, bool)> {
+        fit_ladder(quality)
+            .iter()
+            .map(|step| {
+                let args = step_args(step.images, MetadataPolicy::default());
+                let resolution =
+                    (value(&args, "DownsampleColorImages") == Some("true")).then(|| {
+                        value(&args, "ColorImageResolution")
+                            .unwrap()
+                            .parse()
+                            .unwrap()
+                    });
+                let q_factor = args
+                    .iter()
+                    .find_map(|a| a.split("/QFactor ").nth(1))
+                    .map(|rest| rest.split(' ').next().unwrap().parse().unwrap());
+                let copies_jpegs = value(&args, "PassThroughJPEGImages") == Some("true");
+                (resolution, q_factor, step.downscaled, !copies_jpegs)
+            })
+            .collect()
+    }
+
+    /// The ladder starts at the preset's own shrink, then lowers the image quality at the
+    /// preset's resolution, then lowers the resolution, 300 down to 72 dpi, at the lowest
+    /// quality.
+    #[test]
+    fn the_fit_ladder_lowers_quality_first_then_resolution() {
+        let lossless = ladder_of(Quality::Lossless);
+        assert_eq!(
+            lossless,
+            [
+                (None, None, false, false),
+                (None, Some(0.15), false, true),
+                (None, Some(0.4), false, true),
+                (None, Some(0.76), false, true),
+                (None, Some(1.3), false, true),
+                (None, Some(2.4), false, true),
+                (Some(300), Some(2.4), true, true),
+                (Some(200), Some(2.4), true, true),
+                (Some(150), Some(2.4), true, true),
+                (Some(100), Some(2.4), true, true),
+                (Some(72), Some(2.4), true, true),
+            ]
+        );
+        assert_eq!(
+            ladder_of(Quality::Balanced),
+            [
+                (Some(150), Some(0.4), false, false),
+                (Some(150), Some(0.76), false, true),
+                (Some(150), Some(1.3), false, true),
+                (Some(150), Some(2.4), false, true),
+                (Some(150), Some(2.4), true, true),
+                (Some(100), Some(2.4), true, true),
+                (Some(72), Some(2.4), true, true),
+            ]
+        );
+        assert_eq!(
+            ladder_of(Quality::Smallest),
+            [
+                (Some(100), Some(0.76), false, false),
+                (Some(100), Some(1.3), false, true),
+                (Some(100), Some(2.4), false, true),
+                (Some(100), Some(2.4), true, true),
+                (Some(72), Some(2.4), true, true),
+            ]
+        );
+    }
+
+    /// The first step is the preset's own shrink, as a drop runs it; every step keeps text and
+    /// vectors as they are.
+    #[test]
+    fn every_fit_step_keeps_text_and_vectors() {
+        for quality in PRESETS {
+            let ladder = fit_ladder(quality);
+            for policy in policies() {
+                assert_eq!(
+                    step_args(ladder[0].images, policy),
+                    ghostscript_args(quality, policy)
+                );
+                for step in &ladder {
+                    let args = step_args(step.images, policy);
+                    assert_keeps_text_and_vectors(&args);
+                    if step.downscaled {
+                        // Every image above the step's resolution is downsampled to it.
+                        for kind in ["Color", "Gray", "Mono"] {
+                            let threshold = format!("{kind}ImageDownsampleThreshold");
+                            assert_eq!(value(&args, &threshold), Some("1.0"), "{args:?}");
+                        }
+                    }
                 }
-                assert!(!args.iter().any(|a| a.starts_with("-r")), "{args:?}");
-                // Never turns pages around: a scan stays as the user saw it.
-                assert_eq!(value(&args, "AutoRotatePages"), Some("/None"));
             }
         }
     }
@@ -1498,5 +1805,360 @@ mod tests {
                 "{code}"
             );
         }
+    }
+
+    /// `objects` as a PDF, object `n` at index `n - 1`, with the catalog first. Offsets are
+    /// worked out, so Ghostscript reads it with no repair.
+    fn assemble(objects: &[Vec<u8>]) -> Vec<u8> {
+        let mut pdf = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (index, object) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.extend(format!("{} 0 obj\n", index + 1).bytes());
+            pdf.extend(object);
+            pdf.extend(b"\nendobj\n");
+        }
+        let xref = pdf.len();
+        pdf.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).bytes());
+        for offset in offsets {
+            pdf.extend(format!("{offset:010} 00000 n \n").bytes());
+        }
+        pdf.extend(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                objects.len() + 1
+            )
+            .bytes(),
+        );
+        pdf
+    }
+
+    /// A stream object of `data` with `dictionary`'s entries and its length.
+    fn stream(dictionary: &str, data: &[u8]) -> Vec<u8> {
+        let mut object =
+            format!("<< {dictionary} /Length {} >>\nstream\n", data.len()).into_bytes();
+        object.extend(data);
+        object.extend(b"\nendstream");
+        object
+    }
+
+    /// Letter pages, each with `content` drawn and a line of Helvetica text, "Scanned page N",
+    /// over the image `images` gives for it, when it gives one, as a scanned page with its
+    /// text layer is.
+    fn pdf_of_pages(
+        pages: usize,
+        mut image: impl FnMut(usize) -> Option<(u32, u32, Vec<u8>)>,
+        content: &[u8],
+    ) -> Vec<u8> {
+        let mut objects = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            Vec::new(),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+        ];
+        let mut kids = Vec::new();
+        for page in 1..=pages {
+            let first = objects.len() + 1;
+            kids.push(format!("{first} 0 R"));
+            let mut drawn = Vec::new();
+            let mut xobjects = String::new();
+            if let Some((width, height, jpeg)) = image(page) {
+                xobjects = format!("/XObject << /Im0 {} 0 R >>", first + 2);
+                drawn.extend(b"q 612 0 0 792 0 0 cm /Im0 Do Q\n");
+                objects.push(Vec::new());
+                objects.push(Vec::new());
+                objects.push(stream(
+                    &format!(
+                        "/Type /XObject /Subtype /Image /Width {width} /Height {height} \
+                         /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode"
+                    ),
+                    &jpeg,
+                ));
+            } else {
+                objects.push(Vec::new());
+                objects.push(Vec::new());
+            }
+            drawn.extend(content);
+            drawn.extend(format!("BT /F1 18 Tf 72 720 Td (Scanned page {page}) Tj ET").bytes());
+            objects[first - 1] = format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {} 0 R \
+                 /Resources << /Font << /F1 3 0 R >> {xobjects} >> >>",
+                first + 1
+            )
+            .into_bytes();
+            objects[first] = stream("", &drawn);
+        }
+        objects[1] = format!(
+            "<< /Type /Pages /Kids [{}] /Count {pages} >>",
+            kids.join(" ")
+        )
+        .into_bytes();
+        assemble(&objects)
+    }
+
+    /// Numbers from a seed, the same on every run.
+    struct Noise(u64);
+
+    impl Noise {
+        fn next(&mut self) -> u32 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (self.0 >> 33) as u32
+        }
+    }
+
+    /// A scanned page at 200 dpi: gray paper with grain, as a high-quality JPEG, about 2 MB.
+    fn scanned_page(seed: usize) -> (u32, u32, Vec<u8>) {
+        use crate::budget::Deadline;
+        use crate::jpeg_encode::{Image, JpegEncoder, encode};
+        let (width, height) = (1700u32, 2200u32);
+        let mut noise = Noise(seed as u64 + 1);
+        let pixels: Vec<u8> = (0..width * height)
+            .map(|i| (100 + (i / width) % 60 + noise.next() % 90) as u8)
+            .collect();
+        let image = Image {
+            pixels: &pixels,
+            width,
+            height,
+            gray: true,
+        };
+        let jpeg = encode(&image, 95, &[], JpegEncoder::Jpegli, &Deadline::new(None)).unwrap();
+        (width, height, jpeg)
+    }
+
+    /// A scanned PDF of at least 40 MB: pages of [`scanned_page`] images, each with its text.
+    fn scanned_pdf() -> (Vec<u8>, usize) {
+        let images: Vec<_> = (1..)
+            .map(scanned_page)
+            .scan(0, |total, page| {
+                let more = *total < 40_000_000;
+                *total += page.2.len();
+                more.then_some(page)
+            })
+            .collect();
+        let pages = images.len();
+        let mut images = images.into_iter();
+        (pdf_of_pages(pages, |_| images.next(), b""), pages)
+    }
+
+    /// Runs [`fit_with`] on `pdf` through files in a new folder, as [`shrink_as`] does: what
+    /// it gave, the output, and the steps it ran. `cancel_after` cancels after that step.
+    fn fit_in_files(
+        pdf: &[u8],
+        limit: u64,
+        quality: Quality,
+        shrink_signed: bool,
+        cancel_after: Option<usize>,
+    ) -> (Result<PdfFit, EngineError>, Vec<u8>, Vec<usize>) {
+        use std::os::fd::AsRawFd;
+        let folder = std::env::temp_dir().join(format!(
+            "scrunch-pdf-fit-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("in.pdf"), pdf).unwrap();
+        let input = File::open(folder.join("in.pdf")).unwrap();
+        let output = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(folder.join("out.pdf"))
+            .unwrap();
+        let cancellation = Cancellation::new();
+        if cancel_after == Some(usize::MAX) {
+            cancellation.cancel();
+        }
+        let mut ran = Vec::new();
+        let fit = fit_with(
+            input.as_raw_fd(),
+            output.as_raw_fd(),
+            limit,
+            &fit_ladder(quality),
+            MetadataPolicy::default(),
+            shrink_signed,
+            &cancellation,
+            |step| {
+                ran.push(step);
+                if cancel_after == Some(step) {
+                    cancellation.cancel();
+                }
+            },
+        );
+        let written = std::fs::read(folder.join("out.pdf")).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        (fit, written, ran)
+    }
+
+    /// Every stream's data in `pdf`, inflated when it is Flate. The engine's Ghostscript has
+    /// no text device, so the tests read a PDF's text and fonts here.
+    fn streams(pdf: &[u8]) -> Vec<Vec<u8>> {
+        let mut streams = Vec::new();
+        let mut at = 0;
+        while let Some(found) = find_from(pdf, b"stream\n", at) {
+            at = found + b"stream\n".len();
+            let Some(end) = find_from(pdf, b"endstream", at) else {
+                break;
+            };
+            let dictionary = &pdf[found.saturating_sub(200)..found];
+            let data = &pdf[at..end];
+            let inflated = find_from(dictionary, b"/FlateDecode", 0)
+                .and_then(|_| miniz_oxide::inflate::decompress_to_vec_zlib(data).ok());
+            streams.push(inflated.unwrap_or_else(|| data.to_vec()));
+            at = end + b"endstream".len();
+        }
+        streams
+    }
+
+    /// The text each page's content stream of `pdf` shows, as a text layer is selected and
+    /// copied: the strings its text operators show, joined, with no spaces.
+    fn page_texts(pdf: &[u8]) -> Vec<String> {
+        streams(pdf)
+            .iter()
+            .filter(|content| find_from(content, b"BT", 0).is_some())
+            .map(|content| shown_strings(content).replace(' ', ""))
+            // An image's or a font's bytes can hold "BT" too.
+            .filter(|text| !text.is_empty() && text.bytes().all(|b| b.is_ascii_alphanumeric()))
+            .collect()
+    }
+
+    /// The literal and hexadecimal strings in a content stream, joined.
+    fn shown_strings(content: &[u8]) -> String {
+        let mut text = Vec::new();
+        let mut i = 0;
+        while i < content.len() {
+            match content[i] {
+                b'(' => {
+                    let mut depth = 1;
+                    i += 1;
+                    while i < content.len() && depth > 0 {
+                        match content[i] {
+                            b'\\' => {
+                                i += 1;
+                                text.extend(content.get(i));
+                            }
+                            b'(' => {
+                                depth += 1;
+                                text.push(b'(');
+                            }
+                            b')' => {
+                                depth -= 1;
+                                if depth > 0 {
+                                    text.push(b')');
+                                }
+                            }
+                            b => text.push(b),
+                        }
+                        i += 1;
+                    }
+                }
+                b'<' if content.get(i + 1) != Some(&b'<') => {
+                    let close = find_from(content, b">", i).unwrap_or(content.len());
+                    let digits: Vec<u8> = content[i + 1..close]
+                        .iter()
+                        .copied()
+                        .filter(u8::is_ascii_hexdigit)
+                        .collect();
+                    for pair in digits.chunks(2) {
+                        let pair = std::str::from_utf8(pair).unwrap();
+                        text.push(u8::from_str_radix(&format!("{pair:0<2}"), 16).unwrap());
+                    }
+                    i = close + 1;
+                }
+                b'<' => i += 2,
+                _ => i += 1,
+            }
+        }
+        String::from_utf8_lossy(&text).into_owned()
+    }
+
+    /// The issue's case (#136): a 40 MB scanned PDF, whose preset's own shrink copies its JPEGs
+    /// and stays over the limit, fits under 25 MB at a lower quality, with every page and its
+    /// text still there as text.
+    #[test]
+    fn a_large_scanned_pdf_fits_under_25_mb_with_every_page_and_its_text() {
+        let (pdf, pages) = scanned_pdf();
+        assert!(pdf.len() >= 40_000_000, "{} bytes", pdf.len());
+        let limit = 25_000_000;
+        let (fit, written, ran) = fit_in_files(&pdf, limit, Quality::Balanced, false, None);
+        let fit = fit.unwrap();
+        assert!(matches!(fit.outcome, FitOutcome::Fitted { .. }), "{fit:?}");
+        assert_eq!(fit.size, written.len() as u64);
+        assert!(fit.size <= limit, "{} bytes", fit.size);
+        // The preset's own shrink was too large: a lower quality fitted.
+        assert!(ran.len() >= 2, "{ran:?}");
+        // Every page, with its text still text, in a font: selectable as it was.
+        let texts = page_texts(&written);
+        let expected: Vec<String> = (1..=pages)
+            .map(|page| format!("Scannedpage{page}"))
+            .collect();
+        assert_eq!(texts, expected);
+        let fonts = [written.clone()].into_iter().chain(streams(&written));
+        assert!(
+            fonts
+                .into_iter()
+                .any(|bytes| find_from(&bytes, b"/BaseFont", 0).is_some())
+        );
+    }
+
+    /// A PDF of vector drawings, which no image step makes smaller, cannot fit under 1 MB:
+    /// every step runs, and nothing is written. Its vectors stay vectors.
+    #[test]
+    fn a_pdf_that_cannot_fit_under_1_mb_writes_nothing() {
+        let mut noise = Noise(7);
+        let mut drawing = Vec::new();
+        for _ in 0..150_000 {
+            let mut at = || noise.next() % 600;
+            drawing.extend(format!("{} {} m {} {} l S\n", at(), at(), at(), at()).bytes());
+        }
+        let pdf = pdf_of_pages(1, |_| None, &drawing);
+        assert!(pdf.len() > 2_000_000, "{} bytes", pdf.len());
+        let (fit, written, ran) = fit_in_files(&pdf, 1_000_000, Quality::Balanced, false, None);
+        assert_eq!(fit.unwrap().outcome, FitOutcome::DoesNotFit);
+        assert!(written.is_empty());
+        assert_eq!(ran.len(), fit_ladder(Quality::Balanced).len());
+    }
+
+    /// A PDF already under the limit that no step makes smaller stays as it is.
+    #[test]
+    fn a_pdf_under_the_limit_that_no_step_shrinks_stays_as_it_is() {
+        let pdf = pdf_of_pages(1, |_| None, b"");
+        let (fit, written, _) = fit_in_files(&pdf, 1_000_000, Quality::Balanced, false, None);
+        assert_eq!(fit.unwrap().outcome, FitOutcome::UnderLimit);
+        assert!(written.is_empty());
+    }
+
+    /// A cancel stops the ladder between steps: no step after it runs, and nothing is written.
+    /// One before the first step runs none.
+    #[test]
+    fn a_cancel_stops_the_fit_between_steps() {
+        let pdf = pdf_with(None);
+        let (fit, written, ran) = fit_in_files(&pdf, 1, Quality::Balanced, false, Some(0));
+        assert_eq!(fit.unwrap().outcome, FitOutcome::Cancelled);
+        assert!(written.is_empty());
+        assert_eq!(ran, [0]);
+
+        let (fit, written, ran) = fit_in_files(&pdf, 1, Quality::Balanced, false, Some(usize::MAX));
+        assert_eq!(fit.unwrap().outcome, FitOutcome::Cancelled);
+        assert!(written.is_empty());
+        assert!(ran.is_empty());
+    }
+
+    /// A signed PDF does not fit, as it does not shrink (#135), unless the run shrank it
+    /// anyway: then it fits as any PDF does.
+    #[test]
+    fn a_signed_pdf_fits_only_when_it_was_shrunk_anyway() {
+        let pdf = pdf_with_object(None, Some(SIGNATURE));
+        let (fit, written, ran) = fit_in_files(&pdf, 1_000_000, Quality::Balanced, false, None);
+        assert_eq!(fit.unwrap().outcome, FitOutcome::DoesNotFit);
+        assert!(written.is_empty());
+        assert!(ran.is_empty());
+
+        let (fit, written, _) = fit_in_files(&pdf, 1_000_000, Quality::Balanced, true, None);
+        let fit = fit.unwrap();
+        assert_eq!(fit.outcome, FitOutcome::Fitted { downscaled: false });
+        assert_eq!(fit.size, written.len() as u64);
     }
 }
