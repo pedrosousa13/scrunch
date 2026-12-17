@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 
 /// HEIC input (#161) in the decoder helper: decoded and encoded with ImageIO there, and only
 /// there.
-@Suite(.hevcEncoder) struct HEICDecoderTests {
+@Suite(.hardwareEncoder) struct HEICDecoderTests {
     let service = DecoderService()
 
     /// The helper's `decode` reply: RGBA8 pixels and their size, or an error.
@@ -298,10 +298,11 @@ import UniformTypeIdentifiers
 /// The HEIC budget that depends on the machine's speed (ADR-0001's 2026-12-07 amendment,
 /// ADR-0002): the first tier's fast lossless step on a 12 MP HEIC within 150 ms. A suite whose
 /// name ends in `TimingTests` runs only in scripts/test.sh's Timing step.
-@Suite(.hevcEncoder) struct HEICTimingTests {
+@Suite(.hardwareEncoder) struct HEICTimingTests {
     /// The 12 MP photo fixture (4032x3024, Display P3) saved as HEIC by ImageIO, with a GPS
-    /// location for the first tier to remove. Encoded on first use, under the HEVC encoder's lock.
-    static var photo12MP: Data { get async throws { try await HEVCEncoder.exclusively { try madePhoto12MP.get() } } }
+    /// location for the first tier to remove. Encoded on first use, under the hardware encoder's
+    /// lock.
+    static var photo12MP: Data { get async throws { try await HardwareEncoderLock.get(madePhoto12MP) } }
     private static let madePhoto12MP = Fixture.make("photo12MP") {
         let jpeg = URL(filePath: #filePath).deletingLastPathComponent()
             .appending(path: "../../../engine/tests/fixtures/photo-12mp.jpg").standardized

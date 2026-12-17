@@ -7,7 +7,7 @@ import Testing
 /// The benchmark that makes the video quality table (#125), and the check that the table in the
 /// code is the one it made. docs/benchmarks/2026-12-10-video-quality.md has how to run it and its
 /// last result.
-@Suite(.hevcEncoder) struct VideoQualityCalibrationTests {
+@Suite(.hardwareEncoder) struct VideoQualityCalibrationTests {
     /// The qualities tried, from the lowest: VideoToolbox's `AVVideoQualityKey` in steps of 0.05.
     static let grid = stride(from: 0.30, through: 1.0, by: 0.05).map { ($0 * 100).rounded() / 100 }
 

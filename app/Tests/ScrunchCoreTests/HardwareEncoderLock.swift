@@ -1,3 +1,4 @@
+import Foundation
 import Synchronization
 import Testing
 
@@ -5,8 +6,8 @@ import Testing
 /// share (#306). When a video test encodes while a HEIC is encoded, the HEIC encode can fail
 /// ("Unsupported profile HEVC_Main444_AutoLevel") and return no image, and a video can lose its
 /// HEVC codec. So every test that encodes a HEIC or a video takes this one lock, through the
-/// `.hevcEncoder` trait, and no two of them run at once. Other tests still run in parallel.
-enum HEVCEncoder {
+/// `.hardwareEncoder` trait, and no two of them run at once. Other tests still run in parallel.
+enum HardwareEncoderLock {
     /// Whether this task already holds the lock: a fixture built in a test that holds it takes
     /// it again without waiting.
     @TaskLocal private static var isHeld = false
@@ -18,6 +19,11 @@ enum HEVCEncoder {
         await lock.acquire()
         defer { lock.release() }
         return try await $isHeld.withValue(true) { try await body() }
+    }
+
+    /// A fixture made on first use, got under the lock: its first get encodes it (#306).
+    static func get(_ made: Result<Data, FixtureError>) async throws -> Data {
+        try await exclusively { try made.get() }
     }
 }
 
@@ -51,19 +57,20 @@ private final class AsyncLock: Sendable {
     }
 }
 
-/// Runs each test of a suite, or one test, under `HEVCEncoder`'s lock (#306). Opt in with
-/// `@Suite(.hevcEncoder)` or `@Test(.hevcEncoder)` on every test that encodes a HEIC or a video.
-struct HEVCEncoderTrait: SuiteTrait, TestTrait, TestScoping {
+/// Runs each test of a suite, or one test, under `HardwareEncoderLock` (#306). Opt in with
+/// `@Suite(.hardwareEncoder)` or `@Test(.hardwareEncoder)` on every test that encodes a HEIC or
+/// a video.
+struct HardwareEncoderTrait: SuiteTrait, TestTrait, TestScoping {
     var isRecursive: Bool { true }
 
     func provideScope(
         for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void
     ) async throws {
-        try await HEVCEncoder.exclusively(function)
+        try await HardwareEncoderLock.exclusively(function)
     }
 }
 
-extension Trait where Self == HEVCEncoderTrait {
+extension Trait where Self == HardwareEncoderTrait {
     /// The test encodes a HEIC or a video with the shared hardware encoder (#306).
-    static var hevcEncoder: Self { HEVCEncoderTrait() }
+    static var hardwareEncoder: Self { HardwareEncoderTrait() }
 }

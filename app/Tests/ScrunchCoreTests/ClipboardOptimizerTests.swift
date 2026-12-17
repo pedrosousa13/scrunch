@@ -376,7 +376,7 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
 
     /// A shrunk HEIC or AVIF (#114) is promised as itself and as a PNG and a JPEG made from the
     /// original by the decoder helper, as a PNG or JPEG is.
-    @Test(.hevcEncoder, arguments: [(ImageType.heic, Fixture.photoHEIC), (.avif, Fixture.photoAVIF)])
+    @Test(.hardwareEncoder, arguments: [(ImageType.heic, Fixture.photoHEIC), (.avif, Fixture.photoAVIF)])
     func aHEICOrAVIFIsPromisedAsItselfAndAsPNGAndJPEG(_ type: ImageType, _ image: Data) async throws {
         let pasteboard = FakePasteboard(image: image, type: type)
         let context = PasteContext { nil }
@@ -578,7 +578,7 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
 
     /// A HEIC or AVIF copy (#114) is shrunk by the decoder helper, as the app's engine does it,
     /// into a smaller image of the same type, with its location removed by default.
-    @Test(.hevcEncoder, arguments: [(ImageType.heic, Fixture.photoHEIC), (.avif, Fixture.photoAVIF)])
+    @Test(.hardwareEncoder, arguments: [(ImageType.heic, Fixture.photoHEIC), (.avif, Fixture.photoAVIF)])
     func aHEICOrAVIFIsReplacedWithASmallerOneOfTheSameType(_ type: ImageType, _ image: Data) async throws {
         #expect(Fixture.hasLocation(image))
         let pasteboard = FakePasteboard(image: image, type: type)
@@ -1337,7 +1337,7 @@ final class ConversionFlagEngine: Engine, Sendable {
 /// speed: the first result (metadata removal only) on the clipboard within 150 ms. The final
 /// result has no time limit (ADR-0002, #172), so only its write is checked. A suite whose name
 /// ends in `TimingTests` runs only in scripts/test.sh's Timing step.
-@Suite(.hevcEncoder) struct ClipboardHEICTimingTests {
+@Suite(.hardwareEncoder) struct ClipboardHEICTimingTests {
     @Test func a12MPHEICCopyHasItsFirstResultOnTheClipboardWithin150ms() async throws {
         let photo = try await HEICTimingTests.photo12MP
         let engine = InProcessHelper().engine()

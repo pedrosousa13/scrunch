@@ -3,7 +3,7 @@ import Synchronization
 import Testing
 
 /// The shared hardware HEVC encoder's lock (#306): work under it never overlaps.
-@Suite struct HEVCEncoderTests {
+@Suite struct HardwareEncoderLockTests {
     /// How many bodies run at once now, and the most that ever did.
     final class Overlap: Sendable {
         private let counts = Mutex((now: 0, most: 0))
@@ -17,7 +17,7 @@ import Testing
         await withTaskGroup(of: Void.self) { group in
             for _ in 0..<8 {
                 group.addTask {
-                    await HEVCEncoder.exclusively {
+                    await HardwareEncoderLock.exclusively {
                         overlap.enter()
                         for _ in 0..<50 { await Task.yield() }
                         overlap.leave()
@@ -30,7 +30,7 @@ import Testing
 
     /// A fixture built in a test that already holds the lock takes it again without waiting.
     @Test func theLockCanBeTakenAgainInsideIt() async {
-        let inner = await HEVCEncoder.exclusively { await HEVCEncoder.exclusively { 7 } }
+        let inner = await HardwareEncoderLock.exclusively { await HardwareEncoderLock.exclusively { 7 } }
         #expect(inner == 7)
     }
 

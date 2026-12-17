@@ -26,7 +26,13 @@ enum VideoFixture {
         var transform = CGAffineTransform.identity
     }
 
+    /// Writes the video under `HardwareEncoderLock` (#306), which a test with the
+    /// `.hardwareEncoder` trait already holds, so no HEIC or other video encodes at the same time.
     static func write(to url: URL, _ options: Options = Options()) async throws {
+        try await HardwareEncoderLock.exclusively { try await encode(to: url, options) }
+    }
+
+    private static func encode(to url: URL, _ options: Options) async throws {
         try? FileManager.default.removeItem(at: url)
         let writer = try AVAssetWriter(outputURL: url, fileType: options.fileType)
         writer.metadata = options.metadata

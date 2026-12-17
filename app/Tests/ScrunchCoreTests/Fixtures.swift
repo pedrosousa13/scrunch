@@ -102,22 +102,22 @@ enum Fixture {
     /// 49 KB. Made with `photoTIFF`.
     static let untaggedCMYKTIFF = load("untagged-cmyk", "tiff")
 
-    // The HEIC fixtures below are encoded on first use, under the HEVC encoder's lock (#306), so
-    // no video test encodes at the same time. Each one that cannot be made fails the tests that
-    // use it, with its name.
+    // The HEIC fixtures below are encoded on first use, under the hardware encoder's lock (#306),
+    // so no video test encodes at the same time. Each one that cannot be made fails the tests
+    // that use it, with its name.
 
     /// `isoGainMapJPEG`'s SDR image and ISO gain map, saved as an HDR HEIC (#161).
-    static var isoGainMapHEIC: Data { get async throws { try await HEVCEncoder.exclusively { try madeISOGainMapHEIC.get() } } }
+    static var isoGainMapHEIC: Data { get async throws { try await HardwareEncoderLock.get(madeISOGainMapHEIC) } }
     private static let madeISOGainMapHEIC = make("isoGainMapHEIC", drawGainMapHEIC)
 
     /// `photoHEIC`'s image in the PQ color space (BT.2100), an HDR HEIC with no gain map (#161).
-    static var pqHEIC: Data { get async throws { try await HEVCEncoder.exclusively { try madePQHEIC.get() } } }
+    static var pqHEIC: Data { get async throws { try await HardwareEncoderLock.get(madePQHEIC) } }
     private static let madePQHEIC = make("pqHEIC") {
         try heic([decodedHEIC(photoHEIC)], space: try required(CGColorSpace(name: CGColorSpace.itur_2100_PQ), "CGColorSpace"))
     }
 
     /// Two frames of `photoHEIC` as a HEIC image sequence: an animated HEIC (#161).
-    static var animatedHEIC: Data { get async throws { try await HEVCEncoder.exclusively { try madeAnimatedHEIC.get() } } }
+    static var animatedHEIC: Data { get async throws { try await HardwareEncoderLock.get(madeAnimatedHEIC) } }
     private static let madeAnimatedHEIC = make("animatedHEIC") {
         try heic(Array(repeating: decodedHEIC(photoHEIC), count: 2), type: "public.heics")
     }
@@ -125,14 +125,12 @@ enum Fixture {
     /// `photoHEIC` with XMP that has a location nested in it (#161): an IPTC `LocationCreated`
     /// structure with a GPS latitude and a city, and a `LocationShown` list of one structure with
     /// a GPS longitude. Its EXIF GPS location and lens model stay.
-    static var nestedLocationHEIC: Data {
-        get async throws { try await HEVCEncoder.exclusively { try madeNestedLocationHEIC.get() } }
-    }
+    static var nestedLocationHEIC: Data { get async throws { try await HardwareEncoderLock.get(madeNestedLocationHEIC) } }
     private static let madeNestedLocationHEIC = make("nestedLocationHEIC") { try addNestedLocation(photoHEIC) }
 
     /// 256x192 grayscale HEIC in Generic Gray Gamma 2.2 at ImageIO's top quality (#161): a
     /// horizontal ramp from black to white, with a mid gray (128) square of 32x32 in the middle.
-    static var grayHEIC: Data { get async throws { try await HEVCEncoder.exclusively { try madeGrayHEIC.get() } } }
+    static var grayHEIC: Data { get async throws { try await HardwareEncoderLock.get(madeGrayHEIC) } }
     private static let madeGrayHEIC = make("grayHEIC", drawGrayHEIC)
 
     /// `draw`'s image, or the error that names `name` and what failed (#306): a fixture that
@@ -181,7 +179,7 @@ enum Fixture {
     private static let madeNoise = make("noise") { try drawNoise(width: 4000, height: 3000) }
 
     /// `image` saved again by ImageIO as `type`, with a GPS location. A HEIC is encoded with the
-    /// HEVC encoder: call it under `HEVCEncoder`'s lock (#306).
+    /// HEVC encoder: call it under `HardwareEncoderLock` (#306).
     static func withLocation(_ image: Data, as type: UTType) throws -> Data {
         let source = try required(CGImageSourceCreateWithData(image as CFData, nil), "CGImageSourceCreateWithData")
         let data = NSMutableData()

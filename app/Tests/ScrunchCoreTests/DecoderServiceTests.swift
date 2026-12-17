@@ -116,7 +116,7 @@ import Testing
     /// Fit under (#121) fits a HEIC, a WebP, an AVIF and a TIFF in its own format too, at or
     /// under the limit. A limit nothing reaches leaves the image as it is; one it is already
     /// under gives the preset's shrink, or changes nothing when the preset finds nothing smaller.
-    @Test(.hevcEncoder, arguments: [ImageType.heic, .webp, .avif, .tiff])
+    @Test(.hardwareEncoder, arguments: [ImageType.heic, .webp, .avif, .tiff])
     func fitUnderFitsEveryFormatInItsOwnFormat(_ type: ImageType) async throws {
         let service = DecoderService()
         let input = Self.photo(type)
@@ -197,7 +197,7 @@ import Testing
     /// the reply says, and keeps its profile: the red square shows in the same color, which it
     /// would not as sRGB. A HEIC and a TIFF keep the orientation tag; a WebP and an AVIF are
     /// turned upright, as when they are shrunk.
-    @Test(.hevcEncoder, arguments: [ImageType.heic, .webp, .avif, .tiff])
+    @Test(.hardwareEncoder, arguments: [ImageType.heic, .webp, .avif, .tiff])
     func downscaleKeepsTheFormatProfileAndOrientation(_ type: ImageType) async throws {
         let (input, redShown): (Data, (Int, Int)) = switch type {
         case .heic: (Fixture.photoHEIC, (4, 4))
@@ -224,7 +224,7 @@ import Testing
     /// Maximum size (#119) goes through the helper, for the engine's formats and ImageIO's: the
     /// fixtures show at 64 × 64 (the PNG) and 192 × 256 (the HEIC and the TIFF, stored sideways),
     /// and each comes back with its longest side at 48, the other in proportion.
-    @Test(.hevcEncoder, arguments: [ImageType.png, .heic, .tiff])
+    @Test(.hardwareEncoder, arguments: [ImageType.png, .heic, .tiff])
     func downscaleCapsTheLongestSide(_ type: ImageType) async throws {
         let (input, shown): (Data, (Int, Int)) = switch type {
         case .png: (Fixture.compressible, (48, 48))
@@ -242,7 +242,7 @@ import Testing
 
     /// A gray HEIC stays gray, in its own profile; a 16-bit TIFF comes out 8-bit, as a 16-bit
     /// PNG does.
-    @Test(.hevcEncoder) func aGrayHEICAndA16BitTIFFAreDownscaledInTheirFormat() async throws {
+    @Test(.hardwareEncoder) func aGrayHEICAndA16BitTIFFAreDownscaledInTheirFormat() async throws {
         let (gray, _, _, grayError) = await Self.downscale(try await Fixture.grayHEIC, percent: 50)
         let (tiff, width, _, tiffError) = await Self.downscale(Fixture.photo16BitTIFF, percent: 50)
 
@@ -271,7 +271,7 @@ import Testing
     /// show 192 × 256, and the crop is in that size. The stored red square at 8, 8 shows at the
     /// top right: a 1:1 crop of the top right keeps it, and at 50% the crop shows 64 × 64, the
     /// square where the downscale test finds it in its format.
-    @Test(.hevcEncoder, arguments: [ImageType.heic, .webp, .avif, .tiff])
+    @Test(.hardwareEncoder, arguments: [ImageType.heic, .webp, .avif, .tiff])
     func downscaleCropsTheImageAsItShows(_ type: ImageType) async throws {
         let input = Self.photo(type)
         let redShown = type == .heic || type == .tiff ? (4, 4) : (59, 4)
