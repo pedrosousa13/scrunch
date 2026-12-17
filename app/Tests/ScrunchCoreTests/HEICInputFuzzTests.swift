@@ -12,17 +12,25 @@ import Testing
 /// time.
 @Suite struct HEICInputFuzzTests {
     /// The HEIC files the mutations start from: the app's fixtures and the engine's fuzz corpus.
-    static let seeds: [(name: String, data: Data)] = {
+    static var seeds: [(name: String, data: Data)] {
+        get async throws {
+            let gray = try await Fixture.grayHEIC
+            return [("photo.heic", Fixture.photoHEIC), ("gray", gray)] + corpusFiles
+        }
+    }
+
+    private static let corpusFiles: [(name: String, data: Data)] = {
         let corpus = URL(filePath: #filePath).deletingLastPathComponent()
             .appending(path: "../../../engine/fuzz/corpus/untrusted_input").standardized
         let files = (try? FileManager.default.contentsOfDirectory(at: corpus, includingPropertiesForKeys: nil)) ?? []
-        let corpusFiles = files.filter { $0.pathExtension == "heic" }.sorted { $0.path < $1.path }
+        return files.filter { $0.pathExtension == "heic" }.sorted { $0.path < $1.path }
             .compactMap { url in (try? Data(contentsOf: url)).map { (url.lastPathComponent, $0) } }
-        return [("photo.heic", Fixture.photoHEIC), ("gray", Fixture.grayHEIC)] + corpusFiles
     }()
 
     /// The seeds whose boxes all fit: whole files, not the corpus's truncated one.
-    static var wholeSeeds: [(name: String, data: Data)] { seeds.filter { HEIC.topLevelBoxesFit($0.data) } }
+    static var wholeSeeds: [(name: String, data: Data)] {
+        get async throws { try await seeds.filter { HEIC.topLevelBoxesFit($0.data) } }
+    }
 
     /// The offsets and sizes of a whole file's top-level boxes, from their 32-bit size fields.
     static func boxes(_ data: Data) -> [(offset: Int, size: Int)] {
@@ -57,10 +65,10 @@ import Testing
         return true
     }
 
-    @Test func theSeedsAreReadAsHEIC() {
-        #expect(Self.seeds.count >= 4)
-        #expect(Self.wholeSeeds.count >= 3)
-        for (name, data) in Self.wholeSeeds {
+    @Test func theSeedsAreReadAsHEIC() async throws {
+        #expect(try await Self.seeds.count >= 4)
+        #expect(try await Self.wholeSeeds.count >= 3)
+        for (name, data) in try await Self.wholeSeeds {
             #expect(ImageType(signatureOf: data) == .heic, "\(name)")
             #expect(Self.readEverything(data, name), "\(name)")
         }
@@ -69,9 +77,9 @@ import Testing
     /// Every cut of a whole file is rejected before ImageIO decodes it: ImageIO reads a cut file
     /// without an error, the missing part gray. That holds for a cut at a top-level box's end too,
     /// right before the media data box, which this fuzz pass found.
-    @Test func everyTruncationIsRejected() {
+    @Test func everyTruncationIsRejected() async throws {
         var random = Seeded(state: 161)
-        for (name, data) in Self.wholeSeeds {
+        for (name, data) in try await Self.wholeSeeds {
             // Every cut of a small file; for a larger one, the box ends and the bytes around them,
             // and random cuts.
             var cuts = Set<Int>()
@@ -93,9 +101,9 @@ import Testing
 
     /// A box size off by 1 to 7 bytes, either way, makes the boxes not fit; and no size, however
     /// wrong, crashes a reader or opens a file whose boxes do not fit.
-    @Test func boxSizeEditsAreRejected() {
+    @Test func boxSizeEditsAreRejected() async throws {
         var random = Seeded(state: 0x48_45_49_43)
-        for (name, data) in Self.wholeSeeds {
+        for (name, data) in try await Self.wholeSeeds {
             for box in Self.boxes(data) {
                 for delta in [-7, -4, -1, 1, 3, 7] where box.size + delta > 0 {
                     var edited = data
@@ -123,9 +131,9 @@ import Testing
 
     /// Bit flips anywhere, as a damaged file has: no crash, and a flip past the signature never
     /// changes what the signature says.
-    @Test func bitFlipsAreAnsweredWithoutACrash() {
+    @Test func bitFlipsAreAnsweredWithoutACrash() async throws {
         var random = Seeded(state: 0x5C_4B_C4)
-        for (name, data) in Self.wholeSeeds {
+        for (name, data) in try await Self.wholeSeeds {
             for round in 0..<60 {
                 var flipped = data
                 let flips = Int.random(in: 1...8, using: &random)
@@ -162,8 +170,8 @@ import Testing
     }
 
     /// A whole file read through a slice that does not start at index 0 reads as the file does.
-    @Test func aSliceReadsAsTheWholeFile() {
-        for (name, data) in Self.wholeSeeds {
+    @Test func aSliceReadsAsTheWholeFile() async throws {
+        for (name, data) in try await Self.wholeSeeds {
             let sliced = (Data(count: 7) + data).dropFirst(7)
             #expect(HEIC.topLevelBoxesFit(sliced), "\(name)")
             #expect(Self.readEverything(sliced, "\(name) slice"))

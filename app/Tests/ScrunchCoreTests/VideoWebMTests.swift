@@ -9,7 +9,7 @@ import Testing
 /// handle, every frame upright and its sound at 48 kHz, and hands them to the engine's WebM
 /// encoder (AV1 and Opus), which writes the WebM into the other handle. AVFoundation cannot read
 /// a WebM, so the engine's `readWebm` says what it holds.
-@Suite struct VideoWebMTests {
+@Suite(.hardwareEncoder) struct VideoWebMTests {
     /// A folder for one test's files, deleted after it.
     private func withFolder(_ body: (URL) async throws -> Void) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "VideoWebMTests-\(UUID().uuidString)")

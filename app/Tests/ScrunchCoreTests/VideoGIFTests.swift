@@ -10,7 +10,7 @@ import Testing
 /// The helper's half of Convert to GIF (#126): AVFoundation decodes the video from one file
 /// handle, at the frames and size the engine's plan asks for, and hands each frame and its time
 /// to the GIF encoder; the GIF goes to the other handle.
-@Suite struct VideoGIFTests {
+@Suite(.hardwareEncoder) struct VideoGIFTests {
     /// A folder for one test's files, deleted after it.
     private func withFolder(_ body: (URL) async throws -> Void) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "VideoGIFTests-\(UUID().uuidString)")

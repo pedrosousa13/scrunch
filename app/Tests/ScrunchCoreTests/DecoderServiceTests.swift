@@ -116,7 +116,7 @@ import Testing
     /// Fit under (#121) fits a HEIC, a WebP, an AVIF and a TIFF in its own format too, at or
     /// under the limit. A limit nothing reaches leaves the image as it is; one it is already
     /// under gives the preset's shrink, or changes nothing when the preset finds nothing smaller.
-    @Test(arguments: [ImageType.heic, .webp, .avif, .tiff])
+    @Test(.hardwareEncoder, arguments: [ImageType.heic, .webp, .avif, .tiff])
     func fitUnderFitsEveryFormatInItsOwnFormat(_ type: ImageType) async throws {
         let service = DecoderService()
         let input = Self.photo(type)
@@ -165,8 +165,9 @@ import Testing
     }
 
     /// An HDR HEIC keeps its quality and size, to stay HDR: nothing fits.
-    @Test func fitUnderDoesNotFitAnHDRHEIC() async {
-        let (data, _, reason, _) = await Self.fit(Fixture.pqHEIC, under: Fixture.pqHEIC.count / 2, on: DecoderService())
+    @Test func fitUnderDoesNotFitAnHDRHEIC() async throws {
+        let pq = try await Fixture.pqHEIC
+        let (data, _, reason, _) = await Self.fit(pq, under: pq.count / 2, on: DecoderService())
 
         #expect(data == nil)
         #expect(reason == FitReason.doesNotFit.rawValue)
@@ -196,7 +197,7 @@ import Testing
     /// the reply says, and keeps its profile: the red square shows in the same color, which it
     /// would not as sRGB. A HEIC and a TIFF keep the orientation tag; a WebP and an AVIF are
     /// turned upright, as when they are shrunk.
-    @Test(arguments: [ImageType.heic, .webp, .avif, .tiff])
+    @Test(.hardwareEncoder, arguments: [ImageType.heic, .webp, .avif, .tiff])
     func downscaleKeepsTheFormatProfileAndOrientation(_ type: ImageType) async throws {
         let (input, redShown): (Data, (Int, Int)) = switch type {
         case .heic: (Fixture.photoHEIC, (4, 4))
@@ -223,7 +224,7 @@ import Testing
     /// Maximum size (#119) goes through the helper, for the engine's formats and ImageIO's: the
     /// fixtures show at 64 × 64 (the PNG) and 192 × 256 (the HEIC and the TIFF, stored sideways),
     /// and each comes back with its longest side at 48, the other in proportion.
-    @Test(arguments: [ImageType.png, .heic, .tiff])
+    @Test(.hardwareEncoder, arguments: [ImageType.png, .heic, .tiff])
     func downscaleCapsTheLongestSide(_ type: ImageType) async throws {
         let (input, shown): (Data, (Int, Int)) = switch type {
         case .png: (Fixture.compressible, (48, 48))
@@ -241,8 +242,8 @@ import Testing
 
     /// A gray HEIC stays gray, in its own profile; a 16-bit TIFF comes out 8-bit, as a 16-bit
     /// PNG does.
-    @Test func aGrayHEICAndA16BitTIFFAreDownscaledInTheirFormat() async throws {
-        let (gray, _, _, grayError) = await Self.downscale(Fixture.grayHEIC, percent: 50)
+    @Test(.hardwareEncoder) func aGrayHEICAndA16BitTIFFAreDownscaledInTheirFormat() async throws {
+        let (gray, _, _, grayError) = await Self.downscale(try await Fixture.grayHEIC, percent: 50)
         let (tiff, width, _, tiffError) = await Self.downscale(Fixture.photo16BitTIFF, percent: 50)
 
         let grayImage = try #require(gray, "\(grayError ?? "no error")")
@@ -270,7 +271,7 @@ import Testing
     /// show 192 × 256, and the crop is in that size. The stored red square at 8, 8 shows at the
     /// top right: a 1:1 crop of the top right keeps it, and at 50% the crop shows 64 × 64, the
     /// square where the downscale test finds it in its format.
-    @Test(arguments: [ImageType.heic, .webp, .avif, .tiff])
+    @Test(.hardwareEncoder, arguments: [ImageType.heic, .webp, .avif, .tiff])
     func downscaleCropsTheImageAsItShows(_ type: ImageType) async throws {
         let input = Self.photo(type)
         let redShown = type == .heic || type == .tiff ? (4, 4) : (59, 4)
@@ -361,8 +362,8 @@ import Testing
     }
 
     /// An HDR HEIC is refused, not flattened, as a PNG or JPEG one is.
-    @Test func downscaleRefusesAnHDRHEIC() async {
-        let (data, _, _, error) = await Self.downscale(Fixture.pqHEIC, percent: 50)
+    @Test func downscaleRefusesAnHDRHEIC() async throws {
+        let (data, _, _, error) = await Self.downscale(try await Fixture.pqHEIC, percent: 50)
 
         #expect(data == nil)
         #expect(error == "cannot downscale: it is an HDR image")
@@ -384,7 +385,8 @@ import Testing
     ) async throws -> Duration {
         let start = ContinuousClock.now
         let id = UUID()
-        async let search = Self.optimize(Fixture.screenshot, id: id, budget: budget, on: service)
+        let screenshot = try Fixture.screenshot
+        async let search = Self.optimize(screenshot, id: id, budget: budget, on: service)
         try await Task.sleep(for: .milliseconds(100))
 
         await Self.cancel(id, on: service)
@@ -440,10 +442,10 @@ import Testing
 
     /// The cancel can reach the helper before its search, on its own connection (#42).
     /// Cancels a search before it arrives. Returns how long the search took.
-    static func cancelASearchBeforeItArrives() async -> Duration {
+    static func cancelASearchBeforeItArrives() async throws -> Duration {
         let service = DecoderService()
         let id = UUID()
-        let image = Fixture.screenshot
+        let image = try Fixture.screenshot
         await Self.cancel(id, on: service)
 
         let start = ContinuousClock.now
@@ -455,8 +457,8 @@ import Testing
         return elapsed
     }
 
-    @Test func aCancelThatArrivesBeforeItsSearchEndsItOutOfTime() async {
-        _ = await Self.cancelASearchBeforeItArrives()
+    @Test func aCancelThatArrivesBeforeItsSearchEndsItOutOfTime() async throws {
+        _ = try await Self.cancelASearchBeforeItArrives()
     }
 
     /// The cancel is kept for its own search, and another search runs without an error. What
@@ -475,7 +477,7 @@ import Testing
     /// the error.
     static func searchAfterACancelledSearch() async throws -> (Data?, String?, String?) {
         let service = DecoderService()
-        let (image, id) = (Fixture.noise, UUID())
+        let (image, id) = (try Fixture.noise, UUID())
         let left = Overruns()  // Counts the cancelled search's `optimize` call returning.
         DispatchQueue.global().async {
             service.optimize(
@@ -761,7 +763,7 @@ import Testing
     @Test func theWatchdogStillWatchesACancelledSearchUntilItsStepEnds() async throws {
         let overruns = Overruns()
         let service = DecoderService(watchdog: .milliseconds(400), onOverrun: overruns.record)
-        let (image, id) = (Fixture.noise, UUID())
+        let (image, id) = (try Fixture.noise, UUID())
         async let search = DecoderServiceTests.optimize(image, id: id, quality: .lossless, on: service)
         // Decoding takes about 0.1 s; the compression runs past the watchdog.
         try await Task.sleep(for: .milliseconds(250))
@@ -786,7 +788,7 @@ import Testing
     @Test func aCancelDuringASearchLeavesAnotherSearchRunning() async throws {
         let service = DecoderService()
         let (cancelled, other) = (UUID(), UUID())
-        let image = Fixture.screenshot
+        let image = try Fixture.screenshot
         async let first = DecoderServiceTests.optimize(image, id: cancelled, on: service)
         async let second = DecoderServiceTests.optimize(image, id: other, on: service)
         try await Task.sleep(for: .milliseconds(100))
@@ -836,8 +838,8 @@ import Testing
         #expect(budget <= 700)
     }
 
-    @Test func aCancelThatArrivesBeforeItsSearchEndsItWithoutSearching() async {
+    @Test func aCancelThatArrivesBeforeItsSearchEndsItWithoutSearching() async throws {
         // Uncancelled, the search runs the whole budget; this one does not start.
-        #expect(await DecoderServiceTests.cancelASearchBeforeItArrives() < DecoderHelper.optimizerBudget / 2)
+        #expect(try await DecoderServiceTests.cancelASearchBeforeItArrives() < DecoderHelper.optimizerBudget / 2)
     }
 }

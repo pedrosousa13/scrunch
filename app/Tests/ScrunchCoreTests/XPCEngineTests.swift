@@ -68,7 +68,7 @@ final class InProcessHelper: NSObject, NSXPCListenerDelegate, @unchecked Sendabl
     static func expectTransparencyReported(by tier: (XPCEngine, Data) async throws -> OptimizeOutcome) async throws {
         let engine = InProcessHelper().engine()
 
-        for (png, transparent) in [(Fixture.transparentPNG, true), (Fixture.compressible, false)] {
+        for (png, transparent) in [(try Fixture.transparentPNG, true), (Fixture.compressible, false)] {
             guard case let .changed(_, reported, _) = try await tier(engine, png) else {
                 Issue.record("expected a smaller PNG")
                 continue
@@ -332,7 +332,7 @@ extension XPCEngineTests {
 
     /// A gain map JPEG the final tier can split and rebuild comes back smaller and still HDR
     /// (#171), told apart from an image whose metadata was only blanked at the same size.
-    @Test(arguments: [Fixture.isoGainMapJPEG, Fixture.appleGainMapJPEG])
+    @Test(arguments: [try Fixture.isoGainMapJPEG, try Fixture.appleGainMapJPEG])
     func anHDRPhotoThatShrinksComesBackSmallerAndStillHDR(input: Data) async throws {
         let outcome = try await InProcessHelper().engine().optimize(input, quality: .balanced, metadata: MetadataPolicy(), budget: nil)
 
@@ -345,7 +345,7 @@ extension XPCEngineTests {
 
     /// With "Shrink HDR images" off (#171), the request tells the engine so, and a gain map JPEG
     /// that would shrink comes back with its metadata blanked in place, at the same size.
-    @Test(arguments: [Fixture.isoGainMapJPEG, Fixture.appleGainMapJPEG])
+    @Test(arguments: [try Fixture.isoGainMapJPEG, try Fixture.appleGainMapJPEG])
     func withShrinkHDROffAnHDRPhotoComesBackBlankedInPlace(input: Data) async throws {
         let outcome = try await InProcessHelper().engine()
             .optimize(input, quality: .balanced, metadata: MetadataPolicy(), budget: nil, encoders: EncoderSwitches(shrinkHDR: false))
@@ -461,7 +461,7 @@ extension XPCEngineTests {
         // when the cancel lands, however busy the machine.
         let budget = DecoderServiceTests.longBudget
         let engine = InProcessHelper(DecoderServiceTests.longSearches()).engine(helperWatchdog: InProcessHelper.hangGuard)
-        let image = Fixture.screenshot
+        let image = try Fixture.screenshot
         let task = Task { try await engine.optimize(image, quality: .smallest, metadata: MetadataPolicy(), budget: budget) }
         try await Task.sleep(for: .milliseconds(100))
         task.cancel()

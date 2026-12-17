@@ -8,7 +8,7 @@ import Testing
 /// The helper's video shrink (#125): AVFoundation reads the video from one file handle and
 /// writes the result to another; HEVC first, H.264 when HEVC is not smaller, and the original
 /// stays when neither is. At Lossless the samples are copied as they are.
-@Suite struct VideoShrinkTests {
+@Suite(.hardwareEncoder) struct VideoShrinkTests {
     /// A folder for one test's files, deleted after it.
     private func withFolder(_ body: (URL) async throws -> Void) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "VideoShrinkTests-\(UUID().uuidString)")

@@ -542,7 +542,7 @@ import Testing
     /// A copied HEIC file (#161) is shrunk by the decoder helper, as the app's engine does it,
     /// into a HEIC copy. Its format comes from its bytes, whatever its name says: a `.heif` name
     /// (`public.heif`) is read as a `.heic` one is.
-    @Test(arguments: ["photo.heic", "photo.heif", "mislabeled.jpg", "mislabeled.png"])
+    @Test(.hardwareEncoder, arguments: ["photo.heic", "photo.heif", "mislabeled.jpg", "mislabeled.png"])
     func aCopiedHEICFileIsShrunkIntoAHEICCopy(_ name: String) async throws {
         try await withTemporaryFolder { folder in
             let file = try write(Fixture.photoHEIC, named: name, in: folder)

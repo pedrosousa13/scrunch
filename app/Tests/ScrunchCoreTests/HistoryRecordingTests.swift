@@ -125,7 +125,7 @@ import Testing
 
     /// A HEIC copy (#114) has History and Restore Original as a PNG or JPEG copy does: one
     /// entry with both HEICs, and Restore puts the original HEIC back on the clipboard.
-    @Test func aHEICRunRecordsTheHEICsAndRestorePutsTheOriginalBack() async throws {
+    @Test(.hardwareEncoder) func aHEICRunRecordsTheHEICsAndRestorePutsTheOriginalBack() async throws {
         try await withHistory { history in
             let pasteboard = FakePasteboard(image: Fixture.photoHEIC, type: .heic)
 

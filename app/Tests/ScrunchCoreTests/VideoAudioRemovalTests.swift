@@ -8,7 +8,7 @@ import Testing
 /// Remove audio (#127) in the decoder helper: the helper reports whether a video has audio, for
 /// every video it shrinks or leaves as it is, and writes a video again without its audio tracks,
 /// the video track's samples copied as they are.
-@Suite struct VideoAudioRemovalTests {
+@Suite(.hardwareEncoder) struct VideoAudioRemovalTests {
     /// A folder for one test's files, deleted after it.
     private func withFolder(_ body: (URL) async throws -> Void) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "VideoAudioRemovalTests-\(UUID().uuidString)")

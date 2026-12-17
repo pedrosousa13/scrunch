@@ -5,7 +5,7 @@ import Testing
 
 /// Cancel stops a video shrink promptly (#133): the helper's encode ends at its next frame, not
 /// when the video is done. Asserts on elapsed time, so it runs in the Timing step only.
-@Suite struct VideoCancelTimingTests {
+@Suite(.hardwareEncoder) struct VideoCancelTimingTests {
     /// After `cancelOptimize`, the helper's shrink of a two-minute video returns within 1 s, so no
     /// encode keeps running after the run ends, and nothing is written.
     @Test func afterCancelTheShrinkOfALongVideoStopsWithinASecond() async throws {

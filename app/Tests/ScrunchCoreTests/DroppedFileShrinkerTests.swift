@@ -437,7 +437,7 @@ import Testing
     @Test func threeFilesRunInDropOrder() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)
-            let inputs = [Fixture.photoJPEG, Fixture.compressible, Fixture.transparentPNG]
+            let inputs = [Fixture.photoJPEG, Fixture.compressible, try Fixture.transparentPNG]
             let files = try inputs.enumerated().map { try setup.file("File \($0.offset).\($0.element.first == 0xFF ? "jpg" : "png")", $0.element) }
             let engine = RecordingEngine()
 
@@ -654,7 +654,7 @@ import Testing
     @Test func undoPutsEveryOriginalItCannotRestoreOnTheClipboardTogether() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)
-            let inputs = [Fixture.compressible, Fixture.photoJPEG, Fixture.transparentPNG]
+            let inputs = [Fixture.compressible, Fixture.photoJPEG, try Fixture.transparentPNG]
             let files = try inputs.enumerated().map { try setup.file("File \($0.offset).\($0.element.first == 0xFF ? "jpg" : "png")", $0.element) }
             let result = await drop(files, on: setup.shrinker())
             #expect(result.userFileRuns.count == 3)
