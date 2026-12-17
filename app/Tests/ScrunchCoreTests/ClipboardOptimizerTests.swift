@@ -376,7 +376,7 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
 
     /// A shrunk HEIC or AVIF (#114) is promised as itself and as a PNG and a JPEG made from the
     /// original by the decoder helper, as a PNG or JPEG is.
-    @Test(arguments: [(ImageType.heic, Fixture.photoHEIC), (.avif, Fixture.photoAVIF)])
+    @Test(.hevcEncoder, arguments: [(ImageType.heic, Fixture.photoHEIC), (.avif, Fixture.photoAVIF)])
     func aHEICOrAVIFIsPromisedAsItselfAndAsPNGAndJPEG(_ type: ImageType, _ image: Data) async throws {
         let pasteboard = FakePasteboard(image: image, type: type)
         let context = PasteContext { nil }
@@ -578,7 +578,7 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
 
     /// A HEIC or AVIF copy (#114) is shrunk by the decoder helper, as the app's engine does it,
     /// into a smaller image of the same type, with its location removed by default.
-    @Test(arguments: [(ImageType.heic, Fixture.photoHEIC), (.avif, Fixture.photoAVIF)])
+    @Test(.hevcEncoder, arguments: [(ImageType.heic, Fixture.photoHEIC), (.avif, Fixture.photoAVIF)])
     func aHEICOrAVIFIsReplacedWithASmallerOneOfTheSameType(_ type: ImageType, _ image: Data) async throws {
         #expect(Fixture.hasLocation(image))
         let pasteboard = FakePasteboard(image: image, type: type)
@@ -597,7 +597,9 @@ func pngBytes(_ count: Int) -> Data { Data(repeating: 1, count: count) }
 
     /// An HDR HEIC or AVIF that a new encode would flatten (#114) stays on the clipboard as it
     /// was: "Skipped: HDR image", as for an HDR PNG.
-    @Test(arguments: [(ImageType.heic, Fixture.isoGainMapHEIC), (.heic, Fixture.pqHEIC), (.avif, Fixture.hdrAVIF)])
+    @Test(arguments: [
+        (ImageType.heic, try await Fixture.isoGainMapHEIC), (.heic, try await Fixture.pqHEIC), (.avif, Fixture.hdrAVIF),
+    ])
     func anHDRHEICOrAVIFIsSkippedAndTheClipboardStaysAsItWas(_ type: ImageType, _ image: Data) async {
         let pasteboard = FakePasteboard(image: image, type: type)
         let helper = InProcessHelper()
@@ -1335,9 +1337,9 @@ final class ConversionFlagEngine: Engine, Sendable {
 /// speed: the first result (metadata removal only) on the clipboard within 150 ms. The final
 /// result has no time limit (ADR-0002, #172), so only its write is checked. A suite whose name
 /// ends in `TimingTests` runs only in scripts/test.sh's Timing step.
-@Suite struct ClipboardHEICTimingTests {
+@Suite(.hevcEncoder) struct ClipboardHEICTimingTests {
     @Test func a12MPHEICCopyHasItsFirstResultOnTheClipboardWithin150ms() async throws {
-        let photo = HEICTimingTests.photo12MP
+        let photo = try await HEICTimingTests.photo12MP
         let engine = InProcessHelper().engine()
         // Once to warm ImageIO up, as a helper that already answered a request is.
         _ = try await engine.optimizeFast(photo, metadata: MetadataPolicy())

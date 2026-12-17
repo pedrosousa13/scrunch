@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 
 /// HEIC input (#161) in the decoder helper: decoded and encoded with ImageIO there, and only
 /// there.
-@Suite struct HEICDecoderTests {
+@Suite(.hevcEncoder) struct HEICDecoderTests {
     let service = DecoderService()
 
     /// The helper's `decode` reply: RGBA8 pixels and their size, or an error.
@@ -128,16 +128,17 @@ import UniformTypeIdentifiers
     /// matches what the output shows. (At Lossless it has no metadata to remove, so it stays.)
     @Test(arguments: [QualityPreset.balanced, .smallest])
     func aGrayHEICKeepsItsProfileAndItsGrays(_ quality: QualityPreset) async throws {
-        let source = Self.properties(Fixture.grayHEIC)
+        let gray = try await Fixture.grayHEIC
+        let source = Self.properties(gray)
         #expect(source[kCGImagePropertyColorModel] as? String == "Gray")
 
-        let (data, reason, error) = await optimize(Fixture.grayHEIC, quality: quality)
+        let (data, reason, error) = await optimize(gray, quality: quality)
 
         let shrunk = try #require(data, "\(String(describing: reason)) \(String(describing: error))")
         let properties = Self.properties(shrunk)
         #expect(properties[kCGImagePropertyColorModel] as? String == "Gray")
         #expect(properties[kCGImagePropertyProfileName] as? String == source[kCGImagePropertyProfileName] as? String)
-        let (before, after) = (await decode(Fixture.grayHEIC), await decode(shrunk))
+        let (before, after) = (await decode(gray), await decode(shrunk))
         #expect(after.error == nil)
         #expect((after.width, after.height) == (256, 192))
         let middle = Self.pixel(after.rgba, width: 256, 128, 96)
@@ -165,9 +166,10 @@ import UniformTypeIdentifiers
     /// metadata stays: Remove location strips GPS wherever it is.
     @Test(arguments: [QualityPreset.lossless, .balanced, .smallest])
     func removeLocationRemovesGPSNestedInXMP(_ quality: QualityPreset) async throws {
-        #expect(Fixture.locationTags(Fixture.nestedLocationHEIC).count >= 2)
+        let nested = try await Fixture.nestedLocationHEIC
+        #expect(Fixture.locationTags(nested).count >= 2)
 
-        let shrunk = try #require(await optimize(Fixture.nestedLocationHEIC, quality: quality, keepOther: true).data)
+        let shrunk = try #require(await optimize(nested, quality: quality, keepOther: true).data)
 
         #expect(Fixture.locationTags(shrunk) == [])
         #expect(!Fixture.hasLocation(shrunk))
@@ -219,7 +221,7 @@ import UniformTypeIdentifiers
     }
 
     /// An HDR HEIC is not converted and flattened: it stays as it is, as for its own format.
-    @Test(arguments: [Fixture.isoGainMapHEIC, Fixture.pqHEIC])
+    @Test(arguments: [try await Fixture.isoGainMapHEIC, try await Fixture.pqHEIC])
     func anHDRHEICIsNotConverted(_ image: Data) async {
         let (data, reason, error) = await convert(image, to: .webp)
 
@@ -227,15 +229,15 @@ import UniformTypeIdentifiers
         #expect(reason == UnchangedReason.hdr.rawValue)
     }
 
-    @Test func anAnimatedHEICIsNotConverted() async {
-        let (data, reason, error) = await convert(Fixture.animatedHEIC, to: .webp)
+    @Test func anAnimatedHEICIsNotConverted() async throws {
+        let (data, reason, error) = await convert(try await Fixture.animatedHEIC, to: .webp)
 
         #expect(data == nil && error == nil)
         #expect(reason == UnchangedReason.animated.rawValue)
     }
 
     /// An HDR HEIC stays as it is ("Skipped: HDR image"): encoding it again would flatten it.
-    @Test(arguments: [Fixture.isoGainMapHEIC, Fixture.pqHEIC])
+    @Test(arguments: [try await Fixture.isoGainMapHEIC, try await Fixture.pqHEIC])
     func anHDRHEICStaysAsItIs(_ image: Data) async {
         for quality in QualityPreset.allCases {
             let (data, reason, error) = await optimize(image, quality: quality)
@@ -246,8 +248,8 @@ import UniformTypeIdentifiers
     }
 
     /// An animated HEIC stays as it is ("Skipped: animated image"): Scrunch keeps no single frame.
-    @Test func anAnimatedHEICStaysAsItIs() async {
-        let (data, reason, error) = await optimize(Fixture.animatedHEIC, quality: .balanced)
+    @Test func anAnimatedHEICStaysAsItIs() async throws {
+        let (data, reason, error) = await optimize(try await Fixture.animatedHEIC, quality: .balanced)
 
         #expect(data == nil && error == nil)
         #expect(reason == UnchangedReason.animated.rawValue)
@@ -296,27 +298,29 @@ import UniformTypeIdentifiers
 /// The HEIC budget that depends on the machine's speed (ADR-0001's 2026-12-07 amendment,
 /// ADR-0002): the first tier's fast lossless step on a 12 MP HEIC within 150 ms. A suite whose
 /// name ends in `TimingTests` runs only in scripts/test.sh's Timing step.
-@Suite struct HEICTimingTests {
+@Suite(.hevcEncoder) struct HEICTimingTests {
     /// The 12 MP photo fixture (4032x3024, Display P3) saved as HEIC by ImageIO, with a GPS
-    /// location for the first tier to remove.
-    static let photo12MP: Data = {
+    /// location for the first tier to remove. Encoded on first use, under the HEVC encoder's lock.
+    static var photo12MP: Data { get async throws { try await HEVCEncoder.exclusively { try madePhoto12MP.get() } } }
+    private static let madePhoto12MP = Fixture.make("photo12MP") {
         let jpeg = URL(filePath: #filePath).deletingLastPathComponent()
             .appending(path: "../../../engine/tests/fixtures/photo-12mp.jpg").standardized
-        return Fixture.withLocation(try! Data(contentsOf: jpeg), as: .heic)
-    }()
+        return try Fixture.withLocation(Data(contentsOf: jpeg), as: .heic)
+    }
 
     @Test func theFirstTierOfA12MPHEICTakesUnder150ms() async throws {
         let service = DecoderService()
         let tests = HEICDecoderTests()
-        #expect(HEICDecoderTests.type(Self.photo12MP) == "public.heic")
-        #expect(HEICDecoderTests.properties(Self.photo12MP)[kCGImagePropertyPixelWidth] as? Int == 4032)
-        #expect(Fixture.hasLocation(Self.photo12MP))
+        let photo12MP = try await Self.photo12MP
+        #expect(HEICDecoderTests.type(photo12MP) == "public.heic")
+        #expect(HEICDecoderTests.properties(photo12MP)[kCGImagePropertyPixelWidth] as? Int == 4032)
+        #expect(Fixture.hasLocation(photo12MP))
         // Once to warm ImageIO up, as a helper that already answered a request is.
-        _ = await tests.optimizeFast(Self.photo12MP)
+        _ = await tests.optimizeFast(photo12MP)
 
         let start = ContinuousClock.now
         let (data, _, error) = await withCheckedContinuation { done in
-            service.optimizeFast(Self.photo12MP, removeLocation: true, keepOtherMetadata: false, encoders: EncoderSwitches().bitmask) {
+            service.optimizeFast(photo12MP, removeLocation: true, keepOtherMetadata: false, encoders: EncoderSwitches().bitmask) {
                 done.resume(returning: ($0, $3, $4))
             }
         }

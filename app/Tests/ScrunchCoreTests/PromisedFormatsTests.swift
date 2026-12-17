@@ -410,7 +410,7 @@ final class Frontmost: Sendable {
     func noPasteCarriesTheLocation(copied: ImageType) async throws {
         try await withPrivatePasteboard { nsPasteboard in
             let image = copied == .png ? Fixture.compressible : Fixture.photoJPEG
-            let original = Fixture.withLocation(image, as: copied == .png ? .png : .jpeg)
+            let original = try Fixture.withLocation(image, as: copied == .png ? .png : .jpeg)
             #expect(Fixture.hasLocation(original))
             let engine = InProcessHelper().engine()
             let optimized = try await engine.convert(original, to: copied, quality: .balanced, metadata: MetadataPolicy())
@@ -467,7 +467,7 @@ final class Frontmost: Sendable {
             let engine = InProcessHelper().engine()
             let start = ContinuousClock.now
             let (promise, _) = await copyAndWrite(
-                Fixture.screenshot, type: .png, engine: engine, waitBudget: waitBudget, encoders: encoders,
+                try Fixture.screenshot, type: .png, engine: engine, waitBudget: waitBudget, encoders: encoders,
                 to: nsPasteboard
             )
 

@@ -9,7 +9,7 @@ import Testing
 /// The helper's video encode with an output size and a crop (#129): the minus button and Crop
 /// of a video result. The video is encoded again at the size, cropped to the rectangle, as the
 /// picture shows; the duration and the audio stay.
-@Suite struct VideoResizeTests {
+@Suite(.hevcEncoder) struct VideoResizeTests {
     /// A folder for one test's files, deleted after it.
     private func withFolder(_ body: (URL) async throws -> Void) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "VideoResizeTests-\(UUID().uuidString)")

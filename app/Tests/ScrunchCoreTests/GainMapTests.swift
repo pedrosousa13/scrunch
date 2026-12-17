@@ -54,7 +54,7 @@ import Testing
     }
 
     @Test func anISOGainMapKeepsItsTypeSizeAndHeadroom() throws {
-        let input = Fixture.isoGainMapJPEG
+        let input = try Fixture.isoGainMapJPEG
         let before = try #require(Self.gainMap(input, kCGImageAuxiliaryDataTypeISOGainMap))
         #expect(before.metadata["AlternateHeadroom"] == "2.000000")
 
@@ -66,7 +66,7 @@ import Testing
     }
 
     @Test func anAppleGainMapKeepsItsTypeSizeAndHeadroom() throws {
-        let input = Fixture.appleGainMapJPEG
+        let input = try Fixture.appleGainMapJPEG
         let before = try #require(Self.gainMap(input, kCGImageAuxiliaryDataTypeHDRGainMap))
         #expect(Self.makerNoteHeadroom(input) == Fixture.appleHeadroom.mapValues { "\($0)" })
 
@@ -81,7 +81,7 @@ import Testing
     /// Ultra HDR, which ImageIO reads but cannot write: the shrunk file's gain map reads as the
     /// same type, with the same size and headroom, as the original's.
     @Test func anUltraHDRGainMapKeepsItsTypeSizeAndHeadroom() throws {
-        let input = Fixture.ultraHDRJPEG
+        let input = try Fixture.ultraHDRJPEG
         let types = [kCGImageAuxiliaryDataTypeISOGainMap, kCGImageAuxiliaryDataTypeHDRGainMap]
         let type = try #require(types.first { Self.gainMap(input, $0) != nil }, "ImageIO reads no gain map from the input")
         let before = try #require(Self.gainMap(input, type))
