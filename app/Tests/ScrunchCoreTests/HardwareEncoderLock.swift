@@ -21,9 +21,10 @@ enum HardwareEncoderLock {
         return try await $isHeld.withValue(true) { try await body() }
     }
 
-    /// A fixture made on first use, got under the lock: its first get encodes it (#306).
-    static func get(_ made: Result<Data, FixtureError>) async throws -> Data {
-        try await exclusively { try made.get() }
+    /// A fixture made on first use, got under the lock: its first get encodes it (#306). The
+    /// argument is an autoclosure, so that encode runs under the lock, not before it.
+    static func get(_ made: @autoclosure () -> Result<Data, FixtureError>) async throws -> Data {
+        try await exclusively { try made().get() }
     }
 }
 
