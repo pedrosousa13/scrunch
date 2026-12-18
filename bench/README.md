@@ -58,7 +58,8 @@ reason.
   `competitor-b`, and their JSON keys as `competitor-a` and `competitor-b`. A competitor's own
   output, such as an error message, is copied as it is: before you commit a report, the local
   competitor-name check must pass. It is untracked and gitignored, at
-  `scripts/local/check-competitor-names.sh` (test beside it); run it when that file exists.
+  `scripts/local/check-competitor-names.sh`; run it when that file exists
+  (docs/agents/loop-environment.md, "Competitor names").
 
 ## Run on Linux
 

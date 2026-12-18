@@ -86,7 +86,11 @@ machine's speed fail under load. `scripts/test.sh` keeps them apart (#6):
   untracked and gitignored, with its test `scripts/local/test-check-competitor-names.sh` beside
   it. It exempts only `website/compare.html`, the site comparison page. The local Landing gate
   runs it when the file exists and skips it when it does not:
-  `[ -x scripts/local/check-competitor-names.sh ] && scripts/local/check-competitor-names.sh`.
+
+  ```sh
+  if [ -x scripts/local/check-competitor-names.sh ]; then scripts/local/check-competitor-names.sh; fi
+  ```
+
   `scripts/typecheck.sh`, `scripts/test.sh` and CI do not run it.
 - **CI** runs only some of the checks that need no build, in the required `test` job on Linux
   (#284): `cargo fmt`, the line width, pinned actions and fuzz lockfile checks,
