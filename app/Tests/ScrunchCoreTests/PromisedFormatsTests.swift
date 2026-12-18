@@ -552,13 +552,13 @@ final class HalvingConverter: Engine, Sendable {
     /// bytes for that type. Returns how long the paste took.
     func pasteWithARuleWhoseConversionIsNotReady(slow: Duration?) async throws -> Duration {
         try await withPrivatePasteboard { nsPasteboard in
-            frontmost.set(Self.chat)
             let engine = FakeConverter(slow: (.smallest, slow))
             let (promise, _) = await copyAndWrite(
                 Fixture.compressible, type: .png, engine: engine, waitBudget: .milliseconds(200),
                 rules: Self.chatSmallest, to: nsPasteboard
             )
             await promise.prepared()  // The copy-time bytes are ready; the rule's are not started.
+            frontmost.set(Self.chat)  // After the copy, so the copy does not warm the rule (#337).
             let item = try item(nsPasteboard)
 
             let (jpeg, elapsed) = timed { item.data(forType: .init("public.jpeg")) }
@@ -641,6 +641,21 @@ final class HalvingConverter: Engine, Sendable {
 
             #expect(png == FakeConverter.image(.png, .smallest))
             #expect(engine.recorded == before)
+        }
+    }
+
+    /// The app frontmost at the copy never becomes frontmost, so the copy starts its paste rule's
+    /// conversion (#337), before any paste.
+    @Test func aCopyStartsThePasteRuleConversionOfTheAppFrontmostAtTheCopy() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.chat)
+            let engine = FakeConverter()
+            let (promise, _) = await copyAndWrite(
+                Fixture.compressible, type: .png, engine: engine, rules: Self.chatSmallest, to: nsPasteboard
+            )
+            await promise.prepared()
+
+            #expect(engine.recorded.filter { $0.hasSuffix(" smallest") } == ["public.png smallest"])
         }
     }
 
@@ -746,12 +761,12 @@ final class HalvingConverter: Engine, Sendable {
     /// a lossless halved PNG, so it loses quality once.
     @Test func aHalvedJPEGIsConvertedFromALosslessHalvedPNG() async throws {
         try await withPrivatePasteboard { nsPasteboard in
-            frontmost.set(Self.chat)
             let engine = HalvingConverter()
             let (promise, _) = await copyAndWrite(
                 try Self.retina(), type: .png, engine: engine, rules: Self.chatHalving, to: nsPasteboard
             )
             await promise.prepared()
+            frontmost.set(Self.chat)  // After the copy, so its halved PNG is not warmed (#337).
             let before = engine.converter.recorded
 
             let jpeg = try item(nsPasteboard).data(forType: .init("public.jpeg"))
@@ -928,12 +943,12 @@ final class HalvingConverter: Engine, Sendable {
     /// Returns how long the paste took.
     func pasteWithAHalvedImageThatIsLate() async throws -> Duration {
         try await withPrivatePasteboard { nsPasteboard in
-            frontmost.set(Self.chat)
             let (promise, _) = await copyAndWrite(
                 try Self.retina(), type: .png, engine: HalvingConverter(delay: .seconds(3)),
                 waitBudget: .milliseconds(200), rules: Self.chatHalving, to: nsPasteboard
             )
             await promise.prepared()  // The copy-time bytes are ready; the halved image is not started.
+            frontmost.set(Self.chat)  // After the copy, so the copy does not warm it (#337).
             let item = try item(nsPasteboard)
 
             let (png, elapsed) = timed { item.data(forType: .png) }
@@ -946,6 +961,32 @@ final class HalvingConverter: Engine, Sendable {
 
     @Test func aPasteGetsTheFullSizeCopyTimeBytesWhenTheHalvedImageIsLate() async throws {
         _ = try await pasteWithAHalvedImageThatIsLate()
+    }
+
+    /// Through the decoder helper, a full-size Retina screenshot (#337), 3024 × 1964 at 144 dpi,
+    /// copied while `target`, whose Balanced rule halves, is frontmost, then pasted there as
+    /// `type`, the type `target` prefers, once everything the copy started has ended. `target`
+    /// never becomes frontmost after the copy, so no activation starts the halved image.
+    func pasteAFullSizeRetinaScreenshotCopiedInAHalvingApp(
+        _ target: String, as type: ImageType
+    ) async throws -> Data? {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(target)
+            let rules = ClipboardRules(apps: [
+                AppRule(
+                    bundleID: target, name: "Target", kind: .pastedInto, action: .preset(.balanced),
+                    halvesRetinaScreenshots: true
+                ),
+            ])
+            let screenshot = try RetinaFixture.png(width: 3024, height: 1964, density: (5669, 5669), noisy: true)
+            let (promise, _) = await copyAndWrite(
+                screenshot, type: .png, optimized: screenshot, engine: InProcessHelper().engine(), rules: rules,
+                to: nsPasteboard
+            )
+            await promise.prepared()
+
+            return try item(nsPasteboard).data(forType: .init(type.rawValue))
+        }
     }
 
     @Test func activatingAnAppWhoseRuleHalvesStartsTheHalvedImage() async throws {
@@ -1244,6 +1285,30 @@ final class HalvingConverter: Engine, Sendable {
             encoders: EncoderSwitches(pureRustJPEG: pureRustJPEG), waitBudget: budget
         )
         #expect(elapsed < budget + .milliseconds(100))
+    }
+
+    /// A full-size Retina screenshot (#337) pasted as a PNG into the halving app it was copied in
+    /// is halved: the downscale and its PNG encode end within the helper's 1 s.
+    @Test func aFullSizeRetinaScreenshotCopiedInAHalvingAppIsPastedThereAsAPNGAtHalfItsSize() async throws {
+        let png = try #require(try await tests.pasteAFullSizeRetinaScreenshotCopiedInAHalvingApp(
+            PromisedFormatsTests.chat, as: .png
+        ))
+
+        #expect(RetinaFixture.size(of: png).map { [$0.0, $0.1] } == [1512, 982])
+        #expect(RetinaFixture.dpi(of: png).map { [$0.0, $0.1] } == [72, 72])
+    }
+
+    /// A full-size Retina screenshot (#337) pasted into the halving app it was copied in, one that
+    /// prefers a JPEG, is halved: the JPEG is converted in what the downscale leaves of the
+    /// helper's 1 s.
+    @Test func aFullSizeRetinaScreenshotCopiedInAHalvingAppIsPastedThereAsAJPEGAtHalfItsSize() async throws {
+        let jpeg = try #require(try await tests.pasteAFullSizeRetinaScreenshotCopiedInAHalvingApp(
+            "com.tinyspeck.slackmacgap", as: .jpeg
+        ))
+
+        #expect(jpeg.starts(with: jpegSignature))
+        #expect(RetinaFixture.size(of: jpeg).map { [$0.0, $0.1] } == [1512, 982])
+        #expect(RetinaFixture.dpi(of: jpeg).map { [$0.0, $0.1] } == [72, 72])
     }
 
     /// A late halved image (#120) adds no wait: the paste ends within the budget, at full size.

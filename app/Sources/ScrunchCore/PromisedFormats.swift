@@ -250,7 +250,8 @@ final class CopyConversions: @unchecked Sendable {
 /// the rule's, in the same wait: when the rule's bytes are not ready in time, or fail, the paste
 /// gets what it would get with no rule, as far as that is ready by the end of the wait. When
 /// the rule's bytes are made already, the no-rule conversion does not start.
-/// `warm(for:)` starts the rule's conversion when its app becomes frontmost.
+/// `warm(for:)` starts the rule's conversion when its app becomes frontmost, and `prepare()` starts
+/// it for the app frontmost at the copy (#337).
 ///
 /// Halve Retina screenshots (#120): when the paste target's rule halves and the copy is a
 /// Retina screenshot (a PNG at 144 dpi, `PNGDensity`), each type it asks for is made from that
@@ -347,8 +348,13 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     /// Starts making, in the background, what an unknown app would get for each promised type,
     /// then the lossless PNG when the copy is small enough. A PNG copy's lossless PNG is warmed
     /// even when the original could go out as itself: the lossless PNG has the same pixels and
-    /// is usually smaller.
+    /// is usually smaller. First, what the frontmost app's paste rule asks for (`warm(for:)`), for
+    /// a preset rule (#21) as for a halving one (#120): an app frontmost at the copy never becomes
+    /// frontmost, so its activation warm-up never comes, and a rule's conversion started only at
+    /// paste can miss the paste's wait for a large image, such as a full-size Retina screenshot
+    /// to halve (#337).
     public func prepare() {
+        warm(for: context.frontmostApp())
         for type in promisedTypes {
             _ = job(for: request(for: type, target: nil))
         }
@@ -436,7 +442,7 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     /// Starts the conversion a paste into `target` would ask for first, when `target` has a
     /// paste rule whose preset is not the copy's (#21), or that halves this copy (#120): its most
     /// preferred type, at the rule's preset. For an app that has just become frontmost while this
-    /// promise is on the clipboard.
+    /// promise is on the clipboard, and for the app frontmost at the copy (`prepare()`).
     public func warm(for target: String?) {
         let types = context.formats.preferred(by: target, copied: copied).map(\.imageType)
         guard let type = types.first(where: promisedTypes.contains), let request = ruleRequest(for: type, target: target),

@@ -75,6 +75,16 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   waits at most 300 ms in total. When the halved image is not ready within the wait, or fails,
   the paste gets the copy-time result at full size, with no extra wait. The warm-up on app
   activation starts the halved conversion too.
+  The copy warms the same way for the app frontmost at the copy, which no activation follows
+  (#337), for a preset rule as for a halving one: a rule's conversion started only at paste can
+  miss the 300 ms wait for a large image. Halving a 3024 × 1964 Retina screenshot at Balanced took
+  about 0.75 s for the downscale and encode alone, through the in-process helper, in a Debug build
+  on the maintainer's Mac. In the app the halved job takes about 0.9 to 1.5 s, as the helper also
+  runs the copy's own conversions.
+  Early readers (#337, maintainer decision): a process that reads every clipboard type right after
+  Scrunch's first write (a clipboard manager, the iOS Simulator) can get the full-size image. macOS
+  keeps those bytes until Scrunch's final write, a few seconds later for a full-display
+  screenshot. A paste after that is halved. This is accepted, as for every paste rule.
 - **Each feature brief states its own budget.** A brief without a budget is not ready for an agent.
 - **The benchmark reports speed.** The #11 benchmark reports time, together with size and SSIMULACRA2 score.
 - Amendment (2026-12-05): the maintainer decided (#172): "We don't need a 1 second limit. Take as

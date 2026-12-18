@@ -56,18 +56,35 @@ import UniformTypeIdentifiers
 /// is captured.
 enum RetinaFixture {
     /// An opaque `width` × `height` PNG drawn and saved by ImageIO, its `pHYs` chunk replaced by
-    /// one of `density` pixels per metre (x, y) in `unit` (1, the metre), or with none.
+    /// one of `density` pixels per metre (x, y) in `unit` (1, the metre), or with none. A `noisy`
+    /// one has gradients, tiles and seeded noise, so it takes real work to encode, as a screenshot
+    /// does (#337).
     static func png(
-        width: Int, height: Int, density: (UInt32, UInt32)?, unit: UInt8 = 1, afterImageData: Bool = false
+        width: Int, height: Int, density: (UInt32, UInt32)?, unit: UInt8 = 1, afterImageData: Bool = false,
+        noisy: Bool = false
     ) throws -> Data {
         let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         let context = try #require(CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
         ))
-        for x in 0..<width {
-            context.setFillColor(CGColor(red: CGFloat(x % 256) / 255, green: 0.4, blue: CGFloat(x % 7) / 7, alpha: 1))
-            context.fill(CGRect(x: x, y: 0, width: 1, height: height))
+        if noisy {
+            let pixels = try #require(context.data).bindMemory(to: UInt8.self, capacity: width * height * 4)
+            var seed: UInt32 = 0x1234_5678
+            for y in 0..<height {
+                for x in 0..<width {
+                    seed = seed &* 1_664_525 &+ 1_013_904_223
+                    let at = (y * width + x) * 4
+                    pixels[at] = UInt8(x * 255 / width) &+ UInt8(truncatingIfNeeded: seed >> 28)
+                    pixels[at + 1] = UInt8(y * 255 / height)
+                    pixels[at + 2] = UInt8(truncatingIfNeeded: (x / 64 + y / 64) * 37)
+                }
+            }
+        } else {
+            for x in 0..<width {
+                context.setFillColor(CGColor(red: CGFloat(x % 256) / 255, green: 0.4, blue: CGFloat(x % 7) / 7, alpha: 1))
+                context.fill(CGRect(x: x, y: 0, width: 1, height: height))
+            }
         }
         let data = NSMutableData()
         let destination = try #require(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
