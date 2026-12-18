@@ -13,10 +13,10 @@ packages:
   # scripts/acknowledgements.sh again. That script reads both lines and checks the checkout.
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
-    # 2.11.0-beta.2 is a prerelease, taken for GHSA-rw5q-p75w-q253 (#262), the first release
-    # with its fix. Move to 2.11.0 when it is stable.
-    # version: 2.11.0-beta.2
-    revision: fe39eb7ab115306b3e543b9035fd521f3dc71112
+    # 2.11.0 or later, for GHSA-rw5q-p75w-q253 (#262): 2.11.0 is the first stable release with
+    # its fix.
+    # version: 2.11.0
+    revision: bef2743ccad93e1c04e70c44cd80252d90d2637f
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -196,7 +196,7 @@ targets:
           SCRUNCH_URL_SCHEME: scrunch-debug
     postBuildScripts:
       # Sparkle ships its downloader service signed ad hoc with an empty entitlements dict, so
-      # outside the App Sandbox (checked on the 2.11.0-beta.2 artifact with
+      # outside the App Sandbox (checked on the 2.11.0 artifact with
       # codesign -d --entitlements).
       # Sign it with app/Sparkle/Downloader.entitlements (App Sandbox and network client only),
       # in Debug too, so scripts/check-entitlements.sh sees the same service in every build.
