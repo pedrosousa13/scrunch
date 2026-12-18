@@ -1,5 +1,5 @@
 import AppKit
-import ScrunchCore
+@testable import ScrunchCore
 import Synchronization
 import Testing
 
@@ -105,10 +105,15 @@ final class Frontmost: Sendable {
 final class HalvingConverter: Engine, Sendable {
     let converter = FakeConverter()
     let delay: Duration?
+    /// Moved on by `takes` in each downscale, when given.
+    let clock: TestClock?
+    let takes: Duration
     private let downscales = Mutex<[String]>([])
 
-    init(delay: Duration? = .zero) {
+    init(delay: Duration? = .zero, clock: TestClock? = nil, takes: Duration = .zero) {
         self.delay = delay
+        self.clock = clock
+        self.takes = takes
     }
 
     /// Each downscale as "<percent>% crop <width>x<height>|none side <side>|none <preset>
@@ -128,6 +133,7 @@ final class HalvingConverter: Engine, Sendable {
         downscales.withLock {
             $0.append("\(percent)% crop \(cropped) side \(longestSide.map(String.init) ?? "none") \(quality.rawValue) \(budget)")
         }
+        clock?.advance(by: takes)
         try? await Task.sleep(for: delay ?? .zero)
         guard delay != nil, !Task.isCancelled else { throw .rejected("cannot downscale") }
         return DownscaledImage(data: Self.halved(quality), width: 1, height: 1, transparent: false)
@@ -757,6 +763,26 @@ final class HalvingConverter: Engine, Sendable {
             #expect(engine.recorded == ["50% crop none side none lossless 1000ms"])
             #expect(Array(engine.converter.recorded.dropFirst(before.count)) == ["public.jpeg smallest"])
         }
+    }
+
+    /// A downscale that used the whole budget leaves none for the JPEG: it is not started, and
+    /// the halved JPEG fails, so a paste falls back.
+    @Test func aHalvedJPEGIsNotConvertedWhenTheDownscaleUsedTheWholeBudget() async throws {
+        let clock = TestClock()
+        let engine = HalvingConverter(clock: clock, takes: .seconds(1))  // The helper's budget.
+        let conversions = CopyConversions(
+            original: try Self.retina(), metadata: MetadataPolicy(), encoders: EncoderSwitches(), engine: engine,
+            screenshot: try Self.retina(), clock: clock
+        )
+        let request = ConversionRequest(type: .jpeg, quality: .smallest, halved: true)
+        defer { conversions.release([request]) }
+
+        let job = conversions.hold(request)
+        await job.task?.value
+
+        #expect(job.ready == nil)
+        #expect(engine.recorded == ["50% crop none side none lossless 1000ms"])
+        #expect(engine.converter.recorded.isEmpty)
     }
 
     @Test func withHalvingOffARetinaScreenshotGetsTheFullSizeRuleResult() async throws {

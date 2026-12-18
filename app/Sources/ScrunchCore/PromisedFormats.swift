@@ -108,6 +108,9 @@ final class CopyConversions: @unchecked Sendable {
     private let screenshot: (data: Data, size: PixelSize)?
     /// Maximum size (#119), which caps a halved screenshot.
     private let maximumSize: MaximumSize?
+    /// Starts a stopwatch on the injected clock: what a halved request's conversion has used of
+    /// the helper's budget.
+    private let stopwatch: @Sendable () -> @Sendable () -> Duration
     private let engine: any Engine
     private let lock = NSLock()
     private var held: [ConversionRequest: (job: ConversionJob, holders: Int)] = [:]
@@ -115,9 +118,10 @@ final class CopyConversions: @unchecked Sendable {
     /// - Parameter screenshot: the copy as it was, to halve when it is a Retina screenshot
     ///   (`PNGDensity`); nil when nothing is halved. Usually `original`; a copy capped at Maximum
     ///   size is halved from the copy before the cap.
+    /// - Parameter clock: times a halved request against the helper's budget.
     init(
         original: Data, metadata: MetadataPolicy, encoders: EncoderSwitches, engine: any Engine,
-        screenshot: Data? = nil, maximumSize: MaximumSize? = nil
+        screenshot: Data? = nil, maximumSize: MaximumSize? = nil, clock: some Clock<Duration> = ContinuousClock()
     ) {
         self.original = original
         self.metadata = metadata
@@ -128,6 +132,10 @@ final class CopyConversions: @unchecked Sendable {
             return (data, size)
         }
         self.maximumSize = maximumSize
+        stopwatch = {
+            let start = clock.now
+            return { start.duration(to: clock.now) }
+        }
     }
 
     /// Whether a halved request has a Retina screenshot to halve.
@@ -143,7 +151,7 @@ final class CopyConversions: @unchecked Sendable {
             }
             let job = ConversionJob()
             let (engine, original, metadata, encoders) = (engine, original, metadata, encoders)
-            let (screenshot, longestSide) = (screenshot, maximumSize?.longestSide)
+            let (screenshot, longestSide, stopwatch) = (screenshot, maximumSize?.longestSide, stopwatch)
             // Detached, so it never runs on the main actor that a paste may be blocking.
             job.task = Task.detached(priority: .userInitiated) {
                 guard request.halved else {
@@ -157,7 +165,7 @@ final class CopyConversions: @unchecked Sendable {
                 job.finish(
                     await Self.halve(
                         screenshot.data, size: screenshot.size, to: request, longestSide: longestSide,
-                        metadata: metadata, encoders: encoders, engine: engine
+                        metadata: metadata, encoders: encoders, engine: engine, elapsed: stopwatch()
                     )
                 )
             }
@@ -170,13 +178,15 @@ final class CopyConversions: @unchecked Sendable {
     /// most `longestSide`, in `request`'s format at its preset, its density 72 dpi. An odd side
     /// loses its last row or column first, so it rounds down, to at least 1 pixel. The helper's
     /// budget is for the whole of it: a JPEG is converted, in what is left of it, from a lossless
-    /// halved PNG, so it loses quality once. Nil when the helper refuses or fails.
+    /// halved PNG, so it loses quality once. Nil when the helper refuses or fails, or when the
+    /// downscale used the whole budget, so the JPEG is not started. `elapsed` is a stopwatch
+    /// started now.
     private static func halve(
         _ screenshot: Data, size: PixelSize, to request: ConversionRequest, longestSide: Int?,
-        metadata: MetadataPolicy, encoders: EncoderSwitches, engine: any Engine
+        metadata: MetadataPolicy, encoders: EncoderSwitches, engine: any Engine,
+        elapsed: @Sendable () -> Duration
     ) async -> Data? {
         let budget = DecoderHelper.optimizerBudget
-        let start = ContinuousClock.now
         let even = PixelSize(width: max(1, size.width & ~1), height: max(1, size.height & ~1))
         let crop = even == size ? nil : PixelRect(x: 0, y: 0, width: even.width, height: even.height)
         guard let halved = try? await engine.downscale(
@@ -186,7 +196,8 @@ final class CopyConversions: @unchecked Sendable {
         ) else { return nil }
         let png = PNGDensity.atStandardDensity(halved.data)
         guard request.type != .png else { return png }
-        let left = max(.zero, budget - (ContinuousClock.now - start))
+        let left = budget - elapsed()
+        guard left > .zero else { return nil }
         let converted = try? await engine.convert(
             png, to: request.type, quality: request.quality, metadata: metadata, budget: left, encoders: encoders
         )
