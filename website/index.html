@@ -4,27 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Scrunch: smaller files, right from the menu bar</title>
-<meta name="description" content="A free, open-source menu bar app for Mac. It shrinks images and sounds you copy, drop, send from Finder or save to a watched folder, and keeps how they look.">
+<meta name="description" content="A free, open-source menu bar app for Mac. It shrinks images, screen recordings and videos, GIFs, PDFs and sounds you copy, drop or send from Finder, and watches folders for new images, PDFs, sounds and MOV screen recordings. Everything happens on your Mac.">
 <link rel="canonical" href="https://scrunch.pedrosousa.me/">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#08080a">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Scrunch: smaller files, right from the menu bar">
-<meta property="og:description" content="Smaller files, right from the menu bar. A free menu bar app for Mac.">
+<meta property="og:description" content="A free menu bar app for Mac. It shrinks images, videos, GIFs, PDFs and sounds as you copy or drop them, on your Mac.">
+<meta name="twitter:card" content="summary">
 <meta property="og:url" content="https://scrunch.pedrosousa.me/">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 :root{
   --bg:#f7f6f3; --ink:#141414; --ink-2:#5f5e5a; --ink-3:#9b9a95; --line:#e4e2dc; --surface:#ffffff;
   --accent:#ff7a1a; --accent-2:#ffc531; --accent-ink:#1a0d00;
   --menu:rgba(246,246,248,.82); --menu-ink:#1d1d1f; --menu-2:#6e6e73; --menu-hl:#0a6cf0; --menu-line:rgba(0,0,0,.1);
   --wall:linear-gradient(160deg,#e9e4da 0%,#d9cfbf 60%,#c9b79d 100%);
-  --font:"Inter",-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
-  --display:"Inter Tight","Inter",-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
-  --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
-  --ui:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",sans-serif;
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue",Arial,sans-serif;
+  --display:var(--font);
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --ui:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
   color-scheme:dark;
@@ -186,6 +184,10 @@ h3{font:600 20px/1.2 var(--display);letter-spacing:-.02em;margin:0 0 8px}
 .priv .big .m{color:var(--ink-3)}
 .priv p.intro{max-width:36em}
 
+/* how it's built */
+.built{border-top:1px solid var(--line)}
+.built .spec a{display:inline-block;margin-top:6px;color:var(--ink);text-underline-offset:3px}
+
 /* install */
 .inst{text-align:center}
 .inst .icon{width:104px;height:104px;display:block;margin:0 auto 28px;filter:drop-shadow(0 20px 30px rgba(255,122,26,.35))}
@@ -255,9 +257,9 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
   <section class="hero" id="top" aria-labelledby="h1">
     <div class="wrap">
       <h1 id="h1" data-enter="2">Smaller files, right from the menu bar</h1>
-      <p class="lead" data-enter="3">A free menu bar app for Mac. Copy a screenshot, drop a file or watch a folder, and Scrunch makes it lighter without changing how it looks.</p>
+      <p class="lead" data-enter="3">A free menu bar app for Mac. Copy a screenshot, drop a file or watch a folder, and Scrunch makes it smaller before you paste or send it.</p>
       <div class="cta" data-enter="3">
-        <a class="btn btn-p" href="https://github.com/pedrosousa13/scrunch/releases">Download for Mac</a>
+        <a class="btn btn-p" href="https://github.com/pedrosousa13/scrunch/releases/latest">Download for Mac</a>
         <a class="brew" href="#install"><code><i>$ </i>brew</code><span class="copy">Install with Homebrew ↓</span></a>
       </div>
       <p class="req" data-enter="3">macOS 26 on Apple silicon. Open source under the GPL.</p>
@@ -291,10 +293,12 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
         <div class="way"><span class="via">⌘C</span><h3>The clipboard</h3><p>Copy an image, HEIC and AVIF too, or an image or sound file in Finder. A smaller copy takes its place.</p></div>
         <div class="way"><span class="via">Drop</span><h3>Dropped files</h3><p>Drop files on the menu bar icon. Or shake the pointer or press Option as you drag, and a drop zone shows up right there.</p></div>
         <div class="way"><span class="via">⌘⇧J</span><h3>Shrink with Scrunch</h3><p>Select files in Finder and pick Shrink with Scrunch from the right-click menu or the Services menu.</p></div>
-        <div class="way"><span class="via">Settings › General</span><h3>Watched folders</h3><p>Add a folder, and new images and sounds saved straight into it are shrunk once they are fully written.</p></div>
+        <div class="way"><span class="via">Settings › General</span><h3>Watched folders</h3><p>Add a folder, and new images, PDFs, sounds and MOV screen recordings saved straight into it are shrunk once they are fully written.</p></div>
       </div>
       <div class="fmts">
         <div><b>Images</b><span class="chip">PNG</span><span class="chip">JPEG</span><span class="chip">HEIC</span><span class="chip">AVIF</span><span class="chip">WebP</span><span class="chip">TIFF</span><span class="chip">GIF <i>animated too</i></span></div>
+        <div><b>Video</b><span class="chip">MP4</span><span class="chip">MOV</span><span class="chip">Screen recordings</span></div>
+        <div><b>Documents</b><span class="chip">PDF</span></div>
         <div><b>Sounds</b><span class="chip">WAV <i>→ MP3</i></span><span class="chip">AIFF <i>→ AAC</i></span><span class="chip">FLAC <i>→ AAC</i></span></div>
       </div>
     </div>
@@ -392,6 +396,11 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
       <h2 id="p-h" class="big">Nothing leaves the Mac. <span class="m">No account, no analytics, no cloud.</span></h2>
       <p class="intro">Files are decoded in a sandboxed helper that cannot reach the network. Update checks are the only traffic, and they are off until you say yes.</p>
       <p class="intro">Remove location is on from the start, so a shrunk photo or sound does not say where it was made. Keep other metadata decides the rest, and Keep file dates and tags keeps a file's dates and Finder tags.</p>
+      <div class="specs">
+        <div class="spec"><h3>One prompt</h3><p>macOS asks whether Scrunch may read the clipboard. Choose Always Allow, or it asks each time you copy. Scrunch does not ask for Accessibility or Full Disk Access.</p></div>
+        <div class="spec"><h3>What it leaves alone</h3><p>Passwords and other items an app marks as private or temporary, and a clipboard with more than one item, unless every item is a copied file. Text copied with an image stays as it is. A file you copy in Finder is never changed: a smaller copy goes on the clipboard.</p></div>
+        <div class="spec"><h3>Lossy by default</h3><p>Balanced, the default, looks nearly the same, but not pixel for pixel. Undo and Restore Original bring the original back. Lossless keeps every pixel.</p></div>
+      </div>
     </div>
   </section>
 
@@ -400,19 +409,36 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
       <svg class="icon" aria-hidden="true"><use href="#icon"/></svg>
       <h2 id="i-h">Install Scrunch</h2>
       <p class="intro">Signed and notarized. Free, with the source on GitHub.</p>
+      <p class="intro">Needs macOS 26 on Apple silicon. Scrunch is built with the macOS 26 interface, Liquid Glass.</p>
       <div class="term">
         <div class="tb"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><button class="copy" type="button" data-copy="brew2" style="background:rgba(255,255,255,.08)">Copy</button></div>
         <pre id="brew2"><i>$ </i>brew trust pedrosousa13/tap
 <i>$ </i>brew install --cask pedrosousa13/tap/scrunch</pre>
       </div>
-      <div class="cta"><a class="btn btn-p" href="https://github.com/pedrosousa13/scrunch/releases">Download the DMG</a></div>
+      <div class="cta"><a class="btn btn-p" href="https://github.com/pedrosousa13/scrunch/releases/latest">Download the DMG</a></div>
+    </div>
+  </section>
+
+  <section class="band built" id="built" aria-labelledby="b-h">
+    <div class="wrap">
+      <h2 id="b-h">How it's built</h2>
+      <p class="intro">AI coding agents write Scrunch's code, directed by the maintainer. This is how a change is made today.</p>
+      <div class="specs">
+        <div class="spec"><h3>An issue first</h3><p>Each feature and fix starts as a GitHub issue with a written brief: what happens now, what should happen and how to check it. <a href="https://github.com/pedrosousa13/scrunch/issues?q=is%3Aissue+is%3Aclosed">Closed issues</a></p></div>
+        <div class="spec"><h3>Tests first</h3><p>When a change has behaviour to test, it gets a test that fails without it, then the code makes the test pass.</p></div>
+        <div class="spec"><h3>Checks before merge</h3><p>The full test suite and the typecheck run, and two AI review agents read the change: one against the coding standards, one against the issue's brief. Each pull request's description records the checks and the review results. Some earlier changes, mostly from the project's first days, went through fewer checks. <a href="https://github.com/pedrosousa13/scrunch/pulls?q=is%3Apr+is%3Amerged">Merged pull requests</a></p></div>
+        <div class="spec"><h3>Security sweeps</h3><p>Milestones that add new kinds of input get an OWASP Top 10 security sweep; four so far. Its findings become issues. <a href="https://github.com/pedrosousa13/scrunch/tree/main/docs/security">Sweep reports</a></p></div>
+        <div class="spec"><h3>Fuzzing</h3><p>The decoders for images, GIFs, sounds and PDFs are fuzzed with cargo-fuzz. The test suite replays the saved inputs. <a href="https://github.com/pedrosousa13/scrunch/blob/main/scripts/fuzz.sh">The fuzz script</a></p></div>
+        <div class="spec"><h3>Decisions on record</h3><p>Architecture decisions are written down as ADRs. <a href="https://github.com/pedrosousa13/scrunch/tree/main/docs/adr">The ADRs</a></p></div>
+      </div>
+      <p class="intro">The maintainer writes about the process in <a href="https://pedrosousa.me/work/factory/">Factory</a> and <a href="https://pedrosousa.me/work/scrunch/">Scrunch</a>.</p>
     </div>
   </section>
 </main>
 
 <footer>
   <div class="wrap">
-    <span>Scrunch is free software under GPL-3.0.</span>
+    <span>Scrunch is free software under GPL-3.0-or-later, with parts under AGPL-3.0: see <a href="https://github.com/pedrosousa13/scrunch/blob/main/ACKNOWLEDGEMENTS.md">ACKNOWLEDGEMENTS.md</a>.</span>
     <nav><a href="/compare.html">How it compares</a><a href="https://github.com/pedrosousa13/scrunch">Source</a><a href="https://github.com/pedrosousa13/scrunch/releases">Releases</a></nav>
   </div>
 </footer>

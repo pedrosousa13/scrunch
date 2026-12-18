@@ -1,19 +1,102 @@
 # Scrunch
 
-A macOS image optimizer.
+Scrunch is a free menu bar app for Mac that makes files smaller. It shrinks images, screen
+recordings and videos, GIFs, PDFs and sounds when you copy them, drop them on its icon or send them
+from Finder. In a watched folder, it shrinks new images, PDFs, sounds and MOV screen recordings.
+Everything happens on your Mac.
+
+<!-- Demo image goes here. -->
+
+## What it does
+
+- **Images.** PNG, JPEG, HEIC and AVIF on the clipboard. As files, also WebP, TIFF and GIF,
+  animated or not. A JPEG or PNG with HDR stays HDR. Screenshots shrink in place when you watch
+  the folder they are saved in. From the result you can make an image smaller in pixels, fit it
+  under 1, 8, 10 or 25 MB, crop it to 16:9, 4:3, 1:1 or 9:16, or convert it to WebP, AVIF, JPEG
+  or PNG.
+- **Screen recordings and videos.** MP4 and MOV files, copied or dropped. Screen recordings (MOV)
+  shrink in place when you watch the folder they are saved in. From the result you can make a
+  video smaller in pixels, crop it, convert it to a GIF or to WebM with AV1, or remove its audio.
+- **PDFs.** Shrunk with Ghostscript. A signed PDF is left as it is. When you drop a signed PDF on
+  its own, the result offers Shrink anyway.
+- **Sounds.** WAV becomes MP3. AIFF and FLAC become AAC.
+
+Ways in: copy (automatic, or ⌃⇧C), drop on the menu bar icon or the drop zone, Shrink with
+Scrunch in Finder (⌘⇧J), watched folders, the `scrunch` command, Shortcuts and a local MCP
+server.
 
 ## Install
 
-Needs macOS 26 on Apple silicon.
+Needs macOS 26 on Apple silicon. Scrunch is built with the macOS 26 interface, Liquid Glass.
 
 ```sh
 brew trust pedrosousa13/tap        # Homebrew 7 loads casks only from trusted taps
 brew install --cask pedrosousa13/tap/scrunch
 ```
 
-Or download `Scrunch-<version>.dmg` from [Releases](https://github.com/pedrosousa13/scrunch/releases). Builds are signed with a Developer ID and notarized.
+Or download `Scrunch-<version>.dmg` from the
+[latest release](https://github.com/pedrosousa13/scrunch/releases/latest). Builds are signed with
+a Developer ID and notarized.
 
-Scrunch can update itself with [Sparkle](https://sparkle-project.org). Update checks are off until you turn them on: Scrunch asks once at first launch, and Settings > Advanced changes it. "Check for Updates…" in the menu checks once. Every update is signed with an EdDSA key. Checking for updates is the only network traffic Scrunch makes.
+Scrunch can update itself with [Sparkle](https://sparkle-project.org). Update checks are off until
+you turn them on: Scrunch asks once at first launch, and Settings > Advanced changes it. "Check for
+Updates…" in the menu checks once. Every update is signed with an EdDSA key. Checking for updates
+is the only network traffic Scrunch makes.
+
+## Privacy and permissions
+
+- **No network.** No account, analytics or crash reports. The only network traffic is the update
+  check, and only after you turn it on.
+- **One prompt.** macOS asks whether Scrunch may read the clipboard. Choose Always Allow, or macOS
+  asks each time you copy.
+- **No other permissions.** Scrunch does not ask for Accessibility or Full Disk Access. It runs in
+  the App Sandbox.
+- **Sandboxed decoder.** Files are decoded in a separate sandboxed helper with no network access.
+
+## What it never touches
+
+- Passwords and other clipboard items that the source app marks as private, as temporary or as
+  generated automatically.
+- A clipboard with more than one item, unless every item is a copied file.
+- The text and other data on the clipboard next to an image. Scrunch replaces only the image.
+- The file you copied in Finder. Scrunch puts a smaller copy on the clipboard and leaves the file
+  as it is. Turn this off with "Shrink copied image files" in Settings.
+
+## Lossy by default
+
+The default preset is Balanced. It looks nearly the same, but it is not the same pixel for pixel.
+To go back:
+
+- **Undo** in the result capsule puts the original back.
+- **Restore Original** in the menu, in Recent and in History brings back an original. A file shrunk
+  in place keeps a backup of its original.
+- **Lossless** is a preset that keeps every pixel. Pick it in Settings.
+
+## How it's built
+
+AI coding agents write Scrunch's code, directed by the maintainer. This is how a change is
+made today:
+
+- **An issue first.** Each feature and fix starts as a GitHub issue with a written brief: what
+  happens now, what should happen and how to check it. See the
+  [closed issues](https://github.com/pedrosousa13/scrunch/issues?q=is%3Aissue+is%3Aclosed) (168
+  as of 2026-12-18).
+- **Tests first.** When a change has behaviour to test, it gets a test that fails without it,
+  then the code makes the test pass.
+- **Checks before merge.** Before a change merges, the full test suite and the typecheck run, and
+  two AI review agents read it: one against the coding standards, one against the issue's brief.
+  Each pull request's description records the checks and the review results. Some earlier
+  changes, mostly from the project's first days, went through fewer checks. See the
+  [merged pull requests](https://github.com/pedrosousa13/scrunch/pulls?q=is%3Apr+is%3Amerged)
+  (152 as of 2026-12-18).
+- **Security sweeps.** Milestones that add new kinds of input get an OWASP Top 10 security sweep;
+  four so far. Its findings become issues. See [docs/security](docs/security/).
+- **Fuzzing.** The decoders for images, GIFs, sounds and PDFs are fuzzed with cargo-fuzz:
+  [scripts/fuzz.sh](scripts/fuzz.sh). The test suite replays the saved inputs.
+- **Decisions on record.** Architecture decisions are in [docs/adr](docs/adr/).
+
+The maintainer writes about the process in [Factory](https://pedrosousa.me/work/factory/) and
+[Scrunch](https://pedrosousa.me/work/scrunch/).
 
 ## AI agents (MCP)
 
@@ -92,43 +175,10 @@ not faster than them without its time budget.
 
 ## Releasing
 
-Bump `MARKETING_VERSION` in `app/project.yml`, commit and push, then run:
+The release steps are in [docs/releasing.md](docs/releasing.md).
 
-```sh
-scripts/release.sh 0.1.0
-```
+## License
 
-It builds the Release app, signs it and its decoder helper with the Developer ID Application
-certificate in the login keychain, notarizes and staples it, then does the same for
-`Scrunch-0.1.0.dmg`, and checks both with `spctl` and `stapler validate`. It needs the notarytool
-keychain profile `scrunch-notary`. Outputs go to `release` under the build root,
-`~/Library/Developer/Xcode/DerivedData/scrunch-<checkout>-<hash>` (`scripts/build-dir.sh`).
-
-It then signs the DMG with the Sparkle EdDSA key in the login keychain (account `barista`) and
-writes `release/appcast.xml` under the build root, with the signature of the DMG and a signature of
-the feed itself. Before it builds, it checks that `SPARKLE_PUBLIC_ED_KEY` in `app/project.yml` is
-set; after the build, it checks that the key in the keychain matches it.
-
-It then creates a draft GitHub release `v0.1.0` with the DMG and opens a PR on
-`pedrosousa13/homebrew-tap` with `Casks/scrunch.rb`. The cask says `auto_updates true`, because
-Sparkle updates the app. Nothing is published: the maintainer publishes the draft release, then
-merges the cask PR. Publishing the release deploys its `appcast.xml` to
-https://scrunch.pedrosousa.me/appcast.xml (`.github/workflows/appcast.yml`), and installed copies
-with update checks on then see the new version.
-
-Scrunch shares its Sparkle key with the maintainer's barista app. The private key stays in the login
-keychain under account `barista`; `SPARKLE_PUBLIC_ED_KEY` holds its public half, which
-`generate_keys --account barista -p` prints (after any app build, Sparkle's tools are in
-`DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin` under the build root).
-`scripts/release.sh` names that account once (`sparkle_account`) and passes it to
-`scripts/release/sparkle.sh`, through which every Sparkle call in the release goes. The offline
-backup, a lost or leaked key, and the cost of the shared key are in
-[docs/security/sparkle-key.md](docs/security/sparkle-key.md).
-
-`scripts/release.sh 0.1.0 --local` stops after the verified DMG, with no draft release and no PR.
-
-If the draft release is created but the cask PR fails, the script says how to recover: open the PR
-by hand (from the pushed `scrunch-0.1.0` branch on the tap, or from `release/scrunch.rb` under the
-build root), or delete that branch with `gh api -X DELETE
-repos/pedrosousa13/homebrew-tap/git/refs/heads/scrunch-0.1.0` if it was pushed, delete the draft
-with `gh release delete v0.1.0 --yes`, and run it again.
+Scrunch is free software under GPL-3.0-or-later ([LICENSE](LICENSE)). Some parts it includes are
+under AGPL-3.0: Ghostscript, gifski, zenjpeg and zenwebp. Every part and its license is in
+[ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md).
