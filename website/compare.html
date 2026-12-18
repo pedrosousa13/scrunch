@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Scrunch and Clop compared</title>
+<meta name="description" content="Scrunch and Clop, feature by feature, from Scrunch's own code and Clop's official site and README. Features only, with a source and a date for every Clop fact.">
+<link rel="canonical" href="https://scrunch.pedrosousa.me/compare.html">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#08080a">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Scrunch and Clop compared">
+<meta property="og:description" content="Scrunch and Clop, feature by feature, with a source for every Clop fact.">
+<meta property="og:url" content="https://scrunch.pedrosousa.me/compare.html">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f7f6f3; --ink:#141414; --ink-2:#5f5e5a; --ink-3:#9b9a95; --line:#e4e2dc; --surface:#ffffff;
+  --accent:#ff7a1a; --accent-2:#ffc531; --accent-ink:#1a0d00; --wash:rgba(255,197,49,.22);
+  --font:"Inter",-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
+  --display:"Inter Tight","Inter",-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  color-scheme:dark;
+  --bg:#0b0b0c; --ink:#f2f1ee; --ink-2:#a3a29d; --ink-3:#6b6a66; --line:#232325; --surface:#141416; --wash:rgba(255,197,49,.16);
+}}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#0b0b0c; --ink:#f2f1ee; --ink-2:#a3a29d; --ink-3:#6b6a66; --line:#232325; --surface:#141416; --wash:rgba(255,197,49,.16);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);font-size:17px;line-height:1.55;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+.wrap{max-width:1160px;margin:0 auto;padding-inline:clamp(16px,4vw,40px)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:8px}
+
+/* the dark stage: always dark, as on the home page */
+.stage{background:#08080a;color:#f2f1ee;position:relative;overflow:hidden;color-scheme:dark}
+.stage::before{content:"";position:absolute;left:50%;top:70%;width:1100px;height:600px;transform:translateX(-50%);
+  background:radial-gradient(closest-side,rgba(255,138,40,.22),rgba(255,122,26,.06) 55%,transparent);pointer-events:none}
+.nav{position:relative;z-index:2;display:flex;align-items:center;justify-content:space-between;padding-block:20px}
+.brand{display:flex;align-items:center;gap:10px;font:600 16px/1 var(--display);text-decoration:none;letter-spacing:-.01em}
+.brand svg{width:26px;height:26px}
+.nav nav{display:flex;align-items:center;gap:24px;font-size:14px}
+.nav nav a{text-decoration:none;color:#a3a29d;transition:color .15s}
+.nav nav a:hover,.nav nav a[aria-current]{color:#fff}
+.hero{position:relative;z-index:1;padding-block:clamp(40px,7vw,88px) clamp(48px,7vw,80px)}
+.hero h1{font:700 clamp(38px,6vw,72px)/1 var(--display);letter-spacing:-.035em;margin:0;max-width:14ch;text-wrap:balance;
+  background:linear-gradient(180deg,#fff 30%,#bdb9b0);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero .lead{margin:22px 0 0;max-width:36em;font-size:clamp(17px,1.6vw,19px);color:#a3a29d;text-wrap:pretty}
+
+/* the table */
+main{padding-block:clamp(48px,7vw,88px)}
+.how{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 clamp(24px,4vw,56px);margin:0 0 clamp(32px,4vw,48px)}
+.how p{margin:0;padding-top:16px;border-top:1px solid var(--line);color:var(--ink-2);font-size:15.5px;text-wrap:pretty}
+.how b{display:block;color:var(--ink);font:600 17px/1.3 var(--display);letter-spacing:-.01em;margin-bottom:4px}
+table{width:100%;border-collapse:collapse;font-size:15px;line-height:1.5}
+caption{text-align:left;font:700 clamp(28px,4vw,44px)/1.05 var(--display);letter-spacing:-.035em;padding-bottom:20px}
+thead th{position:sticky;top:0;z-index:1;background:var(--bg);text-align:left;font:500 12.5px/1.2 var(--mono);color:var(--ink-2);padding:12px 14px;border-bottom:1px solid var(--ink-3)}
+tbody th,td{text-align:left;vertical-align:top;padding:16px 14px;border-bottom:1px solid var(--line)}
+tbody th{font:600 15.5px/1.35 var(--display);letter-spacing:-.01em;width:20%}
+tbody tr.grp th{font:600 20px/1.2 var(--display);letter-spacing:-.02em;padding:40px 14px 12px;border-bottom:1px solid var(--ink-3)}
+tbody:first-of-type tr.grp th{padding-top:24px}
+td.us{background:var(--wash)}
+td{color:var(--ink)}
+.src{display:block;margin-top:6px;font:12px/1.45 var(--mono);color:var(--ink-2)}
+.src a{color:var(--ink-2);text-underline-offset:2px}
+.src a:hover{color:var(--ink)}
+.tier{display:inline-block;margin:0 6px 2px 0;padding:3px 8px;border-radius:999px;font:500 12px/1.2 var(--mono);box-shadow:inset 0 0 0 1px var(--ink-3);color:var(--ink);white-space:nowrap;vertical-align:1px}
+.ahead{display:inline-block;padding:6px 11px;border-radius:999px;font:500 12.5px/1.1 var(--mono);white-space:nowrap}
+.ahead.s{background:linear-gradient(180deg,var(--accent-2),var(--accent));color:var(--accent-ink)}
+.ahead.c{background:var(--ink);color:var(--bg)}
+.ahead.e{box-shadow:inset 0 0 0 1px var(--ink-3);color:var(--ink-2)}
+.note{margin:28px 0 0;max-width:44em;color:var(--ink-2);font-size:15px;text-wrap:pretty}
+
+footer{border-top:1px solid var(--line);padding-block:28px;font-size:13px;color:var(--ink-2)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:12px 24px;justify-content:space-between}
+footer nav{display:flex;flex-wrap:wrap;gap:20px}
+footer a{text-decoration:none}footer a:hover{color:var(--ink)}
+
+@media (max-width:860px){
+  .how{grid-template-columns:1fr}
+  .how p{padding-block:14px}
+}
+/* On a phone each row becomes a card. The roles in the markup keep the table semantics that
+   display:block would otherwise remove in some browsers. */
+@media (max-width:640px){
+  .nav nav a.hide{display:none}
+  table,caption,thead,tbody,tr,th,td{display:block}
+  thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  tbody tr{padding:14px 0;border-bottom:1px solid var(--line)}
+  tbody tr.grp{padding:0;border:0}
+  tbody th,td{border:0;padding:4px 0;width:auto}
+  tbody tr.grp th{padding:36px 0 8px;border-bottom:1px solid var(--ink-3)}
+  tbody th{font-size:17px;padding-bottom:8px}
+  td.us{padding:10px 12px;border-radius:12px;margin:4px 0}
+  td{padding:6px 12px}
+  td[data-label]::before{content:attr(data-label);display:block;font:500 12px/1.4 var(--mono);color:var(--ink-2);margin-bottom:2px}
+  td.lead-cell{padding-top:8px}
+  td.lead-cell::before{display:inline;margin-right:8px}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="icon" viewBox="100 100 824 824"><linearGradient id="ig" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFC531"/><stop offset="1" stop-color="#FF7A1A"/></linearGradient><linearGradient id="ip" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".62"/><stop offset="1" stop-color="#fff" stop-opacity=".22"/></linearGradient><rect x="100" y="100" width="824" height="824" rx="185" fill="url(#ig)"/><rect x="262" y="262" width="500" height="500" rx="70" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="6" stroke-dasharray="22 18"/><path fill="url(#ip)" stroke="#fff" stroke-opacity=".95" stroke-width="8" d="M332 262H692Q762 262 762 332C762 424 640 452 640 512C640 572 762 600 762 692Q762 762 692 762H332Q262 762 262 692C262 600 384 572 384 512C384 452 262 424 262 332Q262 262 332 262Z"/><path d="M300 300Q310 282 340 282H684Q714 282 724 300" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round" stroke-opacity=".9"/><rect x="103" y="103" width="818" height="818" rx="182" fill="none" stroke="#fff" stroke-opacity=".4" stroke-width="5"/></symbol>
+  </defs>
+</svg>
+
+<div class="stage">
+  <header class="wrap nav">
+    <a class="brand" href="/"><svg aria-hidden="true"><use href="#icon"/></svg>Scrunch</a>
+    <nav>
+      <a class="hide" href="/#ways">Features</a>
+      <a class="hide" href="/compare.html" aria-current="page">How it compares</a>
+      <a class="hide" href="/#install">Install</a>
+      <a href="https://github.com/pedrosousa13/scrunch">GitHub</a>
+    </nav>
+  </header>
+
+  <section class="hero" aria-labelledby="h1">
+    <div class="wrap">
+      <h1 id="h1">Scrunch and Clop, side by side</h1>
+      <p class="lead">Clop is a Mac app that also shrinks the images, videos, PDFs and audio you copy, drop and record. Here is how the two compare, feature by feature, including the places where Clop does more.</p>
+    </div>
+  </section>
+</div>
+
+<main>
+  <div class="wrap">
+    <div class="how">
+      <p><b>Features only</b>No sizes, quality scores or speeds. Each app is described by what it can do.</p>
+      <p><b>Sourced</b>Every Clop fact comes from Clop's official site or README, with a link and the date it was checked. Scrunch facts are features that have shipped.</p>
+      <p><b>Both ways</b>A row is here only when both sources let us check it. Where Clop is ahead, the last column says so.</p>
+    </div>
+
+    <table role="table" aria-describedby="h1">
+      <caption>Feature by feature</caption>
+      <thead role="rowgroup">
+        <tr role="row">
+          <th scope="col" role="columnheader">Feature</th>
+          <th scope="col" role="columnheader">Scrunch</th>
+          <th scope="col" role="columnheader">Clop</th>
+          <th scope="col" role="columnheader">Ahead</th>
+        </tr>
+      </thead>
+
+      <tbody role="rowgroup">
+        <tr class="grp" role="row"><th colspan="4" scope="rowgroup" role="rowheader">Price, source and install</th></tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Price</th>
+          <td class="us" role="cell" data-label="Scrunch">Free. Every feature, with no paid tier.</td>
+          <td role="cell" data-label="Clop">A free version, and Clop Pro, a €15 lifetime license. Pro features have a 14-day free trial; after it, the free features keep working.
+            <span class="src"><a href="https://lowtechguys.com/clop/#pro">lowtechguys.com/clop, Free vs Pro</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead s">Scrunch</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Source code</th>
+          <td class="us" role="cell" data-label="Scrunch">GPL-3.0. Developed in its public GitHub repository.</td>
+          <td role="cell" data-label="Clop">GPLv3. Its repository says commits there are paused and work continues privately.
+            <span class="src"><a href="https://github.com/FuzzyIdeas/Clop">Clop README on GitHub</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead s">Scrunch</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Runs on</th>
+          <td class="us" role="cell" data-label="Scrunch">macOS 26 on Apple silicon.</td>
+          <td role="cell" data-label="Clop">macOS 14 Sonoma and later.
+            <span class="src"><a href="https://lowtechguys.com/clop/">lowtechguys.com/clop</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead c">Clop</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Install</th>
+          <td class="us" role="cell" data-label="Scrunch">A signed, notarized DMG, or a Homebrew cask from its tap.</td>
+          <td role="cell" data-label="Clop">A DMG download, or <code>brew install clop</code>.
+            <span class="src"><a href="https://lowtechguys.com/clop/">lowtechguys.com/clop</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead e">Even</span></td>
+        </tr>
+      </tbody>
+
+      <tbody role="rowgroup">
+        <tr class="grp" role="row"><th colspan="4" scope="rowgroup" role="rowheader">Privacy</th></tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Where files are processed</th>
+          <td class="us" role="cell" data-label="Scrunch">On the Mac. No account, no analytics, no cloud.</td>
+          <td role="cell" data-label="Clop">On the Mac. Clop uses no cloud services and sends no file data to the internet.
+            <span class="src"><a href="https://lowtechguys.com/clop/#ondevice">lowtechguys.com/clop, Everything happens on your device</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead e">Even</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Network connections</th>
+          <td class="us" role="cell" data-label="Scrunch">Only update checks, and they are off until you turn them on.</td>
+          <td role="cell" data-label="Clop">Activating and checking a Pro license needs to reach Paddle, Clop's licensing provider.
+            <span class="src"><a href="https://lowtechguys.com/clop/#make-sure-paddle-can-be-reached">lowtechguys.com/clop, FAQ</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead s">Scrunch</span></td>
+        </tr>
+      </tbody>
+
+      <tbody role="rowgroup">
+        <tr class="grp" role="row"><th colspan="4" scope="rowgroup" role="rowheader">Clipboard and files</th></tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Shrink images as you copy them</th>
+          <td class="us" role="cell" data-label="Scrunch">Yes, on by default, with a switch to pause it.</td>
+          <td role="cell" data-label="Clop">Yes, in the free version too.
+            <span class="src"><a href="https://lowtechguys.com/clop/#clipboard">lowtechguys.com/clop, Optimise on copy</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead e">Even</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Hotkey for the clipboard</th>
+          <td class="us" role="cell" data-label="Scrunch">⌃⇧C shrinks what is on the clipboard.</td>
+          <td role="cell" data-label="Clop"><span class="tier">Free: 5 per session</span>Ctrl-Shift-C, and Ctrl-Shift-A for more aggressive optimisation.
+            <span class="src"><a href="https://github.com/FuzzyIdeas/Clop">Clop README</a> and <a href="https://lowtechguys.com/clop/#pro">Free vs Pro</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead e">Even</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Drop zone</th>
+          <td class="us" role="cell" data-label="Scrunch">Drop files on the menu bar icon, or shake the pointer or press Option while dragging to show a drop zone there.</td>
+          <td role="cell" data-label="Clop"><span class="tier">Free: 5 per session, 5 files per drop</span>A drop zone; press Option to show it at the pointer.
+            <span class="src"><a href="https://lowtechguys.com/clop/#dropzone">lowtechguys.com/clop, Drag and drop</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead e">Even</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">From Finder</th>
+          <td class="us" role="cell" data-label="Scrunch">Shrink with Scrunch in the right-click and Services menus, ⌘⇧J.</td>
+          <td role="cell" data-label="Clop">Ctrl-O on selected files, and an Optimise with Clop button in the Finder preview pane.
+            <span class="src"><a href="https://lowtechguys.com/clop/#power-user">lowtechguys.com/clop, Fit for power users</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead e">Even</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Watched folders</th>
+          <td class="us" role="cell" data-label="Scrunch">New files saved in a folder are shrunk, each folder with its own preset and output format.</td>
+          <td role="cell" data-label="Clop"><span class="tier">Free: 5 per session</span>Watches for new files as they are made, with conversion formats per folder.
+            <span class="src"><a href="https://lowtechguys.com/clop/#pro">lowtechguys.com/clop, Free vs Pro</a> and <a href="https://lowtechguys.com/clop/#conversions">Convert</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead e">Even</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Keep the original</th>
+          <td class="us" role="cell" data-label="Scrunch">A backup of each file shrunk in place, and Restore from Recent or History.</td>
+          <td role="cell" data-label="Clop">Originals are kept in a backup folder, open from the app menu.
+            <span class="src"><a href="https://lowtechguys.com/clop/#power-user">lowtechguys.com/clop, Compatible formats</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead e">Even</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Batch window for large drops</th>
+          <td class="us" role="cell" data-label="Scrunch">No.</td>
+          <td role="cell" data-label="Clop"><span class="tier">Pro only</span>More than 30 dropped files open a batch window, with separate settings per kind of file.
+            <span class="src"><a href="https://lowtechguys.com/clop/#batch-mode">lowtechguys.com/clop, Batch mode</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead c">Clop</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Download a dropped URL</th>
+          <td class="us" role="cell" data-label="Scrunch">No. Scrunch makes no network connections for files.</td>
+          <td role="cell" data-label="Clop">URLs are downloaded, then optimised.
+            <span class="src"><a href="https://lowtechguys.com/clop/#dropzone">lowtechguys.com/clop, Drag and drop</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead c">Clop</span></td>
+        </tr>
+      </tbody>
+
+      <tbody role="rowgroup">
+        <tr class="grp" role="row"><th colspan="4" scope="rowgroup" role="rowheader">Change a result</th></tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Downscale</th>
+          <td class="us" role="cell" data-label="Scrunch">The minus button, or number keys while the result shows. Images and videos.</td>
+          <td role="cell" data-label="Clop">The − key and 1 to 9, or floating buttons. Images and videos; free for images.
+            <span class="src"><a href="https://lowtechguys.com/clop/#downscale">lowtechguys.com/clop, Downscale</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead e">Even</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Crop</th>
+          <td class="us" role="cell" data-label="Scrunch">To an aspect ratio. Images and videos.</td>
+          <td role="cell" data-label="Clop">To any size or aspect ratio. Images and videos; free for images.
+            <span class="src"><a href="https://lowtechguys.com/clop/#downscale">lowtechguys.com/clop, Downscale and crop</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead e">Even</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Fit under a size</th>
+          <td class="us" role="cell" data-label="Scrunch">Images and PDFs, under 1, 8, 10 or 25 MB.</td>
+          <td role="cell" data-label="Clop">Images, videos, PDFs and audio. Fit under size is in the free version.
+            <span class="src"><a href="https://lowtechguys.com/clop/#fit-under-size">lowtechguys.com/clop, Fit under size</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead c">Clop</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Convert to another format</th>
+          <td class="us" role="cell" data-label="Scrunch">Images to WebP, AVIF, JPEG or PNG. Videos to GIF, or WebM with AV1.</td>
+          <td role="cell" data-label="Clop"><span class="tier">Free: 5 per session</span>JPEG XL, WebP and AVIF images; AV1, WebM and HEVC videos.
+            <span class="src"><a href="https://lowtechguys.com/clop/#conversions">lowtechguys.com/clop, Convert to modern formats</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead c">Clop</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Pipelines and preset zones</th>
+          <td class="us" role="cell" data-label="Scrunch">No.</td>
+          <td role="cell" data-label="Clop">Chains of actions, such as crop, convert or watermark, pinned to the clipboard, the drop zone, a watched folder or a preset zone. Pipelines are free.
+            <span class="src"><a href="https://lowtechguys.com/clop/#pipelines">lowtechguys.com/clop, Pipelines</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead c">Clop</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Upload and shelf apps</th>
+          <td class="us" role="cell" data-label="Scrunch">No.</td>
+          <td role="cell" data-label="Clop">Uploads with Dropshare, and adds files to shelf apps such as Yoink, Dockside, Dropover and Atoll.
+            <span class="src"><a href="https://lowtechguys.com/clop/#upload">lowtechguys.com/clop, Upload with Dropshare</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead c">Clop</span></td>
+        </tr>
+      </tbody>
+
+      <tbody role="rowgroup">
+        <tr class="grp" role="row"><th colspan="4" scope="rowgroup" role="rowheader">Video, PDF and audio</th></tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Screen recordings</th>
+          <td class="us" role="cell" data-label="Scrunch">Shrunk when they are saved.</td>
+          <td role="cell" data-label="Clop"><span class="tier">Free: 5 per session</span>Optimised as soon as the recording stops.
+            <span class="src"><a href="https://lowtechguys.com/clop/#video">lowtechguys.com/clop, Screen recordings</a> and <a href="https://lowtechguys.com/clop/#pro">Free vs Pro</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead e">Even</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Video files</th>
+          <td class="us" role="cell" data-label="Scrunch">MP4 and MOV files, copied or dropped.</td>
+          <td role="cell" data-label="Clop"><span class="tier">Free: 5 per session</span>Video files. Clop can use the Apple silicon Media Engine to encode.
+            <span class="src"><a href="https://lowtechguys.com/clop/#video">lowtechguys.com/clop, Screen recordings</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead e">Even</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Video to GIF, remove audio</th>
+          <td class="us" role="cell" data-label="Scrunch">Both, from the result.</td>
+          <td role="cell" data-label="Clop">Both.
+            <span class="src"><a href="https://lowtechguys.com/clop/#video">lowtechguys.com/clop, Screen recordings</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead e">Even</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Change video speed</th>
+          <td class="us" role="cell" data-label="Scrunch">No.</td>
+          <td role="cell" data-label="Clop">Speeds up or slows down a video.
+            <span class="src"><a href="https://lowtechguys.com/clop/#video">lowtechguys.com/clop, Screen recordings</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead c">Clop</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">PDFs</th>
+          <td class="us" role="cell" data-label="Scrunch">Shrinks PDFs with Ghostscript. Signed PDFs are left as they are unless you ask.</td>
+          <td role="cell" data-label="Clop"><span class="tier">Free: 5 per session</span>Shrinks PDFs with Ghostscript.
+            <span class="src"><a href="https://lowtechguys.com/clop/#pdf-optimisation">lowtechguys.com/clop, PDFs</a> and <a href="https://github.com/FuzzyIdeas/Clop">README</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead e">Even</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Crop a PDF for a device</th>
+          <td class="us" role="cell" data-label="Scrunch">No.</td>
+          <td role="cell" data-label="Clop">The <code>clop crop-pdf</code> command crops margins to fit a device's screen, such as an iPad.
+            <span class="src"><a href="https://lowtechguys.com/clop/#pdf-cropping">lowtechguys.com/clop, Crop PDFs</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead c">Clop</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Audio files</th>
+          <td class="us" role="cell" data-label="Scrunch">WAV to MP3, AIFF and FLAC to AAC.</td>
+          <td role="cell" data-label="Clop"><span class="tier">Free: 5 per session</span>WAV to MP3, AIFF and FLAC to AAC, by default.
+            <span class="src"><a href="https://lowtechguys.com/clop/#audio">lowtechguys.com/clop, Audio optimisation</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead e">Even</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Loudness normalization</th>
+          <td class="us" role="cell" data-label="Scrunch">No.</td>
+          <td role="cell" data-label="Clop">To −14 LUFS for streaming or −16 LUFS for Apple Music, from the right-click menu.
+            <span class="src"><a href="https://lowtechguys.com/clop/#audio">lowtechguys.com/clop, Audio optimisation</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead c">Clop</span></td>
+        </tr>
+      </tbody>
+
+      <tbody role="rowgroup">
+        <tr class="grp" role="row"><th colspan="4" scope="rowgroup" role="rowheader">Automation</th></tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Command line</th>
+          <td class="us" role="cell" data-label="Scrunch">The <code>scrunch</code> command, once you turn it on in Settings.</td>
+          <td role="cell" data-label="Clop"><span class="tier">Free: 5 per session</span>The <code>clop</code> command optimises, converts and crops.
+            <span class="src"><a href="https://lowtechguys.com/clop/#pro">lowtechguys.com/clop, Free vs Pro</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead e">Even</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">Shortcuts</th>
+          <td class="us" role="cell" data-label="Scrunch">Actions to shrink, convert and resize.</td>
+          <td role="cell" data-label="Clop"><span class="tier">Free: 5 per session</span>Shortcuts support.
+            <span class="src"><a href="https://github.com/FuzzyIdeas/Clop">Clop README, Free vs Pro</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead e">Even</span></td>
+        </tr>
+        <tr role="row">
+          <th scope="row" role="rowheader">MCP server for AI agents</th>
+          <td class="us" role="cell" data-label="Scrunch">A local MCP server to shrink, convert and resize files, once you turn it on in Settings.</td>
+          <td role="cell" data-label="Clop"><span class="tier">Pro only</span>Agents can optimise, convert and crop files, write pipelines and change settings.
+            <span class="src"><a href="https://lowtechguys.com/clop/#mcp-server">lowtechguys.com/clop, MCP server</a>, checked 2026-12-18</span></td>
+          <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead e">Even</span></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p class="note">"Free: 5 per session" and "Pro only" are Clop's own labels for its free version, from its Free vs Pro table. A feature that one product's official sources do not mention is left out of the table, because it could not be checked. Scrunch lists only features that have shipped. Spotted something out of date? <a href="https://github.com/pedrosousa13/scrunch/issues">Open an issue</a>.</p>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Scrunch is free software under GPL-3.0. Clop is made by The low-tech guys.</span>
+    <nav><a href="/">Home</a><a href="https://github.com/pedrosousa13/scrunch">Source</a><a href="https://github.com/pedrosousa13/scrunch/releases">Releases</a></nav>
+  </div>
+</footer>
+</body>
+</html>
