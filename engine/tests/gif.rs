@@ -5,8 +5,8 @@ mod common;
 
 use common::{Rgba, contains, ssimulacra2_alpha, xmp};
 use scrunch_engine::{
-    BALANCED_SCORE, EngineError, ImageFormat, MetadataPolicy, OptimizeOptions, OptimizeResult,
-    Quality, SMALLEST_SCORE, UnchangedReason, optimize, optimize_fast,
+    BALANCED_SCORE, EngineError, GIF_MAX_FRAMES, ImageFormat, MetadataPolicy, OptimizeOptions,
+    OptimizeResult, Quality, SMALLEST_SCORE, UnchangedReason, optimize, optimize_fast,
 };
 
 const WIDTH: u16 = 48;
@@ -578,4 +578,90 @@ fn a_gif_with_an_empty_canvas_keeps_its_frames() {
 
         assert_eq!(play(&result.bytes).delays, [10, 20]);
     }
+}
+
+/// A 1 x 1 GIF of `frames` frames of 1 pixel each, black and white in turn, then one frame whose
+/// pixel is index 2, outside the palette of 2 colors, when `bad_frame` is set.
+fn tiny_frames(frames: usize, bad_frame: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = gif::Encoder::new(&mut out, 1, 1, &[0, 0, 0, 255, 255, 255]).unwrap();
+        let indices = (0..frames)
+            .map(|n| (n % 2) as u8)
+            .chain(bad_frame.then_some(2));
+        for index in indices {
+            let frame = gif::Frame {
+                delay: 2,
+                width: 1,
+                height: 1,
+                buffer: vec![index].into(),
+                ..gif::Frame::default()
+            };
+            encoder.write_frame(&frame).unwrap();
+        }
+    }
+    out
+}
+
+/// An 8 x 8 GIF, the smallest the score takes, of `frames` frames, each in stripes of black and
+/// white, flipped from frame to frame, under a top row of grays 1 and 2, also flipped. The
+/// global palette has all 256 grays.
+fn stripes(frames: usize) -> Vec<u8> {
+    let palette: Vec<u8> = (0..=255).flat_map(|gray| [gray; 3]).collect();
+    let pixel = |n: usize, p: usize| match p {
+        0..8 => 1 + ((n + p) % 2) as u8,
+        _ if (n + p).is_multiple_of(2) => 0,
+        _ => 255,
+    };
+    let mut out = Vec::new();
+    {
+        let mut encoder = gif::Encoder::new(&mut out, 8, 8, &palette).unwrap();
+        for n in 0..frames {
+            let frame = gif::Frame {
+                delay: 2,
+                width: 8,
+                height: 8,
+                buffer: (0..64).map(|p| pixel(n, p)).collect(),
+                ..gif::Frame::default()
+            };
+            encoder.write_frame(&frame).unwrap();
+        }
+    }
+    out
+}
+
+/// A frame costs about 15 bytes of file but much more memory once decoded, so a GIF of more
+/// frames than the limit is too large, however few pixels they have. The decoder stops at the
+/// frame past the limit: a bad frame after it is never read, or the error would be InvalidGif
+/// (#311).
+#[test]
+fn a_gif_past_the_frame_limit_stops_before_its_later_frames() {
+    let input = tiny_frames(GIF_MAX_FRAMES + 1, true);
+
+    let result = optimize(input, options(Quality::Lossless));
+
+    assert!(
+        matches!(result, Err(EngineError::ImageTooLarge { .. })),
+        "{:?}",
+        result.as_ref().err()
+    );
+}
+
+/// A GIF of as many frames as the limit still decodes and its candidates run (#311): at
+/// Lossless its palette is trimmed to the 4 grays it uses, and at Balanced a lossy candidate is
+/// the output, with every frame. The lossless frames must keep the dark grays, and each frame
+/// changes them, so a lossy candidate of 2 colors, black for them, is about 4 bytes a frame
+/// smaller.
+#[test]
+fn a_gif_of_frames_up_to_the_limit_shrinks() {
+    let input = stripes(GIF_MAX_FRAMES);
+
+    let lossless = shrink(&input, options(Quality::Lossless));
+    let balanced = shrink(&input, options(Quality::Balanced));
+
+    for (result, label) in [(&lossless, "Lossless"), (&balanced, "Balanced")] {
+        assert!(result.report.changed, "{label}: {:?}", result.report);
+        assert_eq!(play(&result.bytes).delays.len(), GIF_MAX_FRAMES, "{label}");
+    }
+    assert!(balanced.report.score < 100.0, "{:?}", balanced.report);
 }

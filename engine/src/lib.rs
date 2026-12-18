@@ -52,6 +52,9 @@ pub use convert::convert;
 pub use foreign::search_foreign_from_bytes;
 pub use foreign::{ForeignCodec, ForeignImage, ForeignSearch, search_foreign};
 pub use gif_encode::{GIF_MAX_FRAME_RATE, GIF_MAX_SIDE, GifEncoder, GifPlan, gif_plan};
+/// The most frames a GIF the engine reads may have; not a limit on the GIFs Convert to GIF writes.
+#[doc(hidden)]
+pub use gif_search::MAX_FRAMES as GIF_MAX_FRAMES;
 use jpeg_encode::JpegEncoder;
 #[doc(hidden)]
 pub use pdf::fuzz_pdf_signature;
