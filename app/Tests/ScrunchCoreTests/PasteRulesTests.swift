@@ -52,6 +52,48 @@ import Testing
         #expect(promise.data(for: .jpeg) == FakeConverter.image(.jpeg, .smallest))
     }
 
+    // MARK: Halve Retina screenshots (#120)
+
+    @Test func aPasteRuleDoesNotHalveUnlessTurnedOn() {
+        #expect(!AppRule(bundleID: Self.chat, name: "Chat", kind: .pastedInto, action: .preset(.smallest)).halvesRetinaScreenshots)
+    }
+
+    @Test func aRuleWithNoHalvingKeyDecodesAsNotHalving() throws {
+        let json = #"{"bundleID":"com.example.Chat","name":"Chat","kind":"pastedInto","action":{"preset":{"_0":"smallest"}}}"#
+
+        let rule = try JSONDecoder().decode(AppRule.self, from: Data(json.utf8))
+
+        #expect(!rule.halvesRetinaScreenshots)
+    }
+
+    @Test func aHalvingPasteRuleKeepsItThroughJSON() throws {
+        let rule = AppRule(
+            bundleID: Self.chat, name: "Chat", kind: .pastedInto, action: .preset(.smallest), halvesRetinaScreenshots: true
+        )
+
+        #expect(try JSONDecoder().decode(AppRule.self, from: JSONEncoder().encode(rule)) == rule)
+    }
+
+    /// Halving is a paste rule's: a "Copied from" rule never halves, whatever it is given or reads.
+    @Test func aCopyRuleNeverHalves() throws {
+        let made = AppRule(bundleID: Self.design, name: "Design", action: .skip, halvesRetinaScreenshots: true)
+        let json = #"{"bundleID":"com.example.Design","name":"Design","action":{"skip":{}},"halvesRetinaScreenshots":true}"#
+        let read = try JSONDecoder().decode(AppRule.self, from: Data(json.utf8))
+        let encoded = String(decoding: try JSONEncoder().encode(made), as: UTF8.self)
+
+        #expect(!made.halvesRetinaScreenshots)
+        #expect(!read.halvesRetinaScreenshots)
+        #expect(!encoded.contains("halvesRetinaScreenshots"))
+    }
+
+    @Test func thePasteRuleForAnAppIsFoundByItsTarget() {
+        let rules = ClipboardRules(apps: Self.rules)
+
+        #expect(rules.pasteRule(for: Self.chat)?.name == "Chat")
+        #expect(rules.pasteRule(for: Self.design) == nil)
+        #expect(rules.pasteRule(for: nil) == nil)
+    }
+
     @Test func theAppsPasteContextCarriesThePasteRules() async {
         await withPrivateDefaults { defaults, _ in
             let settings = Settings(defaults: defaults)

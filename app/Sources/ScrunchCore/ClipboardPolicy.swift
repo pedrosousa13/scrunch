@@ -23,11 +23,15 @@ public struct ClipboardRules: Equatable, Sendable {
         return global
     }
 
+    /// The "Pasted into" rule for the paste target `target`; nil when it has none.
+    public func pasteRule(for target: String?) -> AppRule? {
+        guard let target else { return nil }
+        return apps.first { $0.bundleID == target && $0.kind == .pastedInto }
+    }
+
     /// The preset of the "Pasted into" rule for the paste target `target`; nil when it has none.
     public func pastePreset(for target: String?) -> QualityPreset? {
-        guard let target else { return nil }
-        let rule = apps.first { $0.bundleID == target && $0.kind == .pastedInto }
-        if case let .preset(preset) = rule?.action { return preset }
+        if case let .preset(preset) = pasteRule(for: target)?.action { return preset }
         return nil
     }
 
@@ -92,25 +96,45 @@ public struct AppRule: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// Rules stored before #21 have none: they are "Copied from".
     public var kind: Kind
     public var action: Action
+    /// "Halve Retina screenshots" (#120): a 2x screenshot pasted into the app goes out at half
+    /// its width and height. A "Pasted into" rule's only, and off unless turned on; a
+    /// "Copied from" rule never halves.
+    public var halvesRetinaScreenshots: Bool
     public var id: ID { ID(bundleID: bundleID, kind: kind) }
 
-    public init(bundleID: String, name: String, kind: Kind = .copiedFrom, action: Action) {
+    public init(
+        bundleID: String, name: String, kind: Kind = .copiedFrom, action: Action, halvesRetinaScreenshots: Bool = false
+    ) {
         self.bundleID = bundleID
         self.name = name
         self.kind = kind
         self.action = action
+        self.halvesRetinaScreenshots = kind == .pastedInto && halvesRetinaScreenshots
     }
 
     private enum CodingKeys: String, CodingKey {
-        case bundleID, name, kind, action
+        case bundleID, name, kind, action, halvesRetinaScreenshots
     }
 
+    /// A rule stored before #120 has no halving: it does not halve.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         bundleID = try container.decode(String.self, forKey: .bundleID)
         name = try container.decode(String.self, forKey: .name)
         kind = try container.decodeIfPresent(Kind.self, forKey: .kind) ?? .copiedFrom
         action = try container.decode(Action.self, forKey: .action)
+        let halves = try container.decodeIfPresent(Bool.self, forKey: .halvesRetinaScreenshots) ?? false
+        halvesRetinaScreenshots = kind == .pastedInto && halves
+    }
+
+    /// Halving is written only when on, so a rule that does not halve is stored as before #120.
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(bundleID, forKey: .bundleID)
+        try container.encode(name, forKey: .name)
+        try container.encode(kind, forKey: .kind)
+        try container.encode(action, forKey: .action)
+        if kind == .pastedInto, halvesRetinaScreenshots { try container.encode(true, forKey: .halvesRetinaScreenshots) }
     }
 
     /// False for a "Pasted into" rule with Optimize or Skip, which only a stored value or a
