@@ -98,8 +98,10 @@ public struct AppRule: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var action: Action
     /// "Halve Retina screenshots" (#120): a 2x screenshot pasted into the app goes out at half
     /// its width and height. A "Pasted into" rule's only, and off unless turned on; a
-    /// "Copied from" rule never halves.
-    public var halvesRetinaScreenshots: Bool
+    /// "Copied from" rule never halves, even when set to.
+    public var halvesRetinaScreenshots: Bool {
+        didSet { if kind != .pastedInto { halvesRetinaScreenshots = false } }
+    }
     public var id: ID { ID(bundleID: bundleID, kind: kind) }
 
     public init(

@@ -86,6 +86,18 @@ import Testing
         #expect(!encoded.contains("halvesRetinaScreenshots"))
     }
 
+    /// Turning halving on in a "Copied from" rule leaves it off; in a "Pasted into" rule it holds.
+    @Test func settingHalvingOnACopyRuleLeavesItOff() {
+        var copy = AppRule(bundleID: Self.design, name: "Design", action: .skip)
+        var paste = AppRule(bundleID: Self.chat, name: "Chat", kind: .pastedInto, action: .preset(.smallest))
+
+        copy.halvesRetinaScreenshots = true
+        paste.halvesRetinaScreenshots = true
+
+        #expect(!copy.halvesRetinaScreenshots)
+        #expect(paste.halvesRetinaScreenshots)
+    }
+
     /// A copy over Maximum size (#119) goes on the clipboard capped; a halving paste rule halves
     /// the copy as it was, not the capped image, and the cap still holds.
     @Test func aCappedCopyIsHalvedFromTheCopyAndStaysCapped() async throws {
