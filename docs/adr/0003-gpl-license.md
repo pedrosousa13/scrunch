@@ -72,9 +72,9 @@ decoder helper. This replaces the PDF row of ADR-0001's table (lopdf, which was 
 avoid the AGPL). lopdf stays out: it was the fallback if Ghostscript could not run sandboxed, and
 it can.
 
-- **What and which version.** Ghostscript 10.08.0, from the ghostpdl repository at commit
-  `05631c2cba4e578fdd6bd25cae6f0939436de848` (the `ghostpdl-10.08.0` tag), a git submodule at
-  `engine/third_party/ghostpdl` pinned by commit, like libjxl. `engine/build.rs` builds it with
+- **What and which version.** Ghostscript 10.08.1, from the ghostpdl repository at commit
+  `ac1cf68d3272ab9355959f054668920ec89a3418` (the `ghostpdl-10.08.1` tag, #310), a git submodule
+  at `engine/third_party/ghostpdl` pinned by commit, like libjxl. `engine/build.rs` builds it with
   its own configure script (autoconf must be installed) and make: only the PostScript and PDF
   interpreter (libgs) with the pdfwrite device, its init files, fonts, CMaps and ICC profiles
   compiled in. The PCL, XPS and JPEG XR folders are never built. It is linked with a small C shim

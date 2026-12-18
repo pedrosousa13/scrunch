@@ -16,14 +16,14 @@ Scrunch is free software under the GNU General Public License, version 3 or late
 | mozjpeg (built by the mozjpeg-sys crate) | mozjpeg-sys 2.2.3 | IJG, BSD-3-Clause, Zlib | https://github.com/mozilla/mozjpeg | Fallback JPEG encode |
 | libdeflate (built by the libdeflate-sys crate) | 1.26 | MIT | https://github.com/ebiggers/libdeflate | DEFLATE compression in oxipng |
 | libwebp (built by the libwebp-sys crate) | 1.6.0, libwebp-sys 0.14.4 | BSD-3-Clause | https://chromium.googlesource.com/webm/libwebp | WebP encode |
-| Ghostscript (libgs with the pdfwrite device, its fonts, CMaps and ICC profiles) | 10.08.0, commit 05631c2 | AGPL-3.0-or-later; its fonts with a font embedding exception; Adobe's CMaps BSD-3-Clause; Droid Sans Fallback Apache-2.0 | https://github.com/ArtifexSoftware/ghostpdl (its source is attached to each Scrunch release) | PDF shrink |
-| jbig2dec (bundled with Ghostscript) | commit 05631c2 | AGPL-3.0-or-later | https://github.com/ArtifexSoftware/ghostpdl | JBIG2 images in PDFs |
-| FreeType (bundled with Ghostscript) | commit 05631c2 | FTL (FreeType License) | https://freetype.org | Fonts in PDFs |
-| OpenJPEG (bundled with Ghostscript) | commit 05631c2 | BSD-2-Clause | https://www.openjpeg.org | JPEG 2000 images in PDFs |
-| Little CMS (lcms2mt, bundled with Ghostscript) | commit 05631c2 | MIT | https://www.littlecms.com | Color in PDFs |
-| libjpeg (IJG, bundled with Ghostscript) | commit 05631c2 | IJG | https://ijg.org | JPEG images in PDFs |
-| zlib (bundled with Ghostscript) | commit 05631c2 | Zlib | https://zlib.net | Compression in PDFs |
-| Brotli (bundled with Ghostscript) | commit 05631c2 | MIT | https://github.com/google/brotli | Compression in PDFs |
+| Ghostscript (libgs with the pdfwrite device, its fonts, CMaps and ICC profiles) | 10.08.1, commit ac1cf68 | AGPL-3.0-or-later; its fonts with a font embedding exception; Adobe's CMaps BSD-3-Clause; Droid Sans Fallback Apache-2.0 | https://github.com/ArtifexSoftware/ghostpdl (its source is attached to each Scrunch release) | PDF shrink |
+| jbig2dec (bundled with Ghostscript) | commit ac1cf68 | AGPL-3.0-or-later | https://github.com/ArtifexSoftware/ghostpdl | JBIG2 images in PDFs |
+| FreeType (bundled with Ghostscript) | commit ac1cf68 | FTL (FreeType License) | https://freetype.org | Fonts in PDFs |
+| OpenJPEG (bundled with Ghostscript) | commit ac1cf68 | BSD-2-Clause | https://www.openjpeg.org | JPEG 2000 images in PDFs |
+| Little CMS (lcms2mt, bundled with Ghostscript) | commit ac1cf68 | MIT | https://www.littlecms.com | Color in PDFs |
+| libjpeg (IJG, bundled with Ghostscript) | commit ac1cf68 | IJG | https://ijg.org | JPEG images in PDFs |
+| zlib (bundled with Ghostscript) | commit ac1cf68 | Zlib | https://zlib.net | Compression in PDFs |
+| Brotli (bundled with Ghostscript) | commit ac1cf68 | MIT | https://github.com/google/brotli | Compression in PDFs |
 | LAME (libmp3lame, vendored in engine/third_party/lame) | 4.1 | LGPL-2.0-or-later | https://lame.sourceforge.io | MP3 encode |
 | libopus (built by the opusic-sys crate) | 1.6.1, opusic-sys 0.7.9 | BSD-3-Clause | https://opus-codec.org | Opus sound in a WebM |
 
