@@ -3,7 +3,8 @@
 Status: accepted (2026-11-28), amended (2026-12-01): Sparkle is built; amended (2026-12-05): AGPL
 dependencies are allowed; amended (2026-12-11): Ghostscript shrinks PDFs; amended (2026-12-14):
 a PDF keeps less metadata, and one left as it is for its attachments says so. Amended (2026-12-16):
-gifski turns videos into GIFs.
+gifski turns videos into GIFs. Amended (2026-12-18): the attachment test reads inside object
+streams, and one it cannot check counts as an attachment.
 Supersedes the license section of [ADR-0001](0001-engine-and-ui-stack.md).
 
 ## Context
@@ -123,9 +124,14 @@ it can.
   gets), so the file's offsets hold. With Remove location on, a JPEG 2000 image is written again
   rather than copied. Ghostscript keeps a document's attachments (embedded files) as they are,
   and an attached photo can hold a location that nothing here reads. So with Remove location on,
-  a PDF with an attachment (the name `/EmbeddedFile` or `/FileAttachment` in its bytes) is left
-  as it is, with its own outcome that says why (below): no attachment is dropped without the
-  user knowing, and none keeps a location. With Remove location off, attachments are kept.
+  a PDF with an attachment (the name `/EmbeddedFile` or `/FileAttachment` in its bytes, or in
+  the inflated data of its object streams, where Ghostscript reads objects too) is left as it is,
+  with its own outcome that says why (below): no attachment is dropped without the user knowing,
+  and none keeps a location. An object stream the test cannot check (a filter other than Flate
+  alone, data that does not inflate or passes a size cap, or a dictionary the test cannot read,
+  such as one hidden in a string or in another stream's data) counts as an attachment, so with
+  Remove location on the PDF stays as it is. A stream whose `/Type` is a reference is checked as
+  an object stream. With Remove location off, attachments are kept.
 - **Accepted limit (maintainer decision, #134, 2026-12-14).** With "Keep other metadata" on, a
   PDF keeps only the title, author, subject, keywords and creator of its document information.
   Its own XMP and any other (custom) document information key are dropped: pdfwrite does not
