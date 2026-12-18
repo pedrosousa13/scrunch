@@ -7,6 +7,7 @@ public struct Settings: @unchecked Sendable {
     private static let qualityKey = "quality"
     private static let pasteTargetFormatsKey = "pasteTargetFormats"
     private static let appRulesKey = "appRules"
+    private static let pasteRulesKey = "pasteRules"
     private static let showResultCapsuleKey = "showResultCapsule"
     private static let removeLocationKey = "removeLocation"
     private static let keepOtherMetadataKey = "keepOtherMetadata"
@@ -71,14 +72,29 @@ public struct Settings: @unchecked Sendable {
         nonmutating set { defaults.set(newValue, forKey: Self.pasteTargetFormatsKey) }
     }
 
-    /// Settings > Apps: a rule per source app, as JSON. None unless the user added some, and
-    /// none when the stored data cannot be read.
+    /// Settings > Apps: the app rules, as JSON, copy rules first. None unless the user added
+    /// some, and none of a kind when its stored data cannot be read. Paste rules (#21) have a key
+    /// of their own, so a build from before them, which reads only "appRules", never takes one
+    /// for a copy rule.
     public var appRules: [AppRule] {
         get {
-            guard let data = defaults.data(forKey: Self.appRulesKey) else { return [] }
-            return (try? JSONDecoder().decode([AppRule].self, from: data)) ?? []
+            func rules(_ key: String) -> [AppRule] {
+                guard let data = defaults.data(forKey: key) else { return [] }
+                return (try? JSONDecoder().decode([AppRule].self, from: data)) ?? []
+            }
+            return rules(Self.appRulesKey).filter { $0.kind == .copiedFrom }
+                + rules(Self.pasteRulesKey).filter { $0.kind == .pastedInto }
         }
-        nonmutating set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.appRulesKey) }
+        nonmutating set {
+            let copy = newValue.filter { $0.kind == .copiedFrom }
+            let paste = newValue.filter { $0.kind == .pastedInto }
+            defaults.set(try? JSONEncoder().encode(copy), forKey: Self.appRulesKey)
+            if paste.isEmpty {
+                defaults.removeObject(forKey: Self.pasteRulesKey)
+            } else {
+                defaults.set(try? JSONEncoder().encode(paste), forKey: Self.pasteRulesKey)
+            }
+        }
     }
 
     /// Settings > General: show the result capsule after a run. On unless the user turned it off.

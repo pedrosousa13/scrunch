@@ -14,6 +14,9 @@ public struct PasteContext: Sendable {
 
     public var formats: PasteTargetFormats
     public var waitBudget: Duration
+    /// The app rules; only the "Pasted into" ones play a part here (#21). A paste target's rule
+    /// picks the preset its paste is made at.
+    public var rules: ClipboardRules
     /// Bundle ID of the frontmost app. macOS does not tell a data provider which app asked for
     /// the data, so the frontmost app at paste time is taken as the paste target.
     public let frontmostApp: @Sendable () -> String?
@@ -21,11 +24,20 @@ public struct PasteContext: Sendable {
     public init(
         formats: PasteTargetFormats = .standard,
         waitBudget: Duration = defaultWaitBudget,
+        rules: ClipboardRules = ClipboardRules(),
         frontmostApp: @escaping @Sendable () -> String?
     ) {
         self.formats = formats
         self.waitBudget = waitBudget
+        self.rules = rules
         self.frontmostApp = frontmostApp
+    }
+
+    /// The app's context, from Settings: nil while "Give each app the best format it accepts"
+    /// is off, as nothing is promised then, so paste rules do nothing.
+    public init?(settings: Settings, frontmostApp: @escaping @Sendable () -> String?) {
+        guard settings.pasteTargetFormats else { return nil }
+        self.init(rules: ClipboardRules(apps: settings.appRules), frontmostApp: frontmostApp)
     }
 }
 
@@ -57,9 +69,10 @@ final class ConversionJob: @unchecked Sendable {
     /// The result now, without waiting; nil while it is being made or when it failed.
     var ready: Data? { lock.withLock { result } }
 
-    /// The result, or nil when the conversion failed or is not done within `budget`.
+    /// The result, or nil when the conversion failed or is not done within `budget`. A budget
+    /// of zero or less waits for nothing.
     func wait(_ budget: Duration) -> Data? {
-        let nanoseconds = Int(budget / .nanoseconds(1))
+        let nanoseconds = max(0, Int(budget / .nanoseconds(1)))
         guard done.wait(timeout: .now() + .nanoseconds(nanoseconds)) == .success else { return nil }
         return ready
     }
@@ -148,6 +161,13 @@ final class CopyConversions: @unchecked Sendable {
 ///
 /// `prepare()` starts the likely formats before the promise goes on the clipboard, so most
 /// pastes are served from memory.
+///
+/// Paste rules (#21): when the paste target has a "Pasted into" rule whose preset is not the
+/// copy's, each type it asks for is made from the original at the rule's preset, in the format
+/// `PasteTargetFormats` picks (a lossless PNG preference becomes a PNG at that preset). A paste
+/// waits at most the wait budget in all: when the rule's bytes are not ready in time, or fail,
+/// it gets what it would get with no rule, as far as that is ready within what is left of the
+/// budget. `warm(for:)` starts the rule's conversion when its app becomes frontmost.
 ///
 /// No deadlock: a paste blocks the thread AppKit calls in, often the main thread, but nothing
 /// that finishes a conversion needs that thread. Conversions run in detached tasks on the
@@ -268,16 +288,21 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
             }
         } else {
             let target = context.frontmostApp()
-            if copied == .png, conversions.metadata.keepsEverything,
+            let deadline = ContinuousClock.now + context.waitBudget
+            var left: Duration { deadline - ContinuousClock.now }
+            let ruled = ruleRequest(for: type, target: target).flatMap { job(for: $0).wait(context.waitBudget) }
+            if let ruled {
+                made = ruled
+            } else if copied == .png, conversions.metadata.keepsEverything,
                context.formats.format(for: type, copied: copied, target: target) == .losslessPNG {
                 // A PNG copy whose policy keeps all of its metadata is a lossless PNG already.
                 // Its lossless PNG, warmed only when the copy is small, is served instead when it
                 // is ready in time and smaller.
                 let warmed = lock.withLock { jobs[ConversionRequest(type: .png, quality: .lossless)] }
-                let lossless = warmed?.wait(context.waitBudget)
+                let lossless = warmed?.wait(left)
                 made = lossless.map { $0.count < original.count ? $0 : original } ?? original
             } else {
-                made = job(for: request(for: type, target: target)).wait(context.waitBudget)
+                made = job(for: request(for: type, target: target)).wait(left)
             }
         }
         return made ?? (type == copied ? optimized : nil)
@@ -301,6 +326,24 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
             return (self.conversions, jobs.keys.filter { $0 != optimizedRequest })
         }
         conversions?.release(shared)
+    }
+
+    /// Starts the conversion a paste into `target` would ask for first, when `target` has a
+    /// paste rule whose preset is not the copy's (#21): its most preferred type, at the rule's
+    /// preset. For an app that has just become frontmost while this promise is on the clipboard.
+    public func warm(for target: String?) {
+        let types = context.formats.preferred(by: target, copied: copied).map(\.imageType)
+        guard let type = types.first(where: promisedTypes.contains), let request = ruleRequest(for: type, target: target),
+              !lock.withLock({ resolving }) else { return }
+        _ = job(for: request)
+    }
+
+    /// What `target`'s paste rule asks for `type`, or nil when it has none, its preset is the
+    /// copy's, or `type` is a HEIC or AVIF copy's own type, which goes out only as optimized.
+    private func ruleRequest(for type: ImageType, target: String?) -> ConversionRequest? {
+        guard Self.pasteTargetTypes.contains(type), let preset = context.rules.pastePreset(for: target),
+              preset != quality else { return nil }
+        return ConversionRequest(type: type, quality: preset)
     }
 
     private func request(for type: ImageType, target: String?) -> ConversionRequest {

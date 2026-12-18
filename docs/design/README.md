@@ -658,7 +658,13 @@ output format in its row (#108, #144); every other behavior is a setting in Adva
     - A crash or a force-quit before the first paste loses the image types. The text and other types stay. A normal quit puts the images on the clipboard first.
     - A clipboard manager that reads the clipboard right after the copy gets the formats for the app that is in front at that time. macOS keeps those bytes, so later pastes get the same format.
     - Each image type that is not ready yet can make a reading app wait up to 300 ms. Scrunch starts the likely formats before it writes the clipboard, so most reads do not wait.
-- **Apps.** Per-app rules: Optimize, Skip, or another preset. Add and remove buttons. Note: "Password managers and content marked private are always skipped."
+- **Apps.** One Rules list of app rules (#21). Each row shows the app's name, its kind ("Copied
+  from" or "Pasted into") and an action popup: Optimize, Skip or a preset for "Copied from", a
+  preset only for "Pasted into". An app has at most one rule of each kind. "Add App" has a submenu
+  per kind; a new "Copied from" rule starts at Skip, a new "Pasted into" rule at the preset in
+  Quality. Remove buttons. A caption says that the first paste of a copy decides its image. With
+  "Give each app the best format it accepts" off, one line says "Pasted into" rules need it, with
+  Open Formats. Note: "Password managers and content marked private are always skipped."
 - **Advanced.** Visual target (80), Maximum size (Off), Remove location (on), Keep other
   metadata (off), Shrink HDR images (on), Pure-Rust JPEG encoder (off), Pure-Rust PNG
   compression (off), Own PNG quantizer (off), Pure-Rust WebP encoder (off), Keep file dates and

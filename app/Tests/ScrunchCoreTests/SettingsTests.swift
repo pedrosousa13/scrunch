@@ -98,6 +98,33 @@ import Testing
         }
     }
 
+    @Test func rulesOfBothKindsAreRememberedInOrderOfKind() {
+        withPrivateDefaults { defaults in
+            let rules = [
+                AppRule(bundleID: "com.example.Design", name: "Design", action: .preset(.lossless)),
+                AppRule(bundleID: "com.example.Design", name: "Design", kind: .pastedInto, action: .preset(.smallest)),
+            ]
+            Settings(defaults: defaults).appRules = rules
+
+            #expect(Settings(defaults: defaults).appRules == rules)
+        }
+    }
+
+    /// A build from before #21 reads only "appRules", and would take a paste rule there for a
+    /// copy rule: paste rules are stored under a key of their own.
+    @Test func aBuildFromBeforePasteRulesNeverSeesAPasteRule() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).appRules = [
+                AppRule(bundleID: "com.example.Chat", name: "Chat", action: .skip),
+                AppRule(bundleID: "com.example.Design", name: "Design", kind: .pastedInto, action: .preset(.smallest)),
+            ]
+
+            let text = defaults.data(forKey: "appRules").map { String(decoding: $0, as: UTF8.self) } ?? ""
+            #expect(text.contains("com.example.Chat"))
+            #expect(!text.contains("com.example.Design"))
+        }
+    }
+
     @Test func unreadableAppRulesFallBackToNone() {
         withPrivateDefaults { defaults in
             defaults.set(Data("not json".utf8), forKey: "appRules")

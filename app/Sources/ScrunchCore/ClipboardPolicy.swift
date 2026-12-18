@@ -1,18 +1,20 @@
 import ScrunchDecoderProtocol
 import UniformTypeIdentifiers
 
-/// What the user configured about automatic mode: a rule per source app (#8).
+/// What the user configured about automatic mode: a rule per source app (#8), and a rule per
+/// paste target (#21).
 public struct ClipboardRules: Equatable, Sendable {
-    /// At most one rule per bundle ID; the first one wins.
+    /// At most one rule per bundle ID and kind; the first one wins.
     public var apps: [AppRule]
 
     public init(apps: [AppRule] = []) {
         self.apps = apps
     }
 
+    /// The "Copied from" rule for `sourceApp`. Paste rules never match a copy.
     public func rule(for sourceApp: String?) -> AppRule? {
         guard let sourceApp else { return nil }
-        return apps.first { $0.bundleID == sourceApp }
+        return apps.first { $0.bundleID == sourceApp && $0.kind == .copiedFrom }
     }
 
     /// The preset for a copy from `sourceApp`: the rule's preset, or `global` for any other app.
@@ -20,9 +22,32 @@ public struct ClipboardRules: Equatable, Sendable {
         if case let .preset(preset) = rule(for: sourceApp)?.action { return preset }
         return global
     }
+
+    /// The preset of the "Pasted into" rule for the paste target `target`; nil when it has none.
+    public func pastePreset(for target: String?) -> QualityPreset? {
+        guard let target else { return nil }
+        let rule = apps.first { $0.bundleID == target && $0.kind == .pastedInto }
+        if case let .preset(preset) = rule?.action { return preset }
+        return nil
+    }
+
+    /// True when the app has no rule of this kind yet.
+    public func canAdd(bundleID: String, kind: AppRule.Kind) -> Bool {
+        !apps.contains { $0.bundleID == bundleID && $0.kind == kind }
+    }
+
+    /// Adds `rule`, unless its app has a rule of its kind already. Returns whether it added it.
+    @discardableResult
+    public mutating func add(_ rule: AppRule) -> Bool {
+        guard canAdd(bundleID: rule.bundleID, kind: rule.kind) else { return false }
+        apps.append(rule)
+        return true
+    }
 }
 
-/// What automatic mode does with copies from one app, found by the bundle ID of the frontmost app at copy time.
+/// What Scrunch does for one app, found by its bundle ID. A "Copied from" rule matches the
+/// frontmost app at copy time: Optimize, Skip or a preset. A "Pasted into" rule matches the
+/// paste target (#21) and holds a preset only. An app has at most one rule of each kind.
 public struct AppRule: Codable, Equatable, Hashable, Sendable, Identifiable {
     public enum Action: Codable, Equatable, Hashable, Sendable {
         /// Optimize with the global preset.
@@ -32,16 +57,52 @@ public struct AppRule: Codable, Equatable, Hashable, Sendable, Identifiable {
         case preset(QualityPreset)
     }
 
+    public enum Kind: String, Codable, Hashable, Sendable, CaseIterable {
+        /// Matches the frontmost app at copy time.
+        case copiedFrom
+        /// Matches the paste target: the frontmost app when an app reads Scrunch's promise.
+        case pastedInto
+
+        /// What Settings > Apps shows.
+        public var title: String {
+            switch self {
+            case .copiedFrom: return "Copied from"
+            case .pastedInto: return "Pasted into"
+            }
+        }
+    }
+
+    /// One rule per app and kind.
+    public struct ID: Hashable, Sendable {
+        public let bundleID: String
+        public let kind: Kind
+    }
+
     public var bundleID: String
     /// The app's name, shown in Settings.
     public var name: String
+    /// Rules stored before #21 have none: they are "Copied from".
+    public var kind: Kind
     public var action: Action
-    public var id: String { bundleID }
+    public var id: ID { ID(bundleID: bundleID, kind: kind) }
 
-    public init(bundleID: String, name: String, action: Action) {
+    public init(bundleID: String, name: String, kind: Kind = .copiedFrom, action: Action) {
         self.bundleID = bundleID
         self.name = name
+        self.kind = kind
         self.action = action
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case bundleID, name, kind, action
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        bundleID = try container.decode(String.self, forKey: .bundleID)
+        name = try container.decode(String.self, forKey: .name)
+        kind = try container.decodeIfPresent(Kind.self, forKey: .kind) ?? .copiedFrom
+        action = try container.decode(Action.self, forKey: .action)
     }
 }
 

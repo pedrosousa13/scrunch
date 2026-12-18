@@ -1,3 +1,4 @@
+import Foundation
 import ScrunchCore
 import Testing
 
@@ -194,6 +195,63 @@ import Testing
         #expect(rules.preset(for: "com.example.Chat", global: .balanced) == .balanced)
         #expect(rules.preset(for: "com.example.Unknown", global: .smallest) == .smallest)
         #expect(rules.preset(for: nil, global: .smallest) == .smallest)
+    }
+
+    // MARK: Paste rules (#21)
+
+    static let design = "com.example.Design"
+
+    @Test func aRuleStoredBeforePasteRulesReadsAsCopiedFrom() throws {
+        let json = Data(#"[{"bundleID":"com.example.Design","name":"Design","action":{"skip":{}}}]"#.utf8)
+
+        let rules = try JSONDecoder().decode([AppRule].self, from: json)
+
+        #expect(rules == [AppRule(bundleID: Self.design, name: "Design", action: .skip)])
+        #expect(rules.first?.kind == .copiedFrom)
+    }
+
+    @Test func aRuleKeepsItsKindThroughJSON() throws {
+        let rule = AppRule(bundleID: Self.design, name: "Design", kind: .pastedInto, action: .preset(.smallest))
+
+        let decoded = try JSONDecoder().decode(AppRule.self, from: JSONEncoder().encode(rule))
+
+        #expect(decoded == rule)
+    }
+
+    @Test func copyLookupsSeeOnlyCopyRules() {
+        let rules = ClipboardRules(apps: [
+            AppRule(bundleID: Self.design, name: "Design", kind: .pastedInto, action: .preset(.smallest)),
+        ])
+
+        #expect(rules.rule(for: Self.design) == nil)
+        #expect(rules.preset(for: Self.design, global: .balanced) == .balanced)
+        #expect(ClipboardPolicy.decide(items: [[Self.png]], sourceApp: Self.design, rules: rules) == .optimize)
+    }
+
+    @Test func aPasteRuleGivesThePresetForItsTargetOnly() {
+        let rules = ClipboardRules(apps: [
+            AppRule(bundleID: Self.design, name: "Design", action: .preset(.lossless)),
+            AppRule(bundleID: "com.example.Chat", name: "Chat", kind: .pastedInto, action: .preset(.smallest)),
+        ])
+
+        #expect(rules.pastePreset(for: "com.example.Chat") == .smallest)
+        #expect(rules.pastePreset(for: Self.design) == nil)
+        #expect(rules.pastePreset(for: nil) == nil)
+    }
+
+    @Test func anAppCanHaveOneRuleOfEachKindButNotTwoOfOneKind() {
+        var rules = ClipboardRules()
+
+        let added = [
+            rules.add(AppRule(bundleID: Self.design, name: "Design", action: .skip)),
+            rules.add(AppRule(bundleID: Self.design, name: "Design", kind: .pastedInto, action: .preset(.lossless))),
+            rules.add(AppRule(bundleID: Self.design, name: "Design", action: .optimize)),
+            rules.add(AppRule(bundleID: Self.design, name: "Design", kind: .pastedInto, action: .preset(.smallest))),
+        ]
+
+        #expect(added == [true, true, false, false])
+        #expect(rules.apps.map(\.action) == [.skip, .preset(.lossless)])
+        #expect(Set(rules.apps.map(\.id)).count == 2)
     }
 
     @Test func onlyEverydaySkipsAreQuiet() {

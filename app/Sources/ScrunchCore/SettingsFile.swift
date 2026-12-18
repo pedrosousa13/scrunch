@@ -42,6 +42,9 @@ public struct SettingsFile: Codable, Equatable, Sendable {
     public var quality: QualityPreset
     public var outputFormats: [QualityPreset: OutputFormat]
     public var pasteTargetFormats: Bool
+    /// Every app rule, with its kind (#21). A rule in a file from before #21 has none, and reads
+    /// as "Copied from". No released build reads this file format (v0.2.0 predates it), so the
+    /// version stays 1.
     public var appRules: [AppRule]
     // Settings > Advanced.
     /// Maximum size (#119); nil is Off. Version 1 files from before it lack it: Off.
@@ -204,7 +207,9 @@ public struct SettingsFile: Codable, Equatable, Sendable {
         name(\.maximumSize, "Maximum size")
         name(\.outputFormats, "Output formats")
         name(\.pasteTargetFormats, "Give each app the best format it accepts")
-        name(\.appRules, "App rules")
+        // Each kind of app rule is named on its own (#21).
+        name(\.copyRules, "App rules")
+        name(\.pasteRules, "App rules (Pasted into)")
         name(\.removeLocation, "Remove location")
         name(\.keepOtherMetadata, "Keep other metadata")
         name(\.shrinkHDRImages, "Shrink HDR images")
@@ -218,6 +223,9 @@ public struct SettingsFile: Codable, Equatable, Sendable {
         name(\.historyMaximumSize, "Maximum stored")
         return names
     }
+
+    private var copyRules: [AppRule] { appRules.filter { $0.kind == .copiedFrom } }
+    private var pasteRules: [AppRule] { appRules.filter { $0.kind == .pastedInto } }
 
     /// What the confirmation says: the settings that change, and, when the file has a folder on
     /// this Mac, that Scrunch asks for each folder again.
