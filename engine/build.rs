@@ -7,7 +7,7 @@
 //!   encoder sources in lib/jpegli are built.
 //! - Highway (Apache-2.0 OR BSD-3-Clause) and libjpeg-turbo (headers only; IJG, BSD-3-Clause,
 //!   Zlib), at the commits libjxl v0.11.2 pins.
-//! - Ghostscript 10.08.0 (ghostpdl, AGPL-3.0-or-later), for PDF input (#134): only the
+//! - Ghostscript 10.08.1 (ghostpdl, AGPL-3.0-or-later), for PDF input (#134): only the
 //!   PostScript and PDF interpreter (libgs) with the pdfwrite device, built with its own
 //!   configure and make ([`ghostscript`]).
 //!
