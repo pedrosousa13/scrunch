@@ -128,9 +128,10 @@ it can.
   the inflated data of its object streams, where Ghostscript reads objects too) is left as it is,
   with its own outcome that says why (below): no attachment is dropped without the user knowing,
   and none keeps a location. An object stream the test cannot check (a filter other than Flate
-  alone, data that does not inflate or passes a size cap, or a dictionary the test cannot read
-  for certain, such as a `/Type` that is a reference) counts as an attachment, so with Remove
-  location on the PDF stays as it is. With Remove location off, attachments are kept.
+  alone, data that does not inflate or passes a size cap, or a dictionary the test cannot read,
+  such as one hidden in a string or in another stream's data) counts as an attachment, so with
+  Remove location on the PDF stays as it is. A stream whose `/Type` is a reference is checked as
+  an object stream. With Remove location off, attachments are kept.
 - **Accepted limit (maintainer decision, #134, 2026-12-14).** With "Keep other metadata" on, a
   PDF keeps only the title, author, subject, keywords and creator of its document information.
   Its own XMP and any other (custom) document information key are dropped: pdfwrite does not
