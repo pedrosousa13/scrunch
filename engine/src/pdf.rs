@@ -314,13 +314,16 @@ const INFLATE_BUFFER: usize = 32 << 10;
 /// A PDF's object streams found in its bytes, read in parts of any size, and their data
 /// inflated to look for an attachment's name in it ([`AttachmentNames`]), as Ghostscript reads
 /// the objects in them. An object stream is a stream whose dictionary has `/Type /ObjStm`, as
-/// Ghostscript requires; its object's tokens ([`Lexer`]) are read from its `obj` keyword. One
-/// counts as an attachment unless it can be checked: its only filter is `/FlateDecode`, with
-/// no `/DecodeParms` and no external file (`/F`), and its data inflates as zlib, from the end
-/// of line after `stream`, where Ghostscript starts it, to the end of the zlib data, within
-/// [`OBJECT_STREAM_MAX`] and [`OBJECT_STREAMS_MAX`]. A name `/ObjStm` in the raw bytes that the
-/// tokens do not read, as in a string or a stream's data, counts as an attachment too:
-/// Ghostscript finds objects by their offsets, and could read a dictionary there.
+/// Ghostscript requires; its object's tokens ([`Lexer`]) are read from its `obj` keyword. A
+/// stream whose `/Type` is not a name, as a reference that Ghostscript follows, is read as one
+/// too. One counts as an attachment unless it can be checked: its only filter is
+/// `/FlateDecode`, with no `/DecodeParms` and no external file (`/F`), and its data inflates as
+/// zlib, from the end of line after `stream`, where Ghostscript starts it, to the end of the
+/// zlib data, within [`OBJECT_STREAM_MAX`] and [`OBJECT_STREAMS_MAX`]. A name `/ObjStm` in the
+/// raw bytes that the tokens do not read, as in a string or a stream's data, counts as an
+/// attachment too, and so does a `/Type` there whose value is not a name: Ghostscript finds
+/// objects by their offsets and reads a stream's `/Length` bytes, and could read a dictionary
+/// there.
 #[derive(Default)]
 struct ObjectStreams {
     lexer: Lexer,
@@ -345,7 +348,9 @@ impl ObjectStreams {
     fn finish(&mut self) -> bool {
         self.feed(b" ");
         self.check.stream_ends();
-        self.check.found || self.raw.count > self.check.names
+        self.check.found
+            || self.raw.count > self.check.names
+            || self.raw.other_types > self.check.other_types
     }
 }
 
@@ -360,6 +365,8 @@ struct ObjectStreamCheck {
     inflated: u64,
     /// The names `/ObjStm` read as tokens.
     names: usize,
+    /// The values of `/Type` read as tokens that are not names.
+    other_types: usize,
     /// The buffer data inflates into.
     out: Vec<u8>,
     found: bool,
@@ -370,6 +377,11 @@ struct ObjectStreamCheck {
 struct StreamDictionary {
     /// It has the name `/ObjStm`.
     object_stream: bool,
+    /// The last token was `/Type`.
+    after_type: bool,
+    /// A `/Type` in it has a value that is not a name, as a reference, which Ghostscript
+    /// follows: it may be `/ObjStm`.
+    other_type: bool,
     /// How many `/Filter` names it has.
     filters: usize,
     /// How many of them have `/FlateDecode` after them.
@@ -407,7 +419,12 @@ enum DataStart {
 impl ObjectStreamCheck {
     fn token(&mut self, token: Token) {
         let after_filter = std::mem::take(&mut self.object.after_filter);
+        let after_type = std::mem::take(&mut self.object.after_type);
         let object = &mut self.object;
+        if after_type && !matches!(token, Token::Name(_)) {
+            object.other_type = true;
+            self.other_types += 1;
+        }
         match token {
             Token::Name(name) => {
                 object.flate += usize::from(after_filter && name == b"FlateDecode");
@@ -420,6 +437,7 @@ impl ObjectStreamCheck {
                         object.filters += 1;
                         object.after_filter = true;
                     }
+                    b"Type" => object.after_type = true,
                     b"DecodeParms" | b"DP" | b"F" | b"FFilter" | b"FDecodeParms" => {
                         object.other = true;
                     }
@@ -437,7 +455,7 @@ impl ObjectStreamCheck {
     /// A stream's data starts: an object stream's is inflated, when it can be checked.
     fn stream_starts(&mut self) {
         let object = std::mem::take(&mut self.object);
-        if !object.object_stream {
+        if !object.object_stream && !object.other_type {
             return;
         }
         if object.filters != 1 || object.flate != 1 || object.other {
@@ -539,8 +557,9 @@ impl ObjectStreamCheck {
     }
 }
 
-/// Counts the names `/ObjStm` in a PDF's raw bytes, read in parts of any size, each `#xx` read
-/// as the character it stands for, wherever they are: in a string or a stream's data too.
+/// Counts the names `/ObjStm`, and the names `/Type` whose value is not a name, in a PDF's raw
+/// bytes, read in parts of any size, each `#xx` read as the character it stands for, wherever
+/// they are: in a string or a stream's data too.
 #[derive(Default)]
 struct RawObjectStreamNames {
     /// A `#`, and the hexadecimal digit after it if one came, not read yet.
@@ -548,6 +567,10 @@ struct RawObjectStreamNames {
     /// The last bytes read.
     last: [u8; 7],
     count: usize,
+    /// The last name was `/Type`, with only whitespace after it.
+    after_type: bool,
+    /// The names `/Type` with a value that does not start with a slash, as a reference.
+    other_types: usize,
 }
 
 impl RawObjectStreamNames {
@@ -559,6 +582,11 @@ impl RawObjectStreamNames {
 
     /// Reads `b`, each `#xx` read as [`unescape_names`] reads it.
     fn byte(&mut self, b: u8) {
+        // A raw byte: `#2F` after `/Type` starts no name for the tokens.
+        if self.after_type && !is_whitespace(b) {
+            self.after_type = false;
+            self.other_types += usize::from(b != b'/');
+        }
         let hex = |b: u8| (b as char).to_digit(16);
         match (self.held.as_slice(), hex(b)) {
             ([], _) if b == b'#' => self.held.push(b),
@@ -579,8 +607,13 @@ impl RawObjectStreamNames {
 
     /// The next byte, with `#xx` read: a whitespace or a delimiter ends a name.
     fn unescaped(&mut self, b: u8) {
-        if &self.last == b"/ObjStm" && (is_whitespace(b) || b"()<>[]{}/%".contains(&b)) {
+        let ends = is_whitespace(b) || b"()<>[]{}/%".contains(&b);
+        if &self.last == b"/ObjStm" && ends {
             self.count += 1;
+        }
+        if &self.last[2..] == b"/Type" && ends {
+            self.after_type = is_whitespace(b);
+            self.other_types += usize::from(!is_whitespace(b) && b != b'/');
         }
         self.last.copy_within(1.., 0);
         self.last[6] = b;
@@ -2042,6 +2075,7 @@ mod tests {
             object_stream("/Filter [/FlateDecode]", catalog),
             object_stream("/Filter /LZWDecode", catalog),
             object_stream("/Filter /Fl", catalog),
+            object_stream("/Filter 9 0 R", catalog),
             object_stream(
                 "/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 4 >>",
                 catalog,
@@ -2057,6 +2091,42 @@ mod tests {
                 String::from_utf8_lossy(&pdf)
             );
         }
+    }
+
+    /// Ghostscript follows a reference to read a stream's `/Type`, so a stream whose `/Type` is
+    /// not a name is read as an object stream: inflated when its filter is Flate alone, and an
+    /// attachment otherwise. A `/Length` that is a reference, or wrong, hides no object either.
+    #[test]
+    fn a_stream_whose_type_is_not_a_name_is_read_as_an_object_stream() {
+        let attached: &[(usize, &[u8])] = &[(1, b"<< /Names << /EmbeddedFiles 2 0 R >> >>")];
+        let catalog: &[(usize, &[u8])] = &[(1, b"<< /Type /Catalog >>")];
+        let referred = |entries: &str, objects: &[(usize, &[u8])]| {
+            let (first, data) = object_stream_data(objects);
+            stream(
+                &format!("/Type 2 0 R /N 1 /First {first} {entries}"),
+                &zlib(&data),
+            )
+        };
+        let found =
+            |object: Vec<u8>| attachment_in_any_reads(&objects(&[object, b"/ObjStm".into()]));
+        assert!(found(referred(FLATE, attached)));
+        assert!(!found(referred(FLATE, catalog)));
+        assert!(found(referred("/Filter /LZWDecode", catalog)));
+        // The check reads a stream's data to `endstream`, whatever its `/Length` is.
+        let (first, data) = object_stream_data(attached);
+        let mut object =
+            format!("<< /Type /ObjStm /N 1 /First {first} {FLATE} /Length 9 0 R >>").into_bytes();
+        object.extend(b"\nstream\n");
+        object.extend(zlib(&data));
+        object.extend(b"\nendstream");
+        assert!(found(object));
+        // Ghostscript finds objects by their offsets and reads a stream's `/Length` bytes, so
+        // `endstream (` in a stream's data hides the next object's tokens in a string, not
+        // from Ghostscript: a `/Type` not a name in the raw bytes that the tokens do not read
+        // counts as an attachment.
+        let hiding = stream("", b"endstream (");
+        let pdf = objects(&[hiding, referred(FLATE, attached), b") /ObjStm".into()]);
+        assert!(attachment_in_any_reads(&pdf));
     }
 
     /// [`ObjectStreams`] after it read `bytes` at once.
