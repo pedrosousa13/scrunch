@@ -43,8 +43,6 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Line width
         run: scripts/check-line-width.sh
-      - name: Competitor names
-        run: scripts/check-competitor-names.sh
       - name: Workflow actions are pinned to commit SHAs
         run: scripts/check-pinned-actions.sh
       - name: Fuzz crate lockfile is current

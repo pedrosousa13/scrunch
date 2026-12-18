@@ -11,3 +11,5 @@ DerivedData/
 /app/Sources/ScrunchEngine/
 # The real paths of the benchmark's competitor CLIs (bench/README.md, #89).
 /bench/competitors.env
+# Local-only scripts, such as the competitor-name check (#331).
+/scripts/local/
