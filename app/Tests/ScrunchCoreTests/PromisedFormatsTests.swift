@@ -111,7 +111,8 @@ final class HalvingConverter: Engine, Sendable {
         self.delay = delay
     }
 
-    /// Each downscale as "<percent>% crop <width>x<height>|none side <side>|none <preset> <budget>".
+    /// Each downscale as "<percent>% crop <width>x<height>|none side <side>|none <preset>
+    /// <budget>".
     var recorded: [String] { downscales.withLock { $0 } }
 
     static func halved(_ quality: QualityPreset) -> Data {
@@ -688,7 +689,7 @@ final class HalvingConverter: Engine, Sendable {
     @Test func aRetinaScreenshotPastedIntoAHalvingAppGetsAPNGAtHalfItsSizeAnd72DPI() async throws {
         try await withPrivatePasteboard { nsPasteboard in
             frontmost.set(Self.chat)
-            // A wait long enough for the helper on any machine: the result, not the wait, is tested.
+            // A wait long enough for the helper on any machine: the result is tested, not the wait.
             await copyAndWrite(
                 try Self.retina(), type: .png, engine: InProcessHelper().engine(), waitBudget: .seconds(60),
                 rules: Self.chatHalving, to: nsPasteboard

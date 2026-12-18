@@ -417,7 +417,8 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
 
     /// Starts the conversion a paste into `target` would ask for first, when `target` has a
     /// paste rule whose preset is not the copy's (#21), or that halves this copy (#120): its most
-    /// preferred type, at the rule's preset. For an app that has just become frontmost while this promise is on the clipboard.
+    /// preferred type, at the rule's preset. For an app that has just become frontmost while this
+    /// promise is on the clipboard.
     public func warm(for target: String?) {
         let types = context.formats.preferred(by: target, copied: copied).map(\.imageType)
         guard let type = types.first(where: promisedTypes.contains), let request = ruleRequest(for: type, target: target),

@@ -228,7 +228,8 @@ _Avoid_: Tag, flag, optimized marker
 **App rule**:
 A rule in Settings > Apps for one app, by bundle ID. "Copied from" matches the app in front at copy
 time: Optimize, Skip or a preset. "Pasted into" matches the **Paste target**: a preset only, used
-for that paste (#21). An app has at most one rule of each kind.
+for that paste (#21). An app has at most one rule of each kind. A "Pasted into" rule can also
+halve a Retina screenshot (a PNG at 144 dpi) when pasted (#120).
 _Avoid_: Per-app setting, app profile
 
 **Paste target**:

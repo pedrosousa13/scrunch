@@ -497,6 +497,14 @@ struct AppsPane: View {
                         .buttonStyle(.borderless)
                         .accessibilityLabel("Remove \(rule.name), \(rule.kind.title)")
                     }
+                    // A "Pasted into" rule's own switch (#120), in the row under it.
+                    if rule.kind == .pastedInto {
+                        Toggle(isOn: halves(of: rule.id)) {
+                            Text("Halve Retina screenshots")
+                            Text("Pastes Retina screenshots at half their pixel size.")
+                        }
+                        .accessibilityLabel("Halve Retina screenshots pasted into \(rule.name)")
+                    }
                 }
             } header: {
                 Text("Rules")
@@ -556,6 +564,15 @@ struct AppsPane: View {
             get: { rules.first { $0.id == id }?.action ?? .optimize },
             set: { action in
                 if let index = rules.firstIndex(where: { $0.id == id }) { rules[index].action = action }
+            }
+        )
+    }
+
+    private func halves(of id: AppRule.ID) -> Binding<Bool> {
+        Binding(
+            get: { rules.first { $0.id == id }?.halvesRetinaScreenshots ?? false },
+            set: { halves in
+                if let index = rules.firstIndex(where: { $0.id == id }) { rules[index].halvesRetinaScreenshots = halves }
             }
         )
     }

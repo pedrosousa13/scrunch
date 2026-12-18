@@ -17,7 +17,7 @@ watched folders, with each folder's preset and output format, are in General; am
 (2026-12-16): Convert to GIF's frame rate, size, quality and length cap are fixed; amended
 (2026-12-16): a PDF's Fit under has a hang guard that grows with its size and ladder steps;
 amended (2026-12-18): a "Pasted into" app rule re-encodes at paste within the paste wait, with a
-warm-up on app activation
+warm-up on app activation, and can halve a Retina screenshot in the same budget
 
 ## Context
 
@@ -70,6 +70,11 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   `NSWorkspace` activation notification, never a poll), one conversion starts, for that app's
   most preferred format at the rule's preset. It is shared and cancelled with the copy's other
   conversions. Idle stays at about 0% CPU. The **Paste target** is used in memory only.
+  Halve Retina screenshots (#120) has the same budget: a halved screenshot is resized and encoded
+  in the helper's 1 s, a JPEG converted from it in what is left of that second, and the paste
+  waits at most 300 ms in total. When the halved image is not ready within the wait, or fails,
+  the paste gets the copy-time result at full size, with no extra wait. The warm-up on app
+  activation starts the halved conversion too.
 - **Each feature brief states its own budget.** A brief without a budget is not ready for an agent.
 - **The benchmark reports speed.** The #11 benchmark reports time, together with size and SSIMULACRA2 score.
 - Amendment (2026-12-05): the maintainer decided (#172): "We don't need a 1 second limit. Take as
