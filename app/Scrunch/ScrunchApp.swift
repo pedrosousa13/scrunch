@@ -238,7 +238,8 @@ final class AppModel {
     var outputFormats: [QualityPreset: OutputFormat] {
         didSet { for (preset, format) in outputFormats { settings.setOutputFormat(format, for: preset) } }
     }
-    /// Settings > Apps: a rule per source app. Applies from the next copy.
+    /// Settings > Apps: the app rules, "Copied from" and "Pasted into" (#21). Applies from the
+    /// next copy.
     var appRules: [AppRule] {
         didSet { settings.appRules = appRules }
     }
@@ -633,6 +634,20 @@ final class AppModel {
                 }
             }
         }
+        // A paste rule's warm-up (#21): when an app with a "Pasted into" rule comes to the front
+        // while Scrunch's promise is on the clipboard, its conversion starts before the paste.
+        // A notification, never a poll; the app's bundle ID stays in memory. Lives as long as
+        // the app, so its token is not kept.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self, pasteboard] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard let target = app?.bundleIdentifier else { return }
+            MainActor.assumeIsolated {
+                guard let self, ClipboardRules(apps: self.appRules).pastePreset(for: target) != nil else { return }
+                Task { await pasteboard.warmPromise(for: target) }
+            }
+        }
         // The first look at History applies retention: expired entries go at launch.
         refreshHistory()
         historyPruneTimer.startOnMainActor { [weak self] in self?.refreshHistory() }
@@ -785,11 +800,12 @@ final class AppModel {
         _ history: HistoryStore, _ copies: ShrunkCopyStore
     ) -> ClipboardOptimizer {
         // At paste time the frontmost app is the paste target; macOS does not say which app asked.
-        let context = PasteContext {
+        // Nil with "Give each app the best format it accepts" off. Carries the paste rules (#21).
+        let context = PasteContext(settings: settings) {
             NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         }
         return ClipboardOptimizer(
-            pasteboard: pasteboard, engine: engine, pasteContext: settings.pasteTargetFormats ? context : nil, original: original,
+            pasteboard: pasteboard, engine: engine, pasteContext: context, original: original,
             metadata: settings.metadata, history: history, copies: settings.shrinkCopiedFiles ? copies : nil,
             encoders: settings.encoderSwitches(), skipShrunkFiles: settings.skipShrunkFiles,
             maximumSize: settings.maximumSize

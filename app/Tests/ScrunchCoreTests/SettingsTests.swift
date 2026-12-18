@@ -98,6 +98,49 @@ import Testing
         }
     }
 
+    @Test func rulesOfBothKindsAreRememberedInOrderOfKind() {
+        withPrivateDefaults { defaults in
+            let rules = [
+                AppRule(bundleID: "com.example.Design", name: "Design", action: .preset(.lossless)),
+                AppRule(bundleID: "com.example.Design", name: "Design", kind: .pastedInto, action: .preset(.smallest)),
+            ]
+            Settings(defaults: defaults).appRules = rules
+
+            #expect(Settings(defaults: defaults).appRules == rules)
+        }
+    }
+
+    /// A build from before #21 reads only "appRules", and would take a paste rule there for a
+    /// copy rule: paste rules are stored under a key of their own.
+    @Test func aBuildFromBeforePasteRulesNeverSeesAPasteRule() {
+        withPrivateDefaults { defaults in
+            Settings(defaults: defaults).appRules = [
+                AppRule(bundleID: "com.example.Chat", name: "Chat", action: .skip),
+                AppRule(bundleID: "com.example.Design", name: "Design", kind: .pastedInto, action: .preset(.smallest)),
+            ]
+
+            let text = defaults.data(forKey: "appRules").map { String(decoding: $0, as: UTF8.self) } ?? ""
+            #expect(text.contains("com.example.Chat"))
+            #expect(!text.contains("com.example.Design"))
+        }
+    }
+
+    /// A "Pasted into" rule holds only a preset (#21): a stored one with Optimize or Skip is
+    /// dropped, and the other rules stay.
+    @Test func aStoredPasteRuleWithOptimizeOrSkipIsDropped() {
+        withPrivateDefaults { defaults in
+            let kept = AppRule(bundleID: "com.example.Chat", name: "Chat", kind: .pastedInto, action: .preset(.smallest))
+            let stored = [
+                AppRule(bundleID: "com.example.Design", name: "Design", kind: .pastedInto, action: .skip),
+                AppRule(bundleID: "com.example.Mail", name: "Mail", kind: .pastedInto, action: .optimize),
+                kept,
+            ]
+            defaults.set(try? JSONEncoder().encode(stored), forKey: "pasteRules")
+
+            #expect(Settings(defaults: defaults).appRules == [kept])
+        }
+    }
+
     @Test func unreadableAppRulesFallBackToNone() {
         withPrivateDefaults { defaults in
             defaults.set(Data("not json".utf8), forKey: "appRules")

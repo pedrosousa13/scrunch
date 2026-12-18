@@ -62,6 +62,13 @@ public actor SystemPasteboard: Pasteboard {
         return (types, changeCount)
     }
 
+    /// A paste rule's warm-up (#21): `target` has just become frontmost. While Scrunch's promise
+    /// is on the clipboard, starts the conversion `target`'s paste rule asks for; otherwise does
+    /// nothing. `target` is used only in memory.
+    public func warmPromise(for target: String?) {
+        currentWrite()?.promise.warm(for: target)
+    }
+
     /// On a clipboard Scrunch wrote with promises, the original copy from memory: reading the
     /// pasteboard would wait on Scrunch's own promise.
     public func readImage() -> ClipboardImage? {

@@ -11,12 +11,15 @@ let jpegSignature: [UInt8] = [0xFF, 0xD8, 0xFF]
 final class FakeConverter: Engine, Sendable {
     let delay: Duration
     let fails: Bool
+    /// A conversion at this preset takes this long instead, or fails when the delay is nil.
+    let slow: (preset: QualityPreset, delay: Duration?)?
     private let requests = Mutex<[String]>([])
     private let encoders = Mutex<[EncoderSwitches]>([])
 
-    init(delay: Duration = .zero, fails: Bool = false) {
+    init(delay: Duration = .zero, fails: Bool = false, slow: (preset: QualityPreset, delay: Duration?)? = nil) {
         self.delay = delay
         self.fails = fails
+        self.slow = slow
     }
 
     /// Each request as "<type> <preset>".
@@ -34,8 +37,11 @@ final class FakeConverter: Engine, Sendable {
     ) async throws(EngineFailure) -> Data {
         requests.withLock { $0.append("\(format.rawValue) \(quality.rawValue)") }
         self.encoders.withLock { $0.append(encoders) }
-        try? await Task.sleep(for: delay)
-        if fails || Task.isCancelled { throw .rejected("cannot convert") }
+        let special = slow.flatMap { $0.preset == quality ? $0 : nil }
+        try? await Task.sleep(for: special.map { $0.delay ?? .zero } ?? delay)
+        if fails || Task.isCancelled || (special != nil && special?.delay == nil) {
+            throw .rejected("cannot convert")
+        }
         return Self.image(format, quality)
     }
 
@@ -113,7 +119,8 @@ final class Frontmost: Sendable {
     private func copyAndWrite(
         _ original: Data, type: ImageType, optimized: Data? = nil, opaque: Bool = true, engine: any Engine,
         waitBudget: Duration = PasteContext.defaultWaitBudget, metadata: MetadataPolicy = MetadataPolicy(),
-        encoders: EncoderSwitches = EncoderSwitches(), to nsPasteboard: NSPasteboard
+        encoders: EncoderSwitches = EncoderSwitches(), rules: ClipboardRules = ClipboardRules(),
+        to nsPasteboard: NSPasteboard
     ) async -> (PromisedFormats, SystemPasteboard) {
         let item = NSPasteboardItem()
         item.setData(original, forType: .init(type.rawValue))
@@ -121,7 +128,7 @@ final class Frontmost: Sendable {
         nsPasteboard.clearContents()
         nsPasteboard.writeObjects([item])
         let frontmost = self.frontmost
-        let context = PasteContext(waitBudget: waitBudget) { frontmost() }
+        let context = PasteContext(waitBudget: waitBudget, rules: rules) { frontmost() }
         let promise = PromisedFormats(
             original: original, copied: type, optimized: optimized ?? FakeConverter.image(type, .balanced),
             opaque: opaque, quality: .balanced, metadata: metadata, encoders: encoders, engine: engine, context: context
@@ -383,6 +390,230 @@ final class Frontmost: Sendable {
             let item = try item(nsPasteboard)
 
             #expect(item.data(forType: .png) == nil)
+        }
+    }
+
+    // MARK: Paste rules (#21)
+
+    static let chat = "com.example.Chat"
+    /// A "Pasted into" Smallest rule for Chat; the copies here are Balanced.
+    static let chatSmallest = ClipboardRules(apps: [
+        AppRule(bundleID: chat, name: "Chat", kind: .pastedInto, action: .preset(.smallest)),
+    ])
+
+    @Test(arguments: [ImageType.png, .jpeg])
+    func aPasteIntoAnAppWithAPasteRuleGetsBytesMadeAtItsPreset(_ type: ImageType) async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.chat)
+            await copyAndWrite(Fixture.compressible, type: .png, engine: FakeConverter(), rules: Self.chatSmallest, to: nsPasteboard)
+
+            let item = try item(nsPasteboard)
+
+            #expect(item.data(forType: .init(type.rawValue)) == FakeConverter.image(type, .smallest))
+        }
+    }
+
+    /// The rule is explicit: a target that prefers a lossless PNG gets a PNG at the rule's preset.
+    @Test func aPasteRuleWinsOverALosslessPNGPreference() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.figma)
+            let rules = ClipboardRules(apps: [
+                AppRule(bundleID: Self.figma, name: "Figma", kind: .pastedInto, action: .preset(.smallest)),
+            ])
+            await copyAndWrite(
+                Fixture.compressible, type: .png, engine: FakeConverter(), metadata: Self.keepEverything, rules: rules,
+                to: nsPasteboard
+            )
+
+            let item = try item(nsPasteboard)
+
+            #expect(item.data(forType: .png) == FakeConverter.image(.png, .smallest))
+        }
+    }
+
+    @Test func aPasteIntoAnAppWithNoPasteRuleGetsTheSameBytesAsWithoutRules() async throws {
+        func paste(rules: ClipboardRules) async throws -> [Data?] {
+            try await withPrivatePasteboard { nsPasteboard in
+                frontmost.set("com.example.Other")
+                let (promise, _) = await copyAndWrite(
+                    Fixture.compressible, type: .png, engine: FakeConverter(), rules: rules, to: nsPasteboard
+                )
+                await promise.prepared()  // Ready before the paste, so the wait budget plays no part.
+                let item = try item(nsPasteboard)
+                return [item.data(forType: .png), item.data(forType: .init("public.jpeg"))]
+            }
+        }
+
+        let withoutRules = try await paste(rules: ClipboardRules())
+        let withAChatRule = try await paste(rules: Self.chatSmallest)
+
+        #expect(withAChatRule == withoutRules)
+        #expect(withoutRules == [FakeConverter.image(.png, .balanced), FakeConverter.image(.jpeg, .balanced)])
+    }
+
+    @Test func aPasteRuleAtTheCopysPresetMakesNothingNew() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.chat)
+            let engine = FakeConverter()
+            let rules = ClipboardRules(apps: [
+                AppRule(bundleID: Self.chat, name: "Chat", kind: .pastedInto, action: .preset(.balanced)),
+            ])
+            let (promise, _) = await copyAndWrite(Fixture.compressible, type: .png, engine: engine, rules: rules, to: nsPasteboard)
+            await promise.prepared()
+            let before = engine.recorded
+
+            _ = try item(nsPasteboard).data(forType: .init("public.jpeg"))
+
+            #expect(engine.recorded == before)
+        }
+    }
+
+    /// A paste rule picks only the preset of a PNG or a JPEG: a HEIC or AVIF copy (#114) still
+    /// goes out as itself only as its optimized bytes.
+    @Test func aHEICCopyGoesOutAsItselfAsOptimizedEvenWithAPasteRule() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.chat)
+            let optimized = Data("optimized heic".utf8)
+            await copyAndWrite(
+                Data("original".utf8), type: .heic, optimized: optimized, engine: FakeConverter(), rules: Self.chatSmallest,
+                to: nsPasteboard
+            )
+
+            let item = try item(nsPasteboard)
+
+            #expect(item.data(forType: .init(ImageType.heic.rawValue)) == optimized)
+            #expect(item.data(forType: .png) == FakeConverter.image(.png, .smallest))
+        }
+    }
+
+    /// The rule's conversion fails, or is `slow` past the wait: the paste gets the copy-time
+    /// bytes for that type. Returns how long the paste took.
+    func pasteWithARuleWhoseConversionIsNotReady(slow: Duration?) async throws -> Duration {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.chat)
+            let engine = FakeConverter(slow: (.smallest, slow))
+            let (promise, _) = await copyAndWrite(
+                Fixture.compressible, type: .png, engine: engine, waitBudget: .milliseconds(200),
+                rules: Self.chatSmallest, to: nsPasteboard
+            )
+            await promise.prepared()  // The copy-time bytes are ready; the rule's are not started.
+            let item = try item(nsPasteboard)
+
+            let (jpeg, elapsed) = timed { item.data(forType: .init("public.jpeg")) }
+
+            #expect(jpeg == FakeConverter.image(.jpeg, .balanced))
+            return elapsed
+        }
+    }
+
+    /// A large PNG copy pasted into Figma, which has a paste rule whose conversion is later than
+    /// the wait. Figma's own lossless PNG is not warmed for a large copy, so it starts at the
+    /// paste; it must run alongside the rule's conversion, in the same wait. Returns the PNG
+    /// pasted and how long the paste took.
+    func pasteALargePNGIntoFigmaWithALatePasteRule() async throws -> (Data?, Duration) {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.figma)
+            let rules = ClipboardRules(apps: [
+                AppRule(bundleID: Self.figma, name: "Figma", kind: .pastedInto, action: .preset(.smallest)),
+            ])
+            let engine = FakeConverter(slow: (.smallest, .seconds(3)))
+            let original = Data(pngSignature) + Data(count: PromisedFormats.losslessWarmLimit)
+            let (promise, _) = await copyAndWrite(
+                original, type: .png, engine: engine, waitBudget: .seconds(1), rules: rules, to: nsPasteboard
+            )
+            let item = try item(nsPasteboard)
+
+            let result = timed { item.data(forType: .png) }
+
+            promise.finish()
+            return result
+        }
+    }
+
+    @Test func aPasteGetsTheCopyTimeBytesWhenTheRulesConversionIsLate() async throws {
+        _ = try await pasteWithARuleWhoseConversionIsNotReady(slow: .seconds(3))
+    }
+
+    @Test func aPasteGetsTheCopyTimeBytesWhenTheRulesConversionFails() async throws {
+        _ = try await pasteWithARuleWhoseConversionIsNotReady(slow: nil)
+    }
+
+    // MARK: Warm-up for a paste rule (#21)
+
+    @Test func activatingAnAppWithAPasteRuleStartsOneConversionAtItsPreset() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            let engine = FakeConverter()
+            let (promise, pasteboard) = await copyAndWrite(
+                Fixture.compressible, type: .png, engine: engine, rules: Self.chatSmallest, to: nsPasteboard
+            )
+            await promise.prepared()
+            let before = engine.recorded.count
+
+            await pasteboard.warmPromise(for: Self.chat)
+            await promise.prepared()
+
+            #expect(Array(engine.recorded.dropFirst(before)) == ["public.png smallest"])
+        }
+    }
+
+    /// A paste into an app whose rule's conversion is finished, warmed when the app became
+    /// frontmost, gets the rule's bytes and starts no conversion for what it would get with no
+    /// rule: the decoder helper is shared. Figma's lossless PNG is not warmed for a large copy.
+    @Test func aPasteWithAFinishedPasteRuleStartsNoOtherConversion() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.figma)
+            let rules = ClipboardRules(apps: [
+                AppRule(bundleID: Self.figma, name: "Figma", kind: .pastedInto, action: .preset(.smallest)),
+            ])
+            let engine = FakeConverter()
+            let original = Data(pngSignature) + Data(count: PromisedFormats.losslessWarmLimit)
+            let (promise, pasteboard) = await copyAndWrite(
+                original, type: .png, engine: engine, rules: rules, to: nsPasteboard
+            )
+            await pasteboard.warmPromise(for: Self.figma)
+            await promise.prepared()
+            let before = engine.recorded
+
+            let png = try item(nsPasteboard).data(forType: .png)
+            await promise.prepared()
+
+            #expect(png == FakeConverter.image(.png, .smallest))
+            #expect(engine.recorded == before)
+        }
+    }
+
+    @Test func activatingAnAppWithNoPasteRuleStartsNothing() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            let engine = FakeConverter()
+            let (promise, pasteboard) = await copyAndWrite(
+                Fixture.compressible, type: .png, engine: engine, rules: Self.chatSmallest, to: nsPasteboard
+            )
+            await promise.prepared()
+            let before = engine.recorded
+
+            await pasteboard.warmPromise(for: "com.example.Other")
+            await pasteboard.warmPromise(for: nil)
+            await promise.prepared()
+
+            #expect(engine.recorded == before)
+        }
+    }
+
+    @Test func activatingAnAppWithAPasteRuleWithNoPromiseOnTheClipboardStartsNothing() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            let engine = FakeConverter()
+            let (promise, pasteboard) = await copyAndWrite(
+                Fixture.compressible, type: .png, engine: engine, rules: Self.chatSmallest, to: nsPasteboard
+            )
+            await promise.prepared()
+            let before = engine.recorded
+            nsPasteboard.clearContents()
+            nsPasteboard.setString("copied meanwhile", forType: .string)
+
+            await pasteboard.warmPromise(for: Self.chat)
+            await promise.prepared()
+
+            #expect(engine.recorded == before)
         }
     }
 
@@ -667,6 +898,19 @@ final class Frontmost: Sendable {
             encoders: EncoderSwitches(pureRustJPEG: pureRustJPEG), waitBudget: budget
         )
         #expect(elapsed < budget + .milliseconds(100))
+    }
+
+    /// A paste rule's late conversion (#21) adds no wait: the paste ends within the budget.
+    @Test func aPasteWithALatePasteRuleConversionWaitsNoLongerThanTheBudget() async throws {
+        #expect(try await tests.pasteWithARuleWhoseConversionIsNotReady(slow: .seconds(3)) < .milliseconds(200 + 100))
+    }
+
+    /// When a paste rule's conversion (#21) is late, the no-rule conversion for that type has
+    /// run in the same wait: the paste gets its bytes, within the budget.
+    @Test func aPasteWithALatePasteRuleGetsTheNoRuleBytesMadeDuringTheWait() async throws {
+        let (png, elapsed) = try await tests.pasteALargePNGIntoFigmaWithALatePasteRule()
+        #expect(png == FakeConverter.image(.png, .lossless))
+        #expect(elapsed < .seconds(1) + .milliseconds(100))
     }
 
     @Test func scrunchReadsItsOwnClipboardFromMemoryWithoutWaiting() async throws {

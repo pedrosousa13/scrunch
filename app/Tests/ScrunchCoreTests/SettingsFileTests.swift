@@ -34,6 +34,7 @@ import Testing
         settings.appRules = [
             AppRule(bundleID: "com.example.chat", name: "Chat", action: .skip),
             AppRule(bundleID: "com.example.design", name: "Design", action: .preset(.lossless)),
+            AppRule(bundleID: "com.example.design", name: "Design", kind: .pastedInto, action: .preset(.smallest)),
         ]
         settings.showResultCapsule = false
         settings.shrinkCopiedFiles = false
@@ -385,6 +386,49 @@ import Testing
         }
     }
 
+    @Test func theConfirmationNamesAChangedPasteRuleOnItsOwn() throws {
+        try withPrivateDefaults { defaults, _ in
+            Settings(defaults: defaults).appRules = [AppRule(bundleID: "com.example.chat", name: "Chat", action: .skip)]
+            let current = SettingsFile(Settings(defaults: defaults), folderPath: { Self.exportPaths[$0] })
+            var imported = current
+            imported.appRules.append(
+                AppRule(bundleID: "com.example.chat", name: "Chat", kind: .pastedInto, action: .preset(.smallest))
+            )
+
+            #expect(imported.changes(from: current) == ["App rules (Pasted into)"])
+        }
+    }
+
+    @Test func aFileFromBeforePasteRulesReadsEveryRuleAsCopiedFrom() throws {
+        try withPrivateDefaults { defaults, _ in
+            let file = SettingsFile(Settings(defaults: defaults), folderPath: { Self.exportPaths[$0] }).fileData()
+            var json = try #require(JSONSerialization.jsonObject(with: file) as? [String: Any])
+            json["appRules"] = [["bundleID": "com.example.chat", "name": "Chat", "action": ["preset": ["_0": "smallest"]]]]
+
+            let imported = try SettingsFile(fileData: JSONSerialization.data(withJSONObject: json))
+
+            #expect(imported.appRules == [AppRule(bundleID: "com.example.chat", name: "Chat", action: .preset(.smallest))])
+        }
+    }
+
+    /// A "Pasted into" rule holds only a preset (#21): an imported one with Optimize or Skip is
+    /// dropped, and the other rules stay.
+    @Test func anImportedPasteRuleWithOptimizeOrSkipIsDropped() throws {
+        try withPrivateDefaults { defaults, _ in
+            let file = SettingsFile(Settings(defaults: defaults), folderPath: { Self.exportPaths[$0] }).fileData()
+            var json = try #require(JSONSerialization.jsonObject(with: file) as? [String: Any])
+            json["appRules"] = [
+                ["bundleID": "com.example.chat", "name": "Chat", "kind": "pastedInto", "action": ["skip": [:]]],
+                ["bundleID": "com.example.mail", "name": "Mail", "kind": "pastedInto", "action": ["optimize": [:]]],
+                ["bundleID": "com.example.chat", "name": "Chat", "action": ["skip": [:]]],
+            ]
+
+            let imported = try SettingsFile(fileData: JSONSerialization.data(withJSONObject: json))
+
+            #expect(imported.appRules == [AppRule(bundleID: "com.example.chat", name: "Chat", action: .skip)])
+        }
+    }
+
     @Test func theSameSettingsChangeNothing() throws {
         try withPrivateDefaults { defaults, _ in
             setEverySettingAwayFromItsDefault(Settings(defaults: defaults))
@@ -402,7 +446,8 @@ import Testing
                 setEverySettingAwayFromItsDefault(Settings(defaults: changed))
                 let current = SettingsFile(Settings(defaults: defaults), folderPath: { Self.exportPaths[$0] })
                 let imported = SettingsFile(Settings(defaults: changed), folderPath: { Self.exportPaths[$0] })
-                let settingsInTheFile = Mirror(reflecting: imported).children.count - 1  // Less the version.
+                // Less the version; app rules are named once for each kind (#21).
+                let settingsInTheFile = Mirror(reflecting: imported).children.count - 1 + 1
 
                 let names = imported.changes(from: current)
 

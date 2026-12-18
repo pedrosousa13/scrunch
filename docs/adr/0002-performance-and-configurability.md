@@ -15,7 +15,9 @@ score; amended (2026-12-10): an image over Maximum size gets no first tier; amen
 sound output formats and bitrates are fixed, and a sound gets no first tier; amended (2026-12-12):
 watched folders, with each folder's preset and output format, are in General; amended
 (2026-12-16): Convert to GIF's frame rate, size, quality and length cap are fixed; amended
-(2026-12-16): a PDF's Fit under has a hang guard that grows with its size and ladder steps
+(2026-12-16): a PDF's Fit under has a hang guard that grows with its size and ladder steps;
+amended (2026-12-18): a "Pasted into" app rule re-encodes at paste within the paste wait, with a
+warm-up on app activation
 
 ## Context
 
@@ -59,6 +61,15 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
     the poll's next tick) does it read the dragged file URLs, once per entry into the icon, for
     the icon's highlight. Its answer is decided without a read: the windows take drags only of
     file URLs.
+- Amendment (2026-12-18): the maintainer decided (#21) that a "Pasted into" **App rule** picks
+  the preset a paste into its app is made at. The conversion uses the existing paste budget: the
+  helper's 1 s for a conversion, and at most 300 ms of waiting in the paste in total. When the
+  rule's bytes are not ready within the wait, or fail, the paste gets what it would get with no
+  rule, with no extra wait. A warm-up starts the rule's conversion before the paste: when an app
+  with a "Pasted into" rule becomes frontmost while Scrunch's promise is on the clipboard (an
+  `NSWorkspace` activation notification, never a poll), one conversion starts, for that app's
+  most preferred format at the rule's preset. It is shared and cancelled with the copy's other
+  conversions. Idle stays at about 0% CPU. The **Paste target** is used in memory only.
 - **Each feature brief states its own budget.** A brief without a budget is not ready for an agent.
 - **The benchmark reports speed.** The #11 benchmark reports time, together with size and SSIMULACRA2 score.
 - Amendment (2026-12-05): the maintainer decided (#172): "We don't need a 1 second limit. Take as

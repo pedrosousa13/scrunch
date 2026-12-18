@@ -223,6 +223,19 @@ attribute with the same record, so a watched folder does not convert it again; a
 shrinks it. It is not **Metadata**.
 _Avoid_: Tag, flag, optimized marker
 
+### Clipboard
+
+**App rule**:
+A rule in Settings > Apps for one app, by bundle ID. "Copied from" matches the app in front at copy
+time: Optimize, Skip or a preset. "Pasted into" matches the **Paste target**: a preset only, used
+for that paste (#21). An app has at most one rule of each kind.
+_Avoid_: Per-app setting, app profile
+
+**Paste target**:
+The app in front when an app reads Scrunch's promised image from the clipboard. macOS does not say
+which app reads, so the frontmost app is taken. Kept in memory only, never stored, logged or shown.
+_Avoid_: Destination app, receiving app
+
 ### Other processes
 
 **Local interface**:

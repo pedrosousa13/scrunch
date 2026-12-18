@@ -38,7 +38,11 @@ struct SettingsView: View {
             case .general: GeneralPane(model: model)
             case .quality: QualityPane(quality: $model.quality)
             case .formats: FormatsPane(pasteTargetFormats: $model.pasteTargetFormats, outputFormats: $model.outputFormats)
-            case .apps: AppsPane(rules: $model.appRules)
+            case .apps:
+                AppsPane(
+                    rules: $model.appRules, pasteTargetFormats: model.pasteTargetFormats, quality: model.quality,
+                    openFormats: { model.settingsPane = .formats }
+                )
             case .advanced: AdvancedPane(model: model)
             case .about: AboutPane()
             }
@@ -450,9 +454,15 @@ struct FormatsPane: View {
     }
 }
 
-/// Settings > Apps: a rule per source app (#8). The app is the one in front when you copy.
+/// Settings > Apps: the app rules. A "Copied from" rule (#8) matches the app in front when you
+/// copy; a "Pasted into" rule (#21) matches the app in front when you paste.
 struct AppsPane: View {
     @Binding var rules: [AppRule]
+    /// Formats' "Give each app the best format it accepts": paste rules need it (#21).
+    let pasteTargetFormats: Bool
+    /// The preset in Quality, where a new "Pasted into" rule starts.
+    let quality: QualityPreset
+    let openFormats: () -> Void
 
     var body: some View {
         Form {
@@ -461,28 +471,31 @@ struct AppsPane: View {
                     Text("Copies from every app use the preset in Quality.")
                         .foregroundStyle(.secondary)
                 }
-                // Rows read `rules` by value and find their rule by bundle ID, so removing one
-                // leaves no row binding pointing past the end of the array.
-                ForEach(rules) { rule in
+                // Rows read `rules` by value and find their rule by ID, so removing one leaves
+                // no row binding pointing past the end of the array. An app's two rules show
+                // together.
+                ForEach(sortedRules) { rule in
                     HStack(spacing: 14) {
-                        Picker(selection: action(of: rule.bundleID)) {
-                            Text("Optimize").tag(AppRule.Action.optimize)
-                            Text("Skip").tag(AppRule.Action.skip)
-                            Divider()
+                        Picker(selection: action(of: rule.id)) {
+                            if rule.kind.takesOptimizeAndSkip {
+                                Text("Optimize").tag(AppRule.Action.optimize)
+                                Text("Skip").tag(AppRule.Action.skip)
+                                Divider()
+                            }
                             ForEach(QualityPreset.allCases, id: \.self) { preset in
                                 Text(preset.title).tag(AppRule.Action.preset(preset))
                             }
                         } label: {
                             Text(rule.name)
-                            Text(rule.bundleID)
+                            Text(rule.kind.title)
                         }
                         Button {
-                            rules.removeAll { $0.bundleID == rule.bundleID }
+                            rules.removeAll { $0.id == rule.id }
                         } label: {
                             Image(systemName: "minus.circle")
                         }
                         .buttonStyle(.borderless)
-                        .accessibilityLabel("Remove \(rule.name)")
+                        .accessibilityLabel("Remove \(rule.name), \(rule.kind.title)")
                     }
                 }
             } header: {
@@ -490,17 +503,37 @@ struct AppsPane: View {
             } footer: {
                 HStack {
                     Menu("Add App") {
-                        ForEach(runningApps, id: \.bundleID) { app in
-                            Button(app.name) { rules.append(app) }
+                        ForEach(AppRule.Kind.allCases, id: \.self) { kind in
+                            Menu(kind.title) {
+                                ForEach(runningApps(kind), id: \.bundleID) { app in
+                                    Button(app.name) { add(app) }
+                                }
+                                Divider()
+                                Button("Choose App…") { chooseApp(kind) }
+                            }
                         }
-                        Divider()
-                        Button("Choose App…", action: chooseApp)
                     }
                     .fixedSize()
                     Spacer()
                 }
             }
             Section {
+                Text("""
+                    "Copied from" sets how copies from an app shrink. "Pasted into" sets the \
+                    preset of images you paste into an app. The first paste of a copy decides its \
+                    image: pasting that copy again, into any app, gives the same image.
+                    """)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                if !pasteTargetFormats {
+                    HStack {
+                        Text("\"Pasted into\" rules work only with \"Give each app the best format it accepts\" on.")
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Open Formats", action: openFormats)
+                    }
+                }
                 Text("Password managers and content marked private are always skipped.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -510,31 +543,46 @@ struct AppsPane: View {
         .navigationTitle("Apps")
     }
 
-    private func action(of bundleID: String) -> Binding<AppRule.Action> {
+    private var sortedRules: [AppRule] {
+        rules.sorted { first, second in
+            let order = first.name.localizedStandardCompare(second.name)
+            if order != .orderedSame { return order == .orderedAscending }
+            return first.kind == .copiedFrom && second.kind == .pastedInto
+        }
+    }
+
+    private func action(of id: AppRule.ID) -> Binding<AppRule.Action> {
         Binding(
-            get: { rules.first { $0.bundleID == bundleID }?.action ?? .optimize },
+            get: { rules.first { $0.id == id }?.action ?? .optimize },
             set: { action in
-                if let index = rules.firstIndex(where: { $0.bundleID == bundleID }) { rules[index].action = action }
+                if let index = rules.firstIndex(where: { $0.id == id }) { rules[index].action = action }
             }
         )
     }
 
-    /// A new rule for an app with no rule yet; nil when it has one. New rules start as Skip.
-    private func newRule(bundleID: String, name: String) -> AppRule? {
-        rules.contains { $0.bundleID == bundleID } ? nil : AppRule(bundleID: bundleID, name: name, action: .skip)
+    /// A new rule of `kind` for an app with no rule of that kind yet; nil when it has one. A new
+    /// "Copied from" rule starts as Skip; a new "Pasted into" rule at the preset in Quality.
+    private func newRule(bundleID: String, name: String, kind: AppRule.Kind) -> AppRule? {
+        guard ClipboardRules(apps: rules).canAdd(bundleID: bundleID, kind: kind) else { return nil }
+        return AppRule(bundleID: bundleID, name: name, kind: kind, action: kind.newAction(quality: quality))
     }
 
-    /// Open apps with a Dock icon that have no rule yet.
-    private var runningApps: [AppRule] {
+    private func add(_ rule: AppRule) {
+        var all = ClipboardRules(apps: rules)
+        if all.add(rule) { rules = all.apps }
+    }
+
+    /// Open apps with a Dock icon that have no rule of `kind` yet.
+    private func runningApps(_ kind: AppRule.Kind) -> [AppRule] {
         NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular && $0.bundleIdentifier != Bundle.main.bundleIdentifier }
             .compactMap { app in
-                app.bundleIdentifier.flatMap { newRule(bundleID: $0, name: app.localizedName ?? $0) }
+                app.bundleIdentifier.flatMap { newRule(bundleID: $0, name: app.localizedName ?? $0, kind: kind) }
             }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    private func chooseApp() {
+    private func chooseApp(_ kind: AppRule.Kind) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.application]
         panel.directoryURL = URL(filePath: "/Applications")
@@ -544,7 +592,7 @@ struct AppsPane: View {
         let name = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
             ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
             ?? url.deletingPathExtension().lastPathComponent
-        if let rule = newRule(bundleID: bundleID, name: name) { rules.append(rule) }
+        if let rule = newRule(bundleID: bundleID, name: name, kind: kind) { add(rule) }
     }
 }
 
