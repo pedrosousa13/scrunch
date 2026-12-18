@@ -73,7 +73,8 @@ public struct Settings: @unchecked Sendable {
     }
 
     /// Settings > Apps: the app rules, as JSON, copy rules first. None unless the user added
-    /// some, and none of a kind when its stored data cannot be read. Paste rules (#21) have a key
+    /// some, and none of a kind when its stored data cannot be read. A paste rule with Optimize
+    /// or Skip is dropped. Paste rules (#21) have a key
     /// of their own, so a build from before them, which reads only "appRules", never takes one
     /// for a copy rule.
     public var appRules: [AppRule] {
@@ -82,12 +83,12 @@ public struct Settings: @unchecked Sendable {
                 guard let data = defaults.data(forKey: key) else { return [] }
                 return (try? JSONDecoder().decode([AppRule].self, from: data)) ?? []
             }
-            return rules(Self.appRulesKey).filter { $0.kind == .copiedFrom }
-                + rules(Self.pasteRulesKey).filter { $0.kind == .pastedInto }
+            return rules(Self.appRulesKey).ofKind(.copiedFrom)
+                + rules(Self.pasteRulesKey).ofKind(.pastedInto).filter(\.fitsItsKind)
         }
         nonmutating set {
-            let copy = newValue.filter { $0.kind == .copiedFrom }
-            let paste = newValue.filter { $0.kind == .pastedInto }
+            let copy = newValue.ofKind(.copiedFrom)
+            let paste = newValue.ofKind(.pastedInto)
             defaults.set(try? JSONEncoder().encode(copy), forKey: Self.appRulesKey)
             if paste.isEmpty {
                 defaults.removeObject(forKey: Self.pasteRulesKey)

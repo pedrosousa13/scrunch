@@ -37,7 +37,6 @@ public struct ClipboardRules: Equatable, Sendable {
     }
 
     /// Adds `rule`, unless its app has a rule of its kind already. Returns whether it added it.
-    @discardableResult
     public mutating func add(_ rule: AppRule) -> Bool {
         guard canAdd(bundleID: rule.bundleID, kind: rule.kind) else { return false }
         apps.append(rule)
@@ -69,6 +68,15 @@ public struct AppRule: Codable, Equatable, Hashable, Sendable, Identifiable {
             case .copiedFrom: return "Copied from"
             case .pastedInto: return "Pasted into"
             }
+        }
+
+        /// Whether a rule of this kind can Optimize or Skip; a "Pasted into" rule holds a preset
+        /// only.
+        public var takesOptimizeAndSkip: Bool { self == .copiedFrom }
+
+        /// A new rule's action: Skip for "Copied from", `quality` for "Pasted into".
+        public func newAction(quality: QualityPreset) -> Action {
+            takesOptimizeAndSkip ? .skip : .preset(quality)
         }
     }
 
@@ -104,6 +112,19 @@ public struct AppRule: Codable, Equatable, Hashable, Sendable, Identifiable {
         kind = try container.decodeIfPresent(Kind.self, forKey: .kind) ?? .copiedFrom
         action = try container.decode(Action.self, forKey: .action)
     }
+
+    /// False for a "Pasted into" rule with Optimize or Skip, which only a stored value or a
+    /// settings file can hold: such a rule is dropped when read.
+    public var fitsItsKind: Bool {
+        if kind.takesOptimizeAndSkip { return true }
+        if case .preset = action { return true }
+        return false
+    }
+}
+
+extension [AppRule] {
+    /// The rules of `kind`, in order.
+    public func ofKind(_ kind: AppRule.Kind) -> [AppRule] { filter { $0.kind == kind } }
 }
 
 public enum ClipboardDecision: Equatable, Sendable {

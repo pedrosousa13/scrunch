@@ -454,7 +454,8 @@ struct FormatsPane: View {
     }
 }
 
-/// Settings > Apps: a rule per source app (#8). The app is the one in front when you copy.
+/// Settings > Apps: the app rules. A "Copied from" rule (#8) matches the app in front when you
+/// copy; a "Pasted into" rule (#21) matches the app in front when you paste.
 struct AppsPane: View {
     @Binding var rules: [AppRule]
     /// Formats' "Give each app the best format it accepts": paste rules need it (#21).
@@ -476,7 +477,7 @@ struct AppsPane: View {
                 ForEach(sortedRules) { rule in
                     HStack(spacing: 14) {
                         Picker(selection: action(of: rule.id)) {
-                            if rule.kind == .copiedFrom {
+                            if rule.kind.takesOptimizeAndSkip {
                                 Text("Optimize").tag(AppRule.Action.optimize)
                                 Text("Skip").tag(AppRule.Action.skip)
                                 Divider()
@@ -563,8 +564,7 @@ struct AppsPane: View {
     /// "Copied from" rule starts as Skip; a new "Pasted into" rule at the preset in Quality.
     private func newRule(bundleID: String, name: String, kind: AppRule.Kind) -> AppRule? {
         guard ClipboardRules(apps: rules).canAdd(bundleID: bundleID, kind: kind) else { return nil }
-        let action: AppRule.Action = kind == .copiedFrom ? .skip : .preset(quality)
-        return AppRule(bundleID: bundleID, name: name, kind: kind, action: action)
+        return AppRule(bundleID: bundleID, name: name, kind: kind, action: kind.newAction(quality: quality))
     }
 
     private func add(_ rule: AppRule) {

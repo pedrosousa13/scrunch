@@ -644,9 +644,7 @@ final class AppModel {
             let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             guard let target = app?.bundleIdentifier else { return }
             MainActor.assumeIsolated {
-                guard self?.appRules.contains(where: { $0.kind == .pastedInto && $0.bundleID == target }) == true else {
-                    return
-                }
+                guard let self, ClipboardRules(apps: self.appRules).pastePreset(for: target) != nil else { return }
                 Task { await pasteboard.warmPromise(for: target) }
             }
         }

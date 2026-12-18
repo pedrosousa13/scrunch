@@ -506,6 +506,30 @@ final class Frontmost: Sendable {
         }
     }
 
+    /// A large PNG copy pasted into Figma, which has a paste rule whose conversion is later than
+    /// the wait. Figma's own lossless PNG is not warmed for a large copy, so it starts at the
+    /// paste; it must run alongside the rule's conversion, in the same wait. Returns the PNG
+    /// pasted and how long the paste took.
+    func pasteALargePNGIntoFigmaWithALatePasteRule() async throws -> (Data?, Duration) {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.figma)
+            let rules = ClipboardRules(apps: [
+                AppRule(bundleID: Self.figma, name: "Figma", kind: .pastedInto, action: .preset(.smallest)),
+            ])
+            let engine = FakeConverter(slow: (.smallest, .seconds(3)))
+            let original = Data(pngSignature) + Data(count: PromisedFormats.losslessWarmLimit)
+            let (promise, _) = await copyAndWrite(
+                original, type: .png, engine: engine, waitBudget: .seconds(1), rules: rules, to: nsPasteboard
+            )
+            let item = try item(nsPasteboard)
+
+            let result = timed { item.data(forType: .png) }
+
+            promise.finish()
+            return result
+        }
+    }
+
     @Test func aPasteGetsTheCopyTimeBytesWhenTheRulesConversionIsLate() async throws {
         _ = try await pasteWithARuleWhoseConversionIsNotReady(slow: .seconds(3))
     }
@@ -853,6 +877,14 @@ final class Frontmost: Sendable {
     /// A paste rule's late conversion (#21) adds no wait: the paste ends within the budget.
     @Test func aPasteWithALatePasteRuleConversionWaitsNoLongerThanTheBudget() async throws {
         #expect(try await tests.pasteWithARuleWhoseConversionIsNotReady(slow: .seconds(3)) < .milliseconds(200 + 100))
+    }
+
+    /// When a paste rule's conversion (#21) is late, the no-rule conversion for that type has
+    /// run in the same wait: the paste gets its bytes, within the budget.
+    @Test func aPasteWithALatePasteRuleGetsTheNoRuleBytesMadeDuringTheWait() async throws {
+        let (png, elapsed) = try await tests.pasteALargePNGIntoFigmaWithALatePasteRule()
+        #expect(png == FakeConverter.image(.png, .lossless))
+        #expect(elapsed < .seconds(1) + .milliseconds(100))
     }
 
     @Test func scrunchReadsItsOwnClipboardFromMemoryWithoutWaiting() async throws {

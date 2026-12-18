@@ -125,6 +125,22 @@ import Testing
         }
     }
 
+    /// A "Pasted into" rule holds only a preset (#21): a stored one with Optimize or Skip is
+    /// dropped, and the other rules stay.
+    @Test func aStoredPasteRuleWithOptimizeOrSkipIsDropped() {
+        withPrivateDefaults { defaults in
+            let kept = AppRule(bundleID: "com.example.Chat", name: "Chat", kind: .pastedInto, action: .preset(.smallest))
+            let stored = [
+                AppRule(bundleID: "com.example.Design", name: "Design", kind: .pastedInto, action: .skip),
+                AppRule(bundleID: "com.example.Mail", name: "Mail", kind: .pastedInto, action: .optimize),
+                kept,
+            ]
+            defaults.set(try? JSONEncoder().encode(stored), forKey: "pasteRules")
+
+            #expect(Settings(defaults: defaults).appRules == [kept])
+        }
+    }
+
     @Test func unreadableAppRulesFallBackToNone() {
         withPrivateDefaults { defaults in
             defaults.set(Data("not json".utf8), forKey: "appRules")

@@ -411,6 +411,24 @@ import Testing
         }
     }
 
+    /// A "Pasted into" rule holds only a preset (#21): an imported one with Optimize or Skip is
+    /// dropped, and the other rules stay.
+    @Test func anImportedPasteRuleWithOptimizeOrSkipIsDropped() throws {
+        try withPrivateDefaults { defaults, _ in
+            let file = SettingsFile(Settings(defaults: defaults), folderPath: { Self.exportPaths[$0] }).fileData()
+            var json = try #require(JSONSerialization.jsonObject(with: file) as? [String: Any])
+            json["appRules"] = [
+                ["bundleID": "com.example.chat", "name": "Chat", "kind": "pastedInto", "action": ["skip": [:]]],
+                ["bundleID": "com.example.mail", "name": "Mail", "kind": "pastedInto", "action": ["optimize": [:]]],
+                ["bundleID": "com.example.chat", "name": "Chat", "action": ["skip": [:]]],
+            ]
+
+            let imported = try SettingsFile(fileData: JSONSerialization.data(withJSONObject: json))
+
+            #expect(imported.appRules == [AppRule(bundleID: "com.example.chat", name: "Chat", action: .skip)])
+        }
+    }
+
     @Test func theSameSettingsChangeNothing() throws {
         try withPrivateDefaults { defaults, _ in
             setEverySettingAwayFromItsDefault(Settings(defaults: defaults))

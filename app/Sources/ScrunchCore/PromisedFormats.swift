@@ -165,9 +165,10 @@ final class CopyConversions: @unchecked Sendable {
 /// Paste rules (#21): when the paste target has a "Pasted into" rule whose preset is not the
 /// copy's, each type it asks for is made from the original at the rule's preset, in the format
 /// `PasteTargetFormats` picks (a lossless PNG preference becomes a PNG at that preset). A paste
-/// waits at most the wait budget in all: when the rule's bytes are not ready in time, or fail,
-/// it gets what it would get with no rule, as far as that is ready within what is left of the
-/// budget. `warm(for:)` starts the rule's conversion when its app becomes frontmost.
+/// waits at most the wait budget in all. The no-rule conversion for that type runs alongside
+/// the rule's, in the same wait: when the rule's bytes are not ready in time, or fail, the paste
+/// gets what it would get with no rule, as far as that is ready by the end of the wait.
+/// `warm(for:)` starts the rule's conversion when its app becomes frontmost.
 ///
 /// No deadlock: a paste blocks the thread AppKit calls in, often the main thread, but nothing
 /// that finishes a conversion needs that thread. Conversions run in detached tasks on the
@@ -290,20 +291,22 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
             let target = context.frontmostApp()
             let deadline = ContinuousClock.now + context.waitBudget
             var left: Duration { deadline - ContinuousClock.now }
-            let ruled = ruleRequest(for: type, target: target).flatMap { job(for: $0).wait(context.waitBudget) }
-            if let ruled {
-                made = ruled
-            } else if copied == .png, conversions.metadata.keepsEverything,
+            // A paste rule's conversion starts first; the no-rule one runs alongside it, in the
+            // same wait, for when the rule's bytes are late or fail.
+            let ruled = ruleRequest(for: type, target: target).map(job(for:))
+            let noRule: (_ wait: Duration) -> Data?
+            if copied == .png, conversions.metadata.keepsEverything,
                context.formats.format(for: type, copied: copied, target: target) == .losslessPNG {
                 // A PNG copy whose policy keeps all of its metadata is a lossless PNG already.
                 // Its lossless PNG, warmed only when the copy is small, is served instead when it
                 // is ready in time and smaller.
                 let warmed = lock.withLock { jobs[ConversionRequest(type: .png, quality: .lossless)] }
-                let lossless = warmed?.wait(left)
-                made = lossless.map { $0.count < original.count ? $0 : original } ?? original
+                noRule = { wait in warmed?.wait(wait).map { $0.count < original.count ? $0 : original } ?? original }
             } else {
-                made = job(for: request(for: type, target: target)).wait(left)
+                let job = job(for: request(for: type, target: target))
+                noRule = { wait in job.wait(wait) }
             }
+            made = ruled?.wait(left) ?? noRule(left)
         }
         return made ?? (type == copied ? optimized : nil)
     }

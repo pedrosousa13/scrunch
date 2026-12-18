@@ -125,6 +125,8 @@ public struct SettingsFile: Codable, Equatable, Sendable {
             throw .unreadable
         }
         self = file
+        // A "Pasted into" rule holds a preset only (#21): one with Optimize or Skip is dropped.
+        appRules = appRules.filter(\.fitsItsKind)
     }
 
     /// Replaces the settings with these. Each folder that exists (`folderExists`) is granted
@@ -224,8 +226,8 @@ public struct SettingsFile: Codable, Equatable, Sendable {
         return names
     }
 
-    private var copyRules: [AppRule] { appRules.filter { $0.kind == .copiedFrom } }
-    private var pasteRules: [AppRule] { appRules.filter { $0.kind == .pastedInto } }
+    private var copyRules: [AppRule] { appRules.ofKind(.copiedFrom) }
+    private var pasteRules: [AppRule] { appRules.ofKind(.pastedInto) }
 
     /// What the confirmation says: the settings that change, and, when the file has a folder on
     /// this Mac, that Scrunch asks for each folder again.
