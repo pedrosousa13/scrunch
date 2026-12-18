@@ -225,18 +225,20 @@ public struct ClipboardOptimizer: Sendable {
         // Held until the result is placed, not only while the helper works (#132).
         await keepAwake.run {
             let file = run.files[index]
+            // Never through a symbolic link, and only a regular file: the file can be replaced
+            // after its first bytes were read (#299).
+            guard let opened = CopiedFile.openRegularFile(file) else { return .skipped(.fileNotAvailable) }
+            let input = opened.handle
+            let originalSize = Int(opened.info.st_size)
             let copy: URL
-            let input: FileHandle
             let output: FileHandle
             do {
                 copy = try run.store.save(Data(), named: file.lastPathComponent)
-                input = try FileHandle(forReadingFrom: file)
                 output = try FileHandle(forWritingTo: copy)
             } catch {
+                try? input.close()
                 return .failed(reason: "could not save the shrunk copy")
             }
-            var info = stat()
-            let originalSize = fstat(input.fileDescriptor, &info) == 0 ? Int(info.st_size) : 0
             let changeCount = run.changeCount
             let shrunk = await cancellingOnNewCopy(since: changeCount, cancelled: Result<VideoOutcome, EngineFailure>.failure(.cancelled)) {
                 do throws(EngineFailure) {
