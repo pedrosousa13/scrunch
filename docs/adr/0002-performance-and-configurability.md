@@ -75,6 +75,8 @@ The reference fixture is `engine/tests/fixtures/screenshot.png`: a 2880 × 1800 
   waits at most 300 ms in total. When the halved image is not ready within the wait, or fails,
   the paste gets the copy-time result at full size, with no extra wait. The warm-up on app
   activation starts the halved conversion too.
+  The copy warms the same way for the app frontmost at the copy, which no activation follows
+  (#337): halving a full-size Retina screenshot takes about 0.75 s, longer than the paste waits.
 - **Each feature brief states its own budget.** A brief without a budget is not ready for an agent.
 - **The benchmark reports speed.** The #11 benchmark reports time, together with size and SSIMULACRA2 score.
 - Amendment (2026-12-05): the maintainer decided (#172): "We don't need a 1 second limit. Take as

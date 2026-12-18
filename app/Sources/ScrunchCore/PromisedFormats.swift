@@ -347,8 +347,11 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     /// Starts making, in the background, what an unknown app would get for each promised type,
     /// then the lossless PNG when the copy is small enough. A PNG copy's lossless PNG is warmed
     /// even when the original could go out as itself: the lossless PNG has the same pixels and
-    /// is usually smaller.
+    /// is usually smaller. First, what the frontmost app's paste rule asks for (`warm(for:)`): an
+    /// app frontmost at the copy never becomes frontmost, so its activation warm-up never comes,
+    /// and a full-size Retina screenshot takes longer to halve than a paste waits (#337).
     public func prepare() {
+        warm(for: context.frontmostApp())
         for type in promisedTypes {
             _ = job(for: request(for: type, target: nil))
         }
