@@ -1,8 +1,8 @@
 # 0001: Engine and UI stack
 
 Status: accepted (2026-11-27). Amended 2026-11-28, 2026-11-29, 2026-11-30, 2026-12-01,
-2026-12-04, 2026-12-06, 2026-12-07, 2026-12-09, 2026-12-10, 2026-12-11, 2026-12-13 and 2026-12-16
-(see the amendments at the end).
+2026-12-04, 2026-12-06, 2026-12-07, 2026-12-09, 2026-12-10, 2026-12-11, 2026-12-13, 2026-12-16
+and 2026-12-18 (see the amendments at the end).
 The license section is superseded by [ADR-0003](0003-gpl-license.md).
 
 ## Context
@@ -471,3 +471,8 @@ This note changes the decision above. The text above stays as it was written.
     it, so a restore that fails leaves the file as it was; a link at the path is never followed,
     and counts as a changed file. The backup is then deleted. History does not learn of the
     restore.
+
+## Amendment (2026-12-18)
+
+- **Sparkle stable (#313).** Sparkle moves from 2.11.0-beta.2 to the stable 2.11.0. This
+  completes the 2026-12-13 "Sparkle prerelease" note: the app no longer uses a prerelease.
