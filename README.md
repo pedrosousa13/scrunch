@@ -74,17 +74,18 @@ To go back:
 
 ## How it's built
 
-AI coding agents write Scrunch's code, directed by the maintainer. This is how a change gets
-made:
+AI coding agents write Scrunch's code, directed by the maintainer. This is how a change is
+made today:
 
 - **An issue first.** Each feature and fix starts as a GitHub issue with a written brief: what
   happens now, what should happen and how to check it. See the
   [closed issues](https://github.com/pedrosousa13/scrunch/issues?q=is%3Aissue+is%3Aclosed) (168
   as of 2026-12-18).
-- **Tests first.** New tests are written to fail without the change, then the code makes them
-  pass.
+- **Tests first.** When a change has behaviour to test, it gets a test that fails without it,
+  then the code makes the test pass.
 - **Checks before merge.** Before a change merges, the full test suite and the typecheck run, and
-  two reviews read it: one against the coding standards, one against the issue's brief. See the
+  two reviews read it: one against the coding standards, one against the issue's brief. Some
+  earlier changes, mostly from the project's first days, went through fewer checks. See the
   [merged pull requests](https://github.com/pedrosousa13/scrunch/pulls?q=is%3Apr+is%3Amerged)
   (152 as of 2026-12-18).
 - **Security sweeps.** Each milestone that touches untrusted input gets an OWASP Top 10 pass. Its

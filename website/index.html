@@ -293,7 +293,7 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
         <div class="way"><span class="via">⌘C</span><h3>The clipboard</h3><p>Copy an image, HEIC and AVIF too, or an image or sound file in Finder. A smaller copy takes its place.</p></div>
         <div class="way"><span class="via">Drop</span><h3>Dropped files</h3><p>Drop files on the menu bar icon. Or shake the pointer or press Option as you drag, and a drop zone shows up right there.</p></div>
         <div class="way"><span class="via">⌘⇧J</span><h3>Shrink with Scrunch</h3><p>Select files in Finder and pick Shrink with Scrunch from the right-click menu or the Services menu.</p></div>
-        <div class="way"><span class="via">Settings › General</span><h3>Watched folders</h3><p>Add a folder, and new images and sounds saved straight into it are shrunk once they are fully written.</p></div>
+        <div class="way"><span class="via">Settings › General</span><h3>Watched folders</h3><p>Add a folder, and new images, PDFs, sounds and MOV screen recordings saved straight into it are shrunk once they are fully written.</p></div>
       </div>
       <div class="fmts">
         <div><b>Images</b><span class="chip">PNG</span><span class="chip">JPEG</span><span class="chip">HEIC</span><span class="chip">AVIF</span><span class="chip">WebP</span><span class="chip">TIFF</span><span class="chip">GIF <i>animated too</i></span></div>
@@ -422,11 +422,11 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
   <section class="band built" id="built" aria-labelledby="b-h">
     <div class="wrap">
       <h2 id="b-h">How it's built</h2>
-      <p class="intro">AI coding agents write Scrunch's code, directed by the maintainer. This is how a change gets made.</p>
+      <p class="intro">AI coding agents write Scrunch's code, directed by the maintainer. This is how a change is made today.</p>
       <div class="specs">
         <div class="spec"><h3>An issue first</h3><p>Each feature and fix starts as a GitHub issue with a written brief: what happens now, what should happen and how to check it. <a href="https://github.com/pedrosousa13/scrunch/issues?q=is%3Aissue+is%3Aclosed">Closed issues</a></p></div>
-        <div class="spec"><h3>Tests first</h3><p>New tests are written to fail without the change, then the code makes them pass.</p></div>
-        <div class="spec"><h3>Checks before merge</h3><p>The full test suite and the typecheck run, and two reviews read the change: one against the coding standards, one against the issue's brief. <a href="https://github.com/pedrosousa13/scrunch/pulls?q=is%3Apr+is%3Amerged">Merged pull requests</a></p></div>
+        <div class="spec"><h3>Tests first</h3><p>When a change has behaviour to test, it gets a test that fails without it, then the code makes the test pass.</p></div>
+        <div class="spec"><h3>Checks before merge</h3><p>The full test suite and the typecheck run, and two reviews read the change: one against the coding standards, one against the issue's brief. Some earlier changes, mostly from the project's first days, went through fewer checks. <a href="https://github.com/pedrosousa13/scrunch/pulls?q=is%3Apr+is%3Amerged">Merged pull requests</a></p></div>
         <div class="spec"><h3>Security sweeps</h3><p>Each milestone that touches untrusted input gets an OWASP Top 10 pass. Its findings become issues. <a href="https://github.com/pedrosousa13/scrunch/tree/main/docs/security">Sweep reports</a></p></div>
         <div class="spec"><h3>Fuzzing</h3><p>The decoders for images, GIFs, sounds and PDFs are fuzzed with cargo-fuzz. The test suite replays the saved inputs. <a href="https://github.com/pedrosousa13/scrunch/blob/main/scripts/fuzz.sh">The fuzz script</a></p></div>
         <div class="spec"><h3>Decisions on record</h3><p>Architecture decisions are written down as ADRs. <a href="https://github.com/pedrosousa13/scrunch/tree/main/docs/adr">The ADRs</a></p></div>
