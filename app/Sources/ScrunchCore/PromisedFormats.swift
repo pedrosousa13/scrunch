@@ -54,7 +54,13 @@ struct ConversionRequest: Hashable {
     let quality: QualityPreset
     /// The copy's Retina screenshot at half its width and height (#120), not the original at its
     /// size: a different job from the full-size one of the same format and preset.
-    var halved = false
+    let halved: Bool
+
+    init(type: ImageType, quality: QualityPreset, halved: Bool = false) {
+        self.type = type
+        self.quality = quality
+        self.halved = halved
+    }
 }
 
 /// One conversion, which any number of pastes can wait for.
