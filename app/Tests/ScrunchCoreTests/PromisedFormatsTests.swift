@@ -552,13 +552,13 @@ final class HalvingConverter: Engine, Sendable {
     /// bytes for that type. Returns how long the paste took.
     func pasteWithARuleWhoseConversionIsNotReady(slow: Duration?) async throws -> Duration {
         try await withPrivatePasteboard { nsPasteboard in
-            frontmost.set(Self.chat)
             let engine = FakeConverter(slow: (.smallest, slow))
             let (promise, _) = await copyAndWrite(
                 Fixture.compressible, type: .png, engine: engine, waitBudget: .milliseconds(200),
                 rules: Self.chatSmallest, to: nsPasteboard
             )
             await promise.prepared()  // The copy-time bytes are ready; the rule's are not started.
+            frontmost.set(Self.chat)  // After the copy, so the copy does not warm the rule (#337).
             let item = try item(nsPasteboard)
 
             let (jpeg, elapsed) = timed { item.data(forType: .init("public.jpeg")) }
@@ -641,6 +641,21 @@ final class HalvingConverter: Engine, Sendable {
 
             #expect(png == FakeConverter.image(.png, .smallest))
             #expect(engine.recorded == before)
+        }
+    }
+
+    /// The app frontmost at the copy never becomes frontmost, so the copy starts its paste rule's
+    /// conversion (#337), before any paste.
+    @Test func aCopyStartsThePasteRuleConversionOfTheAppFrontmostAtTheCopy() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.chat)
+            let engine = FakeConverter()
+            let (promise, _) = await copyAndWrite(
+                Fixture.compressible, type: .png, engine: engine, rules: Self.chatSmallest, to: nsPasteboard
+            )
+            await promise.prepared()
+
+            #expect(engine.recorded.filter { $0.hasSuffix(" smallest") } == ["public.png smallest"])
         }
     }
 

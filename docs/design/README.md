@@ -664,7 +664,7 @@ output format in its row (#108, #144); every other behavior is a setting in Adva
   per kind; a new "Copied from" rule starts at Skip, a new "Pasted into" rule at the preset in
   Quality. Remove buttons. Under each "Pasted into" row, a switch "Halve Retina screenshots"
   (off), with the caption "Pastes Retina screenshots at half their pixel size." (#120); "Copied
-  from" rows have none. A process that reads every clipboard type right after the copy (a
+  from" rows have none. Note: a process that reads every clipboard type right after the copy (a
   clipboard manager, the iOS Simulator) can get the full-size image until Scrunch's final write,
   a few seconds later; a paste after that is halved (#337). A caption says that the first paste
   of a copy decides its image. With
