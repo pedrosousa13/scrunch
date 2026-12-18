@@ -604,12 +604,12 @@ fn tiny_frames(frames: usize, bad_frame: bool) -> Vec<u8> {
 }
 
 /// An 8 x 8 GIF, the smallest the score takes, of `frames` frames, each in stripes of black and
-/// white, flipped from frame to frame, with its first pixel gray 1. The global palette has all
-/// 256 grays.
+/// white, flipped from frame to frame, under a top row of grays 1 and 2, also flipped. The
+/// global palette has all 256 grays.
 fn stripes(frames: usize) -> Vec<u8> {
     let palette: Vec<u8> = (0..=255).flat_map(|gray| [gray; 3]).collect();
     let pixel = |n: usize, p: usize| match p {
-        0 => 1,
+        0..8 => 1 + ((n + p) % 2) as u8,
         _ if (n + p).is_multiple_of(2) => 0,
         _ => 255,
     };
@@ -648,8 +648,10 @@ fn a_gif_past_the_frame_limit_stops_before_its_later_frames() {
 }
 
 /// A GIF of as many frames as the limit still decodes and its candidates run (#311): at
-/// Lossless its palette is trimmed to the 3 grays it uses, and at Balanced a lossy candidate of
-/// 2 colors, without gray 1, is the output, with every frame.
+/// Lossless its palette is trimmed to the 4 grays it uses, and at Balanced a lossy candidate is
+/// the output, with every frame. The lossless frames must keep the dark grays, and each frame
+/// changes them, so a lossy candidate of 2 colors, black for them, is about 4 bytes a frame
+/// smaller.
 #[test]
 fn a_gif_of_frames_up_to_the_limit_shrinks() {
     let input = stripes(GIF_MAX_FRAMES);
