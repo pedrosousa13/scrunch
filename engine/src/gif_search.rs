@@ -33,6 +33,14 @@ pub(crate) fn is_gif(input: &[u8]) -> bool {
 /// The most frame pixels a GIF may have in all, each one byte (a palette index) as decoded.
 const MAX_FRAME_PIXELS: u64 = 2 * MAX_PIXELS;
 
+/// The most frames a GIF may have (#311), past any real animation: 16 minutes at 10 ms a frame.
+/// A frame of 1 pixel costs about 15 bytes of file but a few hundred bytes decoded, and as much
+/// again in each candidate that holds one canvas per frame, so without it memory grew about 34
+/// times faster than the file. With it, the frames' own cost is at most this count times a few
+/// hundred bytes, tens of MB, on top of the pixel limits above, whatever the file's size. The
+/// decode stops at the frame past it, so the rebuilt and lossy candidates never hold more.
+const MAX_FRAMES: usize = 100_000;
+
 /// The most canvas pixels the frames as they show may have, the canvas times the frame count,
 /// each RGBA: 400 MB, as one image at [`MAX_PIXELS`]. The rebuilt and lossy candidates hold
 /// them, and besides them only a few canvases at a time: the lossy search remaps one frame at a
@@ -182,7 +190,7 @@ fn decode(input: &[u8]) -> Result<Decoded, EngineError> {
             Err(error) => return Err(invalid(error)),
         };
         pixels += u64::from(frame.width) * u64::from(frame.height);
-        if pixels > MAX_FRAME_PIXELS {
+        if pixels > MAX_FRAME_PIXELS || frames.len() == MAX_FRAMES {
             return Err(EngineError::ImageTooLarge {
                 width: u32::from(width),
                 height: u32::from(height),
