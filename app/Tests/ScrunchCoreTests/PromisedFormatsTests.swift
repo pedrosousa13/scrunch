@@ -974,13 +974,6 @@ final class HalvingConverter: Engine, Sendable {
         }
     }
 
-    @Test func aFullSizeRetinaScreenshotCopiedInAHalvingAppIsPastedThereAsAPNGAtHalfItsSize() async throws {
-        let png = try #require(try await pasteAFullSizeRetinaScreenshotCopiedInAHalvingApp(Self.chat, as: .png))
-
-        #expect(RetinaFixture.size(of: png).map { [$0.0, $0.1] } == [1512, 982])
-        #expect(RetinaFixture.dpi(of: png).map { [$0.0, $0.1] } == [72, 72])
-    }
-
     @Test func activatingAnAppWhoseRuleHalvesStartsTheHalvedImage() async throws {
         try await withPrivatePasteboard { nsPasteboard in
             let engine = HalvingConverter()
@@ -1277,6 +1270,17 @@ final class HalvingConverter: Engine, Sendable {
             encoders: EncoderSwitches(pureRustJPEG: pureRustJPEG), waitBudget: budget
         )
         #expect(elapsed < budget + .milliseconds(100))
+    }
+
+    /// A full-size Retina screenshot (#337) pasted as a PNG into the halving app it was copied in
+    /// is halved: the downscale and its PNG encode end within the helper's 1 s.
+    @Test func aFullSizeRetinaScreenshotCopiedInAHalvingAppIsPastedThereAsAPNGAtHalfItsSize() async throws {
+        let png = try #require(try await tests.pasteAFullSizeRetinaScreenshotCopiedInAHalvingApp(
+            PromisedFormatsTests.chat, as: .png
+        ))
+
+        #expect(RetinaFixture.size(of: png).map { [$0.0, $0.1] } == [1512, 982])
+        #expect(RetinaFixture.dpi(of: png).map { [$0.0, $0.1] } == [72, 72])
     }
 
     /// A full-size Retina screenshot (#337) pasted into the halving app it was copied in, one that
