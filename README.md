@@ -1,33 +1,33 @@
 # Scrunch
 
 Scrunch is a free menu bar app for Mac that makes files smaller. It shrinks images, screen
-recordings and videos, GIFs, PDFs and sounds when you copy them, drop them on its icon, send them
-from Finder or save them to a watched folder. Everything happens on your Mac.
+recordings and videos, GIFs, PDFs and sounds when you copy them, drop them on its icon or send them
+from Finder. In a watched folder, it shrinks new images, PDFs, sounds and MOV screen recordings.
+Everything happens on your Mac.
 
 <!-- Demo image goes here. -->
 
 ## What it does
 
-- **Images.** PNG, JPEG, HEIC and AVIF on the clipboard. As files, also WebP, TIFF and GIF. A
-  JPEG or PNG with HDR stays HDR. From the result you can make an image smaller in pixels, fit it
-  under 1, 8, 10 or 25 MB, crop it to 16:9, 4:3, 1:1 or 9:16, or convert it to WebP, AVIF, JPEG or
-  PNG.
-- **Screen recordings and videos.** MP4 and MOV files, copied or dropped. Screen recordings and
-  screenshots shrink in place when you watch the folder they are saved in. From the result you can
-  make a video smaller in pixels, crop it, convert it to a GIF or to WebM with AV1, or remove its
-  audio.
-- **GIFs.** Animated GIFs too.
-- **PDFs.** Shrunk with Ghostscript. A signed PDF is left as it is, unless you choose Shrink
-  anyway.
+- **Images.** PNG, JPEG, HEIC and AVIF on the clipboard. As files, also WebP, TIFF and GIF,
+  animated or not. A JPEG or PNG with HDR stays HDR. Screenshots shrink in place when you watch
+  the folder they are saved in. From the result you can make an image smaller in pixels, fit it
+  under 1, 8, 10 or 25 MB, crop it to 16:9, 4:3, 1:1 or 9:16, or convert it to WebP, AVIF, JPEG
+  or PNG.
+- **Screen recordings and videos.** MP4 and MOV files, copied or dropped. Screen recordings (MOV)
+  shrink in place when you watch the folder they are saved in. From the result you can make a
+  video smaller in pixels, crop it, convert it to a GIF or to WebM with AV1, or remove its audio.
+- **PDFs.** Shrunk with Ghostscript. A signed PDF is left as it is. When you drop a signed PDF on
+  its own, the result offers Shrink anyway.
 - **Sounds.** WAV becomes MP3. AIFF and FLAC become AAC.
 
 Ways in: copy (automatic, or ⌃⇧C), drop on the menu bar icon or the drop zone, Shrink with
-Scrunch in Finder (⌘⇧J), watched folders, the `scrunch` command, Shortcuts and a local MCP server.
+Scrunch in Finder (⌘⇧J), watched folders, the `scrunch` command, Shortcuts and a local MCP
+server.
 
 ## Install
 
-Needs macOS 26 on Apple silicon. Scrunch is built with the macOS 26 interface (Liquid Glass), and
-its release is built for Apple silicon only.
+Needs macOS 26 on Apple silicon. Scrunch is built with the macOS 26 interface, Liquid Glass.
 
 ```sh
 brew trust pedrosousa13/tap        # Homebrew 7 loads casks only from trusted taps
@@ -55,8 +55,8 @@ is the only network traffic Scrunch makes.
 
 ## What it never touches
 
-- Passwords and other clipboard items that the source app marks as private, temporary or made by
-  the app.
+- Passwords and other clipboard items that the source app marks as private, as temporary or as
+  generated automatically.
 - A clipboard with more than one item, unless every item is a copied file.
 - The text and other data on the clipboard next to an image. Scrunch replaces only the image.
 - The file you copied in Finder. Scrunch puts a smaller copy on the clipboard and leaves the file
@@ -71,6 +71,30 @@ To go back:
 - **Restore Original** in the menu, in Recent and in History brings back an original. A file shrunk
   in place keeps a backup of its original.
 - **Lossless** is a preset that keeps every pixel. Pick it in Settings.
+
+## How it's built
+
+AI coding agents write Scrunch's code, directed by the maintainer. This is how a change gets
+made:
+
+- **An issue first.** Each feature and fix starts as a GitHub issue with a written brief: what
+  happens now, what should happen and how to check it. See the
+  [closed issues](https://github.com/pedrosousa13/scrunch/issues?q=is%3Aissue+is%3Aclosed) (168
+  as of 2026-12-18).
+- **Tests first.** New tests are written to fail without the change, then the code makes them
+  pass.
+- **Checks before merge.** Before a change merges, the full test suite and the typecheck run, and
+  two reviews read it: one against the coding standards, one against the issue's brief. See the
+  [merged pull requests](https://github.com/pedrosousa13/scrunch/pulls?q=is%3Apr+is%3Amerged)
+  (152 as of 2026-12-18).
+- **Security sweeps.** Each milestone that touches untrusted input gets an OWASP Top 10 pass. Its
+  findings become issues. See [docs/security](docs/security/).
+- **Fuzzing.** The decoders for images, GIFs, sounds and PDFs are fuzzed with cargo-fuzz:
+  [scripts/fuzz.sh](scripts/fuzz.sh). The test suite replays the saved inputs.
+- **Decisions on record.** Architecture decisions are in [docs/adr](docs/adr/).
+
+The maintainer writes about the process in [Factory](https://pedrosousa.me/work/factory/) and
+[Scrunch](https://pedrosousa.me/work/scrunch/).
 
 ## AI agents (MCP)
 
