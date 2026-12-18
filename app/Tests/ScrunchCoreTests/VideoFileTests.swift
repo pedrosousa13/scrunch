@@ -450,7 +450,7 @@ import Testing
             let setup = Setup(folder)
             let file = try setup.file("Clip.mov", Self.movie)
             let other = try setup.file("Other.mp4", Self.mp4)
-            let swap = SwapAtBegin {
+            let swap = SwappingSystemActivity {
                 try? FileManager.default.removeItem(at: file)
                 try? FileManager.default.createSymbolicLink(at: file, withDestinationURL: other)
             }
@@ -465,7 +465,9 @@ import Testing
             let outcome = await optimizer.runAutomatic(sourceApp: "com.apple.finder", rules: ClipboardRules(), quality: .balanced)
 
             #expect(swap.swapped)
-            #expect(outcome == .failed(reason: "the copied file is not available"))
+            var info = stat()
+            #expect(lstat(file.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFLNK)
+            #expect(outcome == .skipped(.fileNotAvailable))
             #expect(engine.requests.isEmpty)
             #expect(await pasteboard.writeCount == 0)
             #expect(try Data(contentsOf: other) == Self.mp4)
@@ -475,11 +477,11 @@ import Testing
     /// A copied video replaced by a named pipe with no writer after its first bytes were read
     /// (#299): the run ends without waiting for a writer, the helper is not called, and the
     /// clipboard stays.
-    @Test func aCopiedVideoReplacedByANamedPipeFailsWithoutBlocking() async throws {
+    @Test func aCopiedVideoReplacedByANamedPipeIsSkippedWithoutBlocking() async throws {
         try await withTemporaryFolder { folder in
             let setup = Setup(folder)
             let file = try setup.file("Clip.mov", Self.movie)
-            let swap = SwapAtBegin {
+            let swap = SwappingSystemActivity {
                 try? FileManager.default.removeItem(at: file)
                 _ = file.withUnsafeFileSystemRepresentation { mkfifo($0!, 0o600) }
             }
@@ -496,7 +498,7 @@ import Testing
             #expect(swap.swapped)
             var info = stat()
             #expect(lstat(file.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFIFO)
-            #expect(outcome == .failed(reason: "the copied file is not available"))
+            #expect(outcome == .skipped(.fileNotAvailable))
             #expect(engine.requests.isEmpty)
             #expect(await pasteboard.writeCount == 0)
         }
@@ -505,7 +507,7 @@ import Testing
 
 /// A system activity that runs `swap` once, at its first `begin`: when a copied video's shrink
 /// starts, after its first bytes were read (#299).
-final class SwapAtBegin: SystemActivity, @unchecked Sendable {
+final class SwappingSystemActivity: SystemActivity, @unchecked Sendable {
     private let swap: @Sendable () -> Void
     private let done = Mutex(false)
     var swapped: Bool { done.withLock { $0 } }

@@ -227,9 +227,7 @@ public struct ClipboardOptimizer: Sendable {
             let file = run.files[index]
             // Never through a symbolic link, and only a regular file: the file can be replaced
             // after its first bytes were read (#299).
-            guard let opened = CopiedFile.openRegularFile(file) else {
-                return .failed(reason: "the copied file is not available")
-            }
+            guard let opened = CopiedFile.openRegularFile(file) else { return .skipped(.fileNotAvailable) }
             let input = opened.handle
             let originalSize = Int(opened.info.st_size)
             let copy: URL
