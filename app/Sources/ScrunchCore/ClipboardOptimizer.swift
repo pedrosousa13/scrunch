@@ -387,8 +387,12 @@ public struct ClipboardOptimizer: Sendable {
         let pasteContext = if case .clipboardImage = target { self.pasteContext } else { PasteContext?.none }
         // Shared by both writes' promised formats, so a conversion started for the fast tier
         // serves the final result too (#5). Made for this copy only.
-        let conversions = pasteContext.map { _ in
-            CopyConversions(original: input, metadata: metadata, encoders: encoders, engine: engine)
+        // A Retina screenshot is halved from the copy (#120).
+        let conversions = pasteContext.map { context in
+            CopyConversions(
+                original: input, metadata: metadata, encoders: encoders, engine: engine, screenshot: input,
+                maximumSize: context.maximumSize
+            )
         }
         // The copied file the run shrinks, so History's Restore puts it back (#79).
         let originalFile = if case let .copy(index, run) = target { run.files[index] } else { URL?.none }
@@ -402,14 +406,16 @@ public struct ClipboardOptimizer: Sendable {
         }
         /// The formats a downscale of this copy (#116) is promised in, as this write's are, made
         /// from the downscaled image: the original is larger than the result now is. A
-        /// conversion (#122) is promised in its own format first.
-        func downscalePromise(transparent: Bool) -> DownscalePromise? {
+        /// conversion (#122) is promised in its own format first. `screenshot` is what a halving
+        /// paste rule halves (#120): the copy, for a copy capped at Maximum size; nil for a size
+        /// the user chose.
+        func downscalePromise(transparent: Bool, screenshot: Data? = nil) -> DownscalePromise? {
             guard let pasteContext else { return nil }
             let (metadata, encoders, engine) = (metadata, encoders, engine)
             return { downscaled, type in
                 PromisedFormats(
                     original: downscaled, copied: type, optimized: downscaled, opaque: !transparent, quality: quality,
-                    metadata: metadata, encoders: encoders, engine: engine, context: pasteContext
+                    metadata: metadata, encoders: encoders, engine: engine, context: pasteContext, screenshot: screenshot
                 )
             }
         }
@@ -453,7 +459,9 @@ public struct ClipboardOptimizer: Sendable {
             }
             // A capped image (#119) is promised in formats made from it, as a downscale is: the
             // original is over the limit.
-            let promise = capped ? downscalePromise(transparent: transparent)?(data, image.type) : promise(data, transparent: transparent)
+            let promise = capped
+                ? downscalePromise(transparent: transparent, screenshot: input)?(data, image.type)
+                : promise(data, transparent: transparent)
             // Warming starts before the write, so a clipboard manager that reads every type right
             // after it finds more of them ready.
             promise?.prepare()

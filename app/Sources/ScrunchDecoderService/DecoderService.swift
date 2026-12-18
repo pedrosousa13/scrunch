@@ -358,10 +358,13 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
 
     public func downscale(
         _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, longestSide: Int,
-        quality: String, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
+        quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
     ) {
-        watched(for: searchWatchdog) {
+        // With no budget it runs to its end, under the search's hang guard (#116); with one, as a
+        // budgeted conversion (#120).
+        let budget = engineBudget(budgetMilliseconds, waited: .zero)
+        watched(for: budget == nil ? searchWatchdog : watchdog) {
             guard let preset = QualityPreset(rawValue: quality) else {
                 return reply(nil, 0, 0, false, "unknown quality preset \(quality)")
             }
@@ -388,7 +391,7 @@ public final class DecoderService: NSObject, DecoderXPC, Sendable {
                 var switches = EncoderSwitches(bitmask: encoders)
                 (switches.shrinkHDR, switches.pureRustWebP) = (true, false)
                 let options = OptimizeOptions(
-                    quality: preset.engineQuality, timeBudgetMs: nil,
+                    quality: preset.engineQuality, timeBudgetMs: budget,
                     metadata: Self.metadata(removeLocation: removeLocation, keepOther: keepOtherMetadata), encoders: switches
                 )
                 // The engine resizes the formats it decodes itself, PNG and JPEG; the others are

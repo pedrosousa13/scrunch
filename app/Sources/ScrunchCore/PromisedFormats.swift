@@ -1,4 +1,5 @@
 import AppKit
+import ScrunchDecoderProtocol
 
 /// How Scrunch picks the format for each paste, from Settings.
 ///
@@ -15,8 +16,10 @@ public struct PasteContext: Sendable {
     public var formats: PasteTargetFormats
     public var waitBudget: Duration
     /// The app rules; only the "Pasted into" ones play a part here (#21). A paste target's rule
-    /// picks the preset its paste is made at.
+    /// picks the preset its paste is made at, and can halve a Retina screenshot (#120).
     public var rules: ClipboardRules
+    /// Maximum size (#119); nil is Off. It caps a halved Retina screenshot (#120).
+    public var maximumSize: MaximumSize?
     /// Bundle ID of the frontmost app. macOS does not tell a data provider which app asked for
     /// the data, so the frontmost app at paste time is taken as the paste target.
     public let frontmostApp: @Sendable () -> String?
@@ -25,11 +28,13 @@ public struct PasteContext: Sendable {
         formats: PasteTargetFormats = .standard,
         waitBudget: Duration = defaultWaitBudget,
         rules: ClipboardRules = ClipboardRules(),
+        maximumSize: MaximumSize? = nil,
         frontmostApp: @escaping @Sendable () -> String?
     ) {
         self.formats = formats
         self.waitBudget = waitBudget
         self.rules = rules
+        self.maximumSize = maximumSize
         self.frontmostApp = frontmostApp
     }
 
@@ -37,7 +42,9 @@ public struct PasteContext: Sendable {
     /// is off, as nothing is promised then, so paste rules do nothing.
     public init?(settings: Settings, frontmostApp: @escaping @Sendable () -> String?) {
         guard settings.pasteTargetFormats else { return nil }
-        self.init(rules: ClipboardRules(apps: settings.appRules), frontmostApp: frontmostApp)
+        self.init(
+            rules: ClipboardRules(apps: settings.appRules), maximumSize: settings.maximumSize, frontmostApp: frontmostApp
+        )
     }
 }
 
@@ -45,6 +52,15 @@ public struct PasteContext: Sendable {
 struct ConversionRequest: Hashable {
     let type: ImageType
     let quality: QualityPreset
+    /// The copy's Retina screenshot at half its width and height (#120), not the original at its
+    /// size: a different job from the full-size one of the same format and preset.
+    let halved: Bool
+
+    init(type: ImageType, quality: QualityPreset, halved: Bool = false) {
+        self.type = type
+        self.quality = quality
+        self.halved = halved
+    }
 }
 
 /// One conversion, which any number of pastes can wait for.
@@ -81,9 +97,9 @@ final class ConversionJob: @unchecked Sendable {
 /// The conversions of one copy, shared by the promised formats of each write of its run (the
 /// fast tier, then the final result), so the helper makes each one once per copy (#5). Every
 /// conversion here has the same inputs apart from its request: the original copy, the
-/// metadata policy and the encoder setting are fixed, and the request holds the format and the
-/// preset. Bytes made from anything else, such as a write's optimized bytes, stay with that
-/// write.
+/// metadata policy and the encoder setting are fixed, and the request holds the format, the
+/// preset and whether it is halved (#120). Bytes made from anything else, such as a write's
+/// optimized bytes, stay with that write.
 ///
 /// A conversion runs while at least one write's promised formats hold it. When the last one
 /// lets go (the clipboard moved on, or the write never happened), it is cancelled and forgotten.
@@ -93,18 +109,43 @@ final class CopyConversions: @unchecked Sendable {
     let metadata: MetadataPolicy
     /// The encoder choices (#198), for every conversion.
     let encoders: EncoderSwitches
+    /// The Retina screenshot a halved request is made from (#120), and its size; nil when the
+    /// copy is not one.
+    private let screenshot: (data: Data, size: PixelSize)?
+    /// Maximum size (#119), which caps a halved screenshot.
+    private let maximumSize: MaximumSize?
+    /// Starts a stopwatch on the injected clock: what a halved request's conversion has used of
+    /// the helper's budget.
+    private let stopwatch: @Sendable () -> @Sendable () -> Duration
     private let engine: any Engine
     private let lock = NSLock()
     private var held: [ConversionRequest: (job: ConversionJob, holders: Int)] = [:]
 
+    /// - Parameter screenshot: the copy as it was, to halve when it is a Retina screenshot
+    ///   (`PNGDensity`); nil when nothing is halved. Usually `original`; a copy capped at Maximum
+    ///   size is halved from the copy before the cap.
+    /// - Parameter clock: times a halved request against the helper's budget.
     init(
-        original: Data, metadata: MetadataPolicy, encoders: EncoderSwitches, engine: any Engine
+        original: Data, metadata: MetadataPolicy, encoders: EncoderSwitches, engine: any Engine,
+        screenshot: Data? = nil, maximumSize: MaximumSize? = nil, clock: some Clock<Duration> = ContinuousClock()
     ) {
         self.original = original
         self.metadata = metadata
         self.encoders = encoders
         self.engine = engine
+        self.screenshot = screenshot.flatMap { data in
+            guard PNGDensity.isRetinaScreenshot(data), let size = PNGDensity.pixelSize(of: data) else { return nil }
+            return (data, size)
+        }
+        self.maximumSize = maximumSize
+        stopwatch = {
+            let start = clock.now
+            return { start.duration(to: clock.now) }
+        }
     }
+
+    /// Whether a halved request has a Retina screenshot to halve.
+    var halves: Bool { screenshot != nil }
 
     /// The conversion for `request`, started now unless it is already finished or in flight.
     /// Each call must be balanced by one `release`.
@@ -116,17 +157,57 @@ final class CopyConversions: @unchecked Sendable {
             }
             let job = ConversionJob()
             let (engine, original, metadata, encoders) = (engine, original, metadata, encoders)
+            let (screenshot, longestSide, stopwatch) = (screenshot, maximumSize?.longestSide, stopwatch)
             // Detached, so it never runs on the main actor that a paste may be blocking.
             job.task = Task.detached(priority: .userInitiated) {
+                guard request.halved else {
+                    return job.finish(
+                        try? await engine.convert(
+                            original, to: request.type, quality: request.quality, metadata: metadata, encoders: encoders
+                        )
+                    )
+                }
+                guard let screenshot else { return job.finish(nil) }
                 job.finish(
-                    try? await engine.convert(
-                        original, to: request.type, quality: request.quality, metadata: metadata, encoders: encoders
+                    await Self.halve(
+                        screenshot.data, size: screenshot.size, to: request, longestSide: longestSide,
+                        metadata: metadata, encoders: encoders, engine: engine, elapsed: stopwatch()
                     )
                 )
             }
             held[request] = (job, 1)
             return job
         }
+    }
+
+    /// `screenshot`, of `size`, at half its width and height (#120), with its longest side at
+    /// most `longestSide`, in `request`'s format at its preset, its density 72 dpi. An odd side
+    /// loses its last row or column first, so it rounds down, to at least 1 pixel. The helper's
+    /// budget is for the whole of it: a JPEG is converted, in what is left of it, from a lossless
+    /// halved PNG, so it loses quality once. Nil when the helper refuses or fails, or when the
+    /// downscale used the whole budget, so the JPEG is not started. `elapsed` is a stopwatch
+    /// started now.
+    private static func halve(
+        _ screenshot: Data, size: PixelSize, to request: ConversionRequest, longestSide: Int?,
+        metadata: MetadataPolicy, encoders: EncoderSwitches, engine: any Engine,
+        elapsed: @Sendable () -> Duration
+    ) async -> Data? {
+        let budget = DecoderHelper.optimizerBudget
+        let even = PixelSize(width: max(1, size.width & ~1), height: max(1, size.height & ~1))
+        let crop = even == size ? nil : PixelRect(x: 0, y: 0, width: even.width, height: even.height)
+        guard let halved = try? await engine.downscale(
+            screenshot, cropTo: crop, toPercent: 50, longestSide: longestSide,
+            quality: request.type == .png ? request.quality : .lossless, metadata: metadata, budget: budget,
+            encoders: encoders
+        ) else { return nil }
+        let png = PNGDensity.atStandardDensity(halved.data)
+        guard request.type != .png else { return png }
+        let left = budget - elapsed()
+        guard left > .zero else { return nil }
+        let converted = try? await engine.convert(
+            png, to: request.type, quality: request.quality, metadata: metadata, budget: left, encoders: encoders
+        )
+        return request.type == .jpeg ? converted.map(JPEGDensity.atStandardDensity) : converted
     }
 
     /// Lets go of each request once; a conversion nobody holds any more is cancelled.
@@ -171,6 +252,13 @@ final class CopyConversions: @unchecked Sendable {
 /// the rule's bytes are made already, the no-rule conversion does not start.
 /// `warm(for:)` starts the rule's conversion when its app becomes frontmost.
 ///
+/// Halve Retina screenshots (#120): when the paste target's rule halves and the copy is a
+/// Retina screenshot (a PNG at 144 dpi, `PNGDensity`), each type it asks for is made from that
+/// screenshot at half its width and height, at the rule's preset, even the copy's own, with its
+/// density at 72 dpi and Maximum size still capping it. It is its own conversion, with the same
+/// wait and fallback as a rule's: when late or failed, the paste gets the full-size bytes it
+/// would get with no rule.
+///
 /// No deadlock: a paste blocks the thread AppKit calls in, often the main thread, but nothing
 /// that finishes a conversion needs that thread. Conversions run in detached tasks on the
 /// cooperative pool, and `XPCEngine` gets its replies, errors and timeouts on XPC and global
@@ -194,6 +282,8 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     public let promisedTypes: [ImageType]
     private let quality: QualityPreset
     private let context: PasteContext
+    /// Whether the copy is a Retina screenshot that a halving paste rule halves (#120).
+    private let halves: Bool
     /// The copied type at the preset: this write's optimized bytes, never shared.
     private let optimizedRequest: ConversionRequest
     private let lock = NSLock()
@@ -214,14 +304,19 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     ///   - metadata: what every format keeps of the original's metadata.
     ///   - encoders: the encoder choices (#198), for every format converted: the only route
     ///     they take into the copy's conversions.
+    ///   - screenshot: the copy as it was, which a halving paste rule halves when it is a Retina
+    ///     screenshot (#120); nil when nothing is halved, as for an image the user downscaled.
     public convenience init(
         original: Data, copied: ImageType, optimized: Data, opaque: Bool,
         quality: QualityPreset, metadata: MetadataPolicy, encoders: EncoderSwitches,
-        engine: any Engine, context: PasteContext
+        engine: any Engine, context: PasteContext, screenshot: Data? = nil
     ) {
+        let conversions = CopyConversions(
+            original: original, metadata: metadata, encoders: encoders, engine: engine, screenshot: screenshot,
+            maximumSize: context.maximumSize
+        )
         self.init(
-            conversions: CopyConversions(original: original, metadata: metadata, encoders: encoders, engine: engine),
-            copied: copied, optimized: optimized, opaque: opaque, quality: quality, context: context
+            conversions: conversions, copied: copied, optimized: optimized, opaque: opaque, quality: quality, context: context
         )
     }
 
@@ -238,6 +333,7 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
         promisedTypes = [copied] + Self.pasteTargetTypes.filter { $0 != copied && ($0 != .jpeg || opaque) }
         self.quality = quality
         self.context = context
+        halves = conversions.halves
         optimizedRequest = ConversionRequest(type: copied, quality: quality)
         jobs[optimizedRequest] = ConversionJob(finished: optimized)
     }
@@ -338,8 +434,9 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     }
 
     /// Starts the conversion a paste into `target` would ask for first, when `target` has a
-    /// paste rule whose preset is not the copy's (#21): its most preferred type, at the rule's
-    /// preset. For an app that has just become frontmost while this promise is on the clipboard.
+    /// paste rule whose preset is not the copy's (#21), or that halves this copy (#120): its most
+    /// preferred type, at the rule's preset. For an app that has just become frontmost while this
+    /// promise is on the clipboard.
     public func warm(for target: String?) {
         let types = context.formats.preferred(by: target, copied: copied).map(\.imageType)
         guard let type = types.first(where: promisedTypes.contains), let request = ruleRequest(for: type, target: target),
@@ -348,10 +445,14 @@ public final class PromisedFormats: NSObject, NSPasteboardItemDataProvider, @unc
     }
 
     /// What `target`'s paste rule asks for `type`, or nil when it has none, its preset is the
-    /// copy's, or `type` is a HEIC or AVIF copy's own type, which goes out only as optimized.
+    /// copy's and it halves nothing, or `type` is a HEIC or AVIF copy's own type, which goes out
+    /// only as optimized. A rule that halves a Retina screenshot (#120) asks for it halved, at any
+    /// preset.
     private func ruleRequest(for type: ImageType, target: String?) -> ConversionRequest? {
-        guard Self.pasteTargetTypes.contains(type), let preset = context.rules.pastePreset(for: target),
-              preset != quality else { return nil }
+        guard Self.pasteTargetTypes.contains(type), let rule = context.rules.pasteRule(for: target),
+              case let .preset(preset) = rule.action else { return nil }
+        if halves, rule.halvesRetinaScreenshots { return ConversionRequest(type: type, quality: preset, halved: true) }
+        guard preset != quality else { return nil }
         return ConversionRequest(type: type, quality: preset)
     }
 

@@ -662,7 +662,9 @@ output format in its row (#108, #144); every other behavior is a setting in Adva
   from" or "Pasted into") and an action popup: Optimize, Skip or a preset for "Copied from", a
   preset only for "Pasted into". An app has at most one rule of each kind. "Add App" has a submenu
   per kind; a new "Copied from" rule starts at Skip, a new "Pasted into" rule at the preset in
-  Quality. Remove buttons. A caption says that the first paste of a copy decides its image. With
+  Quality. Remove buttons. Under each "Pasted into" row, a switch "Halve Retina screenshots"
+  (off), with the caption "Pastes Retina screenshots at half their pixel size." (#120); "Copied
+  from" rows have none. A caption says that the first paste of a copy decides its image. With
   "Give each app the best format it accepts" off, one line says "Pasted into" rules need it, with
   Open Formats. Note: "Password managers and content marked private are always skipped."
 - **Advanced.** Visual target (80), Maximum size (Off), Remove location (on), Keep other

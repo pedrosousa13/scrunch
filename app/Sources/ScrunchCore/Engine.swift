@@ -165,6 +165,13 @@ public protocol Engine: Sendable {
         _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, longestSide: Int?, quality: QualityPreset,
         metadata: MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> DownscaledImage
+    /// Like `downscale`, with `budget` for the quality search: a paste's halved Retina screenshot
+    /// (#120) has `DecoderHelper.optimizerBudget`. Nil is no time limit. By default `downscale`,
+    /// for engines with no time budget.
+    func downscale(
+        _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, longestSide: Int?, quality: QualityPreset,
+        metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> DownscaledImage
     /// The size an image shows at, by its orientation (#118): a crop is in this size.
     func shownSize(of image: Data) async throws(EngineFailure) -> PixelSize
     /// Shrinks the MP4 or MOV (`type`) that `input` reads into `output`, an empty file open for
@@ -232,6 +239,16 @@ public extension Engine {
         metadata: MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> DownscaledImage {
         throw .rejected("this engine does not downscale")
+    }
+
+    func downscale(
+        _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, longestSide: Int?, quality: QualityPreset,
+        metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> DownscaledImage {
+        try await downscale(
+            image, cropTo: crop, toPercent: percent, longestSide: longestSide, quality: quality, metadata: metadata,
+            encoders: encoders
+        )
     }
 
     /// By default, no video: for engines that only shrink images.

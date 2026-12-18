@@ -34,7 +34,10 @@ import Testing
         settings.appRules = [
             AppRule(bundleID: "com.example.chat", name: "Chat", action: .skip),
             AppRule(bundleID: "com.example.design", name: "Design", action: .preset(.lossless)),
-            AppRule(bundleID: "com.example.design", name: "Design", kind: .pastedInto, action: .preset(.smallest)),
+            AppRule(
+                bundleID: "com.example.design", name: "Design", kind: .pastedInto, action: .preset(.smallest),
+                halvesRetinaScreenshots: true
+            ),
         ]
         settings.showResultCapsule = false
         settings.shrinkCopiedFiles = false
@@ -396,6 +399,34 @@ import Testing
             )
 
             #expect(imported.changes(from: current) == ["App rules (Pasted into)"])
+        }
+    }
+
+    /// "Halve Retina screenshots" (#120) is part of a paste rule: turning it on is a change to
+    /// the paste rules.
+    @Test func theConfirmationNamesAPasteRuleWhoseHalvingChanged() throws {
+        try withPrivateDefaults { defaults, _ in
+            let rule = AppRule(bundleID: "com.example.chat", name: "Chat", kind: .pastedInto, action: .preset(.smallest))
+            Settings(defaults: defaults).appRules = [rule]
+            let current = SettingsFile(Settings(defaults: defaults), folderPath: { Self.exportPaths[$0] })
+            var imported = current
+            imported.appRules[0].halvesRetinaScreenshots = true
+
+            #expect(imported.changes(from: current) == ["App rules (Pasted into)"])
+        }
+    }
+
+    @Test func aPasteRuleInAFileFromBeforeHalvingDoesNotHalve() throws {
+        try withPrivateDefaults { defaults, _ in
+            let file = SettingsFile(Settings(defaults: defaults), folderPath: { Self.exportPaths[$0] }).fileData()
+            var json = try #require(JSONSerialization.jsonObject(with: file) as? [String: Any])
+            json["appRules"] = [
+                ["bundleID": "com.example.chat", "name": "Chat", "kind": "pastedInto", "action": ["preset": ["_0": "smallest"]]],
+            ]
+
+            let imported = try SettingsFile(fileData: JSONSerialization.data(withJSONObject: json))
+
+            #expect(imported.appRules.map(\.halvesRetinaScreenshots) == [false])
         }
     }
 

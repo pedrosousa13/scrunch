@@ -186,7 +186,8 @@ final class StallsOnce: NSObject, DecoderXPC, @unchecked Sendable {
 
     func downscale(
         _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, longestSide: Int,
-        quality: String, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int, reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
+        quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
+        reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
     ) {
         reply(nil, 0, 0, false, "unused")
     }
@@ -644,7 +645,8 @@ final class AnswersWhenCancelled: NSObject, DecoderXPC, @unchecked Sendable {
 
     func downscale(
         _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, longestSide: Int,
-        quality: String, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int, reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
+        quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
+        reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
     ) {
         reply(nil, 0, 0, false, "unused")
     }
@@ -1014,7 +1016,8 @@ final class BusyHelper: NSObject, DecoderXPC, @unchecked Sendable {
 
     func downscale(
         _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, longestSide: Int,
-        quality: String, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int, reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
+        quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
+        reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
     ) {
         reply(nil, 0, 0, false, "unused")
     }
@@ -1144,7 +1147,8 @@ final class IdleExitHelper: NSObject, DecoderXPC, NSXPCListenerDelegate, @unchec
 
     func downscale(
         _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, longestSide: Int,
-        quality: String, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int, reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
+        quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
+        reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
     ) {
         reply(nil, 0, 0, false, "unused")
     }

@@ -141,6 +141,23 @@ import Testing
         }
     }
 
+    /// "Halve Retina screenshots" (#120) is remembered with its paste rule; a paste rule stored
+    /// before it does not halve.
+    @Test func aPasteRulesHalvingIsRememberedAndOffWhenStoredWithoutIt() {
+        withPrivateDefaults { defaults in
+            let halving = AppRule(
+                bundleID: "com.example.Chat", name: "Chat", kind: .pastedInto, action: .preset(.smallest),
+                halvesRetinaScreenshots: true
+            )
+            Settings(defaults: defaults).appRules = [halving]
+            #expect(Settings(defaults: defaults).appRules == [halving])
+
+            let old = #"[{"bundleID":"com.example.Mail","name":"Mail","kind":"pastedInto","action":{"preset":{"_0":"smallest"}}}]"#
+            defaults.set(Data(old.utf8), forKey: "pasteRules")
+            #expect(Settings(defaults: defaults).appRules.map(\.halvesRetinaScreenshots) == [false])
+        }
+    }
+
     @Test func unreadableAppRulesFallBackToNone() {
         withPrivateDefaults { defaults in
             defaults.set(Data("not json".utf8), forKey: "appRules")

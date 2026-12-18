@@ -1,5 +1,5 @@
 import AppKit
-import ScrunchCore
+@testable import ScrunchCore
 import Synchronization
 import Testing
 
@@ -100,6 +100,67 @@ final class Frontmost: Sendable {
     func callAsFunction() -> String? { app.withLock { $0 } }
 }
 
+/// Converts as `FakeConverter` does, and downscales after `delay` into a stand-in PNG: the PNG
+/// signature, then "halved" and the preset; or fails when `delay` is nil. Records each downscale.
+final class HalvingConverter: Engine, Sendable {
+    let converter = FakeConverter()
+    let delay: Duration?
+    /// Moved on by `takes` in each downscale, when given.
+    let clock: TestClock?
+    let takes: Duration
+    private let downscales = Mutex<[String]>([])
+
+    init(delay: Duration? = .zero, clock: TestClock? = nil, takes: Duration = .zero) {
+        self.delay = delay
+        self.clock = clock
+        self.takes = takes
+    }
+
+    /// Each downscale as "<percent>% crop <width>x<height>|none side <side>|none <preset>
+    /// <budget>".
+    var recorded: [String] { downscales.withLock { $0 } }
+
+    static func halved(_ quality: QualityPreset) -> Data {
+        Data(pngSignature) + Data("halved \(quality.rawValue)".utf8)
+    }
+
+    func downscale(
+        _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, longestSide: Int?, quality: QualityPreset,
+        metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> DownscaledImage {
+        let cropped = crop.map { "\($0.width)x\($0.height)" } ?? "none"
+        let budget = budget.map { "\(Int($0 / .milliseconds(1)))ms" } ?? "unlimited"
+        downscales.withLock {
+            $0.append("\(percent)% crop \(cropped) side \(longestSide.map(String.init) ?? "none") \(quality.rawValue) \(budget)")
+        }
+        clock?.advance(by: takes)
+        try? await Task.sleep(for: delay ?? .zero)
+        guard delay != nil, !Task.isCancelled else { throw .rejected("cannot downscale") }
+        return DownscaledImage(data: Self.halved(quality), width: 1, height: 1, transparent: false)
+    }
+
+    func convert(
+        _ image: Data, to format: ImageType, quality: QualityPreset, metadata: MetadataPolicy,
+        encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> Data {
+        try await converter.convert(image, to: format, quality: quality, metadata: metadata, encoders: encoders)
+    }
+
+    func optimize(
+        _ image: Data, quality: QualityPreset, metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> OptimizeOutcome {
+        fatalError("not used")
+    }
+
+    func optimizeFast(_ image: Data, metadata: MetadataPolicy, encoders: EncoderSwitches) async throws(EngineFailure) -> OptimizeOutcome {
+        fatalError("not used")
+    }
+
+    func decode(_ image: Data) async throws(EngineFailure) -> DecodedImage {
+        fatalError("not used")
+    }
+}
+
 /// Runs against private named pasteboards, never the general one. On the main actor, as AppKit
 /// asks for promised data at paste time.
 @MainActor
@@ -120,7 +181,7 @@ final class Frontmost: Sendable {
         _ original: Data, type: ImageType, optimized: Data? = nil, opaque: Bool = true, engine: any Engine,
         waitBudget: Duration = PasteContext.defaultWaitBudget, metadata: MetadataPolicy = MetadataPolicy(),
         encoders: EncoderSwitches = EncoderSwitches(), rules: ClipboardRules = ClipboardRules(),
-        to nsPasteboard: NSPasteboard
+        maximumSize: MaximumSize? = nil, to nsPasteboard: NSPasteboard
     ) async -> (PromisedFormats, SystemPasteboard) {
         let item = NSPasteboardItem()
         item.setData(original, forType: .init(type.rawValue))
@@ -128,10 +189,11 @@ final class Frontmost: Sendable {
         nsPasteboard.clearContents()
         nsPasteboard.writeObjects([item])
         let frontmost = self.frontmost
-        let context = PasteContext(waitBudget: waitBudget, rules: rules) { frontmost() }
+        let context = PasteContext(waitBudget: waitBudget, rules: rules, maximumSize: maximumSize) { frontmost() }
         let promise = PromisedFormats(
             original: original, copied: type, optimized: optimized ?? FakeConverter.image(type, .balanced),
-            opaque: opaque, quality: .balanced, metadata: metadata, encoders: encoders, engine: engine, context: context
+            opaque: opaque, quality: .balanced, metadata: metadata, encoders: encoders, engine: engine, context: context,
+            screenshot: original
         )
         let pasteboard = SystemPasteboard(name: nsPasteboard.name)
         promise.prepare()  // As the optimizer does, before the write.
@@ -617,6 +679,290 @@ final class Frontmost: Sendable {
         }
     }
 
+    // MARK: Halve Retina screenshots (#120)
+
+    /// A "Pasted into" Smallest rule for Chat that halves Retina screenshots.
+    static let chatHalving = ClipboardRules(apps: [
+        AppRule(bundleID: chat, name: "Chat", kind: .pastedInto, action: .preset(.smallest), halvesRetinaScreenshots: true),
+    ])
+
+    static func retina(width: Int = 40, height: Int = 30) throws -> Data {
+        try RetinaFixture.png(width: width, height: height, density: (5669, 5669))
+    }
+
+    /// Through the decoder helper: a 2x screenshot pasted into an app whose rule halves gets a
+    /// PNG at half its width and height, and its density says 72 dpi.
+    @Test func aRetinaScreenshotPastedIntoAHalvingAppGetsAPNGAtHalfItsSizeAnd72DPI() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.chat)
+            // A wait long enough for the helper on any machine: the result is tested, not the wait.
+            await copyAndWrite(
+                try Self.retina(), type: .png, engine: InProcessHelper().engine(), waitBudget: .seconds(60),
+                rules: Self.chatHalving, to: nsPasteboard
+            )
+
+            let png = try #require(try item(nsPasteboard).data(forType: .png))
+
+            #expect(RetinaFixture.size(of: png).map { [$0.0, $0.1] } == [20, 15])
+            #expect(RetinaFixture.dpi(of: png).map { [$0.0, $0.1] } == [72, 72])
+        }
+    }
+
+    /// Through the decoder helper: a target that takes a JPEG gets a JPEG at half the size, and
+    /// its density says 72 dpi too, whatever metadata is kept.
+    @Test(arguments: [false, true])
+    func aRetinaScreenshotPastedIntoAHalvingAppGetsAJPEGAtHalfItsSizeAnd72DPI(_ keepsMetadata: Bool) async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.chat)
+            // A wait long enough for the helper on any machine: the result is tested, not the wait.
+            await copyAndWrite(
+                try Self.retina(), type: .png, engine: InProcessHelper().engine(), waitBudget: .seconds(60),
+                metadata: keepsMetadata ? Self.keepEverything : MetadataPolicy(), rules: Self.chatHalving,
+                to: nsPasteboard
+            )
+
+            let jpeg = try #require(try item(nsPasteboard).data(forType: .init("public.jpeg")))
+
+            #expect(jpeg.starts(with: jpegSignature))
+            #expect(RetinaFixture.size(of: jpeg).map { [$0.0, $0.1] } == [20, 15])
+            #expect(RetinaFixture.dpi(of: jpeg).map { [$0.0, $0.1] } == [72, 72])
+        }
+    }
+
+    @Test func aHalvedPNGIsMadeFromTheOriginalAtTheRulesPresetInTheHelpersBudget() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.chat)
+            let engine = HalvingConverter()
+            await copyAndWrite(try Self.retina(), type: .png, engine: engine, rules: Self.chatHalving, to: nsPasteboard)
+
+            let png = try item(nsPasteboard).data(forType: .png)
+
+            #expect(png == HalvingConverter.halved(.smallest))
+            #expect(engine.recorded == ["50% crop none side none smallest 1000ms"])
+        }
+    }
+
+    /// A target that takes a JPEG gets a JPEG of the halved image at the rule's preset, made from
+    /// a lossless halved PNG, so it loses quality once.
+    @Test func aHalvedJPEGIsConvertedFromALosslessHalvedPNG() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.chat)
+            let engine = HalvingConverter()
+            let (promise, _) = await copyAndWrite(
+                try Self.retina(), type: .png, engine: engine, rules: Self.chatHalving, to: nsPasteboard
+            )
+            await promise.prepared()
+            let before = engine.converter.recorded
+
+            let jpeg = try item(nsPasteboard).data(forType: .init("public.jpeg"))
+
+            // The converter's JPEG, with a JFIF segment saying 72 dpi after its start.
+            let jfif72: [UInt8] = [0xFF, 0xE0, 0, 16, 0x4A, 0x46, 0x49, 0x46, 0, 1, 1, 1, 0, 72, 0, 72, 0, 0]
+            let converted = FakeConverter.image(.jpeg, .smallest)
+            #expect(jpeg == converted.prefix(2) + jfif72 + converted.dropFirst(2))
+            #expect(engine.recorded == ["50% crop none side none lossless 1000ms"])
+            #expect(Array(engine.converter.recorded.dropFirst(before.count)) == ["public.jpeg smallest"])
+        }
+    }
+
+    /// A downscale that used the whole budget leaves none for the JPEG: it is not started, and
+    /// the halved JPEG fails, so a paste falls back.
+    @Test func aHalvedJPEGIsNotConvertedWhenTheDownscaleUsedTheWholeBudget() async throws {
+        let clock = TestClock()
+        let engine = HalvingConverter(clock: clock, takes: .seconds(1))  // The helper's budget.
+        let conversions = CopyConversions(
+            original: try Self.retina(), metadata: MetadataPolicy(), encoders: EncoderSwitches(), engine: engine,
+            screenshot: try Self.retina(), clock: clock
+        )
+        let request = ConversionRequest(type: .jpeg, quality: .smallest, halved: true)
+        defer { conversions.release([request]) }
+
+        let job = conversions.hold(request)
+        await job.task?.value
+
+        #expect(job.ready == nil)
+        #expect(engine.recorded == ["50% crop none side none lossless 1000ms"])
+        #expect(engine.converter.recorded.isEmpty)
+    }
+
+    @Test func withHalvingOffARetinaScreenshotGetsTheFullSizeRuleResult() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.chat)
+            let engine = HalvingConverter()
+            await copyAndWrite(try Self.retina(), type: .png, engine: engine, rules: Self.chatSmallest, to: nsPasteboard)
+
+            let png = try item(nsPasteboard).data(forType: .png)
+
+            #expect(png == FakeConverter.image(.png, .smallest))
+            #expect(engine.recorded.isEmpty)
+        }
+    }
+
+    @Test(arguments: [("72 dpi", ImageType.png), ("no density", .png), ("JPEG", .jpeg)])
+    func anImageThatIsNotARetinaScreenshotIsNotHalved(_ name: String, _ type: ImageType) async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.chat)
+            let engine = HalvingConverter()
+            let original = switch name {
+            case "72 dpi": try RetinaFixture.png(width: 40, height: 30, density: (2835, 2835))
+            case "no density": try RetinaFixture.png(width: 40, height: 30, density: nil)
+            default: Fixture.photoJPEG
+            }
+            await copyAndWrite(original, type: type, engine: engine, rules: Self.chatHalving, to: nsPasteboard)
+
+            let png = try item(nsPasteboard).data(forType: .png)
+
+            #expect(png == FakeConverter.image(.png, .smallest))
+            #expect(engine.recorded.isEmpty)
+        }
+    }
+
+    /// A halved and a full-size image of the same format and preset are different jobs: one app's
+    /// paste never gets the other's.
+    @Test func halvedAndFullSizeResultsAtTheSamePresetAreDifferentJobs() async throws {
+        let mail = "com.example.Mail"
+        let rules = ClipboardRules(apps: Self.chatHalving.apps + [
+            AppRule(bundleID: mail, name: "Mail", kind: .pastedInto, action: .preset(.smallest)),
+        ])
+        let frontmost = Frontmost()
+        let promise = PromisedFormats(
+            original: try Self.retina(), copied: .png, optimized: FakeConverter.image(.png, .balanced), opaque: true,
+            quality: .balanced, metadata: MetadataPolicy(), encoders: EncoderSwitches(), engine: HalvingConverter(),
+            context: PasteContext(waitBudget: .seconds(60), rules: rules) { frontmost() }, screenshot: try Self.retina()
+        )
+        defer { promise.finish() }
+
+        frontmost.set(mail)
+        let fullSize = promise.data(for: .png)
+        frontmost.set(Self.chat)
+        let halved = promise.data(for: .png)
+
+        #expect(fullSize == FakeConverter.image(.png, .smallest))
+        #expect(halved == HalvingConverter.halved(.smallest))
+    }
+
+    /// Halving works at the copy's own preset too: the rule asks for a new size, not only a new
+    /// preset.
+    @Test func aHalvingRuleAtTheCopysPresetStillHalves() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.chat)
+            let engine = HalvingConverter()
+            let rules = ClipboardRules(apps: [
+                AppRule(
+                    bundleID: Self.chat, name: "Chat", kind: .pastedInto, action: .preset(.balanced),
+                    halvesRetinaScreenshots: true
+                ),
+            ])
+            await copyAndWrite(try Self.retina(), type: .png, engine: engine, rules: rules, to: nsPasteboard)
+
+            #expect(try item(nsPasteboard).data(forType: .png) == HalvingConverter.halved(.balanced))
+        }
+    }
+
+    /// Odd sides round down, to at least 1 pixel: the helper is asked for half of the even part.
+    @Test(arguments: [(41, 31, "40x30"), (1, 3, "1x2")])
+    func oddSidesRoundDown(_ width: Int, _ height: Int, _ crop: String) async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.chat)
+            let engine = HalvingConverter()
+            await copyAndWrite(
+                try Self.retina(width: width, height: height), type: .png, engine: engine, rules: Self.chatHalving,
+                to: nsPasteboard
+            )
+
+            _ = try item(nsPasteboard).data(forType: .png)
+
+            #expect(engine.recorded == ["50% crop \(crop) side none smallest 1000ms"])
+        }
+    }
+
+    /// Through the decoder helper, as the app makes them.
+    @Test(arguments: [(41, 31, [20, 15]), (3, 1, [1, 1])])
+    func oddSidesRoundDownThroughTheHelper(_ width: Int, _ height: Int, _ halved: [Int]) async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.chat)
+            await copyAndWrite(
+                try Self.retina(width: width, height: height), type: .png, engine: InProcessHelper().engine(),
+                waitBudget: .seconds(60), rules: Self.chatHalving, to: nsPasteboard
+            )
+
+            let png = try #require(try item(nsPasteboard).data(forType: .png))
+
+            #expect(RetinaFixture.size(of: png).map { [$0.0, $0.1] } == halved)
+        }
+    }
+
+    /// Maximum size (#119) still caps a halved image.
+    @Test func maximumSizeStillCapsAHalvedImage() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.chat)
+            await copyAndWrite(
+                try Self.retina(width: 2600, height: 10), type: .png, engine: InProcessHelper().engine(),
+                waitBudget: .seconds(60), rules: Self.chatHalving, maximumSize: .pixels1280, to: nsPasteboard
+            )
+
+            let png = try #require(try item(nsPasteboard).data(forType: .png))
+
+            #expect(RetinaFixture.size(of: png).map { [$0.0, $0.1] } == [1280, 5])
+        }
+    }
+
+    /// The halved image fails: the paste gets the copy-time bytes, at full size.
+    @Test(arguments: [ImageType.png, .jpeg])
+    func aPasteGetsTheFullSizeCopyTimeBytesWhenTheHalvedImageFails(_ type: ImageType) async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.chat)
+            let (promise, _) = await copyAndWrite(
+                try Self.retina(), type: .png, engine: HalvingConverter(delay: nil), rules: Self.chatHalving,
+                to: nsPasteboard
+            )
+            await promise.prepared()
+
+            let data = try item(nsPasteboard).data(forType: .init(type.rawValue))
+
+            #expect(data == FakeConverter.image(type, .balanced))
+        }
+    }
+
+    /// The halved image is later than the wait: the paste gets the copy-time bytes, at full size.
+    /// Returns how long the paste took.
+    func pasteWithAHalvedImageThatIsLate() async throws -> Duration {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.chat)
+            let (promise, _) = await copyAndWrite(
+                try Self.retina(), type: .png, engine: HalvingConverter(delay: .seconds(3)),
+                waitBudget: .milliseconds(200), rules: Self.chatHalving, to: nsPasteboard
+            )
+            await promise.prepared()  // The copy-time bytes are ready; the halved image is not started.
+            let item = try item(nsPasteboard)
+
+            let (png, elapsed) = timed { item.data(forType: .png) }
+
+            promise.finish()
+            #expect(png == FakeConverter.image(.png, .balanced))
+            return elapsed
+        }
+    }
+
+    @Test func aPasteGetsTheFullSizeCopyTimeBytesWhenTheHalvedImageIsLate() async throws {
+        _ = try await pasteWithAHalvedImageThatIsLate()
+    }
+
+    @Test func activatingAnAppWhoseRuleHalvesStartsTheHalvedImage() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            let engine = HalvingConverter()
+            let (promise, pasteboard) = await copyAndWrite(
+                try Self.retina(), type: .png, engine: engine, rules: Self.chatHalving, to: nsPasteboard
+            )
+            await promise.prepared()
+
+            await pasteboard.warmPromise(for: Self.chat)
+            await promise.prepared()
+
+            #expect(engine.recorded.count == 1)
+        }
+    }
+
     // MARK: The real path, through the decoder helper
 
     @Test(arguments: [ImageType.png, .jpeg])
@@ -898,6 +1244,11 @@ final class Frontmost: Sendable {
             encoders: EncoderSwitches(pureRustJPEG: pureRustJPEG), waitBudget: budget
         )
         #expect(elapsed < budget + .milliseconds(100))
+    }
+
+    /// A late halved image (#120) adds no wait: the paste ends within the budget, at full size.
+    @Test func aPasteWithALateHalvedImageWaitsNoLongerThanTheBudget() async throws {
+        #expect(try await tests.pasteWithAHalvedImageThatIsLate() < .milliseconds(200 + 100))
     }
 
     /// A paste rule's late conversion (#21) adds no wait: the paste ends within the budget.

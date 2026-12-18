@@ -52,6 +52,80 @@ import Testing
         #expect(promise.data(for: .jpeg) == FakeConverter.image(.jpeg, .smallest))
     }
 
+    // MARK: Halve Retina screenshots (#120)
+
+    @Test func aPasteRuleDoesNotHalveUnlessTurnedOn() {
+        #expect(!AppRule(bundleID: Self.chat, name: "Chat", kind: .pastedInto, action: .preset(.smallest)).halvesRetinaScreenshots)
+    }
+
+    @Test func aRuleWithNoHalvingKeyDecodesAsNotHalving() throws {
+        let json = #"{"bundleID":"com.example.Chat","name":"Chat","kind":"pastedInto","action":{"preset":{"_0":"smallest"}}}"#
+
+        let rule = try JSONDecoder().decode(AppRule.self, from: Data(json.utf8))
+
+        #expect(!rule.halvesRetinaScreenshots)
+    }
+
+    @Test func aHalvingPasteRuleKeepsItThroughJSON() throws {
+        let rule = AppRule(
+            bundleID: Self.chat, name: "Chat", kind: .pastedInto, action: .preset(.smallest), halvesRetinaScreenshots: true
+        )
+
+        #expect(try JSONDecoder().decode(AppRule.self, from: JSONEncoder().encode(rule)) == rule)
+    }
+
+    /// Halving is a paste rule's: a "Copied from" rule never halves, whatever it is given or reads.
+    @Test func aCopyRuleNeverHalves() throws {
+        let made = AppRule(bundleID: Self.design, name: "Design", action: .skip, halvesRetinaScreenshots: true)
+        let json = #"{"bundleID":"com.example.Design","name":"Design","action":{"skip":{}},"halvesRetinaScreenshots":true}"#
+        let read = try JSONDecoder().decode(AppRule.self, from: Data(json.utf8))
+        let encoded = String(decoding: try JSONEncoder().encode(made), as: UTF8.self)
+
+        #expect(!made.halvesRetinaScreenshots)
+        #expect(!read.halvesRetinaScreenshots)
+        #expect(!encoded.contains("halvesRetinaScreenshots"))
+    }
+
+    /// Turning halving on in a "Copied from" rule leaves it off; in a "Pasted into" rule it holds.
+    @Test func settingHalvingOnACopyRuleLeavesItOff() {
+        var copy = AppRule(bundleID: Self.design, name: "Design", action: .skip)
+        var paste = AppRule(bundleID: Self.chat, name: "Chat", kind: .pastedInto, action: .preset(.smallest))
+
+        copy.halvesRetinaScreenshots = true
+        paste.halvesRetinaScreenshots = true
+
+        #expect(!copy.halvesRetinaScreenshots)
+        #expect(paste.halvesRetinaScreenshots)
+    }
+
+    /// A copy over Maximum size (#119) goes on the clipboard capped; a halving paste rule halves
+    /// the copy as it was, not the capped image, and the cap still holds.
+    @Test func aCappedCopyIsHalvedFromTheCopyAndStaysCapped() async throws {
+        let rules = ClipboardRules(apps: [
+            AppRule(bundleID: Self.chat, name: "Chat", kind: .pastedInto, action: .preset(.smallest), halvesRetinaScreenshots: true),
+        ])
+        let pasteboard = FakePasteboard(png: try RetinaFixture.png(width: 2600, height: 10, density: (5669, 5669)))
+        // A wait long enough for any machine: the result, not the wait, is tested.
+        let context = PasteContext(waitBudget: .seconds(60), rules: rules, maximumSize: .pixels1280) { Self.chat }
+
+        _ = await ClipboardOptimizer(
+            pasteboard: pasteboard, engine: LocalEngine(), pasteContext: context, clock: TestClock(),
+            metadata: MetadataPolicy(), encoders: EncoderSwitches(), maximumSize: .pixels1280
+        ).runAutomatic(sourceApp: nil, rules: rules, quality: .balanced)
+        let promise = try #require(await pasteboard.promise)
+        let png = try #require(promise.data(for: .png))
+
+        #expect(RetinaFixture.size(of: png).map { [$0.0, $0.1] } == [1280, 5])
+    }
+
+    @Test func thePasteRuleForAnAppIsFoundByItsTarget() {
+        let rules = ClipboardRules(apps: Self.rules)
+
+        #expect(rules.pasteRule(for: Self.chat)?.name == "Chat")
+        #expect(rules.pasteRule(for: Self.design) == nil)
+        #expect(rules.pasteRule(for: nil) == nil)
+    }
+
     @Test func theAppsPasteContextCarriesThePasteRules() async {
         await withPrivateDefaults { defaults, _ in
             let settings = Settings(defaults: defaults)

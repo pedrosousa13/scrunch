@@ -81,7 +81,8 @@ import Testing
             DispatchQueue.global().async {
                 DecoderService().downscale(
                     image, cropX: crop.0, cropY: crop.1, cropWidth: crop.2, cropHeight: crop.3, percent: percent,
-                    longestSide: longestSide, quality: QualityPreset.balanced.rawValue, removeLocation: true,
+                    longestSide: longestSide, quality: QualityPreset.balanced.rawValue,
+                    budgetMilliseconds: DecoderHelper.noBudget, removeLocation: true,
                     keepOtherMetadata: false, encoders: EncoderSwitches().bitmask
                 ) { data, width, height, _, error in done.resume(returning: (data, width, height, error)) }
             }
