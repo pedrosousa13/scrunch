@@ -702,6 +702,27 @@ final class HalvingConverter: Engine, Sendable {
         }
     }
 
+    /// Through the decoder helper: a target that takes a JPEG gets a JPEG at half the size, and
+    /// its density says 72 dpi too, whatever metadata is kept.
+    @Test(arguments: [false, true])
+    func aRetinaScreenshotPastedIntoAHalvingAppGetsAJPEGAtHalfItsSizeAnd72DPI(_ keepsMetadata: Bool) async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.chat)
+            // A wait long enough for the helper on any machine: the result is tested, not the wait.
+            await copyAndWrite(
+                try Self.retina(), type: .png, engine: InProcessHelper().engine(), waitBudget: .seconds(60),
+                metadata: keepsMetadata ? Self.keepEverything : MetadataPolicy(), rules: Self.chatHalving,
+                to: nsPasteboard
+            )
+
+            let jpeg = try #require(try item(nsPasteboard).data(forType: .init("public.jpeg")))
+
+            #expect(jpeg.starts(with: jpegSignature))
+            #expect(RetinaFixture.size(of: jpeg).map { [$0.0, $0.1] } == [20, 15])
+            #expect(RetinaFixture.dpi(of: jpeg).map { [$0.0, $0.1] } == [72, 72])
+        }
+    }
+
     @Test func aHalvedPNGIsMadeFromTheOriginalAtTheRulesPresetInTheHelpersBudget() async throws {
         try await withPrivatePasteboard { nsPasteboard in
             frontmost.set(Self.chat)
@@ -729,7 +750,10 @@ final class HalvingConverter: Engine, Sendable {
 
             let jpeg = try item(nsPasteboard).data(forType: .init("public.jpeg"))
 
-            #expect(jpeg == FakeConverter.image(.jpeg, .smallest))
+            // The converter's JPEG, with a JFIF segment saying 72 dpi after its start.
+            let jfif72: [UInt8] = [0xFF, 0xE0, 0, 16, 0x4A, 0x46, 0x49, 0x46, 0, 1, 1, 1, 0, 72, 0, 72, 0, 0]
+            let converted = FakeConverter.image(.jpeg, .smallest)
+            #expect(jpeg == converted.prefix(2) + jfif72 + converted.dropFirst(2))
             #expect(engine.recorded == ["50% crop none side none lossless 1000ms"])
             #expect(Array(engine.converter.recorded.dropFirst(before.count)) == ["public.jpeg smallest"])
         }

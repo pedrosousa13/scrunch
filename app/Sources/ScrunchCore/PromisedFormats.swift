@@ -187,9 +187,10 @@ final class CopyConversions: @unchecked Sendable {
         let png = PNGDensity.atStandardDensity(halved.data)
         guard request.type != .png else { return png }
         let left = max(.zero, budget - (ContinuousClock.now - start))
-        return try? await engine.convert(
+        let converted = try? await engine.convert(
             png, to: request.type, quality: request.quality, metadata: metadata, budget: left, encoders: encoders
         )
+        return request.type == .jpeg ? converted.map(JPEGDensity.atStandardDensity) : converted
     }
 
     /// Lets go of each request once; a conversion nobody holds any more is cancelled.
