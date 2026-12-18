@@ -260,27 +260,331 @@ fn fit_with(
 /// Whether the PDF in `file` has an attachment, which Ghostscript keeps as it is: the name
 /// `/EmbeddedFile` (of the document's attachments, `/EmbeddedFiles`, or of an attached file's
 /// stream) or `/FileAttachment` (an annotation with a file) is in its bytes, with each `#xx` in
-/// them read as the character it stands for, as Ghostscript reads a name. The file is read a
-/// megabyte at a time.
+/// them read as the character it stands for, as Ghostscript reads a name. The names are looked
+/// for in the inflated data of its object streams too ([`ObjectStreams`], #298), where
+/// Ghostscript reads objects as well; an object stream the check cannot read counts as an
+/// attachment. The file is read a megabyte at a time.
 fn has_attachment(file: &File) -> std::io::Result<bool> {
     has_attachment_in_reads(file, 1 << 20)
 }
 
 /// [`has_attachment`], reading `file` `chunk` bytes at a time.
 fn has_attachment_in_reads(file: &File, chunk: usize) -> std::io::Result<bool> {
-    const NAMES: [&[u8]; 2] = [b"/EmbeddedFile", b"/FileAttachment"];
-    // Enough of the end of each read kept to find a name that two reads cut, with every
-    // character after its slash written as `#xx`: three bytes each.
-    const KEPT: usize = 3 * b"/FileAttachment".len() - 1;
-    let mut bytes = Vec::new();
-    read_until(file, chunk, |read| {
+    let mut names = AttachmentNames::default();
+    let mut streams = ObjectStreams::default();
+    Ok(read_until(file, chunk, |read| names.feed(read) || streams.feed(read))? || streams.finish())
+}
+
+/// Finds an attachment's name, `/EmbeddedFile` or `/FileAttachment`, in bytes read in parts of
+/// any size, each `#xx` in them read as the character it stands for ([`has_attachment`]).
+#[derive(Default)]
+struct AttachmentNames {
+    /// The end of the bytes read so far.
+    kept: Vec<u8>,
+}
+
+impl AttachmentNames {
+    /// Reads the next bytes: whether a name is in them, or in the bytes kept and them.
+    fn feed(&mut self, read: &[u8]) -> bool {
+        const NAMES: [&[u8]; 2] = [b"/EmbeddedFile", b"/FileAttachment"];
+        // Enough of the end of each read kept to find a name that two reads cut, with every
+        // character after its slash written as `#xx`: three bytes each.
+        const KEPT: usize = 3 * b"/FileAttachment".len() - 1;
+        let bytes = &mut self.kept;
         bytes.extend_from_slice(read);
-        let unescaped = unescape_names(&bytes);
+        let unescaped = unescape_names(bytes);
         bytes.drain(..bytes.len() - KEPT.min(bytes.len()));
         NAMES
             .iter()
             .any(|name| find_from(&unescaped, name, 0).is_some())
-    })
+    }
+}
+
+/// The most bytes [`ObjectStreams`] inflates from one object stream: 32 MiB. A writer puts at
+/// most a few hundred small objects in each, some hundred kilobytes inflated, so this is far
+/// above a real one. It, and the cap for the file, bound the time a zlib bomb costs.
+const OBJECT_STREAM_MAX: u64 = 32 << 20;
+/// The most bytes [`ObjectStreams`] inflates from all of a file's object streams: 128 MiB, far
+/// above the objects of even a long document. Memory does not grow with either cap: the data
+/// inflates through a fixed buffer of [`INFLATE_BUFFER`] bytes.
+const OBJECT_STREAMS_MAX: u64 = 128 << 20;
+/// The bytes [`ObjectStreams`] inflates at a time, and the most compressed bytes it holds.
+const INFLATE_BUFFER: usize = 32 << 10;
+
+/// A PDF's object streams found in its bytes, read in parts of any size, and their data
+/// inflated to look for an attachment's name in it ([`AttachmentNames`]), as Ghostscript reads
+/// the objects in them. An object stream is a stream whose dictionary has `/Type /ObjStm`, as
+/// Ghostscript requires; its object's tokens ([`Lexer`]) are read from its `obj` keyword. One
+/// counts as an attachment unless it can be checked: its only filter is `/FlateDecode`, with
+/// no `/DecodeParms` and no external file (`/F`), and its data inflates as zlib, from the end
+/// of line after `stream`, where Ghostscript starts it, to the end of the zlib data, within
+/// [`OBJECT_STREAM_MAX`] and [`OBJECT_STREAMS_MAX`]. A name `/ObjStm` in the raw bytes that the
+/// tokens do not read, as in a string or a stream's data, counts as an attachment too:
+/// Ghostscript finds objects by their offsets, and could read a dictionary there.
+#[derive(Default)]
+struct ObjectStreams {
+    lexer: Lexer,
+    check: ObjectStreamCheck,
+    raw: RawObjectStreamNames,
+}
+
+impl ObjectStreams {
+    /// Reads the next bytes: whether an attachment was found so far.
+    fn feed(&mut self, bytes: &[u8]) -> bool {
+        self.raw.feed(bytes);
+        for &b in bytes {
+            if self.check.found {
+                break;
+            }
+            self.lexer.step(b, &mut |token| self.check.token(token));
+        }
+        self.check.found
+    }
+
+    /// The end of the file: whether an attachment was found. A stream it cuts ends there.
+    fn finish(&mut self) -> bool {
+        self.feed(b" ");
+        self.check.stream_ends();
+        self.check.found || self.raw.count > self.check.names
+    }
+}
+
+/// What [`ObjectStreams`] read in the tokens.
+#[derive(Default)]
+struct ObjectStreamCheck {
+    /// What the tokens of the object read so far say about its stream.
+    object: StreamDictionary,
+    /// The object stream whose data is being read.
+    stream: Option<ObjectStream>,
+    /// The bytes inflated, from all object streams.
+    inflated: u64,
+    /// The names `/ObjStm` read as tokens.
+    names: usize,
+    /// The buffer data inflates into.
+    out: Vec<u8>,
+    found: bool,
+}
+
+/// What the tokens of an object say about its stream, read from its `obj` keyword.
+#[derive(Default)]
+struct StreamDictionary {
+    /// It has the name `/ObjStm`.
+    object_stream: bool,
+    /// How many `/Filter` names it has.
+    filters: usize,
+    /// How many of them have `/FlateDecode` after them.
+    flate: usize,
+    /// The last token was `/Filter`.
+    after_filter: bool,
+    /// It has `/DecodeParms`, `/F`, `/FFilter` or `/FDecodeParms`, or `/DP`.
+    other: bool,
+}
+
+/// An object stream whose data is being read.
+struct ObjectStream {
+    at: DataStart,
+    state: Box<miniz_oxide::inflate::stream::InflateState>,
+    /// Data read and not inflated yet.
+    input: Vec<u8>,
+    /// The bytes inflated from it.
+    inflated: u64,
+    /// Its zlib data ended.
+    ended: bool,
+    names: AttachmentNames,
+}
+
+/// Where in its stream an [`ObjectStream`]'s byte is.
+#[derive(PartialEq)]
+enum DataStart {
+    /// In the line of the `stream` keyword, before its end.
+    Line,
+    /// After a carriage return that ends that line: a line feed after it is part of the end.
+    CarriageReturn,
+    /// In the data.
+    Data,
+}
+
+impl ObjectStreamCheck {
+    fn token(&mut self, token: Token) {
+        let after_filter = std::mem::take(&mut self.object.after_filter);
+        let object = &mut self.object;
+        match token {
+            Token::Name(name) => {
+                object.flate += usize::from(after_filter && name == b"FlateDecode");
+                match name {
+                    b"ObjStm" => {
+                        object.object_stream = true;
+                        self.names += 1;
+                    }
+                    b"Filter" => {
+                        object.filters += 1;
+                        object.after_filter = true;
+                    }
+                    b"DecodeParms" | b"DP" | b"F" | b"FFilter" | b"FDecodeParms" => {
+                        object.other = true;
+                    }
+                    _ => {}
+                }
+            }
+            Token::Keyword(b"obj" | b"endobj") => *object = StreamDictionary::default(),
+            Token::Keyword(b"stream") => self.stream_starts(),
+            Token::Data(b) => self.data(b),
+            Token::EndStream => self.stream_ends(),
+            _ => {}
+        }
+    }
+
+    /// A stream's data starts: an object stream's is inflated, when it can be checked.
+    fn stream_starts(&mut self) {
+        let object = std::mem::take(&mut self.object);
+        if !object.object_stream {
+            return;
+        }
+        if object.filters != 1 || object.flate != 1 || object.other {
+            self.found = true;
+            return;
+        }
+        self.stream = Some(ObjectStream {
+            at: DataStart::Line,
+            state: miniz_oxide::inflate::stream::InflateState::new_boxed(
+                miniz_oxide::DataFormat::Zlib,
+            ),
+            input: Vec::new(),
+            inflated: 0,
+            ended: false,
+            names: AttachmentNames::default(),
+        });
+    }
+
+    /// A byte of a stream's data, from the delimiter after `stream`. As Ghostscript does, the
+    /// rest of that line is skipped: to a line feed, or a carriage return and a line feed after
+    /// it, if one is.
+    fn data(&mut self, b: u8) {
+        let Some(stream) = &mut self.stream else {
+            return;
+        };
+        match stream.at {
+            DataStart::Line => match b {
+                b'\n' => stream.at = DataStart::Data,
+                b'\r' => stream.at = DataStart::CarriageReturn,
+                _ => {}
+            },
+            DataStart::CarriageReturn | DataStart::Data => {
+                let line_feed = stream.at == DataStart::CarriageReturn && b == b'\n';
+                stream.at = DataStart::Data;
+                if !line_feed && !stream.ended {
+                    stream.input.push(b);
+                    if stream.input.len() == INFLATE_BUFFER {
+                        self.inflate();
+                    }
+                }
+            }
+        }
+    }
+
+    /// A stream's data ends: an object stream whose zlib data did not end counts as an
+    /// attachment.
+    fn stream_ends(&mut self) {
+        self.inflate();
+        if let Some(stream) = self.stream.take() {
+            self.found |= !stream.ended;
+        }
+    }
+
+    /// Inflates the data held, and what the inflate holds, as far as it goes. Data that does
+    /// not inflate, or that would pass a cap, counts as an attachment.
+    fn inflate(&mut self) {
+        use miniz_oxide::inflate::stream::inflate;
+        use miniz_oxide::{MZError, MZFlush, MZStatus};
+        let Some(stream) = &mut self.stream else {
+            return;
+        };
+        if self.out.is_empty() {
+            self.out = vec![0; INFLATE_BUFFER];
+        }
+        let held = std::mem::take(&mut stream.input);
+        let mut input = held.as_slice();
+        while !stream.ended && !self.found {
+            let room = (OBJECT_STREAM_MAX - stream.inflated)
+                .min(OBJECT_STREAMS_MAX - self.inflated)
+                .min(INFLATE_BUFFER as u64) as usize;
+            if room == 0 {
+                self.found = true;
+                break;
+            }
+            let result = inflate(
+                &mut stream.state,
+                input,
+                &mut self.out[..room],
+                MZFlush::None,
+            );
+            input = &input[result.bytes_consumed..];
+            let written = &self.out[..result.bytes_written];
+            stream.inflated += written.len() as u64;
+            self.inflated += written.len() as u64;
+            self.found |= stream.names.feed(written);
+            match result.status {
+                Ok(MZStatus::StreamEnd) => stream.ended = true,
+                // The inflate needs more data once nothing more goes in or comes out.
+                Ok(_) | Err(MZError::Buf) => {
+                    if result.bytes_consumed == 0 && result.bytes_written == 0 {
+                        break;
+                    }
+                }
+                Err(_) => self.found = true,
+            }
+        }
+        stream.input = held;
+        stream.input.clear();
+    }
+}
+
+/// Counts the names `/ObjStm` in a PDF's raw bytes, read in parts of any size, each `#xx` read
+/// as the character it stands for, wherever they are: in a string or a stream's data too.
+#[derive(Default)]
+struct RawObjectStreamNames {
+    /// A `#`, and the hexadecimal digit after it if one came, not read yet.
+    held: Vec<u8>,
+    /// The last bytes read.
+    last: [u8; 7],
+    count: usize,
+}
+
+impl RawObjectStreamNames {
+    fn feed(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.byte(b);
+        }
+    }
+
+    /// Reads `b`, each `#xx` read as [`unescape_names`] reads it.
+    fn byte(&mut self, b: u8) {
+        let hex = |b: u8| (b as char).to_digit(16);
+        match (self.held.as_slice(), hex(b)) {
+            ([], _) if b == b'#' => self.held.push(b),
+            ([], _) => self.unescaped(b),
+            ([_], Some(_)) => self.held.push(b),
+            (&[_, high], Some(low)) => {
+                self.held.clear();
+                self.unescaped((hex(high).unwrap_or(0) * 16 + low) as u8);
+            }
+            _ => {
+                for held in std::mem::take(&mut self.held) {
+                    self.unescaped(held);
+                }
+                self.byte(b);
+            }
+        }
+    }
+
+    /// The next byte, with `#xx` read: a whitespace or a delimiter ends a name.
+    fn unescaped(&mut self, b: u8) {
+        if &self.last == b"/ObjStm" && (is_whitespace(b) || b"()<>[]{}/%".contains(&b)) {
+            self.count += 1;
+        }
+        self.last.copy_within(1.., 0);
+        self.last[6] = b;
+    }
 }
 
 /// Reads `file` from its start, `chunk` bytes at a time, and gives each read to `stop`, which
@@ -358,31 +662,44 @@ pub fn fuzz_pdf_signature(bytes: &[u8]) -> bool {
 /// The most dictionaries and arrays, one inside another, whose names [`SignatureScan`] follows;
 /// deeper ones are only counted.
 const MAX_NESTING: usize = 64;
-/// The most bytes of a name or keyword kept: longer ones are none [`SignatureScan`] looks for.
+/// The most bytes of a name or keyword kept: longer ones are none [`SignatureScan`] or
+/// [`ObjectStreams`] looks for.
 const MAX_TOKEN: usize = 64;
 
-/// A PDF's bytes read token by token, in reads of any size, to find a signature dictionary
-/// ([`is_signed`]). As Ghostscript reads them: a name's `#xx` is the character it stands for, so
-/// `/T#79pe` is `/Type`; strings and comments hold no names; and a stream's data, from the
-/// `stream` keyword to `endstream`, is skipped, so its bytes are never read as tokens. Only a
-/// dictionary's own names count, not those in a dictionary or an array inside it.
+/// A PDF's bytes read token by token, in reads of any size, as Ghostscript reads them: a name's
+/// `#xx` is the character it stands for, so `/T#79pe` is `/Type`; strings and comments hold no
+/// names; and a stream's data, from the `stream` keyword to `endstream`, is not read as tokens.
 #[derive(Default)]
-struct SignatureScan {
+struct Lexer {
     lex: Lex,
     /// The name or keyword being read, without its slash; at most [`MAX_TOKEN`] bytes.
     token: Vec<u8>,
     /// The token is longer than [`MAX_TOKEN`].
     long: bool,
-    /// The dictionaries and arrays open, the innermost last.
-    open: Vec<Open>,
-    /// Those open past [`MAX_NESTING`].
-    deeper: usize,
     /// The last bytes of a stream's data, to find `endstream`.
     tail: [u8; 9],
-    signed: bool,
 }
 
-/// Where [`SignatureScan`] is in the bytes.
+/// A token [`Lexer`] read.
+enum Token<'a> {
+    /// A name, without its slash, each `#xx` read; empty when longer than [`MAX_TOKEN`].
+    Name(&'a [u8]),
+    /// A keyword or a number; empty when longer than [`MAX_TOKEN`].
+    Keyword(&'a [u8]),
+    /// A string, or a `{`, a `}` or a `)` outside a string: another value.
+    Other,
+    /// A dictionary, or an array, starts.
+    Open { dictionary: bool },
+    /// A dictionary, or an array, ends.
+    Close { dictionary: bool },
+    /// A byte of a stream's data: each from the delimiter after `stream` to the end of
+    /// `endstream`.
+    Data(u8),
+    /// `endstream` ended a stream's data.
+    EndStream,
+}
+
+/// Where [`Lexer`] is in the bytes.
 #[derive(Default, Clone, Copy)]
 enum Lex {
     /// Between tokens.
@@ -407,40 +724,9 @@ enum Lex {
     Stream,
 }
 
-/// A dictionary or array open.
-#[derive(Default, Clone, Copy)]
-struct Open {
-    dictionary: bool,
-    /// The dictionary's last token was the name `/Type`.
-    after_type: bool,
-    /// The dictionary has `/Type /Sig` or `/Type /DocTimeStamp`.
-    signature: bool,
-    /// The dictionary has `/ByteRange`.
-    byte_range: bool,
-    /// The dictionary has `/Contents`.
-    contents: bool,
-    /// The dictionary has `/Filter` or `/SubFilter`.
-    filter: bool,
-}
-
-impl SignatureScan {
-    /// Reads the next bytes; whether a signature dictionary was found so far.
-    fn feed(&mut self, bytes: &[u8]) -> bool {
-        for &b in bytes {
-            if self.signed {
-                break;
-            }
-            self.step(b);
-        }
-        self.signed
-    }
-
-    /// The end of the file: a name or keyword it cuts ends there.
-    fn finish(&mut self) -> bool {
-        self.feed(b" ")
-    }
-
-    fn step(&mut self, b: u8) {
+impl Lexer {
+    /// Reads the byte `b`, giving `on` each token it ends.
+    fn step(&mut self, b: u8, on: &mut impl FnMut(Token)) {
         match self.lex {
             Lex::Comment => {
                 if matches!(b, b'\n' | b'\r') {
@@ -476,27 +762,26 @@ impl SignatureScan {
             }
             Lex::Less => {
                 if b == b'<' {
-                    self.value(None);
-                    self.push(true);
+                    on(Token::Open { dictionary: true });
                     self.lex = Lex::Between;
                 } else {
-                    self.value(None);
+                    on(Token::Other);
                     self.lex = Lex::Hex;
-                    self.step(b);
+                    self.step(b, on);
                 }
             }
             Lex::Greater => {
                 self.lex = Lex::Between;
                 if b == b'>' {
-                    self.pop(true);
+                    on(Token::Close { dictionary: true });
                 } else {
-                    self.step(b);
+                    self.step(b, on);
                 }
             }
             Lex::Name | Lex::Keyword => {
                 if is_whitespace(b) || b"()<>[]{}/%".contains(&b) {
-                    self.end_token();
-                    self.step(b);
+                    self.end_token(on);
+                    self.step(b, on);
                 } else if self.token.len() < MAX_TOKEN {
                     self.token.push(b);
                 } else {
@@ -504,16 +789,18 @@ impl SignatureScan {
                 }
             }
             Lex::Stream => {
+                on(Token::Data(b));
                 self.tail.copy_within(1.., 0);
                 self.tail[8] = b;
                 if &self.tail == b"endstream" {
                     self.lex = Lex::Between;
+                    on(Token::EndStream);
                 }
             }
             Lex::Between => match b {
                 b'%' => self.lex = Lex::Comment,
                 b'(' => {
-                    self.value(None);
+                    on(Token::Other);
                     self.lex = Lex::Literal {
                         depth: 1,
                         escaped: false,
@@ -521,18 +808,10 @@ impl SignatureScan {
                 }
                 b'<' => self.lex = Lex::Less,
                 b'>' => self.lex = Lex::Greater,
-                b'[' => {
-                    self.value(None);
-                    self.push(false);
-                }
-                b']' => self.pop(false),
-                b'/' | b'{' | b'}' | b')' => {
-                    if b == b'/' {
-                        self.lex = Lex::Name;
-                    } else {
-                        self.value(None);
-                    }
-                }
+                b'[' => on(Token::Open { dictionary: false }),
+                b']' => on(Token::Close { dictionary: false }),
+                b'/' => self.lex = Lex::Name,
+                b'{' | b'}' | b')' => on(Token::Other),
                 _ if is_whitespace(b) => {}
                 _ => {
                     self.lex = Lex::Keyword;
@@ -542,18 +821,90 @@ impl SignatureScan {
         }
     }
 
-    /// The name or keyword being read ends.
-    fn end_token(&mut self) {
+    /// The name or keyword being read ends. After `stream`, a stream's data starts.
+    fn end_token(&mut self, on: &mut impl FnMut(Token)) {
         let token = std::mem::take(&mut self.token);
         let long = std::mem::take(&mut self.long);
         match std::mem::take(&mut self.lex) {
-            Lex::Name if long => self.value(Some(b"")),
-            Lex::Name => self.value(Some(&unescape_names(&token))),
-            _ if token == b"stream" && !long => {
-                self.tail = [0; 9];
-                self.lex = Lex::Stream;
+            Lex::Name if long => on(Token::Name(b"")),
+            Lex::Name => on(Token::Name(&unescape_names(&token))),
+            _ if long => on(Token::Keyword(b"")),
+            _ => {
+                if token == b"stream" {
+                    self.tail = [0; 9];
+                    self.lex = Lex::Stream;
+                }
+                on(Token::Keyword(&token));
             }
-            _ => self.value(None),
+        }
+    }
+}
+
+/// A PDF's tokens ([`Lexer`]), read in reads of any size, to find a signature dictionary
+/// ([`is_signed`]). Only a dictionary's own names count, not those in a dictionary or an array
+/// inside it.
+#[derive(Default)]
+struct SignatureScan {
+    lexer: Lexer,
+    dictionaries: SignatureDictionaries,
+}
+
+/// The dictionaries [`SignatureScan`] read.
+#[derive(Default)]
+struct SignatureDictionaries {
+    /// The dictionaries and arrays open, the innermost last.
+    open: Vec<Open>,
+    /// Those open past [`MAX_NESTING`].
+    deeper: usize,
+    signed: bool,
+}
+
+/// A dictionary or array open.
+#[derive(Default, Clone, Copy)]
+struct Open {
+    dictionary: bool,
+    /// The dictionary's last token was the name `/Type`.
+    after_type: bool,
+    /// The dictionary has `/Type /Sig` or `/Type /DocTimeStamp`.
+    signature: bool,
+    /// The dictionary has `/ByteRange`.
+    byte_range: bool,
+    /// The dictionary has `/Contents`.
+    contents: bool,
+    /// The dictionary has `/Filter` or `/SubFilter`.
+    filter: bool,
+}
+
+impl SignatureScan {
+    /// Reads the next bytes; whether a signature dictionary was found so far.
+    fn feed(&mut self, bytes: &[u8]) -> bool {
+        for &b in bytes {
+            if self.dictionaries.signed {
+                break;
+            }
+            self.lexer
+                .step(b, &mut |token| self.dictionaries.token(token));
+        }
+        self.dictionaries.signed
+    }
+
+    /// The end of the file: a name or keyword it cuts ends there.
+    fn finish(&mut self) -> bool {
+        self.feed(b" ")
+    }
+}
+
+impl SignatureDictionaries {
+    fn token(&mut self, token: Token) {
+        match token {
+            Token::Name(name) => self.value(Some(name)),
+            Token::Keyword(b"stream") | Token::Data(_) | Token::EndStream => {}
+            Token::Keyword(_) | Token::Other => self.value(None),
+            Token::Open { dictionary } => {
+                self.value(None);
+                self.push(dictionary);
+            }
+            Token::Close { dictionary } => self.pop(dictionary),
         }
     }
 
@@ -1548,6 +1899,289 @@ mod tests {
     #[test]
     fn with_remove_location_on_a_pdf_without_an_attachment_shrinks() {
         let (outcome, written) = shrink(&pdf_with(None), MetadataPolicy::default());
+        assert_eq!(
+            outcome.unwrap(),
+            PdfOutcome::Shrunk {
+                size: written.len() as u64
+            }
+        );
+    }
+
+    /// `data` compressed with zlib, as `/FlateDecode` reads it.
+    fn zlib(data: &[u8]) -> Vec<u8> {
+        miniz_oxide::deflate::compress_to_vec_zlib(data, 6)
+    }
+
+    /// `objects`, each with its number, as an object stream's data: the numbers and offsets,
+    /// then the objects. Also where the first object starts (`/First`).
+    fn object_stream_data(objects: &[(usize, &[u8])]) -> (usize, Vec<u8>) {
+        let (mut header, mut body) = (String::new(), Vec::new());
+        for (number, object) in objects {
+            header += &format!("{number} {} ", body.len());
+            body.extend(*object);
+            body.push(b'\n');
+        }
+        (header.len(), [header.into_bytes(), body].concat())
+    }
+
+    /// An object stream of `objects`, each with its number, compressed with zlib, with
+    /// `entries` (its filter) in its dictionary.
+    fn object_stream(entries: &str, objects: &[(usize, &[u8])]) -> Vec<u8> {
+        let (first, data) = object_stream_data(objects);
+        let n = objects.len();
+        stream(
+            &format!("/Type /ObjStm /N {n} /First {first} {entries}"),
+            &zlib(&data),
+        )
+    }
+
+    /// The filter of a plain Flate object stream.
+    const FLATE: &str = "/Filter /FlateDecode";
+
+    /// `objects` as a PDF, numbered from 1, after its header. Not one Ghostscript reads: for
+    /// the attachment check, which reads only bytes.
+    fn objects(objects: &[Vec<u8>]) -> Vec<u8> {
+        let mut pdf = b"%PDF-1.7\n".to_vec();
+        for (index, object) in objects.iter().enumerate() {
+            pdf.extend(format!("{} 0 obj\n", index + 1).bytes());
+            pdf.extend(object);
+            pdf.extend(b"\nendobj\n");
+        }
+        pdf
+    }
+
+    /// Whether `bytes` have an attachment, the same when read at once and in reads of 1 to 7
+    /// bytes.
+    fn attachment_in_any_reads(bytes: &[u8]) -> bool {
+        let whole = attachment_in(bytes, 1 << 20);
+        for chunk in 1..=7 {
+            assert_eq!(attachment_in(bytes, chunk), whole, "reads of {chunk} bytes");
+        }
+        whole
+    }
+
+    /// Ghostscript reads the objects in an object stream: an attachment named only there, in
+    /// the compressed data, is found, its name written with escapes too.
+    #[test]
+    fn an_attachment_name_inside_an_object_stream_is_found() {
+        for name in [
+            "/EmbeddedFiles",
+            "/FileAttachment",
+            "/#45mbeddedFiles",
+            &escaped("/EmbeddedFile"),
+            &escaped("/FileAttachment"),
+        ] {
+            let attachment = format!("<< /Names << {name} 5 0 R >> /Subtype {name} >>");
+            let pdf = objects(&[
+                object_stream(FLATE, &[(2, b"<< /Type /Pages /Kids [] /Count 0 >>")]),
+                object_stream(
+                    FLATE,
+                    &[
+                        (3, b"<< /Type /Catalog /Pages 2 0 R >>"),
+                        (4, attachment.as_bytes()),
+                    ],
+                ),
+            ]);
+            let unescaped = unescape_names(&pdf);
+            for name in [&b"/EmbeddedFile"[..], b"/FileAttachment"] {
+                assert!(
+                    find_from(&unescaped, name, 0).is_none(),
+                    "the name is compressed"
+                );
+            }
+            assert!(attachment_in_any_reads(&pdf), "{name}");
+        }
+    }
+
+    /// Object streams with no attachment name in them are no attachment, whichever end of line
+    /// starts their data and however their type is written.
+    #[test]
+    fn object_streams_without_an_attachment_name_are_not_an_attachment() {
+        let (first, data) = object_stream_data(&[
+            (2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+            (3, b"<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>"),
+        ]);
+        let data = zlib(&data);
+        for (kind, eol) in [
+            ("/ObjStm", "\n"),
+            ("/ObjStm", "\r\n"),
+            ("/ObjStm", "\r"),
+            ("/Obj#53tm", "\n"),
+        ] {
+            let mut object = format!(
+                "<</Type{kind}/N 2/First {first}/Filter/FlateDecode/Length {}>>stream{eol}",
+                data.len()
+            )
+            .into_bytes();
+            object.extend(&data);
+            object.extend(b"\nendstream");
+            let pdf = objects(&[object.clone(), object]);
+            assert!(!attachment_in_any_reads(&pdf), "{kind} {eol:?}");
+        }
+    }
+
+    /// An object stream the check cannot read counts as an attachment, so the PDF stays as it
+    /// is: data that does not inflate or is cut short, a filter that is not Flate alone, and
+    /// an object stream's dictionary in a string or in another stream's data.
+    #[test]
+    fn an_object_stream_that_cannot_be_checked_is_an_attachment() {
+        let catalog: &[(usize, &[u8])] = &[(1, b"<< /Type /Catalog >>")];
+        let (first, data) = object_stream_data(catalog);
+        let raw = |entries: &str, data: &[u8]| {
+            stream(
+                &format!("/Type /ObjStm /N 1 /First {first} {entries}"),
+                data,
+            )
+        };
+        let compressed = zlib(&data);
+        let hidden = "8 0 obj << /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode >> stream\n";
+        for object in [
+            raw(FLATE, b"not zlib data"),
+            raw(FLATE, &compressed[..compressed.len() - 3]),
+            raw("", &data),
+            object_stream("/Filter [/FlateDecode]", catalog),
+            object_stream("/Filter /LZWDecode", catalog),
+            object_stream("/Filter /Fl", catalog),
+            object_stream(
+                "/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 4 >>",
+                catalog,
+            ),
+            object_stream("/Filter /FlateDecode /Filter /FlateDecode", catalog),
+            format!("<< /Title ({hidden}) >>").into_bytes(),
+            stream("", hidden.as_bytes()),
+        ] {
+            let pdf = objects(&[object]);
+            assert!(
+                attachment_in_any_reads(&pdf),
+                "{}",
+                String::from_utf8_lossy(&pdf)
+            );
+        }
+    }
+
+    /// [`ObjectStreams`] after it read `bytes` at once.
+    fn object_streams_of(bytes: &[u8]) -> ObjectStreams {
+        let mut streams = ObjectStreams::default();
+        streams.feed(bytes);
+        streams.finish();
+        streams
+    }
+
+    /// An object stream that inflates past its cap, or object streams that together pass the
+    /// file's, count as an attachment. The inflate stops at the cap, through a buffer of a fixed
+    /// size: a zlib bomb never inflates whole.
+    #[test]
+    fn object_streams_that_inflate_past_a_cap_are_an_attachment() {
+        let spaces = |size: u64| {
+            let data = zlib(&vec![b' '; size as usize]);
+            stream(&format!("/Type /ObjStm /N 1 /First 4 {FLATE}"), &data)
+        };
+        let bomb = objects(&[spaces(OBJECT_STREAM_MAX + (1 << 20))]);
+        assert!(attachment_in_any_reads(&bomb));
+        let streams = object_streams_of(&bomb);
+        assert_eq!(streams.check.inflated, OBJECT_STREAM_MAX);
+        assert_eq!(streams.check.out.len(), INFLATE_BUFFER);
+
+        let under = OBJECT_STREAM_MAX - (1 << 20);
+        let pdf = objects(&[spaces(under)]);
+        assert!(!attachment_in(&pdf, 1 << 20));
+        assert_eq!(object_streams_of(&pdf).check.inflated, under);
+
+        let pdf = objects(&vec![spaces(under); 5]);
+        assert!(attachment_in(&pdf, 1 << 20));
+        assert!(attachment_in(&pdf, 7));
+        assert_eq!(object_streams_of(&pdf).check.inflated, OBJECT_STREAMS_MAX);
+    }
+
+    /// [`pdf_with`]'s PDF, its attachment named only in a Flate object stream: the catalog, the
+    /// page tree, the page and the attached file's spec are in it, objects are found through a
+    /// cross-reference stream, and the attached file's stream has no `/Type`. Offsets are worked
+    /// out, so Ghostscript reads it with no repair.
+    fn pdf_with_object_stream(attachment: Option<&[u8]>) -> Vec<u8> {
+        let names = if attachment.is_some() {
+            " /Names << /EmbeddedFiles << /Names [(photo.jpg) 5 0 R] >> >>"
+        } else {
+            ""
+        };
+        let catalog = format!("<< /Type /Catalog /Pages 2 0 R{names} >>");
+        let spec: &[u8] = match attachment {
+            Some(_) => b"<< /Type /Filespec /F (photo.jpg) /UF (photo.jpg) /EF << /F 6 0 R >> >>",
+            None => b"null",
+        };
+        let compressed: [(usize, &[u8]); 4] = [
+            (1, catalog.as_bytes()),
+            (2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+            (
+                3,
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
+                  /Resources << /XObject << /Im0 7 0 R >> >> >>",
+            ),
+            (5, spec),
+        ];
+        let pixels = vec![128u8; 200 * 200];
+        let plain = [
+            (4, stream("", b"q 200 0 0 200 0 0 cm /Im0 Do Q")),
+            (
+                6,
+                attachment.map_or(b"null".to_vec(), |file| stream("", file)),
+            ),
+            (
+                7,
+                stream(
+                    "/Type /XObject /Subtype /Image /Width 200 /Height 200 \
+                     /ColorSpace /DeviceGray /BitsPerComponent 8",
+                    &pixels,
+                ),
+            ),
+            (8, object_stream(FLATE, &compressed)),
+        ];
+        let mut pdf = b"%PDF-1.7\n".to_vec();
+        // Each object's cross-reference entry: its type, then two fields (/W [1 4 2]).
+        let mut entries = vec![(0u8, 0u32, 65535u16); 10];
+        for (index, (number, _)) in compressed.iter().enumerate() {
+            entries[*number] = (2, 8, index as u16);
+        }
+        for (number, object) in plain {
+            entries[number] = (1, pdf.len() as u32, 0);
+            pdf.extend(format!("{number} 0 obj\n").bytes());
+            pdf.extend(object);
+            pdf.extend(b"\nendobj\n");
+        }
+        let xref = pdf.len();
+        entries[9] = (1, xref as u32, 0);
+        let mut table = Vec::new();
+        for (kind, field, generation) in entries {
+            table.push(kind);
+            table.extend(field.to_be_bytes());
+            table.extend(generation.to_be_bytes());
+        }
+        pdf.extend(b"9 0 obj\n");
+        pdf.extend(stream(
+            "/Type /XRef /Size 10 /W [1 4 2] /Root 1 0 R",
+            &table,
+        ));
+        pdf.extend(format!("\nendobj\nstartxref\n{xref}\n%%EOF\n").bytes());
+        pdf
+    }
+
+    /// With Remove location on, a PDF whose attachment is named only in an object stream stays
+    /// as it is: Ghostscript does not run, and nothing is written.
+    #[test]
+    fn with_remove_location_on_an_attachment_in_an_object_stream_stays_as_it_is() {
+        let photo = b"\xFF\xD8\xFF\xE1 a photo with a GPS location \xFF\xD9";
+        let pdf = pdf_with_object_stream(Some(photo));
+        for name in [&b"/EmbeddedFile"[..], b"/FileAttachment"] {
+            assert!(find_from(&pdf, name, 0).is_none());
+        }
+        let (outcome, written) = shrink(&pdf, MetadataPolicy::default());
+        assert_eq!(outcome.unwrap(), PdfOutcome::HasAttachment);
+        assert!(written.is_empty());
+    }
+
+    /// With Remove location on, a PDF with object streams and no attachment still shrinks.
+    #[test]
+    fn with_remove_location_on_a_pdf_with_object_streams_and_no_attachment_shrinks() {
+        let (outcome, written) = shrink(&pdf_with_object_stream(None), MetadataPolicy::default());
         assert_eq!(
             outcome.unwrap(),
             PdfOutcome::Shrunk {
