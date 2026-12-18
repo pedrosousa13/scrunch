@@ -84,12 +84,13 @@ made today:
 - **Tests first.** When a change has behaviour to test, it gets a test that fails without it,
   then the code makes the test pass.
 - **Checks before merge.** Before a change merges, the full test suite and the typecheck run, and
-  two reviews read it: one against the coding standards, one against the issue's brief. Some
-  earlier changes, mostly from the project's first days, went through fewer checks. See the
+  two AI review agents read it: one against the coding standards, one against the issue's brief.
+  Each pull request's description records the checks and the review results. Some earlier
+  changes, mostly from the project's first days, went through fewer checks. See the
   [merged pull requests](https://github.com/pedrosousa13/scrunch/pulls?q=is%3Apr+is%3Amerged)
   (152 as of 2026-12-18).
-- **Security sweeps.** Each milestone that touches untrusted input gets an OWASP Top 10 pass. Its
-  findings become issues. See [docs/security](docs/security/).
+- **Security sweeps.** Milestones that add new kinds of input get an OWASP Top 10 security sweep;
+  four so far. Its findings become issues. See [docs/security](docs/security/).
 - **Fuzzing.** The decoders for images, GIFs, sounds and PDFs are fuzzed with cargo-fuzz:
   [scripts/fuzz.sh](scripts/fuzz.sh). The test suite replays the saved inputs.
 - **Decisions on record.** Architecture decisions are in [docs/adr](docs/adr/).

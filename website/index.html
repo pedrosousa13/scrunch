@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Scrunch: smaller files, right from the menu bar</title>
-<meta name="description" content="A free, open-source menu bar app for Mac. It shrinks images, screen recordings and videos, GIFs, PDFs and sounds you copy, drop, send from Finder or save to a watched folder. Everything happens on your Mac.">
+<meta name="description" content="A free, open-source menu bar app for Mac. It shrinks images, screen recordings and videos, GIFs, PDFs and sounds you copy, drop or send from Finder, and watches folders for new images, PDFs, sounds and MOV screen recordings. Everything happens on your Mac.">
 <link rel="canonical" href="https://scrunch.pedrosousa.me/">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#08080a">
@@ -257,7 +257,7 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
   <section class="hero" id="top" aria-labelledby="h1">
     <div class="wrap">
       <h1 id="h1" data-enter="2">Smaller files, right from the menu bar</h1>
-      <p class="lead" data-enter="3">A free menu bar app for Mac. Copy a screenshot, drop a file or watch a folder, and Scrunch makes it lighter without a visible change.</p>
+      <p class="lead" data-enter="3">A free menu bar app for Mac. Copy a screenshot, drop a file or watch a folder, and Scrunch makes it smaller before you paste or send it.</p>
       <div class="cta" data-enter="3">
         <a class="btn btn-p" href="https://github.com/pedrosousa13/scrunch/releases/latest">Download for Mac</a>
         <a class="brew" href="#install"><code><i>$ </i>brew</code><span class="copy">Install with Homebrew ↓</span></a>
@@ -426,8 +426,8 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
       <div class="specs">
         <div class="spec"><h3>An issue first</h3><p>Each feature and fix starts as a GitHub issue with a written brief: what happens now, what should happen and how to check it. <a href="https://github.com/pedrosousa13/scrunch/issues?q=is%3Aissue+is%3Aclosed">Closed issues</a></p></div>
         <div class="spec"><h3>Tests first</h3><p>When a change has behaviour to test, it gets a test that fails without it, then the code makes the test pass.</p></div>
-        <div class="spec"><h3>Checks before merge</h3><p>The full test suite and the typecheck run, and two reviews read the change: one against the coding standards, one against the issue's brief. Some earlier changes, mostly from the project's first days, went through fewer checks. <a href="https://github.com/pedrosousa13/scrunch/pulls?q=is%3Apr+is%3Amerged">Merged pull requests</a></p></div>
-        <div class="spec"><h3>Security sweeps</h3><p>Each milestone that touches untrusted input gets an OWASP Top 10 pass. Its findings become issues. <a href="https://github.com/pedrosousa13/scrunch/tree/main/docs/security">Sweep reports</a></p></div>
+        <div class="spec"><h3>Checks before merge</h3><p>The full test suite and the typecheck run, and two AI review agents read the change: one against the coding standards, one against the issue's brief. Each pull request's description records the checks and the review results. Some earlier changes, mostly from the project's first days, went through fewer checks. <a href="https://github.com/pedrosousa13/scrunch/pulls?q=is%3Apr+is%3Amerged">Merged pull requests</a></p></div>
+        <div class="spec"><h3>Security sweeps</h3><p>Milestones that add new kinds of input get an OWASP Top 10 security sweep; four so far. Its findings become issues. <a href="https://github.com/pedrosousa13/scrunch/tree/main/docs/security">Sweep reports</a></p></div>
         <div class="spec"><h3>Fuzzing</h3><p>The decoders for images, GIFs, sounds and PDFs are fuzzed with cargo-fuzz. The test suite replays the saved inputs. <a href="https://github.com/pedrosousa13/scrunch/blob/main/scripts/fuzz.sh">The fuzz script</a></p></div>
         <div class="spec"><h3>Decisions on record</h3><p>Architecture decisions are written down as ADRs. <a href="https://github.com/pedrosousa13/scrunch/tree/main/docs/adr">The ADRs</a></p></div>
       </div>
