@@ -236,12 +236,25 @@ public final class XPCEngine: Engine, @unchecked Sendable {
         metadata: MetadataPolicy, encoders: EncoderSwitches
     ) async throws(EngineFailure) -> DownscaledImage {
         // No time limit, as a full search (#172): only the search's hang guard ends it.
-        try await call(limits: searchLimits) { helper, finish in
+        try await downscale(
+            image, cropTo: crop, toPercent: percent, longestSide: longestSide, quality: quality, metadata: metadata,
+            budget: nil, encoders: encoders
+        )
+    }
+
+    public func downscale(
+        _ image: Data, cropTo crop: PixelRect?, toPercent percent: Int, longestSide: Int?, quality: QualityPreset,
+        metadata: MetadataPolicy, budget: Duration?, encoders: EncoderSwitches
+    ) async throws(EngineFailure) -> DownscaledImage {
+        let milliseconds = budget.map { Int($0 / .milliseconds(1)) } ?? DecoderHelper.noBudget
+        // With no budget, only the search's hang guard ends it; with one (#120), the request's
+        // limits, as a budgeted `convert`.
+        return try await call(limits: budget == nil ? searchLimits : limits) { helper, finish in
             helper.downscale(
                 image, cropX: crop?.x ?? 0, cropY: crop?.y ?? 0, cropWidth: crop?.width ?? 0, cropHeight: crop?.height ?? 0,
                 percent: percent, longestSide: longestSide ?? 0, quality: quality.rawValue,
-                removeLocation: metadata.removeLocation, keepOtherMetadata: metadata.keepOther,
-                encoders: encoders.bitmask
+                budgetMilliseconds: milliseconds, removeLocation: metadata.removeLocation,
+                keepOtherMetadata: metadata.keepOther, encoders: encoders.bitmask
             ) { data, width, height, transparent, error in
                 if let data, error == nil {
                     finish(.success(DownscaledImage(data: data, width: width, height: height, transparent: transparent)))

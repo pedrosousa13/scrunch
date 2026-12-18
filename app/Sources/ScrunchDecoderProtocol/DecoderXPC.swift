@@ -81,12 +81,14 @@ import Foundation
     /// pixel is opaque, as `optimize` says of those formats. Or with an error alone (#116). The
     /// crop is the rectangle at `cropX`, `cropY` of `cropWidth` × `cropHeight` pixels, in the
     /// image as it shows (`shownSize`); a `cropWidth` of 0 is no crop. The color profile, the
-    /// orientation and the metadata the policy keeps stay. No time limit, under the search's hang
-    /// guard. An HDR, animated, multi-page or CMYK image is refused, and so is a
+    /// orientation and the metadata the policy keeps stay. `budgetMilliseconds` as for
+    /// `optimize`: a paste's halved Retina screenshot (#120) has `DecoderHelper.optimizerBudget`,
+    /// and the capsule's downscale `DecoderHelper.noBudget`, with no time limit but the search's
+    /// hang guard. An HDR, animated, multi-page or CMYK image is refused, and so is a
     /// crop that is not inside the image. The other arguments are `optimize`'s.
     func downscale(
         _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, longestSide: Int,
-        quality: String, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
+        quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
     )
     /// Replies with the width and height the image shows at, by its orientation (#118), read

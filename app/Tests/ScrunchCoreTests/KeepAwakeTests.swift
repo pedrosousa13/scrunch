@@ -155,7 +155,7 @@ final class RecordsTheActivity: NSObject, DecoderXPC, @unchecked Sendable {
     }
     func downscale(
         _ image: Data, cropX: Int, cropY: Int, cropWidth: Int, cropHeight: Int, percent: Int, longestSide: Int,
-        quality: String, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
+        quality: String, budgetMilliseconds: Int, removeLocation: Bool, keepOtherMetadata: Bool, encoders: Int,
         reply: @escaping @Sendable (Data?, Int, Int, Bool, String?) -> Void
     ) {
         arrived("downscale")

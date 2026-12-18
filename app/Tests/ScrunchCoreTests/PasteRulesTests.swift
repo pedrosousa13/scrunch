@@ -86,6 +86,26 @@ import Testing
         #expect(!encoded.contains("halvesRetinaScreenshots"))
     }
 
+    /// A copy over Maximum size (#119) goes on the clipboard capped; a halving paste rule halves
+    /// the copy as it was, not the capped image, and the cap still holds.
+    @Test func aCappedCopyIsHalvedFromTheCopyAndStaysCapped() async throws {
+        let rules = ClipboardRules(apps: [
+            AppRule(bundleID: Self.chat, name: "Chat", kind: .pastedInto, action: .preset(.smallest), halvesRetinaScreenshots: true),
+        ])
+        let pasteboard = FakePasteboard(png: try RetinaFixture.png(width: 2600, height: 10, density: (5669, 5669)))
+        // A wait long enough for any machine: the result, not the wait, is tested.
+        let context = PasteContext(waitBudget: .seconds(60), rules: rules, maximumSize: .pixels1280) { Self.chat }
+
+        _ = await ClipboardOptimizer(
+            pasteboard: pasteboard, engine: LocalEngine(), pasteContext: context, clock: TestClock(),
+            metadata: MetadataPolicy(), encoders: EncoderSwitches(), maximumSize: .pixels1280
+        ).runAutomatic(sourceApp: nil, rules: rules, quality: .balanced)
+        let promise = try #require(await pasteboard.promise)
+        let png = try #require(promise.data(for: .png))
+
+        #expect(RetinaFixture.size(of: png).map { [$0.0, $0.1] } == [1280, 5])
+    }
+
     @Test func thePasteRuleForAnAppIsFoundByItsTarget() {
         let rules = ClipboardRules(apps: Self.rules)
 
