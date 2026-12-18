@@ -74,9 +74,8 @@ public struct Settings: @unchecked Sendable {
 
     /// Settings > Apps: the app rules, as JSON, copy rules first. None unless the user added
     /// some, and none of a kind when its stored data cannot be read. A paste rule with Optimize
-    /// or Skip is dropped. Paste rules (#21) have a key
-    /// of their own, so a build from before them, which reads only "appRules", never takes one
-    /// for a copy rule.
+    /// or Skip is dropped. Paste rules (#21) have a key of their own, so a build from before
+    /// them, which reads only "appRules", never takes one for a copy rule.
     public var appRules: [AppRule] {
         get {
             func rules(_ key: String) -> [AppRule] {

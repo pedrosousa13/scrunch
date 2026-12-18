@@ -556,6 +556,32 @@ final class Frontmost: Sendable {
         }
     }
 
+    /// A paste into an app whose rule's conversion is finished, warmed when the app became
+    /// frontmost, gets the rule's bytes and starts no conversion for what it would get with no
+    /// rule: the decoder helper is shared. Figma's lossless PNG is not warmed for a large copy.
+    @Test func aPasteWithAFinishedPasteRuleStartsNoOtherConversion() async throws {
+        try await withPrivatePasteboard { nsPasteboard in
+            frontmost.set(Self.figma)
+            let rules = ClipboardRules(apps: [
+                AppRule(bundleID: Self.figma, name: "Figma", kind: .pastedInto, action: .preset(.smallest)),
+            ])
+            let engine = FakeConverter()
+            let original = Data(pngSignature) + Data(count: PromisedFormats.losslessWarmLimit)
+            let (promise, pasteboard) = await copyAndWrite(
+                original, type: .png, engine: engine, rules: rules, to: nsPasteboard
+            )
+            await pasteboard.warmPromise(for: Self.figma)
+            await promise.prepared()
+            let before = engine.recorded
+
+            let png = try item(nsPasteboard).data(forType: .png)
+            await promise.prepared()
+
+            #expect(png == FakeConverter.image(.png, .smallest))
+            #expect(engine.recorded == before)
+        }
+    }
+
     @Test func activatingAnAppWithNoPasteRuleStartsNothing() async throws {
         try await withPrivatePasteboard { nsPasteboard in
             let engine = FakeConverter()
