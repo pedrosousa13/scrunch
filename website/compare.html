@@ -11,17 +11,15 @@
 <meta property="og:type" content="website">
 <meta property="og:title" content="Scrunch and Clop compared">
 <meta property="og:description" content="Scrunch and Clop, feature by feature, with a source for every Clop fact.">
+<meta name="twitter:card" content="summary">
 <meta property="og:url" content="https://scrunch.pedrosousa.me/compare.html">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 :root{
   --bg:#f7f6f3; --ink:#141414; --ink-2:#5f5e5a; --ink-3:#9b9a95; --line:#e4e2dc; --surface:#ffffff;
   --accent:#ff7a1a; --accent-2:#ffc531; --accent-ink:#1a0d00; --wash:rgba(255,197,49,.22);
-  --font:"Inter",-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
-  --display:"Inter Tight","Inter",-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
-  --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue",Arial,sans-serif;
+  --display:-apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
   color-scheme:dark;
@@ -164,7 +162,7 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
         </tr>
         <tr role="row">
           <th scope="row" role="rowheader">Source code</th>
-          <td class="us" role="cell" data-label="Scrunch">GPL-3.0. Developed in its public GitHub repository.</td>
+          <td class="us" role="cell" data-label="Scrunch">GPL-3.0-or-later, with some parts under AGPL-3.0. Developed in its public GitHub repository.</td>
           <td role="cell" data-label="Clop">GPLv3. Its repository says commits there are paused and work continues privately.
             <span class="src"><a href="https://github.com/FuzzyIdeas/Clop">Clop README on GitHub</a>, checked 2026-12-18</span></td>
           <td class="lead-cell" role="cell" data-label="Ahead"><span class="ahead s">Scrunch</span></td>
@@ -401,7 +399,7 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
 
 <footer>
   <div class="wrap">
-    <span>Scrunch is free software under GPL-3.0. Clop is made by The low-tech guys.</span>
+    <span>Scrunch is free software under GPL-3.0-or-later. It includes <a href="https://github.com/pedrosousa13/scrunch/blob/main/ACKNOWLEDGEMENTS.md">parts under AGPL-3.0</a>: Ghostscript, gifski, zenjpeg and zenwebp. Clop is made by The low-tech guys.</span>
     <nav><a href="/">Home</a><a href="https://github.com/pedrosousa13/scrunch">Source</a><a href="https://github.com/pedrosousa13/scrunch/releases">Releases</a></nav>
   </div>
 </footer>

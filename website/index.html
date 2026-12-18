@@ -4,26 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Scrunch: smaller files, right from the menu bar</title>
-<meta name="description" content="A free, open-source menu bar app for Mac. It shrinks images and sounds you copy, drop, send from Finder or save to a watched folder, and keeps how they look.">
+<meta name="description" content="A free, open-source menu bar app for Mac. It shrinks images, screen recordings and videos, GIFs, PDFs and sounds you copy, drop, send from Finder or save to a watched folder, on your Mac.">
 <link rel="canonical" href="https://scrunch.pedrosousa.me/">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#08080a">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Scrunch: smaller files, right from the menu bar">
-<meta property="og:description" content="Smaller files, right from the menu bar. A free menu bar app for Mac.">
+<meta property="og:description" content="A free menu bar app for Mac. It shrinks images, videos, GIFs, PDFs and sounds as you copy or drop them, on your Mac.">
+<meta name="twitter:card" content="summary">
 <meta property="og:url" content="https://scrunch.pedrosousa.me/">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 :root{
   --bg:#f7f6f3; --ink:#141414; --ink-2:#5f5e5a; --ink-3:#9b9a95; --line:#e4e2dc; --surface:#ffffff;
   --accent:#ff7a1a; --accent-2:#ffc531; --accent-ink:#1a0d00;
   --menu:rgba(246,246,248,.82); --menu-ink:#1d1d1f; --menu-2:#6e6e73; --menu-hl:#0a6cf0; --menu-line:rgba(0,0,0,.1);
   --wall:linear-gradient(160deg,#e9e4da 0%,#d9cfbf 60%,#c9b79d 100%);
-  --font:"Inter",-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
-  --display:"Inter Tight","Inter",-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
-  --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue",Arial,sans-serif;
+  --display:-apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
   --ui:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",sans-serif;
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
@@ -179,6 +177,7 @@ h3{font:600 20px/1.2 var(--display);letter-spacing:-.02em;margin:0 0 8px}
 /* settings */
 .specs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 clamp(24px,4vw,56px);margin-top:clamp(40px,5vw,64px)}
 .spec{padding-block:22px 26px;border-top:1px solid var(--line)}
+.specs.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 
 /* privacy */
 .priv{border-top:1px solid var(--line)}
@@ -220,7 +219,7 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
   .scene .bar .t{display:none}
   .menu{right:auto;left:50%;transform:translateX(-50%);width:min(292px,calc(100% - 24px))}
   .when{display:none}
-  .ways,.specs{grid-template-columns:1fr}
+  .ways,.specs,.specs.two{grid-template-columns:1fr}
   .tools .old{display:none}
   .pop{min-width:0}
 }
@@ -257,7 +256,7 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
       <h1 id="h1" data-enter="2">Smaller files, right from the menu bar</h1>
       <p class="lead" data-enter="3">A free menu bar app for Mac. Copy a screenshot, drop a file or watch a folder, and Scrunch makes it lighter without changing how it looks.</p>
       <div class="cta" data-enter="3">
-        <a class="btn btn-p" href="https://github.com/pedrosousa13/scrunch/releases">Download for Mac</a>
+        <a class="btn btn-p" href="https://github.com/pedrosousa13/scrunch/releases/latest">Download for Mac</a>
         <a class="brew" href="#install"><code><i>$ </i>brew</code><span class="copy">Install with Homebrew ↓</span></a>
       </div>
       <p class="req" data-enter="3">macOS 26 on Apple silicon. Open source under the GPL.</p>
@@ -295,6 +294,8 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
       </div>
       <div class="fmts">
         <div><b>Images</b><span class="chip">PNG</span><span class="chip">JPEG</span><span class="chip">HEIC</span><span class="chip">AVIF</span><span class="chip">WebP</span><span class="chip">TIFF</span><span class="chip">GIF <i>animated too</i></span></div>
+        <div><b>Video</b><span class="chip">MP4</span><span class="chip">MOV</span><span class="chip">Screen recordings</span></div>
+        <div><b>Documents</b><span class="chip">PDF</span></div>
         <div><b>Sounds</b><span class="chip">WAV <i>→ MP3</i></span><span class="chip">AIFF <i>→ AAC</i></span><span class="chip">FLAC <i>→ AAC</i></span></div>
       </div>
     </div>
@@ -392,6 +393,12 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
       <h2 id="p-h" class="big">Nothing leaves the Mac. <span class="m">No account, no analytics, no cloud.</span></h2>
       <p class="intro">Files are decoded in a sandboxed helper that cannot reach the network. Update checks are the only traffic, and they are off until you say yes.</p>
       <p class="intro">Remove location is on from the start, so a shrunk photo or sound does not say where it was made. Keep other metadata decides the rest, and Keep file dates and tags keeps a file's dates and Finder tags.</p>
+      <div class="specs two">
+        <div class="spec"><h3>One prompt</h3><p>macOS asks whether Scrunch may read the clipboard. Choose Always Allow, or it asks each time you copy. Scrunch does not ask for Accessibility or Full Disk Access.</p></div>
+        <div class="spec"><h3>What it leaves alone</h3><p>Passwords and other items an app marks as private or temporary, and a clipboard with several items that are not files. Text copied with an image stays as it is. A file you copy in Finder is never changed: a smaller copy goes on the clipboard.</p></div>
+        <div class="spec"><h3>Lossy by default</h3><p>Balanced, the default, looks nearly the same, but not pixel for pixel. Undo and Restore Original bring the original back. Lossless keeps every pixel.</p></div>
+        <div class="spec"><h3>Why macOS 26 on Apple silicon</h3><p>Scrunch is built with the macOS 26 interface, Liquid Glass. Its release is built for Apple silicon only.</p></div>
+      </div>
     </div>
   </section>
 
@@ -405,14 +412,14 @@ footer a{text-decoration:none}footer a:hover{color:var(--ink)}
         <pre id="brew2"><i>$ </i>brew trust pedrosousa13/tap
 <i>$ </i>brew install --cask pedrosousa13/tap/scrunch</pre>
       </div>
-      <div class="cta"><a class="btn btn-p" href="https://github.com/pedrosousa13/scrunch/releases">Download the DMG</a></div>
+      <div class="cta"><a class="btn btn-p" href="https://github.com/pedrosousa13/scrunch/releases/latest">Download the DMG</a></div>
     </div>
   </section>
 </main>
 
 <footer>
   <div class="wrap">
-    <span>Scrunch is free software under GPL-3.0.</span>
+    <span>Scrunch is free software under GPL-3.0-or-later. It includes <a href="https://github.com/pedrosousa13/scrunch/blob/main/ACKNOWLEDGEMENTS.md">parts under AGPL-3.0</a>: Ghostscript, gifski, zenjpeg and zenwebp.</span>
     <nav><a href="/compare.html">How it compares</a><a href="https://github.com/pedrosousa13/scrunch">Source</a><a href="https://github.com/pedrosousa13/scrunch/releases">Releases</a></nav>
   </div>
 </footer>
